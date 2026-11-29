@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import type { VisibilityState } from '@tanstack/react-table'
 import {
   Braces,
+  Globe,
   Link,
   Monitor,
   Network,
@@ -92,6 +93,35 @@ export function LogNodeBadge(props: {
       </TooltipTrigger>
       <TooltipContent role='tooltip'>
         {t('Node Name')}: {node}
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
+export function LogIngressHost(props: {
+  isAdmin: boolean
+  metadata: LogOtherData | null
+}) {
+  const { t } = useTranslation()
+  const { sensitiveVisible } = useUsageLogsContext()
+  const host = props.metadata?.admin_info?.ingress_host?.trim()
+  if (!props.isAdmin || !sensitiveVisible || !host) return null
+  const label = props.metadata?.admin_info?.ingress_name?.trim() || host
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={<span tabIndex={0} />}
+        aria-label={`${t('Request ingress')}: ${label}`}
+        className='text-muted-foreground focus-visible:ring-ring inline-flex max-w-full min-w-0 cursor-help items-center gap-1 rounded-sm text-xs focus-visible:ring-2 focus-visible:outline-none'
+      >
+        <Globe aria-hidden='true' className='size-3 shrink-0' />
+        <span className='truncate'>{label}</span>
+      </TooltipTrigger>
+      <TooltipContent
+        role='tooltip'
+        className='max-w-sm [overflow-wrap:anywhere]'
+      >
+        {t('Ingress Host')}: {host}
       </TooltipContent>
     </Tooltip>
   )

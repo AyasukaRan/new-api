@@ -278,6 +278,17 @@ export function LogRequestInfoCards(props: {
           { label: t('IP Address'), value: timing && log.ip, mono: true },
           { label: t('Client'), value: isAdmin && other?.client_tool },
           {
+            label: t('Request ingress'),
+            value: admin?.ingress_host && admin.ingress_name,
+          },
+          {
+            label: t('Ingress Host'),
+            value: admin?.ingress_host,
+            mono: true,
+            copyable: true,
+          },
+          { label: t('Node Name'), value: admin?.node_name, mono: true },
+          {
             label: t('Attempt'),
             value:
               lastDecision && lastDecision.attempt > 0

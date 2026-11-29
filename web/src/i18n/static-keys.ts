@@ -67,6 +67,7 @@ export const STATIC_I18N_KEYS = [
   'Gross profit',
   'Free allowance deduction',
   'Request source recognition',
+  'Request ingress',
   'Exact header value',
   'Header value prefix',
   'Regular expression (RE2)',

@@ -25,6 +25,7 @@ import {
 } from './section-registry.tsx'
 
 const defaultOperationsSettings: OperationsSettings = {
+  RequestIngressHostNames: '{}',
   RequestSourceRules: '[]',
   ErrorRecognitionRules: '',
   DefaultCollapseSidebar: false,

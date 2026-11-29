@@ -60,6 +60,7 @@ func InitOptionMap() {
 	common.OptionMap["LogRequestBodyEnabled"] = strconv.FormatBool(common.LogRequestBodyEnabled)
 	common.OptionMap[operation_setting.RequestSourceRulesOptionKey] = operation_setting.RequestSourceRulesJSONString()
 	common.OptionMap[operation_setting.ErrorRecognitionRulesOptionKey] = operation_setting.ErrorRecognitionRulesJSONString()
+	common.OptionMap[operation_setting.RequestIngressHostNamesOptionKey] = operation_setting.RequestIngressHostNamesJSONString()
 	common.OptionMap["RequestTraceEnabled"] = strconv.FormatBool(common.RequestTraceEnabled)
 	common.OptionMap["RequestTraceRetentionDays"] = strconv.Itoa(common.RequestTraceRetentionDays)
 	common.OptionMap["RequestTraceMaxBytes"] = strconv.Itoa(common.RequestTraceMaxBytes)
@@ -256,7 +257,7 @@ func SyncOptions(frequency int) {
 
 func updatesRequestRules(values map[string]string) bool {
 	for key := range values {
-		if key == ratio_setting.UserAllowedGroupsOption || key == operation_setting.RequestSourceRulesOptionKey || key == operation_setting.ErrorRecognitionRulesOptionKey || strings.HasPrefix(key, operation_setting.BuiltinRequestSourceOptionPrefix) {
+		if key == ratio_setting.UserAllowedGroupsOption || key == operation_setting.RequestSourceRulesOptionKey || key == operation_setting.ErrorRecognitionRulesOptionKey || key == operation_setting.RequestIngressHostNamesOptionKey || strings.HasPrefix(key, operation_setting.BuiltinRequestSourceOptionPrefix) {
 			return true
 		}
 	}
@@ -278,6 +279,9 @@ func validateOptionValue(key string, value string) error {
 	}
 	if key == operation_setting.ErrorRecognitionRulesOptionKey {
 		return operation_setting.ValidateErrorRecognitionRulesJSON(value)
+	}
+	if key == operation_setting.RequestIngressHostNamesOptionKey {
+		return operation_setting.ValidateRequestIngressHostNamesJSON(value)
 	}
 	if key == billing_setting.DeletedModelsOption {
 		return fmt.Errorf("unsupported pricing field: %s", key)
@@ -349,7 +353,7 @@ func validateOptionValue(key string, value string) error {
 }
 
 func UpdateOption(key string, value string) error {
-	if key == "ChannelModelPricing" || key == ratio_setting.UserAllowedGroupsOption || key == operation_setting.RequestSourceRulesOptionKey || key == operation_setting.ErrorRecognitionRulesOptionKey || strings.HasPrefix(key, operation_setting.BuiltinRequestSourceOptionPrefix) {
+	if key == "ChannelModelPricing" || key == ratio_setting.UserAllowedGroupsOption || key == operation_setting.RequestSourceRulesOptionKey || key == operation_setting.ErrorRecognitionRulesOptionKey || key == operation_setting.RequestIngressHostNamesOptionKey || strings.HasPrefix(key, operation_setting.BuiltinRequestSourceOptionPrefix) {
 		return UpdateOptionsBulk(map[string]string{key: value})
 	}
 	if IsRequestPolicyOption(key) {
@@ -493,6 +497,13 @@ func updateOptionMap(key string, value string) (err error) {
 			return err
 		}
 		common.OptionMap[key] = operation_setting.ErrorRecognitionRulesJSONString()
+		return nil
+	}
+	if key == operation_setting.RequestIngressHostNamesOptionKey {
+		if err := operation_setting.LoadRequestIngressHostNamesJSON(value); err != nil {
+			return err
+		}
+		common.OptionMap[key] = operation_setting.RequestIngressHostNamesJSONString()
 		return nil
 	}
 	common.OptionMap[key] = value

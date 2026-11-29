@@ -40,6 +40,7 @@ import { useCommonLogsColumns } from '../columns/common-logs-columns'
 import { DetailsDialog } from '../dialogs/details-dialog'
 import { RequestTraceSection } from '../dialogs/request-trace-section'
 import { LogSourceCell } from '../log-identity-cells'
+import { LogRequestInfoCards } from '../log-request-info-cards'
 import { RequestMetadataTags } from '../request-metadata-tags'
 import { UsageLogsMobileList } from '../usage-logs-mobile-card'
 import { UsageLogsProvider } from '../usage-logs-provider'
@@ -708,3 +709,79 @@ test.each([
     expect(screen.getByText(`Reasoning: ${label}`)).toBeInTheDocument()
   }
 )
+
+test.each(['US API', ''])(
+  'shows ingress %s separately from its processing node and exposes the recorded Host on focus',
+  async (name) => {
+    const user = userEvent.setup()
+    renderWithQueries(
+      <LogSurface
+        mobile={false}
+        isAdmin
+        metadata={{
+          ...metadata,
+          admin_info: {
+            ingress_host: 'us.example.com:443',
+            ingress_name: name,
+            node_name: 'ran-us2',
+          },
+        }}
+      />
+    )
+    expect(screen.getByText('US2 node')).toBeVisible()
+    const label = name || 'us.example.com:443'
+    screen.getByLabelText(`Request ingress: ${label}`).focus()
+    await user.keyboard('{Shift}')
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'Ingress Host: us.example.com:443'
+    )
+  }
+)
+
+test('omits ingress names for personal views and missing historical Hosts', () => {
+  const { rerender } = renderWithQueries(
+    <LogSurface
+      mobile={false}
+      isAdmin={false}
+      metadata={{
+        ...metadata,
+        admin_info: {
+          ingress_host: 'private.example.com',
+          ingress_name: 'Private ingress',
+        },
+      }}
+    />
+  )
+  expect(screen.queryByText('Private ingress')).not.toBeInTheDocument()
+  expect(screen.queryByText('private.example.com')).not.toBeInTheDocument()
+  rerender(
+    <UsageLogsProvider>
+      <LogRequestInfoCards
+        log={log}
+        other={{ admin_info: { ingress_name: 'Stale label' } }}
+        isAdmin={false}
+      />
+    </UsageLogsProvider>
+  )
+  expect(screen.queryByText('Stale label')).not.toBeInTheDocument()
+})
+
+test('shows the raw ingress Host as a copyable value in administrator request details', () => {
+  render(
+    <LogRequestInfoCards
+      log={log}
+      other={{
+        admin_info: {
+          ingress_host: '[2001:db8::1]:8079',
+          ingress_name: 'Home ingress',
+        },
+      }}
+      isAdmin
+    />
+  )
+  expect(screen.getByText('Home ingress')).toBeVisible()
+  expect(screen.getByText('[2001:db8::1]:8079')).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: 'Copy to clipboard · Ingress Host' })
+  ).toBeVisible()
+})

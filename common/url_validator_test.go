@@ -9,6 +9,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestNormalizeRequestIngressHost(t *testing.T) {
+	for _, tc := range []struct{ host, want string }{
+		{"US2.Example.COM.:08443", "us2.example.com:8443"},
+		{"localhost", "localhost"},
+		{"111.170.158.33:8079", "111.170.158.33:8079"},
+		{"[2001:0DB8:0:0::1]:0443", "[2001:db8::1]:443"},
+		{"[::1]", "[::1]"},
+		{"", ""}, {" example.com", ""}, {"example.com\r\nX-Other: x", ""},
+		{"https://example.com", ""}, {"user:password@example.com", ""},
+		{"example.com/path", ""}, {"example.com?token=secret", ""}, {"example.com#tag", ""},
+		{"example.com:", ""}, {"example.com:+443", ""}, {"example.com:0", ""}, {"example.com:65536", ""},
+		{"2001:db8::1", ""}, {"[fe80::1%eth0]", ""}, {"[127.0.0.1]", ""},
+		{"[::1]extra", ""}, {"bad..example", ""}, {"-bad.example", ""}, {"测试.example", ""}, {"K.example", ""},
+		{strings.Repeat("a", 64) + ".example", ""},
+	} {
+		t.Run(tc.host, func(t *testing.T) {
+			assert.Equal(t, tc.want, NormalizeRequestIngressHost(tc.host))
+		})
+	}
+}
+
 func TestValidateRedirectURL(t *testing.T) {
 	// Save original trusted domains and restore after test
 	originalDomains := constant.TrustedRedirectDomains
