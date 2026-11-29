@@ -588,6 +588,7 @@ func testChannelModelAttempt(ctx context.Context, channel *model.Channel, testUs
 	}
 	c.Request = httptest.NewRequestWithContext(requestCtx, http.MethodPost, requestPath, nil)
 	c.Request.RemoteAddr = "" // A gateway-generated probe has no client network peer.
+	c.Request.Host = ""       // Nor a client ingress authority; httptest defaults to example.com.
 
 	cache, err := model.GetUserCache(testUserID)
 	if err != nil {
