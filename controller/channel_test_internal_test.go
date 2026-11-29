@@ -839,6 +839,7 @@ func TestChannelTestPublishesModelMonitoring(t *testing.T) {
 						require.NoError(t, db.Where("model_name = ?", modelName).First(&log).Error)
 						assert.Equal(t, user.Group, log.Group)
 						assert.Equal(t, model.LogTypeTestConsume, log.Type, "channel probes must be stored separately from real usage")
+						assert.NotContains(t, log.Other, "ingress_host", "gateway-generated probes have no client ingress authority")
 						assert.Equal(t, test.stream, log.IsStream)
 						assert.Equal(t, 2, log.CompletionTokens)
 					}
