@@ -475,6 +475,9 @@ func RecordErrorLog(c *gin.Context, userId int, channelId int, modelName string,
 	if other == nil && common.LogRequestBodyEnabled {
 		other = NewLogOther()
 	}
+	if c.Request != nil {
+		other = other.WithRequestIngressHost(c.Request.Host)
+	}
 	attachRequestBody(c, other)
 	otherStr := other.JSONString()
 	log := &Log{
@@ -540,6 +543,9 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 	other := params.Other
 	if other == nil && (common.LogRequestBodyEnabled || len(params.Content) > 0) {
 		other = NewLogOther()
+	}
+	if c.Request != nil {
+		other = other.WithRequestIngressHost(c.Request.Host)
 	}
 	if other != nil && (other.adminInfo["cost"] != nil || other.public["free_quota"] != nil) {
 		other.SetRoot("node_name", common.NodeName)

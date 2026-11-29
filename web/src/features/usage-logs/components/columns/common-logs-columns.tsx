@@ -92,6 +92,7 @@ import { LogCostDisplay } from '../log-cost-display'
 import { LogHeaderFilter } from '../log-header-filter'
 import {
   LogAccountCell,
+  LogIngressHost,
   LogNodeBadge,
   LogSourceCell,
 } from '../log-identity-cells'
@@ -879,6 +880,7 @@ export function useCommonLogsColumns(
                     </TruncatedCell>
                   </LogFilterValue>
                 )}
+              <LogIngressHost isAdmin={isAdmin} metadata={other} />
             </div>
           )
         },

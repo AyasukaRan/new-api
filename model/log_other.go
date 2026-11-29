@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 )
 
 const (
@@ -26,6 +27,8 @@ var legacySensitiveLogOtherKeys = []string{
 	"channel_name",
 	"channel_type",
 	"reject_reason",
+	"ingress_host",
+	"ingress_name",
 }
 
 type logOtherVisibility int
@@ -126,6 +129,21 @@ func (o *LogOther) MergeRoot(values map[string]any) {
 	for key, value := range values {
 		o.SetRoot(key, value)
 	}
+}
+
+// WithRequestIngressHost records the actual request authority, never a
+// forwarded host or an inferred historical value. Later writers keep its origin.
+func (o *LogOther) WithRequestIngressHost(host string) *LogOther {
+	if common.NormalizeRequestIngressHost(host) == "" {
+		return o
+	}
+	if o == nil {
+		o = NewLogOther()
+	}
+	if existing, _ := o.rootInfo["ingress_host"].(string); common.NormalizeRequestIngressHost(existing) == "" {
+		o.SetRoot("ingress_host", host)
+	}
+	return o
 }
 
 func (o *LogOther) SetAudit(key string, value any) bool {
@@ -320,19 +338,37 @@ func projectLogOtherJSON(value string, visibility logOtherVisibility, deferBody 
 		// Gateway identity is useful to administrators without exposing root's
 		// runtime diagnostics. Also projects historical root-only node labels.
 		var root map[string]json.RawMessage
-		var node string
-		if common.Unmarshal(values[logOtherRootInfoKey], &root) == nil &&
-			common.Unmarshal(root["node_name"], &node) == nil && strings.TrimSpace(node) != "" {
-			admin := make(map[string]json.RawMessage)
-			_ = common.Unmarshal(values[logOtherAdminInfoKey], &admin)
-			if admin == nil {
-				admin = make(map[string]json.RawMessage)
+		_ = common.Unmarshal(values[logOtherRootInfoKey], &root)
+		admin := make(map[string]json.RawMessage)
+		_ = common.Unmarshal(values[logOtherAdminInfoKey], &admin)
+		if admin == nil {
+			admin = make(map[string]json.RawMessage)
+		}
+		adminChanged := false
+		for _, key := range []string{"node_name", "ingress_host"} {
+			var value string
+			if common.Unmarshal(root[key], &value) == nil && strings.TrimSpace(value) != "" {
+				if _, exists := admin[key]; !exists {
+					admin[key] = root[key]
+					adminChanged = true
+				}
 			}
-			if _, exists := admin["node_name"]; !exists {
-				admin["node_name"] = root["node_name"]
-				values[logOtherAdminInfoKey], _ = common.Marshal(admin)
-				changed = true
+		}
+		// Names are presentation settings, so edits also apply to recorded hosts.
+		if _, exists := admin["ingress_name"]; exists {
+			delete(admin, "ingress_name")
+			adminChanged = true
+		}
+		var ingressHost string
+		if common.Unmarshal(admin["ingress_host"], &ingressHost) == nil {
+			if name := operation_setting.RequestIngressHostDisplayName(ingressHost); name != "" {
+				admin["ingress_name"], _ = common.Marshal(name)
+				adminChanged = true
 			}
+		}
+		if adminChanged {
+			values[logOtherAdminInfoKey], _ = common.Marshal(admin)
+			changed = true
 		}
 		if deferBody && deferLogRequestBody(values) {
 			changed = true

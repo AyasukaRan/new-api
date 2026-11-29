@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -61,6 +62,8 @@ func TestLogOtherRejectsSensitivePublicFields(t *testing.T) {
 		"channel_name",
 		"channel_type",
 		"reject_reason",
+		"ingress_host",
+		"ingress_name",
 	} {
 		assert.False(t, other.SetPublic(key, "must-not-leak"), key)
 	}
@@ -126,6 +129,42 @@ func TestLogNodeMetadataPreservesOriginAndScopes(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRequestIngressHostMetadataProjection(t *testing.T) {
+	previous := operation_setting.RequestIngressHostNamesJSONString()
+	t.Cleanup(func() { require.NoError(t, operation_setting.LoadRequestIngressHostNamesJSON(previous)) })
+	require.NoError(t, operation_setting.LoadRequestIngressHostNamesJSON(`{"us2.example.com:8443":"美国入口"}`))
+	var other *LogOther
+	other = other.WithRequestIngressHost("US2.Example.COM.:08443")
+	require.NotNil(t, other)
+	other.WithRequestIngressHost("home.example.com")
+	stored := other.JSONString()
+	assert.Contains(t, stored, `"ingress_host":"US2.Example.COM.:08443"`)
+	assert.NotContains(t, stored, "ingress_name", "names must not become stale stored metadata")
+	for _, visibility := range []logOtherVisibility{logOtherVisibilityAdmin, logOtherVisibilityRoot} {
+		var projected struct {
+			Admin struct {
+				Host string `json:"ingress_host"`
+				Name string `json:"ingress_name"`
+			} `json:"admin_info"`
+		}
+		require.NoError(t, common.UnmarshalJsonStr(projectLogOtherJSON(stored, visibility, true), &projected))
+		assert.Equal(t, "US2.Example.COM.:08443", projected.Admin.Host)
+		assert.Equal(t, "美国入口", projected.Admin.Name)
+	}
+	assert.NotContains(t, formatLogOtherJSON(stored, logOtherVisibilityUser), "ingress_")
+	assert.Equal(t, stored, other.JSONString(), "viewing must not rewrite source metadata")
+	require.NoError(t, operation_setting.LoadRequestIngressHostNamesJSON(`{"us2.example.com:8443":"新入口名称"}`))
+	assert.Contains(t, formatLogOtherJSON(stored, logOtherVisibilityAdmin), "新入口名称")
+	require.NoError(t, operation_setting.LoadRequestIngressHostNamesJSON(`{}`))
+	assert.NotContains(t, formatLogOtherJSON(stored, logOtherVisibilityAdmin), "ingress_name")
+	stale := `{"admin_info":{"ingress_host":"us2.example.com:8443","ingress_name":"stale"}}`
+	assert.NotContains(t, formatLogOtherJSON(stale, logOtherVisibilityAdmin), "ingress_name")
+	assert.NotContains(t, formatLogOtherJSON(`{"admin_info":{"ingress_name":"stale"}}`, logOtherVisibilityAdmin), "ingress_name")
+	assert.NotContains(t, formatLogOtherJSON(`{"root_info":{"node_name":"ran-us2"}}`, logOtherVisibilityAdmin), "ingress_")
+	var missing *LogOther
+	assert.Nil(t, missing.WithRequestIngressHost("bad.example/path"))
 }
 
 func newRequestBodyContext(t *testing.T, contentType string, body string) *gin.Context {

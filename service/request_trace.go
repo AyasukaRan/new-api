@@ -825,7 +825,19 @@ func (t *requestTraceCollector) clientRequestLeg(c *gin.Context) *traceLeg {
 		record.ConversationClient = &client
 		record.ConversationModel = traceConversationLabel(t.scrub(common.GetContextKeyString(c, constant.ContextKeyOriginalModel)), 192)
 	}
-	record.Headers = t.encodeHeaders(c.Request.Header, nil)
+	headers := c.Request.Header.Clone()
+	for name := range headers {
+		if strings.EqualFold(name, "Host") {
+			delete(headers, name)
+		}
+	}
+	if common.NormalizeRequestIngressHost(c.Request.Host) != "" {
+		if headers == nil {
+			headers = make(http.Header)
+		}
+		headers.Set("Host", c.Request.Host)
+	}
+	record.Headers = t.encodeHeaders(headers, nil)
 	leg := &traceLeg{record: record}
 
 	contentType := c.GetHeader("Content-Type")

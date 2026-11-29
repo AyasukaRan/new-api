@@ -21,6 +21,7 @@ import { EmailSettingsSection } from '../integrations/email-settings-section'
 import { MonitoringSettingsSection } from '../integrations/monitoring-settings-section'
 import { WorkerSettingsSection } from '../integrations/worker-settings-section'
 import { ErrorRecognitionSection } from '../maintenance/error-recognition-section'
+import { RequestIngressSection } from '../maintenance/request-ingress-section'
 import { LogSettingsSection } from '../maintenance/log-settings-section'
 import { PerformanceSection } from '../maintenance/performance-section'
 import { RequestSourceRulesSection } from '../maintenance/request-source-rules-section'
@@ -125,6 +126,13 @@ const OPERATIONS_SECTIONS = [
     titleKey: 'Request source recognition',
     build: (settings: OperationsSettings) => (
       <RequestSourceRulesSection value={settings.RequestSourceRules} />
+    ),
+  },
+  {
+    id: 'request-ingress',
+    titleKey: 'Request ingress',
+    build: (settings: OperationsSettings) => (
+      <RequestIngressSection value={settings.RequestIngressHostNames} />
     ),
   },
   {

@@ -63,6 +63,7 @@ func TestRequestSourceRulesOptionDatabaseRoundTrip(t *testing.T) {
 			oldDB, oldOptions := DB, common.OptionMap
 			oldMainType, oldLogType := common.MainDatabaseType(), common.LogDatabaseType()
 			oldRules := operation_setting.RequestSourceRulesJSONString()
+			oldIngressNames := operation_setting.RequestIngressHostNamesJSONString()
 			oldPolicy := requestPolicySnapshot.Load()
 			oldPasskey, oldServerAddress := *system_setting.GetPasskeySettings(), system_setting.ServerAddress
 			passkey := system_setting.GetPasskeySettings()
@@ -78,8 +79,38 @@ func TestRequestSourceRulesOptionDatabaseRoundTrip(t *testing.T) {
 				requestPolicySnapshot.Store(oldPolicy)
 				*system_setting.GetPasskeySettings(), system_setting.ServerAddress = oldPasskey, oldServerAddress
 				require.NoError(t, operation_setting.LoadRequestSourceRulesJSON(oldRules))
+				require.NoError(t, operation_setting.LoadRequestIngressHostNamesJSON(oldIngressNames))
 			})
 			require.NoError(t, operation_setting.LoadRequestSourceRulesJSON(`[]`))
+			// Ingress labels use the same durable option publication and reload path.
+			const ingressKey = operation_setting.RequestIngressHostNamesOptionKey
+			const ingressNames = `{"US2.Example.Test.":"美国入口","111.170.158.33:8079":"国内入口","[2001:db8::1]:8079":"IPv6"}`
+			require.NoError(t, UpdateOption(ingressKey, ingressNames))
+			assert.Equal(t, "美国入口", operation_setting.RequestIngressHostDisplayName("us2.example.test"))
+			for range 2 {
+				require.NoError(t, operation_setting.LoadRequestIngressHostNamesJSON(`{}`))
+				require.NoError(t, LoadOptionsFromDatabase())
+				assert.Equal(t, "国内入口", operation_setting.RequestIngressHostDisplayName("111.170.158.33:8079"))
+				assert.Empty(t, operation_setting.RequestIngressHostDisplayName("111.170.158.33:8443"))
+				assert.Equal(t, "IPv6", operation_setting.RequestIngressHostDisplayName("[2001:0db8::1]:8079"))
+			}
+			for _, invalid := range []string{`[]`, `null`, `{"example.test":null}`, `{"https://example.test":"URL"}`, `{"example.test/path":"Path"}`, `{"example.test":""}`, `{"Example.test":"A","example.test.":"B"}`, `{"example.test":"line\nfeed"}`} {
+				require.Error(t, UpdateOption(ingressKey, invalid))
+				assert.Equal(t, "美国入口", operation_setting.RequestIngressHostDisplayName("us2.example.test"))
+			}
+			var ingressRow Option
+			require.NoError(t, db.First(&ingressRow, Option{Key: ingressKey}).Error)
+			assert.JSONEq(t, ingressNames, ingressRow.Value)
+			cancelled, cancelIngress := context.WithCancel(context.Background())
+			cancelIngress()
+			DB = db.WithContext(cancelled)
+			err = UpdateOption(ingressKey, `{}`)
+			DB = db
+			require.Error(t, err)
+			assert.Equal(t, "美国入口", operation_setting.RequestIngressHostDisplayName("us2.example.test"))
+			require.NoError(t, UpdateOption(ingressKey, `{}`))
+			require.NoError(t, LoadOptionsFromDatabase())
+			assert.Empty(t, operation_setting.RequestIngressHostDisplayName("us2.example.test"))
 			const key = operation_setting.RequestSourceRulesOptionKey
 			const builtinKey = operation_setting.BuiltinRequestSourceOptionPrefix + "Codex CLI"
 			originalBuiltin, err := common.Marshal(operation_setting.BuiltinRequestSourceSettingFor("Codex CLI"))

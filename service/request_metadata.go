@@ -81,7 +81,7 @@ func BeginRequestMetadata(c *gin.Context, info *relaycommon.RelayInfo) func() {
 	}
 	c.Set(requestMetadataContextKey, metadata)
 	if info.IsStream && !info.IsChannelTest && (common.LogConsumeEnabled || constant.ErrorLogEnabled) {
-		other := model.NewLogOther()
+		other := model.NewLogOther().WithRequestIngressHost(c.Request.Host)
 		other.SetPublic("request_path", c.Request.URL.Path)
 		transport := "sse"
 		if info.ClientWs != nil {
@@ -497,6 +497,9 @@ func (m *requestMetadata) acceptResponsesTool(item gjson.Result, complete bool, 
 func AppendRequestMetadata(c *gin.Context, info *relaycommon.RelayInfo, other *model.LogOther) {
 	if other == nil || c == nil {
 		return
+	}
+	if c.Request != nil {
+		other.WithRequestIngressHost(c.Request.Host)
 	}
 	// The first response and the log observation share the request clock,
 	// including earlier channel attempts.

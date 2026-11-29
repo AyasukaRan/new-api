@@ -3,6 +3,8 @@ package model
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strconv"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -147,7 +150,7 @@ func TestSatelliteLogDeliveryDatabaseMatrix(t *testing.T) {
 			assert.Zero(t, count)
 			require.NoError(t, db.Callback().Create().Remove("satellite_test_reject_outbox"))
 
-			metadata, err := common.Marshal(map[string]any{"admin_info": map[string]any{"sub2api_billing": Sub2APIBillingRef{
+			metadata, err := common.Marshal(map[string]any{"root_info": map[string]any{"ingress_host": "US2.Example.com:8443"}, "admin_info": map[string]any{"sub2api_billing": Sub2APIBillingRef{
 				AccountID: 1, APIKeyID: 2, KeyIdentity: strings.Repeat("a", 64), RequestID: "supplier-request",
 			}}})
 			require.NoError(t, err)
@@ -182,11 +185,13 @@ func TestSatelliteLogDeliveryDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, log.Quota, imported.Quota)
 			var origin struct {
 				Root struct {
-					NodeName string `json:"node_name"`
+					NodeName    string `json:"node_name"`
+					IngressHost string `json:"ingress_host"`
 				} `json:"root_info"`
 			}
 			require.NoError(t, common.UnmarshalJsonStr(imported.Other, &origin))
 			assert.Equal(t, "test-us2", origin.Root.NodeName, "import preserves the request origin, not the receiving node")
+			assert.Equal(t, "US2.Example.com:8443", origin.Root.IngressHost, "import preserves the actual ingress authority")
 			require.NoError(t, db.Model(&Log{}).Where("request_id = ?", log.RequestId).Count(&count).Error)
 			assert.EqualValues(t, 1, count)
 			var bills []Sub2APIBill
@@ -234,7 +239,8 @@ func TestSatelliteLogDeliveryDatabaseMatrix(t *testing.T) {
 			t.Setenv("SATELLITE_ROLE", "satellite")
 			client := "claude_code"
 			trace := &RequestTrace{TraceId: "late-trace", RequestId: log.RequestId, Direction: TraceDirectionClientRequest,
-				Seq: 1, Attempt: 1, CreatedAt: 200, ConversationKey: "conversation", ConversationParentKey: "parent",
+				Headers: `{"Host":["US2.Example.com:8443"]}`,
+				Seq:     1, Attempt: 1, CreatedAt: 200, ConversationKey: "conversation", ConversationParentKey: "parent",
 				ConversationTurnKey: "turn", ConversationParentTurnKey: "parent-turn", ConversationAgent: "worker",
 				ConversationUserId: 7, ConversationClient: &client, ConversationTitle: "hello", ConversationModel: "model"}
 			body := strings.Repeat("long conversation message\n", 1000)
@@ -255,6 +261,7 @@ func TestSatelliteLogDeliveryDatabaseMatrix(t *testing.T) {
 			stored, err := GetRequestTraceLegContext(ctx, trace.TraceId, trace.Seq)
 			require.NoError(t, err)
 			assert.Equal(t, body, stored.Body)
+			assert.Equal(t, trace.Headers, stored.Headers)
 			assert.Equal(t, trace.ConversationParentKey, stored.ConversationParentKey)
 			assert.Equal(t, trace.ConversationTurnKey, stored.ConversationTurnKey)
 			assert.Equal(t, trace.ConversationClient, stored.ConversationClient)
@@ -304,6 +311,35 @@ func TestSatelliteLogDeliveryDatabaseMatrix(t *testing.T) {
 			require.Len(t, quotaRows, 1)
 			assert.Equal(t, 1, quotaRows[0].Count)
 			assert.Equal(t, splitLog.Quota, quotaRows[0].Quota)
+
+			// HTTP logs capture ingress even without optional trace/body logging
+			// or text-relay metadata (for example image requests and early errors).
+			previousConsume, previousBody := common.LogConsumeEnabled, common.LogRequestBodyEnabled
+			common.LogConsumeEnabled, common.LogRequestBodyEnabled, common.DataExportEnabled = true, false, false
+			t.Cleanup(func() { common.LogConsumeEnabled, common.LogRequestBodyEnabled = previousConsume, previousBody })
+			for _, logType := range []int{LogTypeConsume, LogTypeError} {
+				c, _ := gin.CreateTestContext(httptest.NewRecorder())
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil)
+				c.Request.Host = "[2001:db8::1]:8079"
+				c.Request.Header.Set("X-Forwarded-Host", "forged.example")
+				requestID := "captured-ingress-" + strconv.Itoa(logType)
+				c.Set(common.RequestIdKey, requestID)
+				if logType == LogTypeConsume {
+					RecordConsumeLog(c, 7, RecordConsumeLogParams{ModelName: "test-model"})
+				} else {
+					require.True(t, RecordErrorLog(c, 7, 2, "test-model", "", "request failed", 4, 0, false, "default", nil))
+				}
+				var captured Log
+				require.NoError(t, db.Where("request_id = ?", requestID).First(&captured).Error)
+				assert.Equal(t, logType, captured.Type)
+				var metadata struct {
+					Root struct {
+						Host string `json:"ingress_host"`
+					} `json:"root_info"`
+				}
+				require.NoError(t, common.UnmarshalJsonStr(captured.Other, &metadata))
+				assert.Equal(t, "[2001:db8::1]:8079", metadata.Root.Host)
+			}
 		})
 	}
 }

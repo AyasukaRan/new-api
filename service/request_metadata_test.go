@@ -105,6 +105,8 @@ func TestRequestMetadataIdentifiesConfirmedArithmeticProbe(t *testing.T) {
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 		c.Request.Header.Set("User-Agent", "Sub2API/DeepSeek")
+		c.Request.Host = "US2.Example.com:8443"
+		c.Request.Header.Set("X-Forwarded-Host", "forged.example")
 		info := &relaycommon.RelayInfo{UserId: 731, RequestId: "confirmed-arithmetic-probe", IsStream: true, RelayFormat: types.RelayFormatOpenAI,
 			RelayMode: relayconstant.RelayModeChatCompletions, Request: &dto.GeneralOpenAIRequest{Messages: []dto.Message{{Role: "user", Content: prompt}}}}
 		finish := BeginRequestMetadata(c, info)
@@ -117,10 +119,12 @@ func TestRequestMetadataIdentifiesConfirmedArithmeticProbe(t *testing.T) {
 		assert.Equal(t, "test", active["request_purpose"])
 		assert.Equal(t, "Sub2-API", active["client_tool"])
 		assert.True(t, rows[0].InProgress)
+		assert.Equal(t, "US2.Example.com:8443", active["admin_info"].(map[string]any)["ingress_host"])
 		assert.Equal(t, model.LogTypeUnknown, rows[0].Type)
 		other := model.NewLogOther()
 		AppendRequestMetadata(c, info, other)
 		assert.Equal(t, active["request_purpose"], other.Snapshot()["request_purpose"])
+		assert.Equal(t, "US2.Example.com:8443", other.Snapshot()["root_info"].(map[string]any)["ingress_host"])
 		assert.False(t, info.IsChannelTest)
 		personal := &model.Log{Other: other.JSONString()}
 		model.FormatLogList([]*model.Log{personal}, common.RoleCommonUser, false)
@@ -128,11 +132,46 @@ func TestRequestMetadataIdentifiesConfirmedArithmeticProbe(t *testing.T) {
 		require.NoError(t, common.UnmarshalJsonStr(personal.Other, &personalOther))
 		assert.NotContains(t, personalOther, "request_purpose")
 		assert.NotContains(t, personalOther, "client_tool")
+		assert.NotContains(t, personal.Other, "ingress_host")
 		finish()
 		rows, err = model.ActiveLogSnapshot(context.Background(), model.LogFilter{RequestId: info.RequestId}, 0, common.RoleAdminUser)
 		require.NoError(t, err)
 		assert.Empty(t, rows)
 	})
+}
+
+func TestRequestIngressHostCaptureDoesNotTrustForwardedHeaders(t *testing.T) {
+	for _, host := range []string{"US2.Example.com.:8443", "[2001:0db8::1]:8079", "", "bad.example/path"} {
+		t.Run(host, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			c.Request.Host = host
+			c.Request.Header = http.Header{
+				"Host": {"forged-header.example"}, "host": {"forged-lowercase.example"},
+				"X-Forwarded-Host": {"forged-forwarded.example"}, "Forwarded": {"host=forged-forwarded.example;proto=https"},
+				"Authorization": {"Bearer sk-not-for-storage"},
+			}
+			before := c.Request.Header.Clone()
+			other := model.NewLogOther()
+			AppendRequestMetadata(c, nil, other) // Errors can happen before relay setup.
+			collector := &requestTraceCollector{}
+			leg := collector.clientRequestLeg(c)
+			var headers http.Header
+			require.NoError(t, common.UnmarshalJsonStr(leg.record.Headers, &headers))
+			if common.NormalizeRequestIngressHost(host) == "" {
+				assert.NotContains(t, other.JSONString(), "ingress_host")
+				assert.NotContains(t, headers, "Host")
+			} else {
+				assert.Equal(t, host, other.Snapshot()["root_info"].(map[string]any)["ingress_host"])
+				assert.Equal(t, []string{host}, headers["Host"])
+			}
+			assert.NotContains(t, headers, "host")
+			assert.Equal(t, []string{redactedPlaceholder}, headers["Authorization"])
+			assert.Equal(t, "/v1/chat/completions", leg.record.Url, "do not invent a scheme or public URL")
+			assert.Equal(t, before, c.Request.Header, "capture must not change relay headers")
+			assert.Equal(t, host, c.Request.Host)
+		})
+	}
 }
 
 func TestRequestMetadataObservesOnlyCurrentResponseTools(t *testing.T) {
