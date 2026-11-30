@@ -114,6 +114,52 @@ class FakeRollout(release.Rollout):
 
 
 class RollingReleaseTests(unittest.TestCase):
+    def test_dashboard_drain_requires_actual_image_capability_and_identity(self):
+        item = app('immutable-image', 'container-id')
+        image = {'Config': {'Labels': {}}}
+        with patch.object(release, 'inspect', side_effect=lambda name, **kwargs: image if kwargs.get('image') else item), \
+                patch.object(release, 'command') as command:
+            self.assertFalse(release.drain_dashboard_streams('retired', 'container-id'))
+            command.assert_not_called()
+            image['Config']['Labels']['io.new-api.dashboard-stream-drain'] = 'sigusr2-v1'
+            self.assertTrue(release.drain_dashboard_streams('retired', 'container-id'))
+            self.assertTrue(release.drain_dashboard_streams('retired', 'container-id'))
+            self.assertEqual(command.call_args_list, [unittest.mock.call('docker', 'kill', '--signal=USR2', 'container-id')] * 2)
+            with self.assertRaisesRegex(RuntimeError, 'dashboard_drain_identity_changed'):
+                release.drain_dashboard_streams('retired', 'replacement-id')
+            self.assertEqual(command.call_count, 2)
+
+    def test_home_dashboard_drain_follows_verified_cutover_including_rollback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            private = Path(directory)
+            config = private / 'active.conf'
+            config.write_bytes(b'candidate')
+            for key in ('to-bridge', 'to-main', 'restore-route'):
+                with self.subTest(key=key):
+                    (private / key).mkdir()
+                    route = {'phase': 'switched', 'after_sha256': release.digest(config),
+                             'current': 'retired', 'current_id': 'retired-id',
+                             'candidate': 'serving', 'candidate_id': 'serving-id'}
+                    receipt = private / key / 'state.json'
+                    receipt.write_text(json.dumps(route))
+                    flow = object.__new__(release.Rollout)
+                    flow.private, flow.state = private, {'edges': {key: [key]}}
+                    flow.save = lambda **values: flow.state.update(values)
+                    events = []
+                    flow.edge = lambda *args: events.append('edge-wait') or {'phase': 'draining'}
+                    with patch.object(release, 'EDGE_CONFIG', config), \
+                            patch.object(release, 'inspect', return_value={'Id': 'serving-id'}), \
+                            patch.object(release, 'drain_dashboard_streams', side_effect=lambda *args: events.append('dashboard-signal') or True) as drain:
+                        self.assertFalse(flow.drained(key))
+                        self.assertFalse(flow.drained(key))
+                        self.assertEqual(events, ['dashboard-signal', 'edge-wait'] * 2)
+                        self.assertEqual(flow.state['dashboard_drain_signals'], 2)
+                        route['phase'] = 'prepared'
+                        receipt.write_text(json.dumps(route))
+                        with self.assertRaisesRegex(RuntimeError, 'serving_route_changed'):
+                            flow.drained(key)
+                        self.assertEqual(drain.call_count, 2)
+
 
     def test_additive_schema_failure_does_not_start_bridge(self):
         for flag, prepare in (('relay_file_schema', 'prepare_relay_file_schema'),
@@ -788,6 +834,31 @@ class RollingReleaseTests(unittest.TestCase):
 
 
 class SatelliteReleaseTests(unittest.TestCase):
+    def test_satellite_dashboard_drain_only_after_normal_or_rollback_cutover(self):
+        old = {'id': 'old-id', 'name': 'old', 'slot': 'blue'}
+        new = {'id': 'new-id', 'name': 'new', 'slot': 'green'}
+        for phase, retired, serving in [('drain', old, new), ('rollback_drain', new, old)]:
+            with self.subTest(phase=phase):
+                flow = object.__new__(satellite.SatelliteRollout)
+                flow.state = {'phase': phase, 'old': old, 'new': new}
+                flow.save = lambda **values: flow.state.update(values)
+                flow.item = lambda _: self.runtime()
+                with patch.object(satellite, 'current_slot', return_value=serving['slot']) as slot, \
+                        patch.object(satellite, 'drain_dashboard_streams', return_value=True) as drain, \
+                        patch.object(satellite, 'caddy_api', return_value=[]), \
+                        patch.object(satellite, 'application_connections', return_value=1):
+                    self.assertFalse(flow.drained(retired))
+                    self.assertFalse(flow.drained(retired))
+                    self.assertEqual(drain.call_args_list, [unittest.mock.call(retired['name'], retired['id'])] * 2)
+                    self.assertEqual(flow.state['dashboard_drain_signals'], 2)
+                    slot.return_value = retired['slot']
+                    with self.assertRaisesRegex(RuntimeError, 'serving_route_changed'):
+                        flow.drained(retired)
+                    self.assertEqual(drain.call_count, 2)
+                    flow.state['phase'] = 'prepared'
+                    self.assertFalse(flow.drained(retired))
+                    self.assertEqual(drain.call_count, 2)
+
     def runtime(self):
         item = app('old', 'old-id')
         item['Config'].update(Cmd=None, Env=[

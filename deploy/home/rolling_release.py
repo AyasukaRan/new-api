@@ -72,6 +72,20 @@ def environment(values):
     return result
 
 
+def drain_dashboard_streams(name, identity):
+    item = inspect(name)
+    check(item['Id'] == identity, 'dashboard_drain_identity_changed')
+    if not item['State']['Running']:
+        return False
+    labels = inspect(item['Image'], image=True)['Config'].get('Labels') or {}
+    if labels.get('io.new-api.dashboard-stream-drain') != 'sigusr2-v1':
+        return False
+    # Use the immutable container ID so a concurrent replacement cannot receive
+    # a signal intended for the retired application. Model handlers are untouched.
+    command('docker', 'kill', '--signal=USR2', identity)
+    return True
+
+
 def satellite_sync_environment(path):
     if path is None:
         return {}, None
@@ -477,6 +491,14 @@ class Rollout:
 
     def drained(self, key):
         path = self.private / self.state['edges'][key][-1]
+        route = read_json(path / 'state.json')
+        check(route['phase'] in ('switched', 'drained')
+              and digest(EDGE_CONFIG) == route['after_sha256']
+              and inspect(route['candidate'])['Id'] == route['candidate_id'], 'serving_route_changed')
+        # Repeat on each resume: a request accepted before the switch may finish
+        # authentication and subscribe after the preceding drain signal.
+        if drain_dashboard_streams(route['current'], route['current_id']):
+            self.save(dashboard_drain_signals=self.state.get('dashboard_drain_signals', 0) + 1)
         return self.edge('drain', path)['phase'] == 'drained'
 
     def require_route(self, key, target, old=False, victim=None):

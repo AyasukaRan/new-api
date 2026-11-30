@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -1308,6 +1309,17 @@ func TestUsageLogClientIPDatabaseMatrix(t *testing.T) {
 
 func TestPersistentLogStreamStatistics(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		liveLogStreamsMu.Lock()
+		previousContext, previousCancel, previousStopped := liveLogShutdown, cancelLiveLogStreams, liveLogStreamsStopped
+		liveLogShutdown, cancelLiveLogStreams = context.WithCancel(context.Background())
+		liveLogStreamsStopped = false
+		liveLogStreamsMu.Unlock()
+		defer func() {
+			liveLogStreamsMu.Lock()
+			cancelLiveLogStreams()
+			liveLogShutdown, cancelLiveLogStreams, liveLogStreamsStopped = previousContext, previousCancel, previousStopped
+			liveLogStreamsMu.Unlock()
+		}()
 		gin.SetMode(gin.TestMode)
 		db, _ := newAuditTestDatabase(t, "sqlite", "")
 		sqlDB, err := db.DB()
@@ -1347,9 +1359,13 @@ func TestPersistentLogStreamStatistics(t *testing.T) {
 			t.Fatal("live stream rotated while its credential and connection were valid")
 		default:
 		}
-		cancel()
+		DrainLiveLogStreams()
 		synctest.Wait()
-		<-done
+		select {
+		case <-done:
+		default:
+			t.Fatal("drain left the existing dashboard subscriber open")
+		}
 		require.Equal(t, http.StatusOK, recorder.Code)
 		var stats []model.Stat
 		for event := range strings.SplitSeq(recorder.Body.String(), "\n\n") {
@@ -1368,6 +1384,37 @@ func TestPersistentLogStreamStatistics(t *testing.T) {
 			assert.EqualValues(t, 1, *stat.LiveTotal)
 			assert.Nil(t, stat.Finance)
 		}
+		// Draining is reversible: rollback traffic must be able to subscribe
+		// without restarting the old gateway process.
+		reconnected := httptest.NewRecorder()
+		reconnectedDone := make(chan struct{})
+		go func() {
+			defer close(reconnectedDone)
+			engine.ServeHTTP(reconnected, request.Clone(ctx))
+		}()
+		synctest.Wait()
+		select {
+		case <-reconnectedDone:
+			t.Fatal("drain permanently disabled later dashboard subscriptions")
+		default:
+		}
+		var closing sync.WaitGroup
+		closing.Go(DrainLiveLogStreams)
+		closing.Go(StopLiveLogStreams)
+		closing.Wait()
+		synctest.Wait()
+		select {
+		case <-reconnectedDone:
+		default:
+			t.Fatal("concurrent shutdown left the dashboard subscriber open")
+		}
+		require.Contains(t, reconnected.Body.String(), "event: ready\n")
+		require.Contains(t, reconnected.Body.String(), "event: stats\n")
+		DrainLiveLogStreams()
+		liveLogStreamsMu.Lock()
+		stoppedGeneration := liveLogShutdown
+		liveLogStreamsMu.Unlock()
+		assert.ErrorIs(t, stoppedGeneration.Err(), context.Canceled, "drain must not reopen a stopped gateway")
 	})
 }
 
