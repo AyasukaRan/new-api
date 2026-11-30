@@ -24,6 +24,7 @@ func GetGroups(c *gin.Context) {
 
 func GetUserGroups(c *gin.Context) {
 	usableGroups := make(map[string]map[string]any)
+	// Optional auth supplies the account group; anonymous requests use public groups.
 	userGroup := c.GetString("user_group")
 	for group, description := range service.GetAccountVisibleGroups(c.GetInt("id"), userGroup) {
 		if group == "auto" {

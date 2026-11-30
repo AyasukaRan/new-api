@@ -32,7 +32,7 @@ import {
 } from '../constants'
 import { getModelBillingExpressions } from '../lib/channel-pricing'
 import { filterAndSortModels, extractAllTags } from '../lib/filters'
-import type { PricingModel, TokenUnit } from '../types'
+import type { ModelOrder, PricingModel, TokenUnit } from '../types'
 import { useBillingTime } from './use-billing-time'
 
 type FilterState = {
@@ -55,7 +55,7 @@ function normalizeViewMode(value: unknown): ViewMode {
   return VIEW_MODES.CARD
 }
 
-export function useFilters(models: PricingModel[]) {
+export function useFilters(models: PricingModel[], modelOrder?: ModelOrder) {
   const search = useSearch({ from: '/pricing/' })
   const [filterState, setFilterState] = useState<FilterState>(() => ({
     search: search.search,
@@ -72,7 +72,7 @@ export function useFilters(models: PricingModel[]) {
 
   const searchInput = filterState.search || ''
   const debouncedSearchInput = useDebounce(searchInput, 200)
-  const sortBy = (filterState.sort || SORT_OPTIONS.NAME).replace(
+  const sortBy = (filterState.sort || SORT_OPTIONS.RECOMMENDED).replace(
     /^price-/,
     'input-price-'
   )
@@ -108,7 +108,7 @@ export function useFilters(models: PricingModel[]) {
   )
   const setSortBy = useCallback(
     (v: string) =>
-      updateFilters({ sort: v === SORT_OPTIONS.NAME ? undefined : v }),
+      updateFilters({ sort: v === SORT_OPTIONS.RECOMMENDED ? undefined : v }),
     [updateFilters]
   )
   const setVendorFilter = useCallback(
@@ -168,11 +168,13 @@ export function useFilters(models: PricingModel[]) {
         endpointType: endpointTypeFilter,
         tag: tagFilter,
         sortBy,
+        modelOrder,
       },
       billingTime === undefined ? undefined : new Date(billingTime)
     )
   }, [
     models,
+    modelOrder,
     debouncedSearchInput,
     vendorFilter,
     groupFilter,
