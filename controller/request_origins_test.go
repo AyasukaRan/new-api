@@ -22,6 +22,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestRequestOriginsDatabaseMatrix(t *testing.T) {
@@ -57,6 +58,10 @@ func TestRequestOriginsDatabaseMatrix(t *testing.T) {
 			} else {
 				require.NoError(t, db.AutoMigrate(&model.Log{}))
 			}
+			require.True(t, model.LOG_DB.Migrator().HasColumn(&model.Log{}, "ingress_host"))
+			// Reproduce the released schema, then preserve its rows through the
+			// nullable-column upgrade instead of recreating a fresh fixture.
+			require.NoError(t, model.LOG_DB.Migrator().DropColumn(&model.Log{}, "ingress_host"))
 			if tc.kind == "postgres" {
 				for range 2 {
 					require.NoError(t, model.MigrateLogFilterIndexes())
@@ -106,7 +111,14 @@ func TestRequestOriginsDatabaseMatrix(t *testing.T) {
 				{Id: 107, UserId: 1, Username: "alice", CreatedAt: now - 10000, Type: model.LogTypeConsume},
 			}
 			for i := range rows {
-				require.NoError(t, model.LOG_DB.Create(&rows[i]).Error)
+				require.NoError(t, model.LOG_DB.Session(&gorm.Session{SkipHooks: true}).Omit("IngressHost").Create(&rows[i]).Error)
+			}
+			for range 2 {
+				if tc.kind == "clickhouse" {
+					require.NoError(t, model.InitLogDB())
+				} else {
+					require.NoError(t, db.AutoMigrate(&model.Log{}))
+				}
 			}
 			if tc.kind == "postgres" {
 				var before string
@@ -167,13 +179,89 @@ func TestRequestOriginsDatabaseMatrix(t *testing.T) {
 				`{"root_info":{"ingress_host":123},"admin_info":{"ingress_host":"1.1.1.1"}}`,
 				`{"root_info":{"ingress_host":null},"admin_info":{"ingress_host":["must not escape"]}}`,
 				`{"root_info":{"ingress_host":"us2.ex\u0061mple.test"}}`,
+				`{"ROOT_INFO":{"ingress_host":"wrong.example"},"root_info":{"Ingress_Host":"wrong.example"},"admin_info":{"ingress_host":"fallback.example"}}`,
+				`{"root_info":[],"admin_info":{"ingress_host":"fallback.example"}}`,
+				`{"root_info":{"ingress_host":"first.example","ingress_host":"last.example"}}`,
+				`{"root_info":{"ingress_host":"` + strings.Repeat("x", 300) + `"}}`,
 			} {
-				row := model.Log{Id: 110 + i, UserId: 1, CreatedAt: now - 1000, RequestId: fmt.Sprintf("metadata-%d", i), Type: model.LogTypeConsume, Other: metadata}
+				untrusted := "not-from-stored-metadata.example"
+				row := model.Log{Id: 110 + i, UserId: 1, CreatedAt: now - 1000, RequestId: fmt.Sprintf("metadata-%d", i), Type: model.LogTypeConsume, Other: metadata, IngressHost: &untrusted}
 				require.NoError(t, model.LOG_DB.Create(&row).Error)
+				want := []string{"1.1.1.1", "", "us2.example.test", "fallback.example", "fallback.example", "last.example", strings.Repeat("x", 300)}[i]
+				require.NotNil(t, row.IngressHost)
+				assert.Equal(t, want, *row.IngressHost)
+				var stored model.Log
+				require.NoError(t, model.LOG_DB.Where("id = ? AND request_id = ?", row.Id, row.RequestId).First(&stored).Error)
+				require.NotNil(t, stored.IngressHost)
+				assert.Equal(t, want, *stored.IngressHost)
+				wire, err := common.Marshal(stored)
+				require.NoError(t, err)
+				var wireFields map[string]common.RawMessage
+				require.NoError(t, common.Unmarshal(wire, &wireFields))
+				assert.NotContains(t, wireFields, "ingress_host", "the derived column is not a new public or satellite wire field")
 				projected, _, err := model.GetRequestOriginRows(context.Background(), model.LogFilter{StartTimestamp: now - 2000}, 1, []model.LiveLogRef{{ID: row.Id, UserID: 1, CreatedAt: row.CreatedAt, RequestID: row.RequestId}}, true)
 				require.NoError(t, err)
 				require.Len(t, projected, 1)
-				assert.Equal(t, []string{"1.1.1.1", "", "us2.example.test"}[i], projected[0].IngressHost)
+				assert.Equal(t, want, projected[0].IngressHost)
+			}
+			var legacyBefore []model.Log
+			require.NoError(t, model.LOG_DB.Where("id BETWEEN 101 AND 107").Order("id").Find(&legacyBefore).Error)
+			cancelled, stop = context.WithCancel(context.Background())
+			stop()
+			count, cursor, err := model.BackfillRequestOriginIngressHosts(cancelled, 0, 0, nil, 2)
+			require.Error(t, err)
+			assert.Zero(t, count)
+			assert.Nil(t, cursor)
+			count, cursor, err = model.BackfillRequestOriginIngressHosts(context.Background(), now-100, now, nil, 1)
+			require.NoError(t, err)
+			require.Equal(t, 1, count)
+			require.NotNil(t, cursor)
+			// Restart after a committed batch: NULL rows resume; completed empty
+			// values must not be mistaken for work that still needs projection.
+			cursor = nil
+			for {
+				count, cursor, err = model.BackfillRequestOriginIngressHosts(context.Background(), 0, 0, cursor, 2)
+				require.NoError(t, err)
+				if count == 0 {
+					break
+				}
+			}
+			var legacyAfter []model.Log
+			require.NoError(t, model.LOG_DB.Where("id BETWEEN 101 AND 107").Order("id").Find(&legacyAfter).Error)
+			require.Len(t, legacyAfter, len(legacyBefore))
+			for i := range legacyAfter {
+				if slices.Contains([]int{model.LogTypeConsume, model.LogTypeError}, legacyAfter[i].Type) {
+					require.NotNil(t, legacyAfter[i].IngressHost)
+				} else {
+					assert.Nil(t, legacyAfter[i].IngressHost, "non-model rows do not keep the worker running")
+				}
+				legacyAfter[i].IngressHost = nil
+				assert.Equal(t, legacyBefore[i], legacyAfter[i], "backfill may change only the private Host projection")
+			}
+			count, _, err = model.BackfillRequestOriginIngressHosts(context.Background(), 0, 0, nil, 2)
+			require.NoError(t, err)
+			assert.Zero(t, count)
+			allProjected := callLogHandler(t, GetAllRequestOrigins, 3, common.RoleAdminUser, query)[0]
+			assert.Equal(t, all["data"].(map[string]any)["total"], allProjected["data"].(map[string]any)["total"])
+			assert.Equal(t, all["data"].(map[string]any)["destinations"], allProjected["data"].(map[string]any)["destinations"])
+			if tc.kind != "clickhouse" {
+				require.NoError(t, model.MigrateSatelliteLogSync())
+				payload, err := common.Marshal(model.Log{Id: 912, UserId: 1, Type: model.LogTypeError, CreatedAt: now - 1000, RequestId: "satellite-host-projection", Other: `{"root_info":{"ingress_host":"satellite.example"}}`})
+				require.NoError(t, err)
+				event := model.SatelliteLogEvent{ID: 1, SourceID: "912", Kind: "log", Payload: payload}
+				for range 2 {
+					require.NoError(t, model.ImportSatelliteLogEvent(context.Background(), "satellite-origin", event))
+				}
+				var imported []model.Log
+				require.NoError(t, model.LOG_DB.Where("request_id = ?", "satellite-host-projection").Find(&imported).Error)
+				require.Len(t, imported, 1)
+				require.NotNil(t, imported[0].IngressHost)
+				assert.Equal(t, "satellite.example", *imported[0].IngressHost)
+			}
+			if tc.kind == "clickhouse" {
+				var pending int64
+				require.NoError(t, model.LOG_DB.Raw("SELECT count() FROM system.mutations WHERE database = currentDatabase() AND table = 'logs' AND is_done = 0").Scan(&pending).Error)
+				assert.Zero(t, pending, "completed backfill batches must not leave server-side mutations running")
 			}
 			require.NoError(t, model.UpdateOption(optionKey, `{}`))
 			assert.Empty(t, operation_setting.RequestIngressHostLocationIP("us2.example.test"))

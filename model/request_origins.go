@@ -3,12 +3,121 @@ package model
 import (
 	"context"
 	"slices"
+	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
 )
 
 const RequestOriginsSampleLimit = 50000
+
+// BeforeCreate covers ordinary writes and satellite imports alike. The private
+// projection is always derived locally from the authoritative stored metadata.
+func (log *Log) BeforeCreate(_ *gorm.DB) error {
+	host := ""
+	var metadata map[string]common.RawMessage
+	if common.UnmarshalJsonStr(log.Other, &metadata) == nil {
+		for _, key := range []string{"root_info", "admin_info"} {
+			var scope map[string]common.RawMessage
+			if common.Unmarshal(metadata[key], &scope) == nil && common.Unmarshal(scope["ingress_host"], &host) == nil && host != "" {
+				break
+			}
+			host = ""
+		}
+	}
+	log.IngressHost = &host
+	return nil
+}
+
+type RequestOriginBackfillCursor struct {
+	ID        int
+	CreatedAt int64
+	RequestID string
+}
+
+// BackfillRequestOriginIngressHosts projects a bounded batch of historical
+// model logs. It never reads bodies into the process or changes billing facts.
+// A start/end window lets deployment prepare recent map data before admitting
+// traffic; zero bounds let the background worker finish the remaining history.
+func BackfillRequestOriginIngressHosts(ctx context.Context, start, end int64, before *RequestOriginBackfillCursor, limit int) (int, *RequestOriginBackfillCursor, error) {
+	db := LOG_DB.WithContext(ctx)
+	query := db.Model(&Log{}).Where("ingress_host IS NULL AND type IN ?", []int{LogTypeConsume, LogTypeError})
+	if start > 0 {
+		query = query.Where("created_at >= ?", start)
+	}
+	if end > 0 {
+		query = query.Where("created_at <= ?", end)
+	}
+	if before != nil {
+		query = query.Where("created_at < ? OR (created_at = ? AND (id < ? OR (id = ? AND COALESCE(request_id, '') < ?)))", before.CreatedAt, before.CreatedAt, before.ID, before.ID, before.RequestID)
+	}
+	var rows []RequestOriginBackfillCursor
+	if err := query.Select("id, created_at, request_id").Order("created_at DESC, id DESC, request_id DESC").Limit(min(max(limit, 1), 256)).Scan(&rows).Error; err != nil || len(rows) == 0 {
+		return 0, nil, err
+	}
+	ids := make([]int, len(rows))
+	for i, row := range rows {
+		ids[i] = row.ID
+	}
+	projection := "COALESCE(" + legacyLogIngressHostSQL() + ", '')"
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		// Historical ClickHouse rows can share id=0. Match their full log
+		// identity, and derive each value in the database rather than a CASE
+		// keyed only by ID which could overwrite another request's Host.
+		conditions := make([]string, len(rows))
+		args := make([]any, 0, len(rows)*3)
+		for i, row := range rows {
+			conditions[i] = "(id = ? AND created_at = ? AND request_id = ?)"
+			args = append(args, row.ID, row.CreatedAt, row.RequestID)
+		}
+		projection = strings.ReplaceAll(projection, "logs.other", "other")
+		if err := db.Exec("ALTER TABLE logs UPDATE ingress_host = "+projection+" WHERE ingress_host IS NULL AND type IN (2, 5) AND ("+strings.Join(conditions, " OR ")+") SETTINGS mutations_sync = 1", args...).Error; err != nil {
+			return 0, nil, err
+		}
+		return len(rows), &rows[len(rows)-1], nil
+	}
+	if err := db.Model(&Log{}).Where("id IN ? AND ingress_host IS NULL", ids).
+		UpdateColumn("ingress_host", gorm.Expr(projection)).Error; err != nil {
+		return 0, nil, err
+	}
+	return len(rows), &rows[len(rows)-1], nil
+}
+
+// WarmRequestOriginIngressHosts keeps legacy fallback off the regular map path.
+// Each batch commits separately, so cancellation and restart resume at NULLs.
+func WarmRequestOriginIngressHosts(ctx context.Context) {
+	var cursor *RequestOriginBackfillCursor
+	var start int64
+	for {
+		batchCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		count, next, err := BackfillRequestOriginIngressHosts(batchCtx, start, 0, cursor, 192)
+		cancel()
+		wait := 250 * time.Millisecond
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			common.SysError(common.LogText("request origin Host projection batch failed"))
+			wait = time.Minute
+		} else {
+			cursor = next
+			if count == 0 {
+				// After the first keyset pass, only revisit the recent window for
+				// late commits from an old writer during a rolling release.
+				start = time.Now().Unix() - 86400
+				wait = time.Minute
+			}
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
 
 // RequestOriginRow is deliberately limited to the columns needed for GeoIP;
 // request bodies, credentials and billing metadata never enter this query.
@@ -86,6 +195,10 @@ func GetRequestOriginRows(ctx context.Context, filter LogFilter, userID int, ref
 }
 
 func logIngressHostSQL() string {
+	return "CASE WHEN logs.ingress_host IS NOT NULL THEN logs.ingress_host ELSE " + legacyLogIngressHostSQL() + " END"
+}
+
+func legacyLogIngressHostSQL() string {
 	if common.UsingLogDatabase(common.DatabaseTypePostgreSQL) {
 		return "new_api_log_ingress_host_v1(logs.other)"
 	}
