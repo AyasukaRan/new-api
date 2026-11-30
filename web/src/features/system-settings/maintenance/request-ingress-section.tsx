@@ -17,14 +17,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Globe, Plus, Server, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { useFieldArray, useForm, type Control } from 'react-hook-form'
+import { useFieldArray, useForm, useWatch, type Control } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
 
 import { EmptyState } from '@/components/empty-state'
+import { ErrorState } from '@/components/error-state'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { FieldSet, FieldLegend } from '@/components/ui/field'
@@ -37,7 +38,16 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
+import { getNodeOptions } from '@/features/system-info/api'
 
 import { SettingsForm } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
@@ -73,10 +83,17 @@ function DisplayNameRows(props: {
   control: Control<IngressNamesForm>
   kind: 'hosts' | 'nodes'
   disabled: boolean
+  nodeIds?: string[]
 }) {
   const { t } = useTranslation()
   const rows = useFieldArray({ control: props.control, name: props.kind })
   const node = props.kind === 'nodes'
+  const values = useWatch({ control: props.control, name: props.kind })
+  const selectedIds = new Set(
+    values.map((row) => row.identifier).filter(Boolean)
+  )
+  const nodeIds = [...new Set([...(props.nodeIds ?? []), ...selectedIds])]
+  const canAdd = !node || nodeIds.some((id) => !selectedIds.has(id))
   const addLabel = node ? t('Add node') : t('Add Host')
   const addRow = () => rows.append({ identifier: '', name: '' })
   if (rows.fields.length === 0) {
@@ -100,7 +117,7 @@ function DisplayNameRows(props: {
             variant='outline'
             size='sm'
             onClick={addRow}
-            disabled={props.disabled}
+            disabled={props.disabled || !canAdd}
           >
             <Plus />
             {addLabel}
@@ -122,17 +139,56 @@ function DisplayNameRows(props: {
             render={({ field }) => (
               <FormItem className='min-w-0 max-sm:col-span-2'>
                 <FormLabel>{node ? t('Node ID') : t('Ingress Host')}</FormLabel>
-                <FormControl>
-                  <Input
-                    {...field}
-                    className='font-mono text-xs'
-                    placeholder={node ? 'ran-110' : 'api.example.com:8079'}
-                    autoCapitalize='none'
-                    autoCorrect='off'
-                    spellCheck={false}
+                {node ? (
+                  <Select
+                    name={field.name}
+                    value={field.value || null}
+                    onValueChange={(value) => field.onChange(value ?? '')}
+                    items={nodeIds
+                      .filter(
+                        (id) => id === field.value || !selectedIds.has(id)
+                      )
+                      .map((id) => ({ value: id, label: id }))}
                     disabled={props.disabled}
-                  />
-                </FormControl>
+                  >
+                    <FormControl>
+                      <SelectTrigger
+                        ref={field.ref}
+                        onBlur={field.onBlur}
+                        className='w-full min-w-0 font-mono text-xs'
+                      >
+                        <SelectValue placeholder={t('Node ID')} />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent alignItemWithTrigger={false}>
+                      <SelectGroup>
+                        {nodeIds
+                          .filter(
+                            (id) => id === field.value || !selectedIds.has(id)
+                          )
+                          .map((id) => (
+                            <SelectItem key={id} value={id}>
+                              <span className='min-w-0 truncate font-mono text-xs'>
+                                {id}
+                              </span>
+                            </SelectItem>
+                          ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  <FormControl>
+                    <Input
+                      {...field}
+                      className='font-mono text-xs'
+                      placeholder='api.example.com:8079'
+                      autoCapitalize='none'
+                      autoCorrect='off'
+                      spellCheck={false}
+                      disabled={props.disabled}
+                    />
+                  </FormControl>
+                )}
                 <FormMessage />
               </FormItem>
             )}
@@ -168,7 +224,7 @@ function DisplayNameRows(props: {
         variant='outline'
         size='sm'
         onClick={addRow}
-        disabled={props.disabled || rows.fields.length >= 100}
+        disabled={props.disabled || !canAdd || rows.fields.length >= 100}
       >
         <Plus />
         {addLabel}
@@ -181,6 +237,13 @@ function IngressNamesEditor(props: { defaults: IngressNamesForm }) {
   const { t } = useTranslation()
   const update = useUpdateOption()
   const queryClient = useQueryClient()
+  const nodeOptions = useQuery({
+    queryKey: ['system-info', 'node-options'],
+    queryFn: getNodeOptions,
+    staleTime: 30_000,
+    retry: false,
+    meta: { errorToast: false },
+  })
   // Option refetches must not overwrite the other mapping while either is being edited.
   const [saved, setSaved] = useState(props.defaults)
   const hostError = t('Invalid request ingress Host names')
@@ -324,8 +387,24 @@ function IngressNamesEditor(props: { defaults: IngressNamesForm }) {
               'Name processing nodes without changing their IDs. Names are visible only to administrators.'
             )}
           </p>
+          {nodeOptions.isLoading && (
+            <p role='status' className='text-muted-foreground text-sm'>
+              {t('Loading...')}
+            </p>
+          )}
+          {nodeOptions.isError && (
+            <ErrorState
+              title={t('We could not load instances.')}
+              onRetry={() => void nodeOptions.refetch()}
+              className='min-h-32 py-3'
+            />
+          )}
           <DisplayNameRows
             control={form.control}
+            nodeIds={[
+              ...(nodeOptions.data ?? []),
+              ...saved.nodes.map((row) => row.identifier),
+            ]}
             kind='nodes'
             disabled={isSubmitting}
           />

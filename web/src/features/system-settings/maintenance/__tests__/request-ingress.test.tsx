@@ -61,6 +61,9 @@ function renderEditor(value = '{}', nodeNames = '{}') {
 }
 beforeEach(() => {
   vi.spyOn(api, 'put').mockResolvedValue({ data: { success: true } })
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: ['ran-110', 'RAN-110', 'edge-tokyo'] },
+  })
 })
 afterEach(() => {
   cleanup()
@@ -171,7 +174,8 @@ test('saves a node name independently and removes its final mapping with one sha
   const nodes = within(
     screen.getByRole('group', { name: 'Node display names' })
   )
-  await user.type(nodes.getByRole('textbox', { name: 'Node ID' }), 'ran-110')
+  await user.click(nodes.getByRole('combobox', { name: 'Node ID' }))
+  await user.click(await screen.findByRole('option', { name: 'ran-110' }))
   await user.type(
     nodes.getByRole('textbox', { name: 'Display Name' }),
     'Home gateway'
@@ -260,30 +264,31 @@ test('preserves unsaved node input across a Host refetch and retries only the fa
   )
 })
 
-test('preserves node ID case and rejects trimmed duplicates and oversized UTF-8 IDs', async () => {
+test('selects directory nodes without text input and excludes nodes already selected in another row', async () => {
   const user = userEvent.setup()
   renderEditor('{}', '{"ran-110":"Home"}')
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Add node' })).not.toBeDisabled()
+  )
   await user.click(screen.getByRole('button', { name: 'Add node' }))
   const nodes = within(
     screen.getByRole('group', { name: 'Node display names' })
   )
-  const id = nodes.getAllByRole('textbox', { name: 'Node ID' })[1]
-  await user.type(id, ' ran-110 ')
+  expect(
+    nodes.queryByRole('textbox', { name: 'Node ID' })
+  ).not.toBeInTheDocument()
+  await user.click(nodes.getAllByRole('combobox', { name: 'Node ID' })[1])
+  expect(
+    screen.queryByRole('option', { name: 'ran-110' })
+  ).not.toBeInTheDocument()
+  expect(
+    await screen.findByRole('option', { name: 'edge-tokyo' })
+  ).toBeVisible()
+  await user.click(screen.getByRole('option', { name: 'RAN-110' }))
   await user.type(
     nodes.getAllByRole('textbox', { name: 'Display Name' })[1],
     'Other'
   )
-  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
-  expect(
-    await screen.findByText('Each node can only have one display name')
-  ).toBeVisible()
-  await user.clear(id)
-  await user.type(id, '界'.repeat(86))
-  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
-  expect(await screen.findByText('Invalid node display names')).toBeVisible()
-  expect(api.put).not.toHaveBeenCalled()
-  await user.clear(id)
-  await user.type(id, 'RAN-110')
   await user.click(screen.getByRole('button', { name: 'Save Changes' }))
   await waitFor(() =>
     expect(api.put).toHaveBeenCalledWith('/api/option/', {
@@ -291,6 +296,57 @@ test('preserves node ID case and rejects trimmed duplicates and oversized UTF-8 
       value: '{"ran-110":"Home","RAN-110":"Other"}',
     })
   )
+})
+
+test('keeps configured offline nodes selectable when the directory does not return them', async () => {
+  const user = userEvent.setup()
+  renderEditor('{}', '{"offline-edge":"Old edge"}')
+  const select = screen.getByRole('combobox', { name: 'Node ID' })
+  expect(select).toHaveTextContent('offline-edge')
+  await user.click(select)
+  expect(
+    await screen.findByRole('option', { name: 'offline-edge' })
+  ).toBeVisible()
+  await user.click(screen.getByRole('option', { name: 'edge-tokyo' }))
+  await user.click(select)
+  expect(screen.getByRole('option', { name: 'offline-edge' })).toBeVisible()
+  await user.click(screen.getByRole('option', { name: 'offline-edge' }))
+  expect(select).toHaveTextContent('offline-edge')
+})
+
+test('retries a failed node directory without clearing existing mappings', async () => {
+  vi.mocked(api.get).mockResolvedValueOnce({
+    data: { success: false, message: 'Directory unavailable' },
+  })
+  const user = userEvent.setup()
+  renderEditor('{}', '{"offline-edge":"Existing name"}')
+  expect(await screen.findByText('We could not load instances.')).toBeVisible()
+  expect(screen.getByRole('combobox', { name: 'Node ID' })).toHaveTextContent(
+    'offline-edge'
+  )
+  expect(screen.getByRole('textbox', { name: 'Display Name' })).toHaveValue(
+    'Existing name'
+  )
+  await user.click(screen.getByRole('button', { name: 'Retry' }))
+  await waitFor(() =>
+    expect(
+      screen.queryByText('We could not load instances.')
+    ).not.toBeInTheDocument()
+  )
+  await user.click(screen.getByRole('combobox', { name: 'Node ID' }))
+  expect(
+    await screen.findByRole('option', { name: 'edge-tokyo' })
+  ).toBeVisible()
+})
+
+test('disables adding node rows when the node directory and saved mappings are empty', async () => {
+  vi.mocked(api.get).mockResolvedValue({ data: { success: true, data: [] } })
+  renderEditor()
+  await waitFor(() =>
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  )
+  expect(screen.getByRole('button', { name: 'Add node' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Add Host' })).not.toBeDisabled()
 })
 
 test('preserves unreadable node mappings and disables saving both mappings', () => {

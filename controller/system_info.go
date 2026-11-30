@@ -2,6 +2,8 @@ package controller
 
 import (
 	"net/http"
+	"os"
+	"slices"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -29,6 +31,36 @@ func ListSystemInstances(c *gin.Context) {
 		"message": "",
 		"data":    responses,
 	})
+}
+
+// ListSystemNodeOptions includes independent satellites without presenting
+// their configured identity as a live system-instance heartbeat.
+func ListSystemNodeOptions(c *gin.Context) {
+	instances, err := model.ListSystemInstances()
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	nodes := make([]string, 0, len(instances)+1)
+	nodes = append(nodes, common.NodeName)
+	for _, instance := range instances {
+		nodes = append(nodes, instance.NodeName)
+	}
+	var peers map[string]string
+	if common.UnmarshalJsonStr(os.Getenv("SATELLITE_SYNC_NODES"), &peers) == nil {
+		for node := range peers {
+			nodes = append(nodes, node)
+		}
+	}
+	for i := range nodes {
+		nodes[i] = strings.TrimSpace(nodes[i])
+	}
+	slices.Sort(nodes)
+	nodes = slices.Compact(nodes)
+	if len(nodes) > 0 && nodes[0] == "" {
+		nodes = nodes[1:]
+	}
+	common.ApiSuccess(c, nodes)
 }
 
 // GetNodeSync answers whether each node runs the latest revision of every

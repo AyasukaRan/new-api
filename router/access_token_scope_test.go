@@ -181,6 +181,65 @@ func TestDashboardPerfMetricsRequiresAdminReadAccess(t *testing.T) {
 	}
 }
 
+func TestSystemNodeOptionsRequiresRootAndReturnsOnlyIDs(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.UserAccessToken{}, &model.AuditLog{}, &model.SystemInstance{}))
+	t.Setenv("SATELLITE_ROLE", "primary")
+	t.Setenv("SATELLITE_SYNC_NODES", `{"ran-us2":"private-satellite-credential","ran-110":"private-overlapping-credential"}`)
+	previousNode := common.NodeName
+	common.NodeName = " ran-110 "
+	t.Cleanup(func() { common.NodeName = previousNode })
+	require.NoError(t, model.DB.Create(&[]model.SystemInstance{
+		{NodeName: "ran-110", Info: `{"private":"instance-details"}`},
+		{NodeName: "ran-110-bridge", LastSeenAt: 1},
+		{NodeName: "nec8-ran", LastSeenAt: 1},
+	}).Error)
+	engine := gin.New()
+	SetApiRouter(engine)
+	for _, tc := range []struct {
+		name, scope string
+		role, want  int
+	}{
+		{"guest", "", 0, http.StatusUnauthorized},
+		{"member", "ops:read", common.RoleCommonUser, http.StatusForbidden},
+		{"admin", "ops:read", common.RoleAdminUser, http.StatusForbidden},
+		{"root-profile", "profile:read", common.RoleRootUser, http.StatusForbidden},
+		{"root-ops", "ops:read", common.RoleRootUser, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/system-info/node-options", nil)
+			if tc.role != 0 {
+				user := model.User{Username: tc.name, AffCode: tc.name, Role: tc.role, Group: "default", Status: common.UserStatusEnabled}
+				require.NoError(t, model.DB.Create(&user).Error)
+				suffix, err := common.GenerateRandomCharsKey(43)
+				require.NoError(t, err)
+				raw := model.AccessTokenPrefix + suffix
+				token := model.UserAccessToken{Name: tc.name, TokenHash: model.AccessTokenFingerprint(raw), TokenHint: model.AccessTokenHint(raw)}
+				require.NoError(t, token.SetScopes([]string{tc.scope}))
+				require.NoError(t, model.CreateUserAccessToken(user.Id, &token, service.AccessTokenMaxPerUser))
+				req.Header.Set("Authorization", "Bearer "+raw)
+			}
+			recorder := httptest.NewRecorder()
+			engine.ServeHTTP(recorder, req)
+			require.Equal(t, tc.want, recorder.Code)
+			assert.NotContains(t, recorder.Body.String(), "private-")
+			assert.NotContains(t, recorder.Body.String(), "instance-details")
+			if tc.want != http.StatusOK {
+				assert.NotContains(t, recorder.Body.String(), "ran-us2")
+				return
+			}
+			var response struct {
+				Success bool     `json:"success"`
+				Data    []string `json:"data"`
+			}
+			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+			assert.True(t, response.Success)
+			assert.Equal(t, []string{"nec8-ran", "ran-110", "ran-110-bridge", "ran-us2"}, response.Data)
+			assert.Contains(t, recorder.Header().Get("Cache-Control"), "no-store")
+		})
+	}
+}
+
 func TestAccessTokenCatalogCoversEveryPermission(t *testing.T) {
 	catalog := service.AccessTokenCatalog(1, common.RoleRootUser)
 	scopes := map[string]bool{}
