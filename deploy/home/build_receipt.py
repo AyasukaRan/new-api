@@ -41,7 +41,7 @@ def prepare(root, commit):
     manifest = {
         'commit': commit, 'files': files, 'archive_sha256': digest(archive), 'immutable_git_archive': True,
         'web_tree': command('git', 'rev-parse', commit + ':web'),
-        'module_trees': {mod: command('git', 'rev-parse', commit + ':' + mod) for mod in ('relaykit', 'tokenkit')},
+        'module_trees': {mod: command('git', 'rev-parse', commit + ':' + mod) for mod in ('relaykit', 'tokenkit', 'pluginkit')},
     }
     path = root / 'source-manifest.json'
     private_write(path, json_bytes(manifest))
