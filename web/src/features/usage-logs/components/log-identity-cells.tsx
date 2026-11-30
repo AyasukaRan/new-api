@@ -74,6 +74,8 @@ export function LogNodeBadge(props: {
   let label = node
   if (node === 'ran-110') label = t('Home node')
   if (node === 'ran-us2') label = t('US2 node')
+  const customName = props.metadata?.admin_info?.node_display_name?.trim()
+  if (customName) label = customName
   return (
     <Tooltip>
       <TooltipTrigger
@@ -91,8 +93,14 @@ export function LogNodeBadge(props: {
           className='gap-1 text-[11px] font-medium [&>svg]:size-3'
         />
       </TooltipTrigger>
-      <TooltipContent role='tooltip'>
-        {t('Node Name')}: {node}
+      <TooltipContent
+        role='tooltip'
+        className='max-w-sm [overflow-wrap:anywhere]'
+      >
+        {customName && <div>{customName}</div>}
+        <div>
+          {t('Node ID')}: {node}
+        </div>
       </TooltipContent>
     </Tooltip>
   )

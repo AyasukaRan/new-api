@@ -18,6 +18,52 @@ import (
 	"gorm.io/gorm/schema"
 )
 
+func TestNodeDisplayNamesValidation(t *testing.T) {
+	previous := operation_setting.NodeDisplayNamesJSONString()
+	t.Cleanup(func() { require.NoError(t, operation_setting.LoadNodeDisplayNamesJSON(previous)) })
+	require.NoError(t, operation_setting.LoadNodeDisplayNamesJSON(`{"ran-us2":"Original"}`))
+	assert.Equal(t, "Original", operation_setting.NodeDisplayName(" ran-us2 "))
+	for _, tc := range []struct {
+		name, value string
+	}{
+		{"array", `[]`},
+		{"null", `null`},
+		{"malformed", `{"node":"name"`},
+		{"non-string", `{"node":1}`},
+		{"null name", `{"node":null}`},
+		{"blank ID", `{"  ":"name"}`},
+		{"blank name", `{"node":"  "}`},
+		{"ID control", `{"no\u0000de":"name"}`},
+		{"name control", `{"node":"line\nfeed"}`},
+		{"duplicate", `{"node":"A","node":"B"}`},
+		{"escaped duplicate", `{"node":"A","no\u0064e":"B"}`},
+		{"trimmed duplicate", `{"node":"A"," node ":"B"}`},
+		{"invalid UTF-8", "{\"node\":\"" + string([]byte{0xff}) + "\"}"},
+		{"long ID", fmt.Sprintf(`{%q:"name"}`, strings.Repeat("n", 257))},
+		{"long name", fmt.Sprintf(`{"node":%q}`, strings.Repeat("中", 81))},
+		{"large JSON", "{}" + strings.Repeat(" ", 64*1024)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.EqualError(t, operation_setting.ValidateNodeDisplayNamesJSON(tc.value), "Invalid node display names")
+			require.Error(t, operation_setting.LoadNodeDisplayNamesJSON(tc.value))
+			assert.Equal(t, "Original", operation_setting.NodeDisplayName("ran-us2"), "invalid data must preserve the last published names")
+		})
+	}
+	boundary := fmt.Sprintf(`{%q:%q}`, strings.Repeat("n", 256), strings.Repeat("中", 80))
+	require.NoError(t, operation_setting.ValidateNodeDisplayNamesJSON(boundary))
+	names := make(map[string]string, 101)
+	for i := range 100 {
+		names[fmt.Sprintf("node-%d", i)] = "Node"
+	}
+	encoded, err := common.Marshal(names)
+	require.NoError(t, err)
+	require.NoError(t, operation_setting.ValidateNodeDisplayNamesJSON(string(encoded)))
+	names["extra"] = "Node"
+	encoded, err = common.Marshal(names)
+	require.NoError(t, err)
+	require.Error(t, operation_setting.ValidateNodeDisplayNamesJSON(string(encoded)))
+}
+
 func TestRequestSourceRulesOptionDatabaseRoundTrip(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
@@ -64,6 +110,7 @@ func TestRequestSourceRulesOptionDatabaseRoundTrip(t *testing.T) {
 			oldMainType, oldLogType := common.MainDatabaseType(), common.LogDatabaseType()
 			oldRules := operation_setting.RequestSourceRulesJSONString()
 			oldIngressNames := operation_setting.RequestIngressHostNamesJSONString()
+			oldNodeNames := operation_setting.NodeDisplayNamesJSONString()
 			oldPolicy := requestPolicySnapshot.Load()
 			oldPasskey, oldServerAddress := *system_setting.GetPasskeySettings(), system_setting.ServerAddress
 			passkey := system_setting.GetPasskeySettings()
@@ -80,6 +127,7 @@ func TestRequestSourceRulesOptionDatabaseRoundTrip(t *testing.T) {
 				*system_setting.GetPasskeySettings(), system_setting.ServerAddress = oldPasskey, oldServerAddress
 				require.NoError(t, operation_setting.LoadRequestSourceRulesJSON(oldRules))
 				require.NoError(t, operation_setting.LoadRequestIngressHostNamesJSON(oldIngressNames))
+				require.NoError(t, operation_setting.LoadNodeDisplayNamesJSON(oldNodeNames))
 			})
 			require.NoError(t, operation_setting.LoadRequestSourceRulesJSON(`[]`))
 			// Ingress labels use the same durable option publication and reload path.
@@ -111,6 +159,31 @@ func TestRequestSourceRulesOptionDatabaseRoundTrip(t *testing.T) {
 			require.NoError(t, UpdateOption(ingressKey, `{}`))
 			require.NoError(t, LoadOptionsFromDatabase())
 			assert.Empty(t, operation_setting.RequestIngressHostDisplayName("us2.example.test"))
+			const nodeKey = operation_setting.NodeDisplayNamesOptionKey
+			const nodeNames = `{" ran-us2 ":" 美国节点 ","RAN-US2":"独立节点"}`
+			require.NoError(t, UpdateOption(nodeKey, nodeNames))
+			for range 2 {
+				require.NoError(t, operation_setting.LoadNodeDisplayNamesJSON(`{}`))
+				require.NoError(t, LoadOptionsFromDatabase())
+				assert.Equal(t, "美国节点", operation_setting.NodeDisplayName("ran-us2"))
+				assert.Equal(t, "独立节点", operation_setting.NodeDisplayName("RAN-US2"))
+				assert.JSONEq(t, `{"ran-us2":"美国节点","RAN-US2":"独立节点"}`, common.OptionMap[nodeKey])
+			}
+			require.NoError(t, UpdateOption("node_name_unrelated", "preserved"))
+			require.Error(t, UpdateOptionsBulk(map[string]string{nodeKey: `{"ran-us2":"A","ran-us2":"B"}`, "node_name_unrelated": "must-not-save"}))
+			assert.Equal(t, "preserved", common.OptionMap["node_name_unrelated"])
+			assert.Equal(t, "美国节点", operation_setting.NodeDisplayName("ran-us2"))
+			var nodeRow Option
+			require.NoError(t, db.First(&nodeRow, Option{Key: nodeKey}).Error)
+			assert.JSONEq(t, nodeNames, nodeRow.Value)
+			DB = db.WithContext(cancelled)
+			err = UpdateOption(nodeKey, `{}`)
+			DB = db
+			require.Error(t, err)
+			assert.Equal(t, "美国节点", operation_setting.NodeDisplayName("ran-us2"))
+			require.NoError(t, UpdateOption(nodeKey, `{}`))
+			require.NoError(t, LoadOptionsFromDatabase())
+			assert.Empty(t, operation_setting.NodeDisplayName("ran-us2"))
 			const key = operation_setting.RequestSourceRulesOptionKey
 			const builtinKey = operation_setting.BuiltinRequestSourceOptionPrefix + "Codex CLI"
 			originalBuiltin, err := common.Marshal(operation_setting.BuiltinRequestSourceSettingFor("Codex CLI"))

@@ -178,7 +178,7 @@ test.each([
     screen.getByRole('img', { name: `Node Name: ${label}` }).focus()
     await user.keyboard('{Shift}')
     expect(await screen.findByRole('tooltip')).toHaveTextContent(
-      `Node Name: ${node}`
+      `Node ID: ${node}`
     )
   }
 )
@@ -784,4 +784,88 @@ test('shows the raw ingress Host as a copyable value in administrator request de
   expect(
     screen.getByRole('button', { name: 'Copy to clipboard · Ingress Host' })
   ).toBeVisible()
+})
+
+test('updates an existing log node label from the current mapping and restores its default after removal', async () => {
+  const user = userEvent.setup()
+  const current = {
+    ...metadata,
+    admin_info: {
+      node_name: 'ran-110',
+      node_display_name: 'Home processing gateway',
+    },
+  }
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const { rerender } = renderWithQueries(
+    <LogSurface mobile={false} isAdmin metadata={current} />,
+    client
+  )
+  expect(screen.getByText('Home processing gateway')).toBeVisible()
+  screen
+    .getByRole('img', { name: 'Node Name: Home processing gateway' })
+    .focus()
+  await user.keyboard('{Shift}')
+  expect(await screen.findByRole('tooltip')).toHaveTextContent(
+    'Home processing gateway'
+  )
+  expect(screen.getByRole('tooltip')).toHaveTextContent('Node ID: ran-110')
+  rerender(
+    <QueryClientProvider client={client}>
+      <UsageLogsProvider>
+        <LogSurface
+          mobile={false}
+          isAdmin
+          metadata={{ ...metadata, admin_info: { node_name: 'ran-110' } }}
+        />
+      </UsageLogsProvider>
+    </QueryClientProvider>
+  )
+  expect(screen.getByText('Home node')).toBeVisible()
+  expect(screen.queryByText('Home processing gateway')).not.toBeInTheDocument()
+})
+
+test('shows the custom processing name beside a copyable stable node ID in details', () => {
+  render(
+    <LogRequestInfoCards
+      log={log}
+      other={{
+        admin_info: {
+          node_name: 'ran-us2',
+          node_display_name: 'US processing gateway',
+        },
+      }}
+      isAdmin
+    />
+  )
+  expect(screen.getByText('US processing gateway')).toBeVisible()
+  expect(screen.getByText('ran-us2')).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: 'Copy to clipboard · Node ID' })
+  ).toBeVisible()
+})
+
+test('does not expose custom node labels in personal views or invent a node for a label without an ID', () => {
+  const current = {
+    admin_info: {
+      node_name: 'ran-110',
+      node_display_name: 'Private processing gateway',
+    },
+  }
+  renderWithQueries(
+    <LogSurface mobile={false} isAdmin={false} metadata={current} />
+  )
+  render(<LogRequestInfoCards log={log} other={current} isAdmin={false} />)
+  renderWithQueries(
+    <LogSurface
+      mobile={false}
+      isAdmin
+      metadata={{ admin_info: { node_display_name: 'Orphan label' } }}
+    />
+  )
+  expect(
+    screen.queryByText('Private processing gateway')
+  ).not.toBeInTheDocument()
+  expect(screen.queryByText('Orphan label')).not.toBeInTheDocument()
 })

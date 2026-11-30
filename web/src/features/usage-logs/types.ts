@@ -285,6 +285,7 @@ export interface LogOtherData {
     server_ip?: string
     version?: string
     node_name?: string
+    node_display_name?: string
     ingress_host?: string
     ingress_name?: string
     // Operator identity for audit logs (type=3, admin only)

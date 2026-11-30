@@ -132,7 +132,10 @@ const OPERATIONS_SECTIONS = [
     id: 'request-ingress',
     titleKey: 'Request ingress',
     build: (settings: OperationsSettings) => (
-      <RequestIngressSection value={settings.RequestIngressHostNames} />
+      <RequestIngressSection
+        value={settings.RequestIngressHostNames}
+        nodeNames={settings.NodeDisplayNames}
+      />
     ),
   },
   {

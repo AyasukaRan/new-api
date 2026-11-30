@@ -17,7 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -28,25 +34,28 @@ import { SettingsPageProvider } from '../../components/settings-page-context'
 import { RequestIngressSection } from '../request-ingress-section'
 
 const clients: QueryClient[] = []
-function Fixture(props: { value: string }) {
+function Fixture(props: { value: string; nodeNames?: string }) {
   const [container, setContainer] = useState<HTMLDivElement | null>(null)
   return (
     <>
       <div ref={setContainer} />
       <SettingsPageProvider actionsContainer={container}>
-        <RequestIngressSection value={props.value} />
+        <RequestIngressSection
+          value={props.value}
+          nodeNames={props.nodeNames}
+        />
       </SettingsPageProvider>
     </>
   )
 }
-function renderEditor(value = '{}') {
+function renderEditor(value = '{}', nodeNames = '{}') {
   const client = new QueryClient({
     defaultOptions: { mutations: { retry: false } },
   })
   clients.push(client)
   return render(
     <QueryClientProvider client={client}>
-      <Fixture value={value} />
+      <Fixture value={value} nodeNames={nodeNames} />
     </QueryClientProvider>
   )
 }
@@ -151,3 +160,167 @@ test.each(['{invalid', '[]', '{"api.example.com":42}'])(
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
   }
 )
+
+test('saves a node name independently and removes its final mapping with one shared save action', async () => {
+  const user = userEvent.setup()
+  renderEditor('{"api.example.com":"Host name"}')
+  expect(screen.getAllByRole('button', { name: 'Save Changes' })).toHaveLength(
+    1
+  )
+  await user.click(screen.getByRole('button', { name: 'Add node' }))
+  const nodes = within(
+    screen.getByRole('group', { name: 'Node display names' })
+  )
+  await user.type(nodes.getByRole('textbox', { name: 'Node ID' }), 'ran-110')
+  await user.type(
+    nodes.getByRole('textbox', { name: 'Display Name' }),
+    'Home gateway'
+  )
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() =>
+    expect(api.put).toHaveBeenCalledWith('/api/option/', {
+      key: 'NodeDisplayNames',
+      value: '{"ran-110":"Home gateway"}',
+    })
+  )
+  expect(api.put).toHaveBeenCalledTimes(1)
+  await user.click(screen.getByRole('button', { name: 'Remove node' }))
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() =>
+    expect(api.put).toHaveBeenLastCalledWith('/api/option/', {
+      key: 'NodeDisplayNames',
+      value: '{}',
+    })
+  )
+})
+
+test('preserves unsaved node input across a Host refetch and retries only the failed mapping', async () => {
+  const user = userEvent.setup()
+  const client = new QueryClient({
+    defaultOptions: { mutations: { retry: false } },
+  })
+  clients.push(client)
+  const { rerender } = render(
+    <QueryClientProvider client={client}>
+      <Fixture
+        value='{"api.example.com":"Host before"}'
+        nodeNames='{"ran-110":"Node before"}'
+      />
+    </QueryClientProvider>
+  )
+  const hosts = within(screen.getByRole('group', { name: 'Request ingress' }))
+  const nodes = within(
+    screen.getByRole('group', { name: 'Node display names' })
+  )
+  await user.clear(hosts.getByRole('textbox', { name: 'Display Name' }))
+  await user.type(
+    hosts.getByRole('textbox', { name: 'Display Name' }),
+    'Host after'
+  )
+  await user.clear(nodes.getByRole('textbox', { name: 'Display Name' }))
+  await user.type(
+    nodes.getByRole('textbox', { name: 'Display Name' }),
+    'Node after'
+  )
+  vi.mocked(api.put).mockImplementation(async (_url, request) => {
+    if ((request as { key: string }).key === 'RequestIngressHostNames') {
+      rerender(
+        <QueryClientProvider client={client}>
+          <Fixture
+            value='{"api.example.com":"Host after"}'
+            nodeNames='{"ran-110":"Node before"}'
+          />
+        </QueryClientProvider>
+      )
+      return { data: { success: true } }
+    }
+    return { data: { success: false, message: 'Setting rejected' } }
+  })
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() =>
+    expect(
+      screen.getByRole('button', { name: 'Save Changes' })
+    ).not.toBeDisabled()
+  )
+  expect(nodes.getByRole('textbox', { name: 'Display Name' })).toHaveValue(
+    'Node after'
+  )
+  expect(hosts.getByRole('textbox', { name: 'Display Name' })).toHaveValue(
+    'Host after'
+  )
+  vi.mocked(api.put)
+    .mockClear()
+    .mockResolvedValue({ data: { success: true } })
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() =>
+    expect(api.put).toHaveBeenCalledExactlyOnceWith('/api/option/', {
+      key: 'NodeDisplayNames',
+      value: '{"ran-110":"Node after"}',
+    })
+  )
+})
+
+test('preserves node ID case and rejects trimmed duplicates and oversized UTF-8 IDs', async () => {
+  const user = userEvent.setup()
+  renderEditor('{}', '{"ran-110":"Home"}')
+  await user.click(screen.getByRole('button', { name: 'Add node' }))
+  const nodes = within(
+    screen.getByRole('group', { name: 'Node display names' })
+  )
+  const id = nodes.getAllByRole('textbox', { name: 'Node ID' })[1]
+  await user.type(id, ' ran-110 ')
+  await user.type(
+    nodes.getAllByRole('textbox', { name: 'Display Name' })[1],
+    'Other'
+  )
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  expect(
+    await screen.findByText('Each node can only have one display name')
+  ).toBeVisible()
+  await user.clear(id)
+  await user.type(id, '界'.repeat(86))
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  expect(await screen.findByText('Invalid node display names')).toBeVisible()
+  expect(api.put).not.toHaveBeenCalled()
+  await user.clear(id)
+  await user.type(id, 'RAN-110')
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() =>
+    expect(api.put).toHaveBeenCalledWith('/api/option/', {
+      key: 'NodeDisplayNames',
+      value: '{"ran-110":"Home","RAN-110":"Other"}',
+    })
+  )
+})
+
+test('preserves unreadable node mappings and disables saving both mappings', () => {
+  renderEditor('{"api.example.com":"Host"}', '[]')
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Saved node names could not be read.'
+  )
+  expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
+})
+
+test('updates an untouched editor when refreshed options replace cached mappings', async () => {
+  const client = new QueryClient()
+  clients.push(client)
+  const { rerender } = render(
+    <QueryClientProvider client={client}>
+      <Fixture value='{}' nodeNames='{"ran-110":"Cached name"}' />
+    </QueryClientProvider>
+  )
+  expect(screen.getByRole('textbox', { name: 'Display Name' })).toHaveValue(
+    'Cached name'
+  )
+  rerender(
+    <QueryClientProvider client={client}>
+      <Fixture value='{}' nodeNames='{"ran-110":"Current name"}' />
+    </QueryClientProvider>
+  )
+  await waitFor(() =>
+    expect(screen.getByRole('textbox', { name: 'Display Name' })).toHaveValue(
+      'Current name'
+    )
+  )
+  expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
+})
