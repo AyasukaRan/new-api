@@ -35,6 +35,15 @@ export async function getNodeSync(): Promise<NodeSync> {
   return { topics: sync?.topics ?? [], nodes: sync?.nodes ?? [] }
 }
 
+export async function getNodeOptions(): Promise<string[]> {
+  const res = await api.get<{
+    success: boolean
+    message: string
+    data?: string[]
+  }>('/api/system-info/node-options')
+  return requireServerSuccess(res.data).data ?? []
+}
+
 export async function listSystemInstances() {
   const res = await api.get<SystemInstanceListResponse>(
     '/api/system-info/instances'
