@@ -332,7 +332,7 @@ def preflight(release_path, backup_path):
           and 0 <= time.time() - backup['finished_epoch'] <= 86400, 'backup_not_fresh_and_verified')
     dump = Path(backup['path'])
     check(dump.stat().st_size == backup['bytes'] and digest(dump) == backup['sha256'], 'backup_hash_mismatch')
-    for name in (APP, DB, CACHE):
+    for name in (DB, CACHE):
         actual, saved = inspect(name), backup['containers'][name]
         check(actual['Id'] == saved['id'] and actual['Image'] == saved['image']
               and actual['State']['StartedAt'] == saved['started_at'], 'backup_base_changed')

@@ -367,6 +367,78 @@ class RollingReleaseTests(unittest.TestCase):
             self.assertEqual(list(root.iterdir()), [])
             self.assertFalse(json.loads(output.getvalue())['deployment_performed'])
 
+    def test_backup_reuse_tracks_data_containers_and_preserves_preflight_guards(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            compose, env, edge, dump, backup_path, release_path = (
+                root / name for name in ('compose', 'env', 'edge', 'dump', 'backup.json', 'release.json'))
+            receipt = {'runtime_base': 'new-api:current', 'runtime_base_id': 'current-image', 'commit': 'fixture'}
+            release_path.write_bytes(release.json_bytes(receipt))
+            for path in (env, edge, root / 'gates.json'):
+                path.write_bytes(b'fixture')
+            dump.write_bytes(b'verified database backup')
+            current = app('current-image', 'replacement-app')
+            current['Config'].update(Image='new-api:current', Env=['NODE_NAME=fixture'])
+            current['State'].update(StartedAt='new-start', Health={'Status': 'healthy'})
+            containers = {release.APP: current, release.BRIDGE: None}
+            for name in (release.DB, release.CACHE):
+                containers[name] = app(name + '-image', name + '-id')
+                containers[name]['State']['StartedAt'] = 'data-start'
+            backup = {'passed': True, 'payload_verified': True, 'toc_verified': True,
+                      'finished_epoch': 100000, 'path': str(dump), 'bytes': dump.stat().st_size,
+                      'sha256': release.digest(dump), 'containers': {
+                          name: {'id': item['Id'], 'image': item['Image'], 'started_at': item['State']['StartedAt']}
+                          for name, item in containers.items() if item is not None}}
+            backup['containers'][release.APP] = {'id': 'previous-app', 'image': 'previous-image', 'started_at': 'old-start'}
+            document = {'services': {'new-api': {'image': 'new-api:current', 'container_name': release.APP,
+                         'networks': ['private']}}, 'networks': {'private': {'name': release.NETWORK, 'external': True}}}
+            cases = [('replaced-app', None)]
+            cases += [(name + ':' + field, 'backup_base_changed')
+                      for name in (release.DB, release.CACHE) for field in ('id', 'image', 'started_at')]
+            cases += [(field, 'backup_not_fresh_and_verified')
+                      for field in ('expired', 'future', 'passed', 'payload_verified', 'toc_verified')]
+            cases += [('sha256', 'backup_hash_mismatch'), ('bytes', 'backup_hash_mismatch'),
+                      ('current-app-image', 'base_image_mismatch'), ('current-app-health', 'base_unhealthy'),
+                      ('compose-image', 'unexpected_compose')]
+            for case, error in cases:
+                with self.subTest(case=case):
+                    saved, actual, config = copy.deepcopy(backup), copy.deepcopy(containers), copy.deepcopy(document)
+                    if ':' in case:
+                        name, field = case.split(':', 1)
+                        saved['containers'][name][field] = 'changed'
+                    elif case in ('expired', 'future'):
+                        saved['finished_epoch'] = 13600 if case == 'expired' else 100002
+                    elif case in ('passed', 'payload_verified', 'toc_verified'):
+                        saved[case] = False
+                    elif case == 'sha256':
+                        saved['sha256'] = '0' * 64
+                    elif case == 'bytes':
+                        saved['bytes'] += 1
+                    elif case == 'current-app-image':
+                        actual[release.APP]['Image'] = 'unexpected-image'
+                    elif case == 'current-app-health':
+                        actual[release.APP]['State']['Health']['Status'] = 'unhealthy'
+                    elif case == 'compose-image':
+                        config['services']['new-api']['image'] = 'unexpected-image'
+                    backup_path.write_bytes(release.json_bytes(saved))
+                    compose.write_bytes(release.json_bytes(config))
+                    with patch.object(release, 'verify_release', return_value=receipt), \
+                            patch.object(release, 'document_pages_mount'), \
+                            patch.object(release, 'inspect', side_effect=lambda name, **_: actual[name]), \
+                            patch.object(release, 'dependencies', return_value={}), \
+                            patch.object(release, 'log_bounds', return_value={}), \
+                            patch.object(release.time, 'time', return_value=100001), \
+                            patch.object(release, 'COMPOSE', compose), patch.object(release, 'ENV', env), \
+                            patch.object(release, 'EDGE_TOOL', edge):
+                        if error:
+                            with self.assertRaisesRegex(RuntimeError, error):
+                                release.preflight(release_path, backup_path)
+                        else:
+                            _, _, selected, state = release.preflight(release_path, backup_path)
+                            self.assertEqual(selected['Id'], 'replacement-app')
+                            self.assertEqual(state['old_id'], 'replacement-app')
+                            self.assertEqual(state['backup_sha256'], release.digest(backup_path))
+
     def test_http_sub2api_option_is_bound_to_resume_and_defaults_off(self):
         flow = object.__new__(release.Rollout)
         for saved, supplied in ((False, True), (True, False), (None, True)):
