@@ -287,7 +287,16 @@ export function LogRequestInfoCards(props: {
             mono: true,
             copyable: true,
           },
-          { label: t('Node Name'), value: admin?.node_name, mono: true },
+          {
+            label: t('Node Name'),
+            value: admin?.node_name && admin.node_display_name,
+          },
+          {
+            label: t('Node ID'),
+            value: admin?.node_name,
+            mono: true,
+            copyable: true,
+          },
           {
             label: t('Attempt'),
             value:

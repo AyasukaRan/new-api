@@ -92,6 +92,13 @@ func TestRequestMetadataIdentifiesConfirmedArithmeticProbe(t *testing.T) {
 	}
 
 	t.Run("active and completed metadata agree", func(t *testing.T) {
+		previousNode, previousNames := common.NodeName, operation_setting.NodeDisplayNamesJSONString()
+		common.NodeName = "active-test-node"
+		t.Cleanup(func() {
+			common.NodeName = previousNode
+			require.NoError(t, operation_setting.LoadNodeDisplayNamesJSON(previousNames))
+		})
+		require.NoError(t, operation_setting.LoadNodeDisplayNamesJSON(`{"active-test-node":"Current node"}`))
 		db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 		require.NoError(t, err)
 		sqlDB, err := db.DB()
@@ -120,7 +127,30 @@ func TestRequestMetadataIdentifiesConfirmedArithmeticProbe(t *testing.T) {
 		assert.Equal(t, "Sub2-API", active["client_tool"])
 		assert.True(t, rows[0].InProgress)
 		assert.Equal(t, "US2.Example.com:8443", active["admin_info"].(map[string]any)["ingress_host"])
+		assert.Equal(t, "active-test-node", active["admin_info"].(map[string]any)["node_name"])
+		assert.Equal(t, "Current node", active["admin_info"].(map[string]any)["node_display_name"])
 		assert.Equal(t, model.LogTypeUnknown, rows[0].Type)
+		for _, names := range []string{`{"active-test-node":"Renamed node"}`, `{}`} {
+			require.NoError(t, operation_setting.LoadNodeDisplayNamesJSON(names))
+			rows, err = model.ActiveLogSnapshot(context.Background(), model.LogFilter{RequestId: info.RequestId}, 0, common.RoleAdminUser)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			var updated map[string]any
+			require.NoError(t, common.UnmarshalJsonStr(rows[0].Other, &updated))
+			admin := updated["admin_info"].(map[string]any)
+			assert.Equal(t, "active-test-node", admin["node_name"])
+			if names == `{}` {
+				assert.NotContains(t, admin, "node_display_name")
+			} else {
+				assert.Equal(t, "Renamed node", admin["node_display_name"])
+			}
+		}
+		require.NoError(t, operation_setting.LoadNodeDisplayNamesJSON(`{"active-test-node":"Admin only"}`))
+		rows, err = model.ActiveLogSnapshot(context.Background(), model.LogFilter{RequestId: info.RequestId}, 731, common.RoleCommonUser)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.NotContains(t, rows[0].Other, "node_display_name")
+		assert.NotContains(t, rows[0].Other, "Admin only")
 		other := model.NewLogOther()
 		AppendRequestMetadata(c, info, other)
 		assert.Equal(t, active["request_purpose"], other.Snapshot()["request_purpose"])

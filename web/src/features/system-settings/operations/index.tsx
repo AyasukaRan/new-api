@@ -26,6 +26,7 @@ import {
 
 const defaultOperationsSettings: OperationsSettings = {
   RequestIngressHostNames: '{}',
+  NodeDisplayNames: '{}',
   RequestSourceRules: '[]',
   ErrorRecognitionRules: '',
   DefaultCollapseSidebar: false,

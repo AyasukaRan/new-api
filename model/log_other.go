@@ -29,6 +29,7 @@ var legacySensitiveLogOtherKeys = []string{
 	"reject_reason",
 	"ingress_host",
 	"ingress_name",
+	"node_display_name",
 }
 
 type logOtherVisibility int
@@ -363,6 +364,17 @@ func projectLogOtherJSON(value string, visibility logOtherVisibility, deferBody 
 		if common.Unmarshal(admin["ingress_host"], &ingressHost) == nil {
 			if name := operation_setting.RequestIngressHostDisplayName(ingressHost); name != "" {
 				admin["ingress_name"], _ = common.Marshal(name)
+				adminChanged = true
+			}
+		}
+		if _, exists := admin["node_display_name"]; exists {
+			delete(admin, "node_display_name")
+			adminChanged = true
+		}
+		var nodeID string
+		if common.Unmarshal(admin["node_name"], &nodeID) == nil {
+			if name := operation_setting.NodeDisplayName(nodeID); name != "" {
+				admin["node_display_name"], _ = common.Marshal(name)
 				adminChanged = true
 			}
 		}

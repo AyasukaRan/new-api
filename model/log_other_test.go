@@ -64,6 +64,7 @@ func TestLogOtherRejectsSensitivePublicFields(t *testing.T) {
 		"reject_reason",
 		"ingress_host",
 		"ingress_name",
+		"node_display_name",
 	} {
 		assert.False(t, other.SetPublic(key, "must-not-leak"), key)
 	}
@@ -92,13 +93,17 @@ func TestLogOtherJSONStringDoesNotMutateReceiver(t *testing.T) {
 }
 
 func TestLogNodeMetadataPreservesOriginAndScopes(t *testing.T) {
+	previous := operation_setting.NodeDisplayNamesJSONString()
+	t.Cleanup(func() { require.NoError(t, operation_setting.LoadNodeDisplayNamesJSON(previous)) })
+	require.NoError(t, operation_setting.LoadNodeDisplayNamesJSON(`{"ran-us2":"美国节点","ran-110":"家里节点"}`))
 	for _, tc := range []struct {
 		name     string
 		other    string
 		wantNode string
+		wantName string
 	}{
-		{"new error", "", "ran-us2"},
-		{"recorded task origin", `{"root_info":{"node_name":"ran-110","task_plugin":{"private":true}},"large":9007199254740993}`, "ran-110"},
+		{"new error", "", "ran-us2", "美国节点"},
+		{"recorded task origin", `{"root_info":{"node_name":"ran-110","task_plugin":{"private":true}},"large":9007199254740993}`, "ran-110", "家里节点"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			row := &Log{Other: tc.other}
@@ -113,22 +118,36 @@ func TestLogNodeMetadataPreservesOriginAndScopes(t *testing.T) {
 			for _, visibility := range []logOtherVisibility{logOtherVisibilityAdmin, logOtherVisibilityRoot} {
 				var projected struct {
 					Admin struct {
-						NodeName string `json:"node_name"`
+						NodeName    string `json:"node_name"`
+						DisplayName string `json:"node_display_name"`
 					} `json:"admin_info"`
 				}
 				require.NoError(t, common.UnmarshalJsonStr(projectLogOtherJSON(row.Other, visibility, true), &projected))
 				assert.Equal(t, tc.wantNode, projected.Admin.NodeName)
+				assert.Equal(t, tc.wantName, projected.Admin.DisplayName)
 			}
+			assert.NotContains(t, row.Other, "node_display_name", "display names must not rewrite recorded node identity")
 			admin := formatLogOtherJSON(row.Other, logOtherVisibilityAdmin)
 			assert.NotContains(t, admin, "task_plugin")
 			assert.NotContains(t, admin, "root_info")
 			owner := formatLogOtherJSON(row.Other, logOtherVisibilityUser)
 			assert.NotContains(t, owner, "node_name")
+			assert.NotContains(t, owner, "node_display_name")
+			assert.NotContains(t, owner, tc.wantName)
 			if tc.other != "" {
 				assert.Contains(t, owner, "9007199254740993")
 			}
 		})
 	}
+	const recorded = `{"root_info":{"node_name":"ran-us2"},"admin_info":{"node_display_name":"stale"}}`
+	require.NoError(t, operation_setting.LoadNodeDisplayNamesJSON(`{"ran-us2":"新名称"}`))
+	assert.Contains(t, formatLogOtherJSON(recorded, logOtherVisibilityAdmin), "新名称")
+	assert.NotContains(t, formatLogOtherJSON(recorded, logOtherVisibilityAdmin), "stale")
+	assert.NotContains(t, formatLogOtherJSON(`{"admin_info":{"node_display_name":"stale"}}`, logOtherVisibilityAdmin), "node_display_name")
+	assert.NotContains(t, formatLogOtherJSON(`{"root_info":{"node_name":"RAN-US2"}}`, logOtherVisibilityAdmin), "node_display_name", "node identity is case-sensitive")
+	require.NoError(t, operation_setting.LoadNodeDisplayNamesJSON(`{}`))
+	assert.JSONEq(t, `{"admin_info":{"node_name":"ran-us2"}}`, formatLogOtherJSON(recorded, logOtherVisibilityAdmin))
+	assert.NotContains(t, formatLogOtherJSON(`{"node_display_name":"legacy-private"}`, logOtherVisibilityUser), "legacy-private")
 }
 
 func TestRequestIngressHostMetadataProjection(t *testing.T) {

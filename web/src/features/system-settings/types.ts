@@ -365,6 +365,7 @@ export type BillingSettings = {
 
 export type OperationsSettings = {
   RequestIngressHostNames: string
+  NodeDisplayNames: string
   RequestSourceRules: string
   ErrorRecognitionRules: string
   DefaultCollapseSidebar: boolean
