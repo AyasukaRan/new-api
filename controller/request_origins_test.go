@@ -531,7 +531,7 @@ func TestRequestOriginDestinations(t *testing.T) {
 	require.Len(t, result.Points, 1, "destination changes must not split source city ranking")
 	assert.Equal(t, "中国", result.Points[0].CountryZH)
 	require.Len(t, result.Destinations, 5)
-	require.Len(t, result.Routes, 4, "same source and timestamp can reach different hosts")
+	require.Len(t, result.Routes, 5, "request routes remain available for manually configured destination coordinates")
 	assert.Equal(t, 2, result.DestinationMissing)
 	assert.Equal(t, 1, result.DestinationUnmapped)
 	assert.Equal(t, "edge.example.test:443", result.Destinations[0].Host)
@@ -548,6 +548,12 @@ func TestRequestOriginDestinations(t *testing.T) {
 		case "private.example.test":
 			assert.Nil(t, destination.Location)
 			assert.Equal(t, "private", destination.Status)
+			assert.Contains(t, result.Routes, requestOriginRoute{
+				SourceLocationID: result.Points[0].LocationID,
+				DestinationID:    destination.DestinationID,
+				Count:            1,
+				LastSeen:         20,
+			})
 		default:
 			assert.Equal(t, "ip", destination.LocationSource)
 		}
@@ -601,7 +607,7 @@ func TestRequestOriginDNSBounds(t *testing.T) {
 	assert.Zero(t, fixture.calls["h32.example.test"], "only the bounded set of hosts may reach DNS")
 	assert.Len(t, fixture.calls, 33) // One previous negative entry and 32 batch hosts.
 	assert.Equal(t, 33, result.DestinationUnmapped)
-	assert.Empty(t, result.Routes)
+	assert.Len(t, result.Routes, 33, "DNS failures must not discard the observed source-to-host association")
 	t.Run("DNS concurrency is shared across viewers and duplicate hosts", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			release := make(chan struct{})

@@ -158,8 +158,6 @@ var TelegramBotToken = ""
 var TelegramBotName = ""
 
 var QuotaForNewUser = 0
-var QuotaForInviter = 0
-var QuotaForInvitee = 0
 
 // DefaultSubscriptionPlanId grants every newly registered user this
 // subscription plan; 0 disables the behaviour.

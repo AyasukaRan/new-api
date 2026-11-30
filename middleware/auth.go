@@ -283,14 +283,48 @@ func requestAccessTokenLookup(c *gin.Context) *accessTokenLookup {
 	return lookup
 }
 
-// DashboardAccessTokenExpiry returns the expiry already verified during PAT
-// authentication. The lifetime of other dashboard credentials is rechecked
-// by the ordinary authentication middleware when a short stream reconnects.
+// DashboardAccessTokenExpiry bounds a stream by its authenticated credential.
 func DashboardAccessTokenExpiry(c *gin.Context) int64 {
 	if lookup := requestAccessTokenLookup(c); lookup != nil && lookup.token != nil {
 		return lookup.token.ExpiresAt
 	}
+	if _, ok := GetSessionAuthIdentity(c); ok {
+		raw, _ := authorizationToken(c.GetHeader("Authorization"))
+		expires, err := service.AccessTokenExpiration(raw)
+		if err == nil {
+			return expires
+		}
+		return common.GetTimestamp()
+	}
 	return 0
+}
+
+// RevalidateDashboardStream checks revocation and grants without rotating the
+// connection or reusing the credential lookup cached at the start of the request.
+func RevalidateDashboardStream(c *gin.Context) bool {
+	raw, ok := authorizationToken(c.GetHeader("Authorization"))
+	if !ok {
+		return false
+	}
+	identity, internal, err := service.ParseDashboardAccessToken(raw)
+	if err != nil {
+		return false
+	}
+	var user *model.UserBase
+	if internal {
+		_, user, err = service.ValidateLoginSession(identity)
+	} else {
+		c.Set(accessTokenLookupContextKey, nil)
+		lookup := lookupAccessToken(c, raw)
+		if lookup.err != nil || lookup.user == nil || !enforceAccessTokenRoute(c, lookup, false) {
+			return false
+		}
+		user = lookup.user
+	}
+	return err == nil && user != nil && user.Status == common.UserStatusEnabled &&
+		user.Id == c.GetInt("id") && user.Role == c.GetInt("role") &&
+		user.Group == c.GetString("user_group") && user.AuthVersion == c.GetInt64("auth_version") &&
+		validUserInfo(user.Username, user.Role)
 }
 
 // enforceAccessTokenRoute applies the route's access token rule (fail closed:

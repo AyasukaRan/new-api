@@ -41,9 +41,10 @@ import { DetailsDialog } from '../dialogs/details-dialog'
 import { RequestTraceSection } from '../dialogs/request-trace-section'
 import { LogSourceCell } from '../log-identity-cells'
 import { LogRequestInfoCards } from '../log-request-info-cards'
+import { LogValueFilterProvider } from '../log-value-filter'
 import { RequestMetadataTags } from '../request-metadata-tags'
 import { UsageLogsMobileList } from '../usage-logs-mobile-card'
-import { UsageLogsProvider } from '../usage-logs-provider'
+import { UsageLogsProvider, useUsageLogsContext } from '../usage-logs-provider'
 
 const metadata: LogOtherData = {
   reasoning_effort: 'high',
@@ -74,6 +75,41 @@ const log = usageLogSchema.parse({
   other: JSON.stringify({ ...metadata, frt: 450 }),
 })
 const clients: QueryClient[] = []
+
+const ipLocation = {
+  country_code: 'CN',
+  country: 'China',
+  region: 'Shanghai',
+  city: 'Shanghai',
+  latitude: 31.23,
+  longitude: 121.47,
+}
+
+function IPSourceFixture() {
+  const { sensitiveVisible, setSensitiveVisible } = useUsageLogsContext()
+  const [visibleIP, setVisibleIP] = useState(true)
+  return (
+    <>
+      <button
+        type='button'
+        onClick={() => setSensitiveVisible(!sensitiveVisible)}
+      >
+        Mask source
+      </button>
+      <button type='button' onClick={() => setVisibleIP(!visibleIP)}>
+        Hide IP column
+      </button>
+      <LogSourceCell
+        log={{
+          ...log,
+          other: JSON.stringify({ ...metadata, ip_location: ipLocation }),
+        }}
+        isAdmin
+        visibility={{ ip: visibleIP }}
+      />
+    </>
+  )
+}
 
 const onShowDetails = () => undefined
 
@@ -157,6 +193,99 @@ test('distinguishes an identified client from an unrecorded User-Agent', () => {
   )
   expect(screen.getByText('Claude Code')).toBeVisible()
   expect(screen.getByText('Not recorded')).toBeVisible()
+})
+
+test('shows the IP region without changing IP filtering and hides it with sensitive data or the IP column', async () => {
+  await i18next.changeLanguage('en')
+  const user = userEvent.setup()
+  const filter = vi.fn()
+  renderWithQueries(
+    <LogValueFilterProvider enabled isAdmin values={{}} onFilter={filter}>
+      <IPSourceFixture />
+    </LogValueFilterProvider>
+  )
+  expect(
+    await screen.findByRole('note', { name: 'IP location' })
+  ).toHaveTextContent('Shanghai')
+  await user.click(
+    screen.getByRole('button', { name: `Filter · IP Address: ${log.ip}` })
+  )
+  expect(filter).toHaveBeenCalledWith('ip', log.ip)
+  await user.click(screen.getByRole('button', { name: 'Mask source' }))
+  expect(
+    screen.queryByRole('note', { name: 'IP location' })
+  ).not.toBeInTheDocument()
+  expect(screen.queryByText(log.ip)).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Mask source' }))
+  expect(await screen.findByRole('note', { name: 'IP location' })).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Hide IP column' }))
+  expect(
+    screen.queryByRole('note', { name: 'IP location' })
+  ).not.toBeInTheDocument()
+})
+
+test('does not show stale or malformed location data without a usable source IP', () => {
+  const view = renderWithQueries(
+    <LogSourceCell
+      log={{
+        ...log,
+        ip: '',
+        other: JSON.stringify({ ip_location: ipLocation }),
+      }}
+      isAdmin
+      visibility={{}}
+    />
+  )
+  expect(
+    screen.queryByRole('note', { name: 'IP location' })
+  ).not.toBeInTheDocument()
+  view.unmount()
+  renderWithQueries(
+    <LogSourceCell
+      log={{
+        ...log,
+        other: JSON.stringify({
+          ip_location: { ...ipLocation, city: { invalid: true } },
+        }),
+      }}
+      isAdmin
+      visibility={{}}
+    />
+  )
+  expect(
+    screen.queryByRole('note', { name: 'IP location' })
+  ).not.toBeInTheDocument()
+})
+
+test('updates localized IP regions across supported interface languages without invalid Intl locales', async () => {
+  renderWithQueries(
+    <LogSourceCell
+      log={{ ...log, other: JSON.stringify({ ip_location: ipLocation }) }}
+      isAdmin
+      visibility={{}}
+    />
+  )
+  try {
+    for (const language of [
+      'en',
+      'zhCN',
+      'zhTW',
+      'fr',
+      'ru',
+      'ja',
+      'vi',
+      'invalid-locale',
+    ]) {
+      await i18next.changeLanguage(language)
+      const location = await screen.findByRole('note')
+      expect(location).toBeVisible()
+      if (language === 'zhCN' || language === 'zhTW') {
+        expect(location).toHaveTextContent('上海')
+      }
+    }
+  } finally {
+    await i18next.changeLanguage('en')
+  }
 })
 
 test.each([

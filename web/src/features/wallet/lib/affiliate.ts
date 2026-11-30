@@ -16,15 +16,4 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { withBasePath } from '@/lib/base-path'
-// ============================================================================
-// Affiliate Functions
-// ============================================================================
-
-/**
- * Generate affiliate registration link
- */
-export function generateAffiliateLink(affCode: string): string {
-  if (typeof window === 'undefined') return ''
-  return `${window.location.origin}${withBasePath('/sign-up')}?aff=${affCode}`
-}
+export {}

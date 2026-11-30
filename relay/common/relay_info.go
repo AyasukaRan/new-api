@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -82,6 +83,112 @@ type TokenCountMeta struct {
 	estimatePromptTokens int
 }
 
+// RequestProgress is an ephemeral display observation. Relay writers only update
+// atomic counters; the existing live-log ticker formats and publishes snapshots.
+// None of these values participate in billing or retain response content.
+type RequestProgress struct {
+	started       time.Time
+	input         atomic.Int64 // 0 unknown, negative estimated, positive reported; magnitude is tokens + 1.
+	firstResponse atomic.Int64
+	outputBytes   atomic.Int64
+	outputUsage   atomic.Pointer[requestProgressUsage]
+	incomplete    atomic.Bool
+}
+
+type requestProgressUsage struct {
+	tokens int
+	bytes  int64
+}
+
+type RequestProgressSnapshot struct {
+	InputSource     string   `json:"input_source,omitempty"`
+	OutputSource    string   `json:"output_source,omitempty"`
+	OutputTokens    int      `json:"output_tokens"`
+	FirstResponseMS *int64   `json:"first_response_ms,omitempty"`
+	ElapsedMS       int64    `json:"elapsed_ms"`
+	OutputTPS       *float64 `json:"output_tps,omitempty"`
+	UpdatedAtMS     int64    `json:"updated_at_ms"`
+}
+
+func NewRequestProgress(started time.Time) *RequestProgress {
+	return &RequestProgress{started: started}
+}
+
+func (p *RequestProgress) SetInputTokens(tokens int, reported bool) {
+	if p == nil || tokens < 0 || tokens > common.MaxQuota {
+		return
+	}
+	value := int64(tokens) + 1
+	if reported {
+		p.input.Store(value)
+		return
+	}
+	for previous := p.input.Load(); previous <= 0; previous = p.input.Load() {
+		if p.input.CompareAndSwap(previous, -value) {
+			return
+		}
+	}
+}
+
+func (p *RequestProgress) AddOutputBytes(size int) {
+	if p == nil || size <= 0 {
+		return
+	}
+	for previous := p.outputBytes.Load(); ; previous = p.outputBytes.Load() {
+		next := min(int64(common.MaxQuota)*4, previous+int64(size))
+		if p.outputBytes.CompareAndSwap(previous, next) {
+			return
+		}
+	}
+}
+
+func (p *RequestProgress) SetOutputTokens(tokens int) {
+	if p != nil && tokens >= 0 && tokens <= common.MaxQuota {
+		p.outputUsage.Store(&requestProgressUsage{tokens: tokens, bytes: p.outputBytes.Load()})
+		p.incomplete.Store(false)
+	}
+}
+
+func (p *RequestProgress) MarkOutputIncomplete() {
+	if p != nil {
+		p.incomplete.Store(true)
+	}
+}
+
+func (p *RequestProgress) Snapshot(now time.Time) (RequestProgressSnapshot, int) {
+	snapshot := RequestProgressSnapshot{ElapsedMS: max(0, now.Sub(p.started).Milliseconds()), UpdatedAtMS: now.UnixMilli()}
+	input := p.input.Load()
+	promptTokens := 0
+	if input != 0 {
+		snapshot.InputSource = "reported"
+		if input < 0 {
+			snapshot.InputSource, input = "estimated", -input
+		}
+		promptTokens = int(input - 1)
+	}
+	bytes := p.outputBytes.Load()
+	if usage := p.outputUsage.Load(); usage != nil {
+		snapshot.OutputSource, snapshot.OutputTokens = "reported", usage.tokens
+		bytes = max(0, bytes-usage.bytes)
+	}
+	if bytes > 0 {
+		snapshot.OutputSource = "estimated"
+		snapshot.OutputTokens = min(common.MaxQuota, snapshot.OutputTokens+int((bytes+3)/4))
+	}
+	if p.incomplete.Load() && snapshot.OutputSource != "" {
+		snapshot.OutputSource = "estimated"
+	}
+	if first := p.firstResponse.Load(); first > 0 {
+		latency := max(0, first-p.started.UnixMilli())
+		snapshot.FirstResponseMS = &latency
+		if elapsed := now.UnixMilli() - first; elapsed > 0 && snapshot.OutputSource != "" {
+			rate := float64(snapshot.OutputTokens) * 1000 / float64(elapsed)
+			snapshot.OutputTPS = &rate
+		}
+	}
+	return snapshot, promptTokens
+}
+
 type RelayInfo struct {
 	TokenId           int
 	TokenKey          string
@@ -93,6 +200,7 @@ type RelayInfo struct {
 	StartTime         time.Time
 	FirstResponseTime time.Time
 	isFirstResponse   bool
+	LiveProgress      *RequestProgress
 	// KeyResponseDeadline is shared by retries of one credential. It only
 	// bounds waiting for response headers, never an established response body.
 	KeyResponseDeadline     time.Time
@@ -874,6 +982,9 @@ func (info *RelayInfo) SetEstimatePromptTokens(promptTokens int) {
 		return
 	}
 	info.estimatePromptTokens = promptTokens
+	if promptTokens > 0 || constant.CountToken {
+		info.LiveProgress.SetInputTokens(promptTokens, false)
+	}
 }
 
 func (info *RelayInfo) GetEstimatePromptTokens() int {
@@ -1043,6 +1154,9 @@ func (info *RelayInfo) SetFirstResponseTime() {
 	if info.isFirstResponse {
 		info.FirstResponseTime = time.Now()
 		info.isFirstResponse = false
+		if info.LiveProgress != nil {
+			info.LiveProgress.firstResponse.CompareAndSwap(0, info.FirstResponseTime.UnixMilli())
+		}
 	}
 }
 

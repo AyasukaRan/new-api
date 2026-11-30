@@ -1,0 +1,66 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+.request-route-board .react-flow__node {
+  border: 0;
+  background: transparent;
+}
+.request-route-board .react-flow__handle {
+  width: 7px;
+  height: 7px;
+  border: 1px solid var(--card);
+  background: var(--muted-foreground);
+}
+.request-route-board .react-flow__handle.connectable {
+  background: var(--primary);
+}
+.request-route-board .react-flow__edge-path {
+  transition: opacity 150ms ease;
+}
+.request-route-board .react-flow__controls {
+  margin: 16px;
+}
+.request-route-card[data-route-node-kind='source'] {
+  border-left: 3px solid #45c5a5;
+}
+.request-route-card[data-route-node-kind='ingress'] {
+  border-left: 3px solid #60a5fa;
+}
+.request-route-card[data-route-node-kind='processor'] {
+  border-left: 3px solid #b099ff;
+}
+.request-route-key {
+  width: 18px;
+  border-top: 2px solid var(--muted-foreground);
+}
+.request-route-key-request {
+  border-color: #45c5a5;
+}
+.request-route-key-config {
+  border-color: #b099ff;
+  border-top-style: dashed;
+}
+.request-route-key-usage {
+  border-color: #68a9ed;
+  border-top-style: dashed;
+}
+@media (prefers-reduced-motion: reduce) {
+  .request-route-board .react-flow__edge.animated path {
+    animation: none;
+  }
+}

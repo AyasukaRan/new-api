@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/go-redis/redis/v8"
 	"github.com/tidwall/gjson"
 )
@@ -30,14 +31,15 @@ type activeLogPeer struct {
 type activeLogFeed struct {
 	mu       sync.Mutex
 	local    map[string]Log
+	progress map[string]*relaycommon.RequestProgress
 	peers    map[string]activeLogPeer
 	node     string
 	revision uint64
 }
 
-var activeUsageLogs = activeLogFeed{local: make(map[string]Log), peers: make(map[string]activeLogPeer), node: rand.Text()}
+var activeUsageLogs = activeLogFeed{local: make(map[string]Log), progress: make(map[string]*relaycommon.RequestProgress), peers: make(map[string]activeLogPeer), node: rand.Text()}
 
-func BeginActiveLog(row Log) string {
+func BeginActiveLog(row Log, progress ...*relaycommon.RequestProgress) string {
 	if row.UserId <= 0 || row.RequestId == "" || !row.IsStream {
 		return ""
 	}
@@ -45,7 +47,8 @@ func BeginActiveLog(row Log) string {
 	fmt.Fprintf(mac, "active/%d/%s", row.UserId, row.RequestId)
 	key := base64.RawURLEncoding.EncodeToString(mac.Sum(nil)[:16])
 	// Only the explicitly supplied display metadata enters this registry. No
-	// usage estimates, cost, raw request, or credential are recorded here.
+	// cost, raw request, or credential are recorded here. Display-only progress
+	// is projected separately by the feed, never by the request writer.
 	row = Log{LiveKey: key, InProgress: true, UserId: row.UserId, CreatedAt: row.CreatedAt, Username: row.Username, TokenName: row.TokenName, TokenId: row.TokenId, ModelName: row.ModelName, IsStream: true, ChannelId: row.ChannelId, ChannelName: row.ChannelName, Group: row.Group, Ip: row.Ip, RequestId: row.RequestId, Other: row.Other}
 	ensureLogNodeName(&row, common.NodeName)
 	f := &activeUsageLogs
@@ -55,6 +58,9 @@ func BeginActiveLog(row Log) string {
 		return ""
 	}
 	f.local[key] = row
+	if len(progress) > 0 && progress[0] != nil {
+		f.progress[key] = progress[0]
+	}
 	f.revision++
 	return key
 }
@@ -78,7 +84,50 @@ func FinishActiveLog(key string) {
 	defer f.mu.Unlock()
 	if _, ok := f.local[key]; ok {
 		delete(f.local, key)
+		delete(f.progress, key)
 		f.revision++
+	}
+}
+
+func (f *activeLogFeed) refreshProgress(now time.Time) {
+	type observation struct {
+		row      Log
+		progress *relaycommon.RequestProgress
+	}
+	f.mu.Lock()
+	observations := make([]observation, 0, len(f.progress))
+	for key, progress := range f.progress {
+		if row, ok := f.local[key]; ok {
+			observations = append(observations, observation{row, progress})
+		}
+	}
+	f.mu.Unlock()
+	for _, observation := range observations {
+		progress, inputTokens := observation.progress.Snapshot(now)
+		var other map[string]common.RawMessage
+		if common.UnmarshalJsonStr(observation.row.Other, &other) != nil {
+			continue
+		}
+		if other == nil {
+			other = make(map[string]common.RawMessage)
+		}
+		other["live_progress"], _ = common.Marshal(progress)
+		other["duration_ms"], _ = common.Marshal(progress.ElapsedMS)
+		if progress.FirstResponseMS != nil {
+			other["frt"], _ = common.Marshal(*progress.FirstResponseMS)
+		}
+		encoded, err := common.Marshal(other)
+		if err != nil {
+			continue
+		}
+		f.mu.Lock()
+		if row, ok := f.local[observation.row.LiveKey]; ok && f.progress[row.LiveKey] == observation.progress {
+			row.PromptTokens, row.CompletionTokens = inputTokens, progress.OutputTokens
+			row.UseTime, row.Other = int(progress.ElapsedMS/1000), string(encoded)
+			f.local[row.LiveKey] = row
+			f.revision++
+		}
+		f.mu.Unlock()
 	}
 }
 

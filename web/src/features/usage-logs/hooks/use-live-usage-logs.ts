@@ -22,7 +22,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { streamUsageLogs } from '../api'
 import type { UsageLog } from '../data/schema'
 import { getRelativeLogTimeRange, type LogTimePreset } from '../lib/time-range'
-import type { LiveLogSnapshot } from '../types'
+import type { LiveLogSnapshot, LogStatistics } from '../types'
 
 interface LiveLogView {
   snapshot: LiveLogSnapshot
@@ -32,6 +32,7 @@ interface LiveLogView {
   pending: number
   reset: boolean
   pendingUncertain: boolean
+  stats?: LogStatistics
   exactTotal?: (total: number) => void
 }
 
@@ -55,6 +56,10 @@ export function useLiveUsageLogs({
   refetch: () => Promise<unknown>
 }) {
   const [view, setView] = useState<LiveLogView>()
+  const [connection, setConnection] = useState<{
+    snapshot: LiveLogSnapshot
+    connected: boolean
+  }>()
   const apply = useRef<() => void>(undefined)
   const reading = useEffectEvent(isReading)
   const reload = useEffectEvent(refetch)
@@ -67,6 +72,7 @@ export function useLiveUsageLogs({
     const completing = new Map<string, UsageLog>()
     let completionTimer: ReturnType<typeof setTimeout> | undefined
     let activeSignature: string | undefined
+    let stats: LogStatistics | undefined
     let total = snapshot.total
     let pending = 0
     let reset = false
@@ -120,6 +126,7 @@ export function useLiveUsageLogs({
         pending,
         reset,
         pendingUncertain,
+        stats,
         exactTotal: needsExactTotal
           ? (count) => updateTotal(count, generation)
           : undefined,
@@ -142,6 +149,7 @@ export function useLiveUsageLogs({
     const requireSnapshot = () => {
       if (reset || stopped) return
       reset = true
+      setConnection({ snapshot, connected: false })
       active?.abort()
       publish()
       if (!pending && !reading() && !document.hidden) void reload()
@@ -181,6 +189,24 @@ export function useLiveUsageLogs({
             }
             if (event.event === 'ready') {
               retryDelay = 1000
+              setConnection({ snapshot, connected: true })
+              return
+            }
+            if (event.event === 'stats') {
+              const incoming = JSON.parse(event.data) as LogStatistics
+              if (
+                !incoming ||
+                ![incoming.quota, incoming.rpm, incoming.tpm].every(
+                  (value) => Number.isFinite(value) && value >= 0
+                )
+              ) {
+                return
+              }
+              stats = incoming
+              if (typeof incoming.live_total === 'number') {
+                updateTotal(incoming.live_total, totalGeneration)
+              }
+              publish()
               return
             }
             if (event.event === 'active') {
@@ -338,7 +364,10 @@ export function useLiveUsageLogs({
           return
         }
       } finally {
-        if (active === connection) active = undefined
+        if (active === connection) {
+          active = undefined
+          if (!stopped) setConnection({ snapshot, connected: false })
+        }
       }
       if (stopped || reset || connection.signal.aborted || document.hidden) {
         return
@@ -350,6 +379,7 @@ export function useLiveUsageLogs({
       clearTimeout(retryTimer)
       active?.abort()
       active = undefined
+      setConnection({ snapshot, connected: false })
       if (document.hidden) return
       if (reset && !pending && !reading()) {
         void reload()
@@ -388,6 +418,8 @@ export function useLiveUsageLogs({
     }
   }, [snapshot, preset, pageSize, isAdmin])
   return {
+    connected:
+      connection?.snapshot === snapshot && connection?.connected === true,
     view: view?.snapshot === snapshot ? view : undefined,
     showLatest: () => apply.current?.(),
   }

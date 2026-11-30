@@ -62,7 +62,7 @@ func GetRedemption(c *gin.Context) {
 
 func AddRedemption(c *gin.Context) {
 	if !operation_setting.IsPaymentComplianceConfirmed() {
-		common.ApiErrorT(c, "Payment, redemption, subscription, and invitation reward features are disabled. The administrator must confirm compliance terms before enabling them.")
+		common.ApiErrorT(c, "Payment, redemption, and subscription features are disabled. The administrator must confirm compliance terms before enabling them.")
 		return
 	}
 

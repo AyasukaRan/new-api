@@ -159,8 +159,6 @@ func InitOptionMap() {
 	common.OptionMap["TurnstileSiteKey"] = ""
 	common.OptionMap["TurnstileSecretKey"] = ""
 	common.OptionMap["QuotaForNewUser"] = strconv.Itoa(common.QuotaForNewUser)
-	common.OptionMap["QuotaForInviter"] = strconv.Itoa(common.QuotaForInviter)
-	common.OptionMap["QuotaForInvitee"] = strconv.Itoa(common.QuotaForInvitee)
 	common.OptionMap["DefaultSubscriptionPlanId"] = strconv.Itoa(common.DefaultSubscriptionPlanId)
 	common.OptionMap["QuotaRemindEnabled"] = strconv.FormatBool(common.QuotaRemindEnabled)
 	common.OptionMap["QuotaRemindThreshold"] = strconv.Itoa(common.QuotaRemindThreshold)
@@ -267,6 +265,9 @@ func updatesRequestRules(values map[string]string) bool {
 }
 
 func validateOptionValue(key string, value string) error {
+	if key == "QuotaForInviter" || key == "QuotaForInvitee" {
+		return common.NewMessage("Invalid parameters")
+	}
 	if key == ratio_setting.UserAllowedGroupsOption {
 		if err := ratio_setting.CheckUserAllowedGroups([]byte(value)); err != nil {
 			return common.NewMessage("Invalid parameters")
@@ -481,7 +482,7 @@ func UpdateOptionsBulk(values map[string]string) error {
 }
 
 func updateOptionMap(key string, value string) (err error) {
-	if key == retiredThemeOptionKey || key == legacyAccessTokenRetireAtKey {
+	if key == retiredThemeOptionKey || key == legacyAccessTokenRetireAtKey || key == "QuotaForInviter" || key == "QuotaForInvitee" {
 		common.OptionMapRWMutex.Lock()
 		delete(common.OptionMap, key)
 		common.OptionMapRWMutex.Unlock()
@@ -793,10 +794,6 @@ func updateOptionMap(key string, value string) (err error) {
 		common.QuotaForNewUser, _ = strconv.Atoi(value)
 	case "DefaultSubscriptionPlanId":
 		common.DefaultSubscriptionPlanId, _ = strconv.Atoi(value)
-	case "QuotaForInviter":
-		common.QuotaForInviter, _ = strconv.Atoi(value)
-	case "QuotaForInvitee":
-		common.QuotaForInvitee, _ = strconv.Atoi(value)
 	case "QuotaRemindThreshold":
 		common.QuotaRemindThreshold, _ = strconv.Atoi(value)
 	case "PreConsumedQuota":

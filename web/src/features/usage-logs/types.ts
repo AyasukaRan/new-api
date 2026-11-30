@@ -1,3 +1,4 @@
+import type { RequestOriginLocation } from '@/features/dashboard/lib/request-origins-api'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -255,6 +256,7 @@ export interface LogInputAnalysis {
 }
 
 export interface LogOtherData {
+  ip_location?: RequestOriginLocation
   status_code?: number
   error_code?: string
   error_type?: string
@@ -397,6 +399,15 @@ export interface LogOtherData {
   audio_completion_ratio?: number
   duration_ms?: number
   frt?: number
+  live_progress?: {
+    input_source?: 'estimated' | 'reported'
+    output_source?: 'estimated' | 'reported'
+    output_tokens?: number
+    first_response_ms?: number
+    elapsed_ms: number
+    output_tps?: number
+    updated_at_ms: number
+  }
   retry_decision?: {
     action: 'retry_same_key' | 'retry_other_key' | 'stop'
     reason: string
@@ -780,9 +791,6 @@ export interface UserInfo {
   used_quota: number
   request_count: number
   group?: string
-  aff_code?: string
-  aff_count?: number
-  aff_quota?: number
   remark?: string
 }
 

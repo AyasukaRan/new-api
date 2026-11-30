@@ -129,6 +129,7 @@ func StartLiveLogFeed(ctx context.Context) {
 				return
 			case <-ticker.C:
 			}
+			activeUsageLogs.refreshProgress(time.Now())
 			activeUsageLogs.sync(ctx, shared.client, shared.key+":active")
 			f.mu.Lock()
 			batch := liveLogBatch{Cursor: rand.Text(), Refs: f.pending, Reset: f.overflow}

@@ -32,7 +32,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
+import { useRequestOriginTopologyStore } from '@/stores/request-origin-topology-store'
 
+import { projectRequestOrigin } from '../../../lib/request-origin-layout'
 import type {
   RequestOriginDestination,
   RequestOriginPoint,
@@ -43,6 +45,7 @@ import { RequestOriginMap } from '../request-origin-map'
 let client: QueryClient
 let streams: ReadableStreamDefaultController<Uint8Array>[]
 const encoder = new TextEncoder()
+const initialTimestamp = 1_700_000_000
 const point: RequestOriginPoint = {
   location_id: 'tokyo',
   country_code: 'JP',
@@ -52,7 +55,7 @@ const point: RequestOriginPoint = {
   latitude: 35.68,
   longitude: 139.69,
   count: 7,
-  last_seen: 100,
+  last_seen: initialTimestamp,
 }
 const snapshot: RequestOriginsSnapshot = {
   points: [point],
@@ -94,7 +97,7 @@ const home: RequestOriginDestination = {
   status: 'located',
   location_source: 'override',
   count: 5,
-  last_seen: 100,
+  last_seen: initialTimestamp,
 }
 const us: RequestOriginDestination = {
   ...home,
@@ -115,12 +118,14 @@ const us: RequestOriginDestination = {
 }
 
 beforeEach(async () => {
+  vi.spyOn(Date, 'now').mockReturnValue(initialTimestamp * 1000)
   await i18next.changeLanguage('en')
   useAuthStore
     .getState()
     .auth.setUser({ id: 7, username: 'member', role: 1, quota: 0 })
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   streams = []
+  useRequestOriginTopologyStore.setState({ byUser: {} })
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     matches: false,
     media: query,
@@ -173,7 +178,7 @@ function renderMap(props: Parameters<typeof RequestOriginMap>[0] = {}) {
   )
 }
 
-it('draws separate weighted Host destinations without duplicating source rankings or inventing missing routes', async () => {
+it('shows historical Host markers without drawing request connections before live traffic', async () => {
   useAuthStore
     .getState()
     .auth.setUser({ id: 1, username: 'admin', role: 10, quota: 0 })
@@ -202,34 +207,40 @@ it('draws separate weighted Host destinations without duplicating source ranking
         source_location_id: 'beijing',
         destination_id: 'home',
         count: 5,
-        last_seen: 100,
+        last_seen: initialTimestamp,
       },
       {
         source_location_id: 'beijing',
         destination_id: 'us',
         count: 1,
-        last_seen: 100,
+        last_seen: initialTimestamp,
       },
       {
         source_location_id: 'beijing',
         destination_id: 'us2',
         count: 1,
-        last_seen: 100,
+        last_seen: initialTimestamp,
       },
     ],
   })
   const { container } = renderMap()
   await screen.findByRole('group', { name: 'Request origin world map' })
-  expect(container.querySelectorAll('[data-origin-route]')).toHaveLength(3)
-  const labels = ['us', 'us2'].map((id) =>
-    container.querySelector(`[data-origin-destination="${id}"] text`)
-  )
-  expect(
-    Math.abs(
-      Number(labels[0]?.getAttribute('y')) -
-        Number(labels[1]?.getAttribute('y'))
+  expect(container.querySelectorAll('[data-origin-route]')).toHaveLength(0)
+  expect(container.querySelector('[data-origin-pulse]')).toBeNull()
+  const labels = ['us', 'us2'].map((id) => {
+    const label = container.querySelector(
+      `[data-origin-label="destination:${id}"]`
     )
-  ).toBeGreaterThan(15)
+    expect(label).not.toBeNull()
+    return label?.getAttribute('data-label-box')?.split(',').map(Number) ?? []
+  })
+  const [first, second] = labels
+  expect(
+    first[0] + first[2] <= second[0] ||
+      second[0] + second[2] <= first[0] ||
+      first[1] + first[3] <= second[1] ||
+      second[1] + second[3] <= first[1]
+  ).toBe(true)
   expect(
     container.querySelector('[data-origin-destination="home"]')
   ).toHaveTextContent('Home API')
@@ -248,7 +259,7 @@ it('keeps a source-only map when the target Host was not recorded', async () => 
   expect(container.querySelectorAll('.origin-map-gateway')).toHaveLength(0)
 })
 
-it('animates each streamed Host once and keeps a foreign destination in the automatic world view', async () => {
+it('renders concurrent requests as separate curves while preserving destination counts and deduplicating batches', async () => {
   useAuthStore
     .getState()
     .auth.setUser({ id: 1, username: 'admin', role: 10, quota: 0 })
@@ -261,7 +272,7 @@ it('animates each streamed Host once and keeps a foreign destination in the auto
         source_location_id: 'beijing',
         destination_id: 'home',
         count: 7,
-        last_seen: 100,
+        last_seen: initialTimestamp,
       },
     ],
   })
@@ -272,52 +283,52 @@ it('animates each streamed Host once and keeps a foreign destination in the auto
   ).toBeInTheDocument()
   const batch = {
     cursor: 'dual-host',
-    points: [{ ...beijing, count: 2, last_seen: 101 }],
+    points: [{ ...beijing, count: 4, last_seen: initialTimestamp + 1 }],
     destinations: [
-      { ...home, count: 1, last_seen: 101 },
-      { ...us, last_seen: 101 },
+      { ...home, count: 3, last_seen: initialTimestamp + 1 },
+      { ...us, last_seen: initialTimestamp + 1 },
     ],
     routes: [
       {
         source_location_id: 'beijing',
         destination_id: 'home',
-        count: 1,
-        last_seen: 101,
+        count: 3,
+        last_seen: initialTimestamp + 1,
       },
       {
         source_location_id: 'beijing',
         destination_id: 'us',
         count: 1,
-        last_seen: 101,
+        last_seen: initialTimestamp + 1,
       },
     ],
   }
-  vi.useFakeTimers()
+  vi.useFakeTimers({ now: initialTimestamp * 1000 })
   await act(async () => {
     streams[0].enqueue(
       encoder.encode(`event: origins\ndata: ${JSON.stringify(batch)}\n\n`)
     )
   })
-  expect(container.querySelectorAll('[data-origin-pulse]')).toHaveLength(2)
+  expect(container.querySelectorAll('[data-origin-pulse]')).toHaveLength(4)
   expect(
     container.querySelector('[data-origin-destination="us"]')
   ).toHaveTextContent('US API')
   expect(
     container.querySelector('[data-origin-destination="home"] title')
   ).toHaveTextContent('5 request records')
-  expect(container.querySelectorAll('.origin-map-arrival')).toHaveLength(2)
+  expect(container.querySelectorAll('.origin-map-arrival')).toHaveLength(4)
   const flights = [
     ...container.querySelectorAll<SVGCircleElement>(
       '.origin-map-flight-head:not(.origin-map-flight-glow)'
     ),
   ].map((element) => element.style.offsetPath)
-  expect(new Set(flights).size).toBe(2)
+  expect(new Set(flights).size).toBe(4)
   await act(async () => {
     streams[0].enqueue(
       encoder.encode(`event: origins\ndata: ${JSON.stringify(batch)}\n\n`)
     )
   })
-  expect(container.querySelectorAll('[data-origin-pulse]')).toHaveLength(2)
+  expect(container.querySelectorAll('[data-origin-pulse]')).toHaveLength(4)
   await act(async () => {
     await vi.advanceTimersByTimeAsync(3000)
   })
@@ -418,7 +429,7 @@ it('animates only newly streamed locations without counting a snapshot or replay
   expect(
     view.container.querySelector('[data-origin-route="tokyo"]')
   ).not.toBeInTheDocument()
-  const next = { ...point, last_seen: 101, count: 1 }
+  const next = { ...point, last_seen: initialTimestamp + 1, count: 1 }
   await act(async () => {
     streams[0].enqueue(
       encoder.encode(
@@ -452,21 +463,13 @@ it('animates only newly streamed locations without counting a snapshot or replay
   await act(async () => {
     streams[1].enqueue(
       encoder.encode(
-        `event: origins\ndata: ${JSON.stringify({ cursor: 'next', points: [next] })}\n\n`
-      )
-    )
-  })
-  expect(view.container.querySelector('[data-origin-pulse]')).toBeNull()
-  await act(async () => {
-    streams[1].enqueue(
-      encoder.encode(
-        `event: origins\ndata: ${JSON.stringify({ cursor: 'after-resume', points: [{ ...point, last_seen: 102 }] })}\n\n`
+        `event: origins\ndata: ${JSON.stringify({ cursor: 'after-resume', points: [{ ...point, count: 1, last_seen: initialTimestamp + 2 }] })}\n\n`
       )
     )
   })
   expect(view.container.querySelectorAll('[data-origin-pulse]')).toHaveLength(1)
   expect(
-    view.container.querySelector('[data-origin-pulse="tokyo:102"]')
+    view.container.querySelector('[data-origin-pulse*="after-resume"]')
   ).toBeInTheDocument()
 })
 
@@ -501,7 +504,7 @@ it.each([{ points: [beijing] }, { points: [beijing, shanghai] }])(
   }
 )
 
-it('uses larger markers and heavier routes for greater snapshot request counts', async () => {
+it('keeps source and ingress markers the same size regardless of historical request counts', async () => {
   useAuthStore
     .getState()
     .auth.setUser({ id: 1, username: 'admin', role: 10, quota: 0 })
@@ -514,13 +517,13 @@ it('uses larger markers and heavier routes for greater snapshot request counts',
         source_location_id: 'beijing',
         destination_id: 'home',
         count: 7,
-        last_seen: 100,
+        last_seen: initialTimestamp,
       },
       {
         source_location_id: 'shanghai',
         destination_id: 'home',
         count: 28,
-        last_seen: 100,
+        last_seen: initialTimestamp,
       },
     ],
   })
@@ -534,18 +537,16 @@ it('uses larger markers and heavier routes for greater snapshot request counts',
   const largerMarker = view.container.querySelector(
     '[data-origin-location="shanghai"] .origin-map-dot'
   )
-  expect(Number(largerMarker?.getAttribute('r'))).toBeGreaterThan(
-    Number(smallerMarker?.getAttribute('r'))
+  const ingressMarker = view.container.querySelector(
+    '[data-origin-destination="home"] .origin-map-dot'
   )
-  const smallerRoute = view.container.querySelector(
-    '[data-origin-route="beijing:home"]'
+  expect(Number(smallerMarker?.getAttribute('r'))).toBeGreaterThan(0)
+  expect(largerMarker?.getAttribute('r')).toBe(smallerMarker?.getAttribute('r'))
+  expect(ingressMarker?.getAttribute('r')).toBe(
+    smallerMarker?.getAttribute('r')
   )
-  const largerRoute = view.container.querySelector(
-    '[data-origin-route="shanghai:home"]'
-  )
-  expect(Number(largerRoute?.getAttribute('stroke-width'))).toBeGreaterThan(
-    Number(smallerRoute?.getAttribute('stroke-width'))
-  )
+  expect(view.container.querySelector('[data-origin-route]')).toBeNull()
+  expect(view.container.querySelector('[data-origin-live-route]')).toBeNull()
 })
 
 it('keeps the world view when an overseas location falls outside the displayed top 500', async () => {
@@ -586,11 +587,11 @@ it('shows a new overseas request immediately and keeps the world view until the 
   expect(
     screen.getByRole('group', { name: 'Request origin China map' })
   ).toBeInTheDocument()
-  vi.useFakeTimers()
+  vi.useFakeTimers({ now: initialTimestamp * 1000 })
   await act(async () => {
     streams[0].enqueue(
       encoder.encode(
-        `event: origins\ndata: ${JSON.stringify({ cursor: 'overseas', points: [{ ...point, last_seen: 101 }] })}\n\n`
+        `event: origins\ndata: ${JSON.stringify({ cursor: 'overseas', points: [{ ...point, count: 1, last_seen: initialTimestamp + 1 }] })}\n\n`
       )
     )
   })
@@ -598,7 +599,7 @@ it('shows a new overseas request immediately and keeps the world view until the 
     screen.getByRole('group', { name: 'Request origin world map' })
   ).toBeInTheDocument()
   expect(
-    view.container.querySelector('[data-origin-pulse="tokyo:101"]')
+    view.container.querySelector('[data-origin-pulse*="overseas"]')
   ).toBeInTheDocument()
   expect(screen.getByText('Request records').parentElement).toHaveTextContent(
     '10'
@@ -613,7 +614,7 @@ it('shows a new overseas request immediately and keeps the world view until the 
   expect(screen.getByText('Located').parentElement).toHaveTextContent('7')
 })
 
-it('keeps the gateway readable and shows only the selected source label on a narrow map', async () => {
+it('keeps nearby source names and counts readable on a narrow map and prioritizes the selected city', async () => {
   useAuthStore
     .getState()
     .auth.setUser({ id: 1, username: 'admin', role: 10, quota: 0 })
@@ -639,21 +640,211 @@ it('keeps the gateway readable and shows only the selected source label on a nar
   const map = await screen.findByRole('group', {
     name: 'Request origin China map',
   })
-  expect(within(map).getByText('Home API')).toBeInTheDocument()
+  expect(within(map).getByText('Home API · 5')).toBeInTheDocument()
   expect(
-    view.container.querySelectorAll('.origin-map-location-label')
-  ).toHaveLength(0)
+    view.container.querySelectorAll('.origin-map-location-label').length
+  ).toBeGreaterThan(0)
   await userEvent.click(
     within(map).getByRole('button', {
       name: 'Beijing, China · 7 request records',
     })
   )
   expect(
-    view.container.querySelectorAll('.origin-map-location-label')
-  ).toHaveLength(1)
-  expect(
-    view.container.querySelector('.origin-map-location-label')
+    view.container.querySelector('[data-origin-label="source:beijing"]')
   ).toHaveTextContent('Beijing · 7')
+})
+
+it('keeps configured links hidden until a live request and follows its Host forward chain without sync or logical locations', async () => {
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 1, username: 'admin', role: 10, quota: 0 })
+  useRequestOriginTopologyStore.getState().setTopology(1, {
+    nodes: [
+      {
+        id: 'cf',
+        name: 'Cloudflare ingress',
+        kind: 'ingress',
+        hosts: ['HOME.EXAMPLE.COM:8079', 'cf-new.example.com'],
+        nodeId: '',
+        locationMode: 'logical',
+      },
+      {
+        id: 'us-entry',
+        name: 'US entry',
+        kind: 'ingress',
+        hosts: ['us.example.com'],
+        nodeId: '',
+        locationMode: 'auto',
+      },
+      {
+        id: 'frp',
+        name: 'FRP relay',
+        kind: 'relay',
+        hosts: [],
+        nodeId: '',
+        locationMode: 'manual',
+        location: home.location,
+      },
+      {
+        id: 'home-node',
+        name: 'Home processor',
+        kind: 'processor',
+        hosts: [],
+        nodeId: 'ran-110',
+        locationMode: 'manual',
+        location: home.location,
+      },
+      {
+        id: 'us-node',
+        name: 'US processor',
+        kind: 'processor',
+        hosts: [],
+        nodeId: 'ran-us2',
+        locationMode: 'manual',
+        location: {
+          ...point,
+          country_code: 'US',
+          longitude: -122.3,
+          latitude: 37.7,
+        },
+      },
+    ],
+    edges: [
+      {
+        id: 'cf-home',
+        source: 'cf',
+        target: 'frp',
+        kind: 'forward',
+        label: '',
+      },
+      {
+        id: 'frp-home',
+        source: 'frp',
+        target: 'home-node',
+        kind: 'forward',
+        label: '',
+      },
+      {
+        id: 'us-forward',
+        source: 'us-entry',
+        target: 'us-node',
+        kind: 'forward',
+        label: '',
+      },
+      {
+        id: 'config',
+        source: 'home-node',
+        target: 'us-node',
+        kind: 'config_sync',
+        label: '',
+      },
+      {
+        id: 'usage',
+        source: 'us-node',
+        target: 'home-node',
+        kind: 'usage_sync',
+        label: '',
+      },
+    ],
+  })
+  mockOrigins({
+    ...snapshot,
+    points: [beijing],
+    destinations: [home, us],
+    routes: [
+      {
+        source_location_id: 'beijing',
+        destination_id: 'home',
+        count: 5,
+        last_seen: initialTimestamp,
+      },
+      {
+        source_location_id: 'beijing',
+        destination_id: 'us',
+        count: 2,
+        last_seen: initialTimestamp,
+      },
+    ],
+  })
+  const { container } = renderMap()
+  await screen.findByText('Live')
+  await screen.findByRole('group', { name: 'Request origin world map' })
+  expect(container.querySelector('[data-origin-destination="home"]')).toBeNull()
+  expect(container.querySelectorAll('[data-origin-route]')).toHaveLength(0)
+  expect(container.querySelectorAll('[data-topology-edge]')).toHaveLength(0)
+  expect(container.querySelector('[data-origin-live-route]')).toBeNull()
+  expect(
+    container.querySelector('[data-topology-node="home-node"]')
+  ).toHaveTextContent('ran-110')
+  expect(screen.getByText('Request records').parentElement).toHaveTextContent(
+    '10'
+  )
+  expect(container.querySelector('[data-origin-topology-summary]')).toBeNull()
+  expect(container.querySelectorAll('ol li')).toHaveLength(1)
+  await act(async () => {
+    streams[0].enqueue(
+      encoder.encode(
+        `event: origins\ndata: ${JSON.stringify({
+          cursor: 'new-logical-host',
+          points: [{ ...beijing, count: 1, last_seen: initialTimestamp + 1 }],
+          destinations: [
+            {
+              ...us,
+              destination_id: 'new-cf',
+              host: 'cf-new.example.com',
+              count: 1,
+              last_seen: initialTimestamp + 1,
+            },
+          ],
+          routes: [
+            {
+              source_location_id: 'beijing',
+              destination_id: 'new-cf',
+              count: 1,
+              last_seen: initialTimestamp + 1,
+            },
+          ],
+        })}\n\n`
+      )
+    )
+  })
+  await waitFor(() =>
+    expect(container.querySelectorAll('[data-origin-pulse]')).toHaveLength(1)
+  )
+  expect(
+    container.querySelector('[data-origin-destination="new-cf"]')
+  ).toBeNull()
+  expect(container.querySelectorAll('.origin-map-flight-head')).toHaveLength(0)
+  await act(async () => {
+    streams[0].enqueue(
+      encoder.encode(
+        `event: origins\ndata: ${JSON.stringify({
+          cursor: 'actual-us-request',
+          emitted_at: initialTimestamp + 1,
+          points: [{ ...beijing, count: 1, last_seen: initialTimestamp + 1 }],
+          destinations: [{ ...us, count: 1, last_seen: initialTimestamp + 1 }],
+          routes: [
+            {
+              source_location_id: 'beijing',
+              destination_id: 'us',
+              count: 1,
+              last_seen: initialTimestamp + 1,
+            },
+          ],
+        })}\n\n`
+      )
+    )
+  })
+  const flight = container.querySelector('[data-origin-live-route]')
+  const processor = projectRequestOrigin({ longitude: -122.3, latitude: 37.7 })
+  expect(flight).toHaveAttribute('marker-end')
+  expect(flight?.getAttribute('d')?.match(/Q/g)).toHaveLength(2)
+  expect(
+    flight?.getAttribute('d')?.endsWith(`${processor.x} ${processor.y}`)
+  ).toBe(true)
+  expect(container.querySelectorAll('[data-origin-live-route]')).toHaveLength(1)
+  await userEvent.click(screen.getByRole('button', { name: 'Pause live map' }))
+  expect(container.querySelector('[data-origin-live-route]')).toBeNull()
 })
 
 it('keeps manual zoom through live updates and resets to the current automatic view', async () => {
@@ -668,7 +859,7 @@ it('keeps manual zoom through live updates and resets to the current automatic v
   await act(async () => {
     streams[0].enqueue(
       encoder.encode(
-        `event: origins\ndata: ${JSON.stringify({ cursor: 'manual-overseas', points: [{ ...point, last_seen: 102 }] })}\n\n`
+        `event: origins\ndata: ${JSON.stringify({ cursor: 'manual-overseas', points: [{ ...point, count: 1, last_seen: initialTimestamp + 2 }] })}\n\n`
       )
     )
   })
@@ -804,7 +995,7 @@ it('keeps map explanations in the details tooltip while counts remain visible', 
   expect(screen.getByText('Request records')).toBeInTheDocument()
   await userEvent.hover(screen.getByRole('button', { name: 'Details' }))
   expect(
-    await screen.findByText('Marker size and route width show request counts.')
+    await screen.findByText('Locations in the selected range')
   ).toBeVisible()
 })
 
@@ -825,7 +1016,7 @@ it('keeps real location counts but suppresses pulse motion when reduced motion i
   await act(async () => {
     streams[0].enqueue(
       encoder.encode(
-        `event: origins\ndata: ${JSON.stringify({ cursor: 'next', points: [{ ...point, last_seen: 101 }] })}\n\n`
+        `event: origins\ndata: ${JSON.stringify({ cursor: 'next', points: [{ ...point, count: 1, last_seen: initialTimestamp + 1 }] })}\n\n`
       )
     )
   })

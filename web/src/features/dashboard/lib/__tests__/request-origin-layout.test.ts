@@ -19,12 +19,16 @@ For commercial licensing, please contact support@quantumnous.com
 import { describe, expect, it } from 'vitest'
 
 import {
+  buildRequestOriginForwardPaths,
   calculateRequestOriginLayout,
   clampRequestOriginViewport,
   createRequestOriginRoute,
+  createRequestOriginPulseRoute,
+  placeRequestOriginLabels,
   projectRequestOrigin,
   zoomRequestOriginViewport,
 } from '../request-origin-layout'
+import type { RequestOriginTopology } from '../request-origin-topology'
 
 describe('request origin map layout', () => {
   const destination = { longitude: 110.779997, latitude: 32.570039 }
@@ -113,6 +117,148 @@ describe('request origin map layout', () => {
     }
   })
 
+  it('follows only an unambiguous forward chain for a live Host request', () => {
+    const source = { longitude: 139.69, latitude: 35.68 }
+    const host = {
+      destination_id: 'entry',
+      host: ' API.EXAMPLE.COM:443 ',
+      display_name: '',
+      status: 'located' as const,
+      location_source: 'ip' as const,
+      count: 1,
+      last_seen: 100,
+      location: {
+        ...destination,
+        country_code: 'CN',
+        country: 'China',
+        region: '',
+        city: '',
+      },
+    }
+    const processor = { ...host.location, longitude: 121.47, latitude: 31.23 }
+    const topology: RequestOriginTopology = {
+      nodes: [
+        {
+          id: 'entry',
+          kind: 'ingress',
+          name: 'Entry',
+          hosts: ['api.example.com:443'],
+          nodeId: '',
+          locationMode: 'auto',
+        },
+        {
+          id: 'relay',
+          kind: 'relay',
+          name: 'Relay',
+          hosts: [],
+          nodeId: '',
+          locationMode: 'manual',
+          location: host.location,
+        },
+        {
+          id: 'processor',
+          kind: 'processor',
+          name: 'Processor',
+          hosts: [],
+          nodeId: 'home',
+          locationMode: 'manual',
+          location: processor,
+        },
+      ],
+      edges: [
+        {
+          id: 'first',
+          source: 'entry',
+          target: 'relay',
+          kind: 'forward',
+          label: '',
+        },
+        {
+          id: 'second',
+          source: 'relay',
+          target: 'processor',
+          kind: 'forward',
+          label: '',
+        },
+        {
+          id: 'sync',
+          source: 'entry',
+          target: 'processor',
+          kind: 'config_sync',
+          label: '',
+        },
+      ],
+    }
+    const flight = createRequestOriginPulseRoute(source, host, topology)
+    const arrival = projectRequestOrigin(processor)
+    expect(flight?.arrival).toEqual(arrival)
+    expect(flight?.path.match(/Q/g)).toHaveLength(2)
+    expect(flight?.path.endsWith(`${arrival.x} ${arrival.y}`)).toBe(true)
+    const parallel = [0, 12, -12].map((offset) =>
+      createRequestOriginPulseRoute(source, host, topology, offset)
+    )
+    expect(new Set(parallel.map((route) => route?.path)).size).toBe(3)
+    for (const route of parallel) {
+      expect(route?.arrival).toEqual(arrival)
+      expect(route?.path.split(' Q ')[0]).toBe(flight?.path.split(' Q ')[0])
+      expect(route?.path.endsWith(`${arrival.x} ${arrival.y}`)).toBe(true)
+    }
+    const unknown = createRequestOriginPulseRoute(
+      source,
+      { ...host, host: 'other.example.com' },
+      topology
+    )
+    expect(unknown?.arrival).toEqual(projectRequestOrigin(host.location))
+
+    const unmapped = { ...host, status: 'unmapped' as const }
+    expect(createRequestOriginPulseRoute(source, unmapped, topology)).toBeNull()
+    topology.nodes[0].locationMode = 'manual'
+    topology.nodes[0].location = host.location
+    expect(
+      createRequestOriginPulseRoute(
+        source,
+        { ...unmapped, location: undefined },
+        topology
+      )?.arrival
+    ).toEqual(arrival)
+    topology.nodes[0].locationMode = 'auto'
+
+    topology.edges.push({
+      id: 'branch',
+      source: 'entry',
+      target: 'processor',
+      kind: 'forward',
+      label: '',
+    })
+    expect(
+      createRequestOriginPulseRoute(source, host, topology)?.arrival
+    ).toEqual(projectRequestOrigin(host.location))
+    topology.nodes[0].locationMode = 'logical'
+    expect(createRequestOriginPulseRoute(source, host, topology)).toBeNull()
+    expect(
+      createRequestOriginPulseRoute(
+        source,
+        { ...host, location: undefined },
+        { nodes: [], edges: [] }
+      )
+    ).toBeNull()
+  })
+
+  it('separates parallel vertical routes without moving their geographic endpoints', () => {
+    const source = { ...destination, latitude: 40 }
+    const paths = [12, -12].map((offset) =>
+      createRequestOriginRoute(source, destination, 'above', offset)
+    )
+    const controls = paths.map((path) => path?.split(' Q ')[1].split(' ')[0])
+    expect(new Set(controls).size).toBe(2)
+    for (const path of paths) {
+      const origin = projectRequestOrigin(source)
+      const target = projectRequestOrigin(destination)
+      expect(path?.startsWith(`M ${origin.x} ${origin.y} Q `)).toBe(true)
+      expect(path?.endsWith(`${target.x} ${target.y}`)).toBe(true)
+    }
+  })
+
   it('omits a flight when the source is already at the gateway', () => {
     expect(createRequestOriginRoute(destination, destination)).toBeNull()
   })
@@ -153,6 +299,164 @@ describe('request origin map layout', () => {
     expect(
       clampRequestOriginViewport({ x: -100, y: 480, width: 300, height: 150 })
     ).toEqual({ x: 0, y: 350, width: 300, height: 150 })
+  })
+
+  it('places visible city, ingress and processor labels in one collision-free screen layout', () => {
+    const candidates = [
+      { id: 'offscreen', x: 800, y: 150, width: 130, priority: 100 },
+      { id: 'selected-city', x: 501, y: 150, width: 96, priority: 50 },
+      { id: 'ingress', x: 500, y: 150, width: 150, priority: 40 },
+      { id: 'processor', x: 502, y: 151, width: 120, priority: 30 },
+      { id: 'edge-city', x: 401, y: 101, width: 110, priority: 20 },
+    ]
+    const labels = placeRequestOriginLabels(
+      candidates,
+      { x: 400, y: 100, width: 220, height: 155 },
+      { width: 440, height: 310 }
+    )
+    expect(labels.map((label) => label.id)).toEqual([
+      'selected-city',
+      'ingress',
+      'processor',
+      'edge-city',
+    ])
+    for (const label of labels) {
+      expect(label.left).toBeGreaterThanOrEqual(8)
+      expect(label.top).toBeGreaterThanOrEqual(8)
+      expect(label.left + label.width).toBeLessThanOrEqual(432)
+      expect(label.top + label.height).toBeLessThanOrEqual(302)
+      for (const other of labels) {
+        if (label.id === other.id) continue
+        expect(
+          label.left >= other.left + other.width ||
+            label.left + label.width <= other.left ||
+            label.top >= other.top + other.height ||
+            label.top + label.height <= other.top
+        ).toBe(true)
+      }
+    }
+  })
+
+  it('reveals crowded cities when zooming without changing marker coordinates or text size', () => {
+    const candidates = Array.from({ length: 8 }, (_, index) => ({
+      id: `city-${index}`,
+      x: 500 + index * 5,
+      y: 150,
+      width: 140,
+      priority: 8 - index,
+    }))
+    const canvas = { width: 600, height: 300 }
+    const world = placeRequestOriginLabels(
+      candidates,
+      { x: 0, y: 0, width: 1000, height: 500 },
+      canvas
+    )
+    const detail = placeRequestOriginLabels(
+      candidates,
+      { x: 495, y: 135, width: 50, height: 25 },
+      canvas
+    )
+    expect(detail.length).toBeGreaterThan(world.length)
+    expect(detail.every((label) => label.width === 140)).toBe(true)
+    expect(candidates[0]).toMatchObject({ x: 500, y: 150 })
+  })
+
+  it('keeps complete ingress chains through shared relays and exposes every branch and cycle without counting sync links', () => {
+    const topology: RequestOriginTopology = {
+      nodes: [
+        'domestic',
+        'us',
+        'frp',
+        'home',
+        'branch',
+        'loop-a',
+        'loop-b',
+      ].map((id) => ({
+        id,
+        name: id,
+        kind: id === 'domestic' || id === 'us' ? 'ingress' : 'relay',
+        hosts: [],
+        nodeId: '',
+        locationMode: 'logical',
+      })),
+      edges: [
+        {
+          id: 'dom-frp',
+          source: 'domestic',
+          target: 'frp',
+          kind: 'forward',
+          label: '',
+        },
+        {
+          id: 'us-frp',
+          source: 'us',
+          target: 'frp',
+          kind: 'forward',
+          label: '',
+        },
+        {
+          id: 'frp-home',
+          source: 'frp',
+          target: 'home',
+          kind: 'forward',
+          label: '',
+        },
+        {
+          id: 'sync',
+          source: 'home',
+          target: 'us',
+          kind: 'config_sync',
+          label: '',
+        },
+      ],
+    }
+    expect(
+      buildRequestOriginForwardPaths(topology).map((path) => path.nodes)
+    ).toEqual([
+      ['domestic', 'frp', 'home'],
+      ['us', 'frp', 'home'],
+    ])
+    topology.edges.push(
+      {
+        id: 'frp-branch',
+        source: 'frp',
+        target: 'branch',
+        kind: 'forward',
+        label: '',
+      },
+      {
+        id: 'cycle-a',
+        source: 'loop-a',
+        target: 'loop-b',
+        kind: 'forward',
+        label: '',
+      },
+      {
+        id: 'cycle-b',
+        source: 'loop-b',
+        target: 'loop-a',
+        kind: 'forward',
+        label: '',
+      }
+    )
+    const paths = buildRequestOriginForwardPaths(topology)
+    expect(paths.slice(0, 2).map((path) => path.nodes)).toEqual([
+      ['domestic', 'frp'],
+      ['us', 'frp'],
+    ])
+    expect(paths.find((path) => path.nodes[0] === 'loop-a')?.nodes).toEqual([
+      'loop-a',
+      'loop-b',
+      'loop-a',
+    ])
+    expect(new Set(paths.flatMap((path) => path.edges))).toEqual(
+      new Set(
+        topology.edges
+          .filter((edge) => edge.kind === 'forward')
+          .map((edge) => edge.id)
+      )
+    )
+    expect(paths.length).toBeLessThanOrEqual(topology.edges.length)
   })
 
   it.each([

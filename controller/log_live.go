@@ -17,18 +17,25 @@ type liveLogPage struct {
 	LiveCursor string `json:"live_cursor,omitempty"`
 }
 
+var liveLogShutdown, cancelLiveLogStreams = context.WithCancel(context.Background())
+
+// StopLiveLogStreams releases dashboard subscribers when a gateway drains.
+// Upstream model streams retain their ordinary graceful shutdown lifetime.
+func StopLiveLogStreams() { cancelLiveLogStreams() }
+
 func StreamAllLogChanges(c *gin.Context)  { streamLogChanges(c, true) }
 func StreamUserLogChanges(c *gin.Context) { streamLogChanges(c, false) }
 
 func streamLogChanges(c *gin.Context, all bool) {
-	// A fresh connection checks role and token scopes again. Bound the
-	// database query lifetime too, so rolling deployments can drain.
-	lifetime := 45 * time.Second
-	if expires := middleware.DashboardAccessTokenExpiry(c); expires > 0 {
-		lifetime = min(lifetime, time.Until(time.Unix(expires, 0)))
-	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), lifetime)
+	ctx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()
+	stopShutdown := context.AfterFunc(liveLogShutdown, cancel)
+	defer stopShutdown()
+	if expires := middleware.DashboardAccessTokenExpiry(c); expires > 0 {
+		var expire context.CancelFunc
+		ctx, expire = context.WithDeadline(ctx, time.Unix(expires, 0))
+		defer expire()
+	}
 	filter := logFilterFromQuery(c, all)
 	if err := filter.Validate(); err != nil {
 		common.ApiError(c, err)
@@ -84,14 +91,58 @@ func streamLogChanges(c *gin.Context, all bool) {
 	if !write("ready", struct{}{}) {
 		return
 	}
+	// Statistics are read-side work. A slow aggregate must never hold up live
+	// request progress, heartbeats, or the upstream forwarding path.
+	var statistics <-chan model.Stat
+	if c.Query("stats") == "1" {
+		updates := make(chan model.Stat, 1)
+		statistics = updates
+		statsFilter := filter
+		statsFilter.Live = true
+		var statsUser *int
+		if !all {
+			statsUser = &ownUserID
+		}
+		includeFinance := all && role >= common.RoleAdminUser
+		go func() {
+			ticker := time.NewTicker(30 * time.Second)
+			defer ticker.Stop()
+			for {
+				query := statsFilter
+				if query.EndTimestamp == 0 {
+					query.EndTimestamp = time.Now().Unix()
+				}
+				stat, err := model.SumUsedQuota(ctx, query, statsUser, includeFinance)
+				if err == nil {
+					select {
+					case updates <- stat:
+					case <-ctx.Done():
+						return
+					}
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		}()
+	}
 	check := time.NewTicker(time.Second)
 	defer check.Stop()
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()
+	nextAuthorization := time.Now().Add(30 * time.Second)
 	var activeRevision uint64
 	activeSent := false
 	lastActive := ""
 	for {
+		if !time.Now().Before(nextAuthorization) {
+			if !middleware.RevalidateDashboardStream(c) {
+				return
+			}
+			nextAuthorization = time.Now().Add(30 * time.Second)
+		}
 		refs, next, reset := model.LiveLogChanges(cursor, ownUserID)
 		if reset {
 			write("reset", struct{}{})
@@ -135,6 +186,10 @@ func streamLogChanges(c *gin.Context, all bool) {
 		case <-ctx.Done():
 			return
 		case <-check.C:
+		case stat := <-statistics:
+			if !write("stats", stat) {
+				return
+			}
 		case <-heartbeat.C:
 			// Advance quiet filters on a fixed cadence, without revealing
 			// whether another account has recently received traffic.

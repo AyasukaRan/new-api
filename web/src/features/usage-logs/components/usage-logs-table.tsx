@@ -318,7 +318,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     },
     [commonUsage, isAdmin, clearHistory, navigate]
   )
-  const { view, showLatest } = useLiveUsageLogs({
+  const { view, showLatest, connected } = useLiveUsageLogs({
     snapshot: isPlaceholderData ? undefined : data?.live,
     preset,
     pageSize: pagination.pageSize,
@@ -515,6 +515,8 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
                       commonUsage && !isMobile && layout !== 'cards'
                     }
                     onLiveTotal={view?.exactTotal}
+                    streamConnected={connected}
+                    liveStats={view?.stats}
                   />
                   <LogValueFilterChips />
                 </>

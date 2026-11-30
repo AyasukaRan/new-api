@@ -1,6 +1,7 @@
 package model
 
 import (
+	"os"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -8,6 +9,71 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestFormatLogsIPLocation(t *testing.T) {
+	const other = `{"public_id":9007199254740993,"ip_location":{"city":"stale"},"admin_info":{"admin_only":true},"root_info":{"private":"secret"}}`
+	for _, tc := range []struct {
+		name   string
+		role   int
+		format func([]*Log)
+	}{
+		{"legacy user", common.RoleCommonUser, func(logs []*Log) { formatUserLogs(logs, 0) }},
+		{"user", common.RoleCommonUser, func(logs []*Log) { FormatLogList(logs, common.RoleCommonUser, true) }},
+		{"admin", common.RoleAdminUser, func(logs []*Log) { FormatLogList(logs, common.RoleAdminUser, true) }},
+		{"root", common.RoleRootUser, func(logs []*Log) { FormatLogList(logs, common.RoleRootUser, true) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, ip := range []string{"", "10.0.0.1", "::1", "not-an-ip"} {
+				rows := []*Log{{Ip: ip, Other: other}}
+				tc.format(rows)
+				var projected map[string]common.RawMessage
+				require.NoError(t, common.UnmarshalJsonStr(rows[0].Other, &projected))
+				assert.NotContains(t, projected, "ip_location", ip)
+				assert.Equal(t, "9007199254740993", string(projected["public_id"]))
+				assert.Equal(t, ip, rows[0].Ip)
+				if tc.role < common.RoleAdminUser {
+					assert.NotContains(t, projected, "admin_info")
+				}
+				if tc.role < common.RoleRootUser {
+					assert.NotContains(t, projected, "root_info")
+				}
+			}
+		})
+	}
+
+	t.Run("verified local database", func(t *testing.T) {
+		if os.Getenv("GEOIP_TEST_DATABASE_PATH") == "" {
+			t.Skip("GEOIP_TEST_DATABASE_PATH is not configured for verified database checks")
+		}
+		for _, ip := range []string{"8.8.8.8", "::ffff:8.8.8.8", "2606:4700:4700::1111"} {
+			location, status := common.DefaultGeoIPResolver().Lookup(ip)
+			require.Equal(t, "located", status)
+			require.NotEmpty(t, location.CountryCode)
+			rows := []*Log{{Ip: ip, Other: other}, {Ip: ip}, {Ip: ip, Other: "null"}}
+			FormatLogList(rows, common.RoleAdminUser, true)
+			for _, row := range rows {
+				var projected struct {
+					IPLocation *common.GeoIPLocation `json:"ip_location"`
+				}
+				require.NoError(t, common.UnmarshalJsonStr(row.Other, &projected))
+				require.NotNil(t, projected.IPLocation)
+				assert.Equal(t, location, *projected.IPLocation)
+				assert.NotContains(t, row.Other, "stale")
+				assert.Equal(t, ip, row.Ip)
+			}
+			formatUserLogs(rows, 0)
+			var projected struct {
+				IPLocation *common.GeoIPLocation `json:"ip_location"`
+			}
+			require.NoError(t, common.UnmarshalJsonStr(rows[0].Other, &projected))
+			require.NotNil(t, projected.IPLocation)
+			assert.Equal(t, location, *projected.IPLocation)
+			rows[0].Ip = ""
+			FormatRootLogs(rows[:1])
+			assert.NotContains(t, rows[0].Other, "ip_location", "no location survives when the recorded IP is removed")
+		}
+	})
+}
 
 // TestFormatUserLogsStripsQuotaSaturation verifies the admin-only quota
 // saturation marker (nested under other.admin_info) is removed for non-admin

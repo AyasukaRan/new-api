@@ -223,11 +223,9 @@ func assignDisplayLogIds(logs []*Log, startIdx int) {
 }
 
 func formatUserLogs(logs []*Log, startIdx int) {
+	FormatLogList(logs, common.RoleCommonUser, false)
 	for i := range logs {
-		appendLogErrorSummary(logs[i])
 		logs[i].ChannelName = ""
-		logs[i].UpstreamRequestId = ""
-		logs[i].Other = formatLogOtherJSON(logs[i].Other, logOtherVisibilityUser)
 	}
 	assignDisplayLogIds(logs, startIdx)
 }
@@ -258,7 +256,13 @@ func FormatLogList(logs []*Log, role int, deferBody bool) {
 		if visibility == logOtherVisibilityUser {
 			log.UpstreamRequestId = ""
 		}
-		log.Other = projectLogOtherJSON(log.Other, visibility, deferBody && log.CreatedAt > 0)
+		var ipLocation *common.GeoIPLocation
+		if log.Ip != "" {
+			if location, status := common.DefaultGeoIPResolver().Lookup(log.Ip); status == "located" {
+				ipLocation = &location
+			}
+		}
+		log.Other = projectLogOtherJSONWithIPLocation(log.Other, visibility, deferBody && log.CreatedAt > 0, ipLocation)
 	}
 }
 

@@ -12,10 +12,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
@@ -1302,6 +1304,71 @@ func TestUsageLogClientIPDatabaseMatrix(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPersistentLogStreamStatistics(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gin.SetMode(gin.TestMode)
+		db, _ := newAuditTestDatabase(t, "sqlite", "")
+		sqlDB, err := db.DB()
+		require.NoError(t, err)
+		// Close the database worker before the virtual-time bubble exits.
+		defer sqlDB.Close()
+		useLogExportDatabases(t, db, db, common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
+		require.NoError(t, db.AutoMigrate(&model.Log{}, &model.User{}, &model.UserAccessToken{}, &model.AuditLog{}))
+		user := model.User{Id: 983, Username: "persistent-stream", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1}
+		require.NoError(t, db.Create(&user).Error)
+		const raw = model.AccessTokenPrefix + "persistent-stream-fixture"
+		token := model.UserAccessToken{UserId: user.Id, Name: "stream", TokenHash: model.AccessTokenFingerprint(raw), ExpiresAt: time.Now().Add(time.Hour).Unix()}
+		require.NoError(t, token.SetScopes([]string{"usage:read"}))
+		require.NoError(t, db.Create(&token).Error)
+		require.NoError(t, db.Create(&[]model.Log{
+			{UserId: user.Id, Type: model.LogTypeConsume, CreatedAt: time.Now().Unix(), Quota: 7, PromptTokens: 20, CompletionTokens: 3},
+			{UserId: 984, Type: model.LogTypeConsume, CreatedAt: time.Now().Unix(), Quota: 99, PromptTokens: 100},
+		}).Error)
+		engine := gin.New()
+		engine.GET("/api/log/self/stream", middleware.UserAuth(), StreamUserLogChanges)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		request := httptest.NewRequest(http.MethodGet, "/api/log/self/stream?category=model&stats=1&cursor="+model.LiveLogCursor(), nil).WithContext(ctx)
+		request.Header.Set("Authorization", "Bearer "+raw)
+		recorder := httptest.NewRecorder()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			engine.ServeHTTP(recorder, request)
+		}()
+		// Virtual time verifies the previous 45-second rotation and the
+		// statistics cadence without delaying the test or real model traffic.
+		time.Sleep(65 * time.Second)
+		synctest.Wait()
+		select {
+		case <-done:
+			t.Fatal("live stream rotated while its credential and connection were valid")
+		default:
+		}
+		cancel()
+		synctest.Wait()
+		<-done
+		require.Equal(t, http.StatusOK, recorder.Code)
+		var stats []model.Stat
+		for event := range strings.SplitSeq(recorder.Body.String(), "\n\n") {
+			data, ok := strings.CutPrefix(event, "event: stats\ndata: ")
+			if !ok {
+				continue
+			}
+			var stat model.Stat
+			require.NoError(t, common.UnmarshalJsonStr(data, &stat))
+			stats = append(stats, stat)
+		}
+		require.GreaterOrEqual(t, len(stats), 3)
+		for _, stat := range stats {
+			assert.Equal(t, 7, stat.Quota, "the other account's statistics must not enter this stream")
+			require.NotNil(t, stat.LiveTotal)
+			assert.EqualValues(t, 1, *stat.LiveTotal)
+			assert.Nil(t, stat.Finance)
+		}
+	})
 }
 
 // Exercise the snapshot/stream handoff and replay through the actual log

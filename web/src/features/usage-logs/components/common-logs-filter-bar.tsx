@@ -39,7 +39,7 @@ import {
   type LogColumnFilterKey,
 } from '../lib/filter'
 import { getLogTimePreset, getRelativeLogTimeRange } from '../lib/time-range'
-import type { CommonLogFilters, LogFilterValue } from '../types'
+import type { CommonLogFilters, LogFilterValue, LogStatistics } from '../types'
 import { CommonLogsStats } from './common-logs-stats'
 import { CompactDateTimeRangePicker } from './compact-date-time-range-picker'
 import { ExportLogsDialog } from './dialogs/export-logs-dialog'
@@ -103,6 +103,8 @@ function buildSearchSourceKey(values: {
 interface CommonLogsFilterBarProps<TData> {
   columnFiltersInHeader?: boolean
   onLiveTotal?: (total: number) => void
+  streamConnected?: boolean
+  liveStats?: LogStatistics
   table: Table<TData>
 }
 
@@ -365,6 +367,8 @@ export function CommonLogsFilterBar<TData>(
     <CommonLogsStats
       livePreset={streamPreset}
       onLiveTotal={props.onLiveTotal}
+      streamConnected={Boolean(streamPreset && props.streamConnected)}
+      liveStats={streamPreset ? props.liveStats : undefined}
     />
   )
   const sensitiveToggle = (

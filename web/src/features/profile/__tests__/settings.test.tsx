@@ -36,9 +36,6 @@ const profile: UserProfile = {
   used_quota: 0,
   request_count: 0,
   status: 1,
-  aff_count: 0,
-  aff_quota: 0,
-  aff_history_quota: 0,
   created_time: 0,
 }
 const settings = {
@@ -59,7 +56,8 @@ afterEach(() => vi.restoreAllMocks())
 
 /** The body a PUT sends over the wire: undefined fields are left out. */
 function sentBody(put: { mock: { calls: unknown[][] } }): unknown {
-  return JSON.parse(JSON.stringify(put.mock.calls[0][1]))
+  const serializedBody = JSON.stringify(put.mock.calls[0][1])
+  return JSON.parse(serializedBody)
 }
 
 describe('saving notification settings', () => {
