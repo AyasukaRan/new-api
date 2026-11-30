@@ -108,6 +108,18 @@ func main() {
 	// Verify the local GeoIP file in the background before the first map view,
 	// without delaying relay startup when the optional database is large.
 	go common.DefaultGeoIPResolver().Status()
+	if common.IsMasterNode || common.IsSatellite() {
+		originCtx, stopOrigins := context.WithCancel(context.Background())
+		originDone := make(chan struct{})
+		go func() {
+			defer close(originDone)
+			model.WarmRequestOriginIngressHosts(originCtx)
+		}()
+		defer func() {
+			stopOrigins()
+			<-originDone
+		}()
+	}
 
 	// Warm pricing after channel cache initialization so Advanced Custom
 	// endpoint inference can read cached route settings on first request.

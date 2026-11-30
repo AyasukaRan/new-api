@@ -86,9 +86,11 @@ type Log struct {
 	TokenId             int    `json:"token_id" gorm:"default:0;index"`
 	Group               string `json:"group" gorm:"index"`
 	Ip                  string `json:"ip" gorm:"index;default:''"`
-	RequestId           string `json:"request_id,omitempty" gorm:"type:varchar(64);index:idx_logs_request_id;default:''"`
-	UpstreamRequestId   string `json:"upstream_request_id,omitempty" gorm:"type:varchar(128);index:idx_logs_upstream_request_id;default:''"`
-	Other               string `json:"other"`
+	// NULL is an old row awaiting projection; an empty value is a recorded absence.
+	IngressHost       *string `json:"-" gorm:"type:text"`
+	RequestId         string  `json:"request_id,omitempty" gorm:"type:varchar(64);index:idx_logs_request_id;default:''"`
+	UpstreamRequestId string  `json:"upstream_request_id,omitempty" gorm:"type:varchar(128);index:idx_logs_upstream_request_id;default:''"`
+	Other             string  `json:"other"`
 }
 
 // don't use iota, avoid change log type value
