@@ -54,8 +54,51 @@ import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
 
-type DisplayNameRow = { identifier: string; name: string }
+type DisplayNameRow = { identifier: string; name: string; locationIP?: string }
 type IngressNamesForm = { hosts: DisplayNameRow[]; nodes: DisplayNameRow[] }
+
+function ingressOptionValues(data: IngressNamesForm) {
+  return {
+    RequestIngressHostNames: JSON.stringify(
+      Object.fromEntries(
+        data.hosts
+          .filter((row) => row.name)
+          .map((row) => [row.identifier, row.name])
+      )
+    ),
+    RequestIngressHostLocationIPs: JSON.stringify(
+      Object.fromEntries(
+        data.hosts
+          .filter((row) => row.locationIP)
+          .map((row) => [row.identifier, row.locationIP])
+      )
+    ),
+    NodeDisplayNames: JSON.stringify(
+      Object.fromEntries(data.nodes.map((row) => [row.identifier, row.name]))
+    ),
+  }
+}
+
+function ingressFormValues(
+  options: ReturnType<typeof ingressOptionValues>
+): IngressNamesForm | null {
+  const names = parseDisplayNames(options.RequestIngressHostNames)
+  const locations = parseDisplayNames(options.RequestIngressHostLocationIPs)
+  const nodes = parseDisplayNames(options.NodeDisplayNames)
+  if (!names || !locations || !nodes) return null
+  const hosts = new Map(
+    names.map((row) => [row.identifier, { ...row, locationIP: '' }])
+  )
+  for (const row of locations) {
+    const existing = hosts.get(row.identifier)
+    hosts.set(row.identifier, {
+      identifier: row.identifier,
+      name: existing?.name ?? '',
+      locationIP: row.name,
+    })
+  }
+  return { hosts: [...hosts.values()], nodes }
+}
 
 function parseDisplayNames(value?: string): DisplayNameRow[] | null {
   try {
@@ -95,7 +138,12 @@ function DisplayNameRows(props: {
   const nodeIds = [...new Set([...(props.nodeIds ?? []), ...selectedIds])]
   const canAdd = !node || nodeIds.some((id) => !selectedIds.has(id))
   const addLabel = node ? t('Add node') : t('Add Host')
-  const addRow = () => rows.append({ identifier: '', name: '' })
+  const addRow = () =>
+    rows.append({
+      identifier: '',
+      name: '',
+      ...(!node ? { locationIP: '' } : {}),
+    })
   if (rows.fields.length === 0) {
     return (
       <EmptyState
@@ -131,13 +179,23 @@ function DisplayNameRows(props: {
       {rows.fields.map((row, index) => (
         <div
           key={row.id}
-          className='grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]'
+          className={
+            node
+              ? 'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]'
+              : 'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-3 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_auto]'
+          }
         >
           <FormField
             control={props.control}
             name={`${props.kind}.${index}.identifier`}
             render={({ field }) => (
-              <FormItem className='min-w-0 max-sm:col-span-2'>
+              <FormItem
+                className={
+                  node
+                    ? 'min-w-0 max-sm:col-span-2'
+                    : 'min-w-0 max-lg:col-span-2'
+                }
+              >
                 <FormLabel>{node ? t('Node ID') : t('Ingress Host')}</FormLabel>
                 {node ? (
                   <Select
@@ -197,7 +255,9 @@ function DisplayNameRows(props: {
             control={props.control}
             name={`${props.kind}.${index}.name`}
             render={({ field }) => (
-              <FormItem className='min-w-0'>
+              <FormItem
+                className={node ? 'min-w-0' : 'min-w-0 max-lg:col-span-2'}
+              >
                 <FormLabel>{t('Display Name')}</FormLabel>
                 <FormControl>
                   <Input {...field} disabled={props.disabled} />
@@ -206,6 +266,30 @@ function DisplayNameRows(props: {
               </FormItem>
             )}
           />
+          {!node && (
+            <FormField
+              control={props.control}
+              name={`hosts.${index}.locationIP`}
+              render={({ field }) => (
+                <FormItem className='min-w-0 max-sm:col-start-1'>
+                  <FormLabel>{t('Location IP (optional)')}</FormLabel>
+                  <FormControl>
+                    <Input
+                      {...field}
+                      value={field.value ?? ''}
+                      className='font-mono text-xs'
+                      placeholder={t('Auto')}
+                      autoCapitalize='none'
+                      autoCorrect='off'
+                      spellCheck={false}
+                      disabled={props.disabled}
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          )}
           <Button
             type='button'
             variant='ghost'
@@ -246,8 +330,12 @@ function IngressNamesEditor(props: { defaults: IngressNamesForm }) {
   })
   // Option refetches must not overwrite the other mapping while either is being edited.
   const [saved, setSaved] = useState(props.defaults)
+  const [savedOptions, setSavedOptions] = useState(() =>
+    ingressOptionValues(props.defaults)
+  )
   const hostError = t('Invalid request ingress Host names')
   const nodeError = t('Invalid node display names')
+  const locationError = t('Invalid request ingress Host location IPs')
   const nameSchema = (message: string) =>
     z
       .string()
@@ -268,7 +356,24 @@ function IngressNamesEditor(props: { defaults: IngressNamesForm }) {
               .min(1, hostError)
               .max(260, hostError)
               .refine((host) => !/[\s/?#@\\]/.test(host), hostError),
-            name: nameSchema(hostError),
+            name: z
+              .string()
+              .trim()
+              .refine(
+                (name) => [...name].length <= 80 && !/\p{Cc}/u.test(name),
+                hostError
+              ),
+            locationIP: z
+              .string()
+              .trim()
+              .refine(
+                (value) =>
+                  !value ||
+                  z.ipv4().safeParse(value).success ||
+                  z.ipv6().safeParse(value).success,
+                locationError
+              )
+              .optional(),
           })
         )
         .max(100, hostError),
@@ -294,6 +399,13 @@ function IngressNamesEditor(props: { defaults: IngressNamesForm }) {
       for (const kind of ['hosts', 'nodes'] as const) {
         const seen = new Set<string>()
         for (const [index, row] of data[kind].entries()) {
+          if (kind === 'hosts' && !row.name && !data.hosts[index].locationIP) {
+            context.addIssue({
+              code: 'custom',
+              message: t('Enter a display name or location IP'),
+              path: [kind, index, 'name'],
+            })
+          }
           const key =
             kind === 'hosts'
               ? row.identifier.toLowerCase().replace(/\.(?=:|$)/, '')
@@ -324,23 +436,30 @@ function IngressNamesEditor(props: { defaults: IngressNamesForm }) {
     lastSeenDefaults.current = serializedDefaults
     if (isDirty || isSubmitting) return
     setSaved(props.defaults)
+    setSavedOptions(ingressOptionValues(props.defaults))
     form.reset(props.defaults)
   }, [serializedDefaults, props.defaults, isDirty, isSubmitting, form])
   const handleSubmit = form.handleSubmit(async (data) => {
     try {
-      for (const kind of ['hosts', 'nodes'] as const) {
-        if (JSON.stringify(data[kind]) === JSON.stringify(saved[kind])) continue
+      const options = ingressOptionValues(data)
+      const nextSaved = { ...savedOptions }
+      for (const key of [
+        'RequestIngressHostNames',
+        'RequestIngressHostLocationIPs',
+        'NodeDisplayNames',
+      ] as const) {
+        if (options[key] === nextSaved[key]) continue
         await update.mutateAsync({
-          key:
-            kind === 'hosts' ? 'RequestIngressHostNames' : 'NodeDisplayNames',
-          value: JSON.stringify(
-            Object.fromEntries(
-              data[kind].map((row) => [row.identifier, row.name])
-            )
-          ),
+          key,
+          value: options[key],
         })
-        setSaved((previous) => ({ ...previous, [kind]: data[kind] }))
+        nextSaved[key] = options[key]
+        setSavedOptions({ ...nextSaved })
+        setSaved(ingressFormValues(nextSaved) ?? data)
         void queryClient.invalidateQueries({ queryKey: ['logs'] })
+        void queryClient.invalidateQueries({
+          queryKey: ['dashboard', 'request-origins'],
+        })
       }
       // Wait for the final snapshot so an earlier option response cannot restore old names.
       await queryClient.invalidateQueries({ queryKey: ['system-options'] })
@@ -364,6 +483,11 @@ function IngressNamesEditor(props: { defaults: IngressNamesForm }) {
           <p className='text-muted-foreground text-sm'>
             {t(
               'Name the Host used to access the gateway. Include the port when present; do not enter a URL or path. Names are visible only to administrators.'
+            )}
+          </p>
+          <p className='text-muted-foreground text-sm'>
+            {t(
+              'Location IP only changes the map location. Leave it empty to locate the Host automatically; for a CDN, enter the gateway public IP.'
             )}
           </p>
           <DisplayNameRows
@@ -424,25 +548,27 @@ function IngressNamesEditor(props: { defaults: IngressNamesForm }) {
 export function RequestIngressSection(props: {
   value?: string
   nodeNames?: string
+  locationIPs?: string
 }) {
   const { t } = useTranslation()
-  const hosts = parseDisplayNames(props.value)
-  const nodes = parseDisplayNames(props.nodeNames)
+  const defaults = ingressFormValues({
+    RequestIngressHostNames: props.value || '{}',
+    RequestIngressHostLocationIPs: props.locationIPs || '{}',
+    NodeDisplayNames: props.nodeNames || '{}',
+  })
   return (
     <SettingsSection title={t('Request ingress')}>
-      {hosts === null || nodes === null ? (
+      {defaults === null ? (
         <>
           <SettingsPageFormActions onSave={() => undefined} isSaveDisabled />
           <Alert variant='destructive'>
             <AlertDescription>
-              {hosts === null
-                ? t('Saved ingress names could not be read.')
-                : t('Saved node names could not be read.')}
+              {t('Saved ingress configuration could not be read.')}
             </AlertDescription>
           </Alert>
         </>
       ) : (
-        <IngressNamesEditor defaults={{ hosts, nodes }} />
+        <IngressNamesEditor defaults={defaults} />
       )}
     </SettingsSection>
   )

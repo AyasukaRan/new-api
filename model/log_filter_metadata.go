@@ -48,6 +48,27 @@ func MigrateLogFilterIndexes() error {
 		defer db.Exec("SELECT pg_advisory_unlock(" + lock + ")")
 
 		var installed bool
+		if err := db.Raw("SELECT to_regprocedure('new_api_log_ingress_host_v1(text)') IS NOT NULL").Scan(&installed).Error; err != nil {
+			return err
+		}
+		if !installed {
+			const extractIngress = `CREATE FUNCTION new_api_log_ingress_host_v1(metadata text)
+RETURNS text LANGUAGE plpgsql IMMUTABLE STRICT AS $$
+DECLARE document json; value json;
+BEGIN
+	IF metadata = '' THEN RETURN NULL; END IF;
+	document := metadata::json;
+	value := document -> 'root_info' -> 'ingress_host';
+	IF json_typeof(value) = 'string' AND value #>> '{}' <> '' THEN RETURN value #>> '{}'; END IF;
+	value := document -> 'admin_info' -> 'ingress_host';
+	IF json_typeof(value) = 'string' THEN RETURN value #>> '{}'; END IF;
+	RETURN NULL;
+EXCEPTION WHEN data_exception OR program_limit_exceeded THEN RETURN NULL;
+END; $$`
+			if err := db.Exec(extractIngress).Error; err != nil {
+				return err
+			}
+		}
 		if err := db.Raw("SELECT to_regprocedure('new_api_log_text_v1(text,text)') IS NOT NULL").Scan(&installed).Error; err != nil {
 			return err
 		}

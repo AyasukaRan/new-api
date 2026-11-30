@@ -365,6 +365,7 @@ export type BillingSettings = {
 
 export type OperationsSettings = {
   RequestIngressHostNames: string
+  RequestIngressHostLocationIPs: string
   NodeDisplayNames: string
   RequestSourceRules: string
   ErrorRecognitionRules: string

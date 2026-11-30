@@ -27,13 +27,45 @@ import { isDomesticRequestOrigin } from '../lib/request-origin-layout'
 import {
   getRequestOrigins,
   isRequestOriginPoint,
+  isRequestOriginDestination,
+  isRequestOriginRoute,
   streamRequestOrigins,
   type RequestOriginPoint,
+  type RequestOriginDestination,
+  type RequestOriginsSnapshot,
   type RequestOriginsParams,
 } from '../lib/request-origins-api'
 
 export interface RequestOriginPulse extends RequestOriginPoint {
   pulse_id: string
+  destination?: RequestOriginDestination
+}
+
+type ActivityLocation = Pick<
+  RequestOriginPoint,
+  'location_id' | 'country_code' | 'last_seen'
+>
+
+function requestActivityLocations(
+  snapshot?: Pick<RequestOriginsSnapshot, 'points' | 'destinations'>
+): ActivityLocation[] {
+  return [
+    ...(snapshot?.points ?? []).map((point) => ({
+      ...point,
+      location_id: `source:${point.location_id}`,
+    })),
+    ...(snapshot?.destinations ?? []).flatMap((destination) =>
+      destination.location
+        ? [
+            {
+              location_id: `destination:${destination.destination_id}`,
+              country_code: destination.location.country_code,
+              last_seen: destination.last_seen,
+            },
+          ]
+        : []
+    ),
+  ]
 }
 
 type StreamStatus =
@@ -55,14 +87,16 @@ export function useRequestOrigins(options: {
   const [activity, setActivity] = useState<{
     scope: string
     pulses: RequestOriginPulse[]
-    pendingInternational: RequestOriginPoint[]
+    destinations: RequestOriginDestination[]
+    pendingInternational: ActivityLocation[]
     status: StreamStatus
   }>()
   const checkpoint = useRef<{
     scope: string
     cursor: string
     seen: Set<string>
-    pendingInternational: RequestOriginPoint[]
+    destinations: RequestOriginDestination[]
+    pendingInternational: ActivityLocation[]
     refreshingInternational: boolean
   }>(undefined)
   const requestedStart = options.params?.start_timestamp
@@ -111,10 +145,37 @@ export function useRequestOrigins(options: {
     if (!query.isFetching) return query.refetch()
   })
   const ready = query.data?.geoip_available === true
+  const destinations = useMemo(() => {
+    const byId = new Map(
+      (query.data?.destinations ?? []).map((destination) => [
+        destination.destination_id,
+        destination,
+      ])
+    )
+    if (activity?.scope === scope) {
+      for (const destination of activity.destinations) {
+        if (
+          destination.last_seen >= (query.data?.sample_start ?? 0) &&
+          destination.last_seen >
+            (byId.get(destination.destination_id)?.last_seen ?? 0)
+        ) {
+          const confirmed = byId.get(destination.destination_id)
+          byId.set(destination.destination_id, {
+            ...destination,
+            count: confirmed?.count ?? destination.count,
+          })
+        }
+      }
+    }
+    return [...byId.values()]
+  }, [query.data, activity, scope])
   const hasInternationalActivity = useMemo(() => {
     if (activity?.scope !== scope) return false
     const confirmed = new Map(
-      query.data?.points.map((point) => [point.location_id, point.last_seen])
+      requestActivityLocations(query.data).map((point) => [
+        point.location_id,
+        point.last_seen,
+      ])
     )
     return activity.pendingInternational.some(
       (point) =>
@@ -129,6 +190,7 @@ export function useRequestOrigins(options: {
         scope,
         status: options.paused ? 'paused' : 'history',
         pulses: [],
+        destinations: previous?.scope === scope ? previous.destinations : [],
         pendingInternational:
           previous?.scope === scope ? previous.pendingInternational : [],
       }))
@@ -144,12 +206,17 @@ export function useRequestOrigins(options: {
       checkpoint.current = {
         scope,
         cursor: latestSnapshot()?.cursor ?? '',
-        seen: new Set(
-          latestSnapshot()?.points.map(
+        seen: new Set([
+          ...(latestSnapshot()?.points ?? []).map(
             (point) => `${point.location_id}:${point.last_seen}`
-          )
-        ),
+          ),
+          ...(latestSnapshot()?.routes ?? []).map(
+            (route) =>
+              `${route.source_location_id}:${route.destination_id}:${route.last_seen}`
+          ),
+        ]),
         pendingInternational: [],
+        destinations: [],
         refreshingInternational: false,
       }
     }
@@ -167,6 +234,7 @@ export function useRequestOrigins(options: {
             ? previous.pulses
             : [],
         pendingInternational: current.pendingInternational,
+        destinations: current.destinations,
       }))
     const connect = async () => {
       if (stopped || active || document.hidden) return
@@ -200,11 +268,19 @@ export function useRequestOrigins(options: {
             const batch = JSON.parse(event.data) as {
               cursor?: string
               points?: unknown[]
+              destinations?: unknown[]
+              routes?: unknown[]
             }
             if (
               !batch.cursor ||
               !Array.isArray(batch.points) ||
-              !batch.points.every(isRequestOriginPoint)
+              !batch.points.every(isRequestOriginPoint) ||
+              (batch.destinations !== undefined &&
+                (!Array.isArray(batch.destinations) ||
+                  !batch.destinations.every(isRequestOriginDestination))) ||
+              (batch.routes !== undefined &&
+                (!Array.isArray(batch.routes) ||
+                  !batch.routes.every(isRequestOriginRoute)))
             ) {
               reset = true
               connection.abort()
@@ -213,11 +289,73 @@ export function useRequestOrigins(options: {
             cursor = batch.cursor
             current.cursor = cursor
             const pulses: RequestOriginPulse[] = []
+            const snapshot = latestSnapshot()
+            const confirmedDestinations = new Map(
+              (snapshot?.destinations ?? []).map((destination) => [
+                destination.destination_id,
+                destination.last_seen,
+              ])
+            )
+            current.destinations = [
+              ...new Map(
+                [
+                  ...current.destinations.filter(
+                    (destination) =>
+                      destination.last_seen >= (snapshot?.sample_start ?? 0) &&
+                      destination.last_seen >
+                        (confirmedDestinations.get(
+                          destination.destination_id
+                        ) ?? 0)
+                  ),
+                  ...(batch.destinations ?? []),
+                ].map((destination) => [
+                  destination.destination_id,
+                  destination,
+                ])
+              ).values(),
+            ].slice(-500)
+            const destinations = new Map(
+              [
+                ...(snapshot?.destinations ?? []),
+                ...(batch.destinations ?? []),
+              ].map((destination) => [destination.destination_id, destination])
+            )
+            const sourcePoints = new Map(
+              [...(snapshot?.points ?? []), ...batch.points].map((point) => [
+                point.location_id,
+                point,
+              ])
+            )
+            const routedSources = new Set<string>()
+            for (const route of batch.routes ?? []) {
+              const source = sourcePoints.get(route.source_location_id)
+              const destination = destinations.get(route.destination_id)
+              if (
+                !source ||
+                !destination?.location ||
+                destination.status !== 'located'
+              ) {
+                continue
+              }
+              routedSources.add(source.location_id)
+              const key = `${route.source_location_id}:${route.destination_id}:${route.last_seen}`
+              if (seen.has(key)) continue
+              seen.add(key)
+              pulses.push({
+                ...source,
+                count: route.count,
+                last_seen: route.last_seen,
+                pulse_id: key,
+                destination,
+              })
+            }
             for (const point of batch.points) {
               const key = `${point.location_id}:${point.last_seen}`
               if (seen.has(key)) continue
               seen.add(key)
-              pulses.push({ ...point, pulse_id: key })
+              if (!routedSources.has(point.location_id)) {
+                pulses.push({ ...point, pulse_id: key })
+              }
             }
             while (seen.size > 1000) {
               const oldest = seen.values().next()
@@ -225,9 +363,8 @@ export function useRequestOrigins(options: {
               seen.delete(oldest.value)
             }
             if (!pulses.length) return
-            const snapshot = latestSnapshot()
             const confirmed = new Map(
-              snapshot?.points.map((point) => [
+              requestActivityLocations(snapshot).map((point) => [
                 point.location_id,
                 point.last_seen,
               ])
@@ -242,7 +379,10 @@ export function useRequestOrigins(options: {
                 .map((point) => [point.location_id, point])
             )
             const hadPending = pending.size > 0
-            for (const point of pulses) {
+            for (const point of requestActivityLocations({
+              points: batch.points,
+              destinations: batch.destinations,
+            })) {
               if (
                 !isDomesticRequestOrigin(point) &&
                 point.last_seen >= (snapshot?.sample_start ?? 0) &&
@@ -256,6 +396,7 @@ export function useRequestOrigins(options: {
               scope,
               status: 'live',
               pendingInternational: current.pendingInternational,
+              destinations: current.destinations,
               pulses: [
                 ...(previous?.scope === scope ? previous.pulses : []),
                 ...pulses,
@@ -264,7 +405,9 @@ export function useRequestOrigins(options: {
             if (
               !hadPending &&
               pending.size > 0 &&
-              snapshot?.points.every(isDomesticRequestOrigin) &&
+              requestActivityLocations(snapshot).every(
+                isDomesticRequestOrigin
+              ) &&
               !current.refreshingInternational
             ) {
               const refresh = reloadInternational()
@@ -319,6 +462,7 @@ export function useRequestOrigins(options: {
           status: 'paused',
           pulses: [],
           pendingInternational: current.pendingInternational,
+          destinations: current.destinations,
         })
       } else {
         void reload()
@@ -348,5 +492,6 @@ export function useRequestOrigins(options: {
     isAdmin,
     live,
     hasInternationalActivity,
+    destinations,
   }
 }

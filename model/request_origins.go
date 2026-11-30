@@ -13,14 +13,15 @@ const RequestOriginsSampleLimit = 50000
 // RequestOriginRow is deliberately limited to the columns needed for GeoIP;
 // request bodies, credentials and billing metadata never enter this query.
 type RequestOriginRow struct {
-	Id        int
-	UserId    int
-	Ip        string
-	CreatedAt int64
-	RequestId string
+	Id          int
+	UserId      int
+	Ip          string
+	CreatedAt   int64
+	RequestId   string
+	IngressHost string
 }
 
-func GetRequestOriginRows(ctx context.Context, filter LogFilter, userID int, refs []LiveLogRef) ([]RequestOriginRow, bool, error) {
+func GetRequestOriginRows(ctx context.Context, filter LogFilter, userID int, refs []LiveLogRef, includeIngress bool) ([]RequestOriginRow, bool, error) {
 	filter.Category = "model"
 	filter.Source = LogSourceUsage
 	tx := LOG_DB.WithContext(ctx).Model(&Log{})
@@ -35,7 +36,11 @@ func GetRequestOriginRows(ctx context.Context, filter LogFilter, userID int, ref
 	if err != nil {
 		return nil, false, err
 	}
-	tx = tx.Select("logs.id, logs.user_id, logs.ip, logs.created_at, logs.request_id")
+	columns := "logs.id, logs.user_id, logs.ip, logs.created_at, logs.request_id"
+	if includeIngress {
+		columns += ", " + logIngressHostSQL() + " AS ingress_host"
+	}
+	tx = tx.Select(columns)
 	order := "logs.created_at desc, logs.id desc"
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		order = clickHouseLogOrder("logs.")
@@ -78,4 +83,23 @@ func GetRequestOriginRows(ctx context.Context, filter LogFilter, userID int, ref
 		rows = append(rows, part...)
 	}
 	return rows, false, nil
+}
+
+func logIngressHostSQL() string {
+	if common.UsingLogDatabase(common.DatabaseTypePostgreSQL) {
+		return "new_api_log_ingress_host_v1(logs.other)"
+	}
+	root := logTransportFact("string", "root_info", "ingress_host")
+	admin := logTransportFact("string", "admin_info", "ingress_host")
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		const doc = "ifNull(logs.other, '')"
+		root = "if(JSONType(" + doc + ", 'root_info', 'ingress_host') = 'String', " + root + ", '')"
+		admin = "if(JSONType(" + doc + ", 'admin_info', 'ingress_host') = 'String', " + admin + ", '')"
+	}
+	if common.UsingLogDatabase(common.DatabaseTypeSQLite) {
+		const doc = "(CASE WHEN json_valid(logs.other) THEN logs.other ELSE '{}' END)"
+		root = "CASE WHEN json_type(" + doc + ", '$.root_info.ingress_host') = 'text' THEN json_extract(" + doc + ", '$.root_info.ingress_host') ELSE '' END"
+		admin = "CASE WHEN json_type(" + doc + ", '$.admin_info.ingress_host') = 'text' THEN json_extract(" + doc + ", '$.admin_info.ingress_host') ELSE '' END"
+	}
+	return "COALESCE(NULLIF(" + root + ", ''), " + admin + ")"
 }

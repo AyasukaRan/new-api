@@ -34,6 +34,7 @@ import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 
 import type {
+  RequestOriginDestination,
   RequestOriginPoint,
   RequestOriginsSnapshot,
 } from '../../../lib/request-origins-api'
@@ -84,6 +85,33 @@ const shanghai: RequestOriginPoint = {
   longitude: 121.47,
   latitude: 31.23,
   count: 28,
+}
+const home: RequestOriginDestination = {
+  destination_id: 'home',
+  host: 'home.example.com:8079',
+  display_name: 'Home API',
+  location: { ...beijing, city: 'Shiyan', latitude: 32.57, longitude: 110.78 },
+  status: 'located',
+  location_source: 'override',
+  count: 5,
+  last_seen: 100,
+}
+const us: RequestOriginDestination = {
+  ...home,
+  destination_id: 'us',
+  host: 'us.example.com',
+  display_name: 'US API',
+  location: {
+    ...point,
+    country_code: 'US',
+    country: 'United States',
+    city: 'Los Angeles',
+    region: 'California',
+    latitude: 34.05,
+    longitude: -118.24,
+  },
+  location_source: 'dns',
+  count: 2,
 }
 
 beforeEach(async () => {
@@ -144,6 +172,186 @@ function renderMap(props: Parameters<typeof RequestOriginMap>[0] = {}) {
     </QueryClientProvider>
   )
 }
+
+it('draws separate weighted Host destinations without duplicating source rankings or inventing missing routes', async () => {
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 1, username: 'admin', role: 10, quota: 0 })
+  mockOrigins({
+    ...snapshot,
+    points: [beijing],
+    destinations: [
+      home,
+      { ...us, count: 1 },
+      {
+        ...us,
+        destination_id: 'us2',
+        host: 'us2.example.com',
+        display_name: 'US2 API',
+        location: {
+          ...point,
+          ...us.location,
+          latitude: 34.0549,
+          longitude: -118.243,
+        },
+        count: 1,
+      },
+    ],
+    routes: [
+      {
+        source_location_id: 'beijing',
+        destination_id: 'home',
+        count: 5,
+        last_seen: 100,
+      },
+      {
+        source_location_id: 'beijing',
+        destination_id: 'us',
+        count: 1,
+        last_seen: 100,
+      },
+      {
+        source_location_id: 'beijing',
+        destination_id: 'us2',
+        count: 1,
+        last_seen: 100,
+      },
+    ],
+  })
+  const { container } = renderMap()
+  await screen.findByRole('group', { name: 'Request origin world map' })
+  expect(container.querySelectorAll('[data-origin-route]')).toHaveLength(3)
+  const labels = ['us', 'us2'].map((id) =>
+    container.querySelector(`[data-origin-destination="${id}"] text`)
+  )
+  expect(
+    Math.abs(
+      Number(labels[0]?.getAttribute('y')) -
+        Number(labels[1]?.getAttribute('y'))
+    )
+  ).toBeGreaterThan(15)
+  expect(
+    container.querySelector('[data-origin-destination="home"]')
+  ).toHaveTextContent('Home API')
+  expect(
+    container.querySelector('[data-origin-destination="us"]')
+  ).toHaveTextContent('us.example.com')
+  expect(container.querySelectorAll('ol li')).toHaveLength(1)
+  expect(screen.queryByText('Shiyan, Hubei · Gateway')).not.toBeInTheDocument()
+})
+
+it('keeps a source-only map when the target Host was not recorded', async () => {
+  mockOrigins({ ...snapshot, points: [beijing], destinations: [], routes: [] })
+  const { container } = renderMap()
+  await screen.findByRole('group', { name: 'Request origin China map' })
+  expect(container.querySelectorAll('[data-origin-route]')).toHaveLength(0)
+  expect(container.querySelectorAll('.origin-map-gateway')).toHaveLength(0)
+})
+
+it('animates each streamed Host once and keeps a foreign destination in the automatic world view', async () => {
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 1, username: 'admin', role: 10, quota: 0 })
+  mockOrigins({
+    ...snapshot,
+    points: [beijing],
+    destinations: [home],
+    routes: [
+      {
+        source_location_id: 'beijing',
+        destination_id: 'home',
+        count: 7,
+        last_seen: 100,
+      },
+    ],
+  })
+  const { container } = renderMap()
+  await screen.findByText('Live')
+  expect(
+    screen.getByRole('group', { name: 'Request origin China map' })
+  ).toBeInTheDocument()
+  const batch = {
+    cursor: 'dual-host',
+    points: [{ ...beijing, count: 2, last_seen: 101 }],
+    destinations: [
+      { ...home, count: 1, last_seen: 101 },
+      { ...us, last_seen: 101 },
+    ],
+    routes: [
+      {
+        source_location_id: 'beijing',
+        destination_id: 'home',
+        count: 1,
+        last_seen: 101,
+      },
+      {
+        source_location_id: 'beijing',
+        destination_id: 'us',
+        count: 1,
+        last_seen: 101,
+      },
+    ],
+  }
+  vi.useFakeTimers()
+  await act(async () => {
+    streams[0].enqueue(
+      encoder.encode(`event: origins\ndata: ${JSON.stringify(batch)}\n\n`)
+    )
+  })
+  expect(container.querySelectorAll('[data-origin-pulse]')).toHaveLength(2)
+  expect(
+    container.querySelector('[data-origin-destination="us"]')
+  ).toHaveTextContent('US API')
+  expect(
+    container.querySelector('[data-origin-destination="home"] title')
+  ).toHaveTextContent('5 request records')
+  expect(container.querySelectorAll('.origin-map-arrival')).toHaveLength(2)
+  const flights = [
+    ...container.querySelectorAll<SVGCircleElement>(
+      '.origin-map-flight-head:not(.origin-map-flight-glow)'
+    ),
+  ].map((element) => element.style.offsetPath)
+  expect(new Set(flights).size).toBe(2)
+  await act(async () => {
+    streams[0].enqueue(
+      encoder.encode(`event: origins\ndata: ${JSON.stringify(batch)}\n\n`)
+    )
+  })
+  expect(container.querySelectorAll('[data-origin-pulse]')).toHaveLength(2)
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(3000)
+  })
+  expect(container.querySelectorAll('[data-origin-pulse]')).toHaveLength(0)
+  expect(
+    screen.getByRole('group', { name: 'Request origin world map' })
+  ).toBeInTheDocument()
+})
+
+it('shows Chinese city labels without changing source identity and preserves original names on hover', async () => {
+  await i18next.changeLanguage('zhCN')
+  mockOrigins({
+    ...snapshot,
+    points: [{ ...beijing, city_zh: '北京', region_zh: '北京' }],
+  })
+  const { container } = renderMap({
+    params: { start_timestamp: 50, end_timestamp: 200 },
+  })
+  await waitFor(() =>
+    expect(
+      container.querySelector('[data-origin-location="beijing"]')
+    ).toBeInTheDocument()
+  )
+  expect(container.querySelector('ol li')).toHaveTextContent('北京')
+  expect(container.querySelector('ol li button')).toHaveAttribute(
+    'title',
+    expect.stringContaining('Beijing')
+  )
+  expect(container.querySelectorAll('ol li')).toHaveLength(1)
+  await act(async () => {
+    await i18next.changeLanguage('en')
+  })
+  expect(container.querySelector('ol li')).toHaveTextContent('Beijing')
+})
 
 it('uses the personal endpoint and omits a forged user filter for an ordinary member', async () => {
   const get = mockOrigins()
@@ -209,7 +417,7 @@ it('animates only newly streamed locations without counting a snapshot or replay
   expect(view.container.querySelector('[data-origin-pulse]')).toBeNull()
   expect(
     view.container.querySelector('[data-origin-route="tokyo"]')
-  ).toBeInTheDocument()
+  ).not.toBeInTheDocument()
   const next = { ...point, last_seen: 101, count: 1 }
   await act(async () => {
     streams[0].enqueue(
@@ -219,10 +427,7 @@ it('animates only newly streamed locations without counting a snapshot or replay
     )
   })
   expect(view.container.querySelectorAll('[data-origin-pulse]')).toHaveLength(1)
-  expect(
-    view.container.querySelector<SVGCircleElement>('.origin-map-flight-head')
-      ?.style.offsetPath
-  ).toMatch(/^path\("M /)
+  expect(view.container.querySelector('.origin-map-flight-head')).toBeNull()
   await act(async () => {
     streams[0].enqueue(
       encoder.encode(
@@ -277,7 +482,9 @@ it.each([{ points: [beijing] }, { points: [beijing, shanghai] }])(
     })
     expect(map).toHaveAttribute('data-origin-map-mode', 'china')
     expect(map).not.toHaveAttribute('viewBox', '0 0 1000 500')
-    expect(within(map).getByText('Shiyan, Hubei · Gateway')).toBeInTheDocument()
+    expect(
+      within(map).queryByText('Shiyan, Hubei · Gateway')
+    ).not.toBeInTheDocument()
     expect(view.container.querySelector('[data-origin-pulse]')).toBeNull()
     const marker = within(map).getByRole('button', {
       name: 'Beijing, China · 7 request records',
@@ -295,9 +502,27 @@ it.each([{ points: [beijing] }, { points: [beijing, shanghai] }])(
 )
 
 it('uses larger markers and heavier routes for greater snapshot request counts', async () => {
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 1, username: 'admin', role: 10, quota: 0 })
   mockOrigins({
     ...snapshot,
     points: [beijing, shanghai],
+    destinations: [home],
+    routes: [
+      {
+        source_location_id: 'beijing',
+        destination_id: 'home',
+        count: 7,
+        last_seen: 100,
+      },
+      {
+        source_location_id: 'shanghai',
+        destination_id: 'home',
+        count: 28,
+        last_seen: 100,
+      },
+    ],
   })
   const view = renderMap({
     params: { start_timestamp: 50, end_timestamp: 200 },
@@ -313,10 +538,10 @@ it('uses larger markers and heavier routes for greater snapshot request counts',
     Number(smallerMarker?.getAttribute('r'))
   )
   const smallerRoute = view.container.querySelector(
-    '[data-origin-route="beijing"]'
+    '[data-origin-route="beijing:home"]'
   )
   const largerRoute = view.container.querySelector(
-    '[data-origin-route="shanghai"]'
+    '[data-origin-route="shanghai:home"]'
   )
   expect(Number(largerRoute?.getAttribute('stroke-width'))).toBeGreaterThan(
     Number(smallerRoute?.getAttribute('stroke-width'))
@@ -389,6 +614,9 @@ it('shows a new overseas request immediately and keeps the world view until the 
 })
 
 it('keeps the gateway readable and shows only the selected source label on a narrow map', async () => {
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 1, username: 'admin', role: 10, quota: 0 })
   vi.spyOn(SVGElement.prototype, 'getBoundingClientRect').mockReturnValue({
     width: 360,
     height: 180,
@@ -400,14 +628,18 @@ it('keeps the gateway readable and shows only the selected source label on a nar
     bottom: 180,
     toJSON: () => ({}),
   })
-  mockOrigins({ ...snapshot, points: [beijing, shanghai] })
+  mockOrigins({
+    ...snapshot,
+    points: [beijing, shanghai],
+    destinations: [home],
+  })
   const view = renderMap({
     params: { start_timestamp: 50, end_timestamp: 200 },
   })
   const map = await screen.findByRole('group', {
     name: 'Request origin China map',
   })
-  expect(within(map).getByText('Shiyan, Hubei · Gateway')).toBeInTheDocument()
+  expect(within(map).getByText('Home API')).toBeInTheDocument()
   expect(
     view.container.querySelectorAll('.origin-map-location-label')
   ).toHaveLength(0)

@@ -2,6 +2,7 @@ package common
 
 import (
 	"math"
+	"net"
 	"net/netip"
 	"os"
 	"strings"
@@ -16,6 +17,9 @@ type GeoIPLocation struct {
 	Country     string  `json:"country"`
 	Region      string  `json:"region"`
 	City        string  `json:"city"`
+	CountryZH   string  `json:"country_zh,omitempty"`
+	RegionZH    string  `json:"region_zh,omitempty"`
+	CityZH      string  `json:"city_zh,omitempty"`
 	Latitude    float64 `json:"latitude"`
 	Longitude   float64 `json:"longitude"`
 }
@@ -49,6 +53,16 @@ var defaultGeoIP = sync.OnceValue(func() *GeoIPResolver {
 })
 
 func DefaultGeoIPResolver() *GeoIPResolver { return defaultGeoIP() }
+
+// IsPublicGeoIPAddr is also used for operator-supplied map locations and DNS
+// answers. These locations must never disclose private or reserved addresses.
+func IsPublicGeoIPAddr(address netip.Addr) bool {
+	if !address.IsValid() || address.Zone() != "" {
+		return false
+	}
+	address = address.Unmap()
+	return address.IsGlobalUnicast() && !isPrivateIP(net.IP(address.AsSlice())) && !geoIPReserved(address)
+}
 
 func (r *GeoIPResolver) Close() error {
 	r.mu.Lock()
@@ -148,9 +162,11 @@ func (r *GeoIPResolver) Lookup(raw string) (GeoIPLocation, string) {
 			entry.location = GeoIPLocation{
 				CountryCode: record.Country.ISOCode, Country: record.Country.Names["en"],
 				City: record.City.Names["en"], Latitude: lat, Longitude: lon,
+				CountryZH: record.Country.Names["zh-CN"], CityZH: record.City.Names["zh-CN"],
 			}
 			if len(record.Subdivisions) > 0 {
 				entry.location.Region = record.Subdivisions[0].Names["en"]
+				entry.location.RegionZH = record.Subdivisions[0].Names["zh-CN"]
 			}
 		}
 	}

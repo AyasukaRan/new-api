@@ -34,7 +34,11 @@ import { SettingsPageProvider } from '../../components/settings-page-context'
 import { RequestIngressSection } from '../request-ingress-section'
 
 const clients: QueryClient[] = []
-function Fixture(props: { value: string; nodeNames?: string }) {
+function Fixture(props: {
+  value: string
+  nodeNames?: string
+  locationIPs?: string
+}) {
   const [container, setContainer] = useState<HTMLDivElement | null>(null)
   return (
     <>
@@ -43,19 +47,20 @@ function Fixture(props: { value: string; nodeNames?: string }) {
         <RequestIngressSection
           value={props.value}
           nodeNames={props.nodeNames}
+          locationIPs={props.locationIPs}
         />
       </SettingsPageProvider>
     </>
   )
 }
-function renderEditor(value = '{}', nodeNames = '{}') {
+function renderEditor(value = '{}', nodeNames = '{}', locationIPs = '{}') {
   const client = new QueryClient({
     defaultOptions: { mutations: { retry: false } },
   })
   clients.push(client)
   return render(
     <QueryClientProvider client={client}>
-      <Fixture value={value} nodeNames={nodeNames} />
+      <Fixture value={value} nodeNames={nodeNames} locationIPs={locationIPs} />
     </QueryClientProvider>
   )
 }
@@ -64,6 +69,78 @@ beforeEach(() => {
   vi.spyOn(api, 'get').mockResolvedValue({
     data: { success: true, data: ['ran-110', 'RAN-110', 'edge-tokyo'] },
   })
+})
+
+test('saves a location override independently of the Host label and clears it without deleting the name', async () => {
+  const user = userEvent.setup()
+  renderEditor('{"api.example.com":"Home API"}')
+  const input = screen.getByRole('textbox', { name: 'Location IP (optional)' })
+  await user.type(input, '8.8.8.8')
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() =>
+    expect(api.put).toHaveBeenCalledWith('/api/option/', {
+      key: 'RequestIngressHostLocationIPs',
+      value: '{"api.example.com":"8.8.8.8"}',
+    })
+  )
+  expect(api.put).toHaveBeenCalledTimes(1)
+  await waitFor(() =>
+    expect(
+      screen.getByRole('textbox', { name: 'Location IP (optional)' })
+    ).not.toBeDisabled()
+  )
+  await user.clear(
+    screen.getByRole('textbox', { name: 'Location IP (optional)' })
+  )
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() =>
+    expect(api.put).toHaveBeenLastCalledWith('/api/option/', {
+      key: 'RequestIngressHostLocationIPs',
+      value: '{}',
+    })
+  )
+  expect(screen.getByRole('textbox', { name: 'Display Name' })).toHaveValue(
+    'Home API'
+  )
+})
+
+test('retains a location-only Host and keeps its draft when the second mapping save fails', async () => {
+  const user = userEvent.setup()
+  renderEditor('{}', '{}', '{"api.example.com":"8.8.8.8"}')
+  expect(screen.getByRole('textbox', { name: 'Ingress Host' })).toHaveValue(
+    'api.example.com'
+  )
+  const name = screen.getByRole('textbox', { name: 'Display Name' })
+  const ip = screen.getByRole('textbox', { name: 'Location IP (optional)' })
+  await user.type(name, 'New label')
+  await user.clear(ip)
+  await user.type(ip, '1.1.1.1')
+  vi.mocked(api.put)
+    .mockResolvedValueOnce({ data: { success: true } })
+    .mockResolvedValueOnce({
+      data: { success: false, message: 'Setting rejected' },
+    })
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2))
+  expect(ip).toHaveValue('1.1.1.1')
+  vi.mocked(api.put)
+    .mockClear()
+    .mockResolvedValue({ data: { success: true } })
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() =>
+    expect(api.put).toHaveBeenCalledExactlyOnceWith('/api/option/', {
+      key: 'RequestIngressHostLocationIPs',
+      value: '{"api.example.com":"1.1.1.1"}',
+    })
+  )
+  await user.click(screen.getByRole('button', { name: 'Remove Host' }))
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() =>
+    expect(api.put).toHaveBeenLastCalledWith('/api/option/', {
+      key: 'RequestIngressHostLocationIPs',
+      value: '{}',
+    })
+  )
 })
 afterEach(() => {
   cleanup()
@@ -158,7 +235,7 @@ test.each(['{invalid', '[]', '{"api.example.com":42}'])(
   (value) => {
     renderEditor(value)
     expect(screen.getByRole('alert')).toHaveTextContent(
-      'Saved ingress names could not be read.'
+      'Saved ingress configuration could not be read.'
     )
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
   }
@@ -352,7 +429,7 @@ test('disables adding node rows when the node directory and saved mappings are e
 test('preserves unreadable node mappings and disables saving both mappings', () => {
   renderEditor('{"api.example.com":"Host"}', '[]')
   expect(screen.getByRole('alert')).toHaveTextContent(
-    'Saved node names could not be read.'
+    'Saved ingress configuration could not be read.'
   )
   expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
 })

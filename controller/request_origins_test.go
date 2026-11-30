@@ -2,18 +2,23 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -45,13 +50,42 @@ func TestRequestOriginsDatabaseMatrix(t *testing.T) {
 				mainType = common.DatabaseTypeSQLite
 			}
 			useLogExportDatabases(t, mainDB, db, mainType, tc.typ)
-			require.NoError(t, mainDB.AutoMigrate(&model.User{}))
+			require.NoError(t, mainDB.AutoMigrate(&model.User{}, &model.Option{}, &model.SystemTask{}))
 			if tc.kind == "clickhouse" {
 				t.Setenv("LOG_SQL_DSN", isolatedDSN)
 				require.NoError(t, model.InitLogDB())
 			} else {
 				require.NoError(t, db.AutoMigrate(&model.Log{}))
 			}
+			if tc.kind == "postgres" {
+				for range 2 {
+					require.NoError(t, model.MigrateLogFilterIndexes())
+				}
+				require.NoError(t, db.Exec("DROP FUNCTION new_api_log_ingress_host_v1(text)").Error)
+			}
+			oldOptions := common.OptionMap
+			oldLocations := operation_setting.RequestIngressHostLocationIPsJSONString()
+			common.OptionMap = make(map[string]string)
+			t.Cleanup(func() {
+				common.OptionMap = oldOptions
+				require.NoError(t, operation_setting.LoadRequestIngressHostLocationIPsJSON(oldLocations))
+			})
+			const optionKey = operation_setting.RequestIngressHostLocationIPsOptionKey
+			require.NoError(t, model.UpdateOption(optionKey, `{" US2.Example.Test. ":" 1.1.1.1 "}`))
+			assert.Equal(t, "1.1.1.1", operation_setting.RequestIngressHostLocationIP("us2.example.test"))
+			var saved model.Option
+			require.NoError(t, mainDB.First(&saved, model.Option{Key: optionKey}).Error)
+			require.NoError(t, operation_setting.LoadRequestIngressHostLocationIPsJSON(`{}`))
+			require.NoError(t, operation_setting.LoadRequestIngressHostLocationIPsJSON(saved.Value))
+			assert.Equal(t, "1.1.1.1", operation_setting.RequestIngressHostLocationIP("us2.example.test"))
+			require.Error(t, model.UpdateOption(optionKey, `{"us2.example.test":"127.0.0.1"}`))
+			cancelled, stop := context.WithCancel(context.Background())
+			stop()
+			model.DB = mainDB.WithContext(cancelled)
+			err := model.UpdateOption(optionKey, `{}`)
+			model.DB = mainDB
+			require.Error(t, err)
+			assert.Equal(t, "1.1.1.1", operation_setting.RequestIngressHostLocationIP("us2.example.test"))
 			versionSQL := "SELECT version()"
 			if tc.kind == "sqlite" {
 				versionSQL = "SELECT sqlite_version()"
@@ -63,9 +97,9 @@ func TestRequestOriginsDatabaseMatrix(t *testing.T) {
 			require.NoError(t, mainDB.Create(&model.User{Id: 2, Username: "bob", AffCode: "geo-bob"}).Error)
 			now := time.Now().Unix()
 			rows := []model.Log{
-				{Id: 101, UserId: 1, Username: "alice", Ip: "8.8.8.8", CreatedAt: now - 20, RequestId: "alice-success", Type: model.LogTypeConsume},
-				{Id: 102, UserId: 2, Username: "bob", Ip: "1.1.1.1", CreatedAt: now - 15, RequestId: "bob-success", Type: model.LogTypeConsume},
-				{Id: 103, UserId: 1, Username: "alice", Ip: "192.168.1.1", CreatedAt: now - 10, RequestId: "alice-error", Type: model.LogTypeError},
+				{Id: 101, UserId: 1, Username: "alice", Ip: "8.8.8.8", CreatedAt: now - 20, RequestId: "alice-success", Type: model.LogTypeConsume, Other: `{"root_info":{"ingress_host":"US2.Example.Test.","node_name":"home"},"admin_info":{"ingress_host":"ignored.example.test"},"request_body":"private prompt"}`},
+				{Id: 102, UserId: 2, Username: "bob", Ip: "1.1.1.1", CreatedAt: now - 15, RequestId: "bob-success", Type: model.LogTypeConsume, Other: `{"admin_info":{"ingress_host":"8.8.4.4:8079"}}`},
+				{Id: 103, UserId: 1, Username: "alice", Ip: "192.168.1.1", CreatedAt: now - 10, RequestId: "alice-error", Type: model.LogTypeError, Other: `{"root_info":`},
 				{Id: 104, UserId: 1, Username: "alice", CreatedAt: now - 10, Type: model.LogTypeManage},
 				{Id: 105, UserId: 1, Username: "alice", CreatedAt: now - 10, Type: model.LogTypeTestConsume},
 				{Id: 106, UserId: 1, Username: "alice", CreatedAt: now - 10, Type: model.LogTypeConsume, TokenName: "模型测试", Content: "模型测试"},
@@ -73,6 +107,23 @@ func TestRequestOriginsDatabaseMatrix(t *testing.T) {
 			}
 			for i := range rows {
 				require.NoError(t, model.LOG_DB.Create(&rows[i]).Error)
+			}
+			if tc.kind == "postgres" {
+				var before string
+				var indexesBefore, indexesAfter []struct {
+					Name       string
+					Definition string
+				}
+				require.NoError(t, db.Raw("SELECT indexname AS name, indexdef AS definition FROM pg_indexes WHERE tablename = 'logs' ORDER BY indexname").Scan(&indexesBefore).Error)
+				require.NoError(t, db.Raw("SELECT pg_get_functiondef('new_api_log_text_v1(text,text)'::regprocedure)").Scan(&before).Error)
+				for range 2 {
+					require.NoError(t, model.MigrateLogFilterIndexes())
+				}
+				var after string
+				require.NoError(t, db.Raw("SELECT pg_get_functiondef('new_api_log_text_v1(text,text)'::regprocedure)").Scan(&after).Error)
+				assert.Equal(t, before, after, "the old safe field extractor must retain its semantics")
+				require.NoError(t, db.Raw("SELECT indexname AS name, indexdef AS definition FROM pg_indexes WHERE tablename = 'logs' ORDER BY indexname").Scan(&indexesAfter).Error)
+				assert.Equal(t, indexesBefore, indexesAfter, "adding the narrow extractor must preserve the existing indexes")
 			}
 			query := fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", now-100, now)
 			self := callLogHandler(t, GetUserRequestOrigins, 1, common.RoleCommonUser, query+"&username=bob&user_id=2")[0]
@@ -87,8 +138,14 @@ func TestRequestOriginsDatabaseMatrix(t *testing.T) {
 			assert.NotContains(t, string(encoded), "8.8.8.8")
 			assert.NotContains(t, string(encoded), "192.168.1.1")
 			assert.NotContains(t, string(encoded), "alice")
+			assert.NotContains(t, string(encoded), "example.test")
+			assert.Empty(t, data["destinations"])
+			assert.Empty(t, data["routes"])
 			all := callLogHandler(t, GetAllRequestOrigins, 3, common.RoleAdminUser, query)[0]
 			assert.EqualValues(t, 3, all["data"].(map[string]any)["total"])
+			assert.Len(t, all["data"].(map[string]any)["destinations"], 2)
+			adminSelf := callLogHandler(t, GetUserRequestOrigins, 1, common.RoleAdminUser, query)[0]
+			assert.Len(t, adminSelf["data"].(map[string]any)["destinations"], 1)
 			filtered := callLogHandler(t, GetAllRequestOrigins, 3, common.RoleAdminUser, query+"&username=alice")[0]
 			assert.EqualValues(t, 2, filtered["data"].(map[string]any)["total"])
 			refs := []model.LiveLogRef{
@@ -96,11 +153,30 @@ func TestRequestOriginsDatabaseMatrix(t *testing.T) {
 				{ID: 102, UserID: 2, CreatedAt: rows[1].CreatedAt, RequestID: rows[1].RequestId},
 				{ID: 101, UserID: 1, CreatedAt: rows[0].CreatedAt, RequestID: rows[0].RequestId},
 			}
-			changed, truncated, err := model.GetRequestOriginRows(context.Background(), model.LogFilter{StartTimestamp: now - 100, Username: "bob"}, 1, refs)
+			changed, truncated, err := model.GetRequestOriginRows(context.Background(), model.LogFilter{StartTimestamp: now - 100, Username: "bob"}, 1, refs, true)
 			require.NoError(t, err)
 			assert.False(t, truncated)
 			require.Len(t, changed, 1)
 			assert.Equal(t, "alice-success", changed[0].RequestId)
+			assert.Equal(t, "US2.Example.Test.", changed[0].IngressHost)
+			ordinary, _, err := model.GetRequestOriginRows(context.Background(), model.LogFilter{StartTimestamp: now - 100}, 1, refs, false)
+			require.NoError(t, err)
+			require.Len(t, ordinary, 1)
+			assert.Empty(t, ordinary[0].IngressHost)
+			for i, metadata := range []string{
+				`{"root_info":{"ingress_host":123},"admin_info":{"ingress_host":"1.1.1.1"}}`,
+				`{"root_info":{"ingress_host":null},"admin_info":{"ingress_host":["must not escape"]}}`,
+				`{"root_info":{"ingress_host":"us2.ex\u0061mple.test"}}`,
+			} {
+				row := model.Log{Id: 110 + i, UserId: 1, CreatedAt: now - 1000, RequestId: fmt.Sprintf("metadata-%d", i), Type: model.LogTypeConsume, Other: metadata}
+				require.NoError(t, model.LOG_DB.Create(&row).Error)
+				projected, _, err := model.GetRequestOriginRows(context.Background(), model.LogFilter{StartTimestamp: now - 2000}, 1, []model.LiveLogRef{{ID: row.Id, UserID: 1, CreatedAt: row.CreatedAt, RequestID: row.RequestId}}, true)
+				require.NoError(t, err)
+				require.Len(t, projected, 1)
+				assert.Equal(t, []string{"1.1.1.1", "", "us2.example.test"}[i], projected[0].IngressHost)
+			}
+			require.NoError(t, model.UpdateOption(optionKey, `{}`))
+			assert.Empty(t, operation_setting.RequestIngressHostLocationIP("us2.example.test"))
 		})
 	}
 }
@@ -224,11 +300,11 @@ func (r requestOriginFixtureResolver) Lookup(ip string) (common.GeoIPLocation, s
 func TestRequestOriginsCityAggregation(t *testing.T) {
 	t.Run("municipal districts join their documented city and retain the main city point", func(t *testing.T) {
 		resolver := requestOriginFixtureResolver{
-			"11.0.0.1": {CountryCode: "CN", Country: "China", Region: "Beijing", City: "Beijing", Latitude: 39.9, Longitude: 116.4},
+			"11.0.0.1": {CountryCode: "CN", Country: "China", Region: "Beijing", City: "Beijing", RegionZH: "北京", CityZH: "北京", Latitude: 39.9, Longitude: 116.4},
 			"11.0.0.2": {CountryCode: "CN", Country: "China", Region: "Beijing", City: "Jinrongjie (Xicheng District)", Latitude: 39.91, Longitude: 116.36},
 			"11.0.0.3": {CountryCode: "CN", Country: "China", Region: "Shanghai", City: "Pudong (Pudong Xinqu)", Latitude: 31.22, Longitude: 121.54},
-			"11.0.0.4": {CountryCode: "CN", Country: "China", Region: "Shanghai", City: "Shanghai", Latitude: 31.23, Longitude: 121.47},
-			"11.0.0.5": {CountryCode: "CN", Country: "China", Region: "Shanghai", City: "Changning", Latitude: 31.22, Longitude: 121.42},
+			"11.0.0.4": {CountryCode: "CN", Country: "China", Region: "Shanghai", City: "Shanghai", RegionZH: "上海", CityZH: "上海", Latitude: 31.23, Longitude: 121.47},
+			"11.0.0.5": {CountryCode: "CN", Country: "China", Region: "Shanghai", City: "Changning", RegionZH: "上海", CityZH: "长宁", Latitude: 31.22, Longitude: 121.42},
 			"11.0.0.6": {CountryCode: "CN", Country: "China", Region: "Hunan", City: "Changning", Latitude: 26.4, Longitude: 112.4},
 		}
 		rows := []model.RequestOriginRow{
@@ -263,6 +339,10 @@ func TestRequestOriginsCityAggregation(t *testing.T) {
 		require.Len(t, pulse.Points, 1)
 		assert.Equal(t, result.Points[0].LocationID, pulse.Points[0].LocationID)
 		assert.Equal(t, "Shanghai", pulse.Points[0].City)
+		district := aggregateRequestOrigins(rows[4:5], resolver)
+		assert.Equal(t, result.Points[0].LocationID, district.Points[0].LocationID)
+		assert.Equal(t, "上海", district.Points[0].CityZH, "district labels must follow the merged municipality")
+		assert.Equal(t, "上海", district.Points[0].RegionZH)
 	})
 
 	t.Run("city identity excludes coordinates but retains country and region", func(t *testing.T) {
@@ -311,4 +391,188 @@ func TestRequestOriginsCityAggregation(t *testing.T) {
 			assert.Equal(t, 1, point.Count)
 		}
 	})
+}
+
+type requestOriginDNSFixture struct {
+	mu     sync.Mutex
+	calls  map[string]int
+	lookup func(context.Context, string) ([]netip.Addr, error)
+}
+
+func (r *requestOriginDNSFixture) LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error) {
+	r.mu.Lock()
+	r.calls[host]++
+	r.mu.Unlock()
+	return r.lookup(ctx, host)
+}
+
+func TestRequestOriginDestinations(t *testing.T) {
+	previousNames := operation_setting.RequestIngressHostNamesJSONString()
+	previousIPs := operation_setting.RequestIngressHostLocationIPsJSONString()
+	t.Cleanup(func() {
+		require.NoError(t, operation_setting.LoadRequestIngressHostNamesJSON(previousNames))
+		require.NoError(t, operation_setting.LoadRequestIngressHostLocationIPsJSON(previousIPs))
+	})
+	require.NoError(t, operation_setting.LoadRequestIngressHostNamesJSON(`{"edge.example.test:443":"美国入口"}`))
+	require.NoError(t, operation_setting.LoadRequestIngressHostLocationIPsJSON(`{"edge.example.test:443":"1.1.1.1"}`))
+	dnsFixture := &requestOriginDNSFixture{calls: make(map[string]int), lookup: func(_ context.Context, host string) ([]netip.Addr, error) {
+		if host == "private.example.test" {
+			return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("2001:db8::1")}, nil
+		}
+		return []netip.Addr{netip.MustParseAddr("2606:4700:4700::1111"), netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("::ffff:8.8.4.4")}, nil
+	}}
+	dns := newRequestOriginDNSCache(dnsFixture)
+	geo := requestOriginFixtureResolver{
+		"11.0.0.1":             {CountryCode: "CN", Country: "China", CountryZH: "中国", City: "Beijing", Region: "Beijing", Latitude: 39.9, Longitude: 116.4},
+		"1.1.1.1":              {CountryCode: "US", Country: "United States", City: "Los Angeles", Region: "California", Latitude: 34, Longitude: -118},
+		"8.8.4.4":              {CountryCode: "CN", Country: "China", City: "Wuhan", Region: "Hubei", Latitude: 30.5, Longitude: 114.3},
+		"2606:4700:4700::1111": {CountryCode: "US", Country: "United States", City: "Chicago", Region: "Illinois", Latitude: 41.8, Longitude: -87.6},
+	}
+	rows := []model.RequestOriginRow{
+		{Ip: "11.0.0.1", IngressHost: "EDGE.Example.Test.:0443", CreatedAt: 10},
+		{Ip: "11.0.0.1", IngressHost: "edge.example.test:443", CreatedAt: 20},
+		{Ip: "11.0.0.1", IngressHost: "dns.example.test", CreatedAt: 20},
+		{Ip: "11.0.0.1", IngressHost: "dns.example.test:8080", CreatedAt: 20},
+		{Ip: "11.0.0.1", IngressHost: "[2606:4700:4700::1111]:8443", CreatedAt: 20},
+		{Ip: "11.0.0.1", IngressHost: "private.example.test", CreatedAt: 20},
+		{Ip: "11.0.0.1", CreatedAt: 20},
+		{Ip: "11.0.0.1", IngressHost: "https://invalid.example.test", CreatedAt: 20},
+	}
+	result := aggregateRequestOrigins(rows, geo)
+	addRequestOriginDestinations(context.Background(), &result, rows, geo, dns)
+	require.Len(t, result.Points, 1, "destination changes must not split source city ranking")
+	assert.Equal(t, "中国", result.Points[0].CountryZH)
+	require.Len(t, result.Destinations, 5)
+	require.Len(t, result.Routes, 4, "same source and timestamp can reach different hosts")
+	assert.Equal(t, 2, result.DestinationMissing)
+	assert.Equal(t, 1, result.DestinationUnmapped)
+	assert.Equal(t, "edge.example.test:443", result.Destinations[0].Host)
+	assert.Equal(t, "美国入口", result.Destinations[0].DisplayName)
+	assert.Equal(t, "override", result.Destinations[0].LocationSource)
+	assert.Equal(t, "Los Angeles", result.Destinations[0].Location.City)
+	assert.Equal(t, 2, result.Destinations[0].Count)
+	for _, destination := range result.Destinations[1:] {
+		switch destination.Host {
+		case "dns.example.test", "dns.example.test:8080":
+			require.NotNil(t, destination.Location)
+			assert.Equal(t, "Wuhan", destination.Location.City, "public IPv4 candidates use stable address ordering")
+			assert.Equal(t, "dns", destination.LocationSource)
+		case "private.example.test":
+			assert.Nil(t, destination.Location)
+			assert.Equal(t, "private", destination.Status)
+		default:
+			assert.Equal(t, "ip", destination.LocationSource)
+		}
+	}
+	assert.Equal(t, map[string]int{"dns.example.test": 1, "private.example.test": 1}, dnsFixture.calls)
+	reversed := slices.Clone(rows)
+	slices.Reverse(reversed)
+	again := aggregateRequestOrigins(reversed, geo)
+	addRequestOriginDestinations(context.Background(), &again, reversed, geo, dns)
+	assert.Equal(t, result.Destinations, again.Destinations)
+	assert.Equal(t, result.Routes, again.Routes)
+	assert.Equal(t, map[string]int{"dns.example.test": 1, "private.example.test": 1}, dnsFixture.calls, "positive and negative entries are reused")
+	pulse := aggregateRequestOrigins(rows[:1], geo)
+	addRequestOriginDestinations(context.Background(), &pulse, rows[:1], geo, dns)
+	assert.Equal(t, result.Destinations[0].DestinationID, pulse.Destinations[0].DestinationID)
+	assert.Equal(t, result.Points[0].LocationID, pulse.Routes[0].SourceLocationID)
+	require.NoError(t, operation_setting.LoadRequestIngressHostNamesJSON(`{"edge.example.test:443":"新名称"}`))
+	require.NoError(t, operation_setting.LoadRequestIngressHostLocationIPsJSON(`{}`))
+	changed := aggregateRequestOrigins(rows[:1], geo)
+	addRequestOriginDestinations(context.Background(), &changed, rows[:1], geo, dns)
+	assert.Equal(t, "新名称", changed.Destinations[0].DisplayName)
+	assert.Equal(t, "dns", changed.Destinations[0].LocationSource)
+	assert.Equal(t, result.Destinations[0].DestinationID, changed.Destinations[0].DestinationID, "labels and location overrides cannot change destination identity")
+}
+
+func TestRequestOriginDNSBounds(t *testing.T) {
+	fixture := &requestOriginDNSFixture{calls: make(map[string]int), lookup: func(_ context.Context, host string) ([]netip.Addr, error) {
+		return nil, errors.New("DNS unavailable")
+	}}
+	dns := newRequestOriginDNSCache(fixture)
+	now := time.Unix(1000, 0)
+	dns.now = func() time.Time { return now }
+	assert.Equal(t, "unresolved", dns.lookup(context.Background(), "absent.example.test").status)
+	assert.Equal(t, "unresolved", dns.lookup(context.Background(), "absent.example.test").status)
+	assert.Equal(t, 1, fixture.calls["absent.example.test"])
+	now = now.Add(time.Minute)
+	dns.lookup(context.Background(), "absent.example.test")
+	assert.Equal(t, 2, fixture.calls["absent.example.test"])
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	assert.Equal(t, "limited", dns.lookup(cancelled, "cancelled.example.test").status)
+	assert.Zero(t, fixture.calls["cancelled.example.test"])
+	rows := make([]model.RequestOriginRow, 33)
+	for i := range rows {
+		rows[i] = model.RequestOriginRow{IngressHost: fmt.Sprintf("h%02d.example.test", i), Ip: "11.0.0.1"}
+	}
+	geo := requestOriginFixtureResolver{"11.0.0.1": {CountryCode: "CN", City: "Beijing"}}
+	result := aggregateRequestOrigins(rows, geo)
+	addRequestOriginDestinations(context.Background(), &result, rows, geo, dns)
+	assert.Equal(t, "limited", result.Destinations[32].Status)
+	assert.Zero(t, fixture.calls["h32.example.test"], "only the bounded set of hosts may reach DNS")
+	assert.Len(t, fixture.calls, 33) // One previous negative entry and 32 batch hosts.
+	assert.Equal(t, 33, result.DestinationUnmapped)
+	assert.Empty(t, result.Routes)
+	t.Run("DNS concurrency is shared across viewers and duplicate hosts", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			release := make(chan struct{})
+			started := make(chan struct{}, 5)
+			var mu sync.Mutex
+			active, peak := 0, 0
+			blocking := &requestOriginDNSFixture{calls: make(map[string]int), lookup: func(ctx context.Context, host string) ([]netip.Addr, error) {
+				mu.Lock()
+				active++
+				peak = max(peak, active)
+				mu.Unlock()
+				started <- struct{}{}
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+				mu.Lock()
+				active--
+				mu.Unlock()
+				return []netip.Addr{netip.MustParseAddr("8.8.8.8")}, nil
+			}}
+			cache := newRequestOriginDNSCache(blocking)
+			var requests sync.WaitGroup
+			for _, host := range []string{"one.test", "two.test", "three.test", "four.test", "five.test", "one.test"} {
+				requests.Go(func() { cache.lookup(context.Background(), host) })
+			}
+			for range 4 {
+				<-started
+			}
+			synctest.Wait()
+			mu.Lock()
+			assert.Equal(t, 4, active)
+			mu.Unlock()
+			close(release)
+			requests.Wait()
+			assert.Equal(t, 4, peak)
+			assert.Len(t, blocking.calls, 5)
+			assert.Equal(t, 1, blocking.calls["one.test"], "concurrent viewers must share an outstanding DNS lookup")
+		})
+	})
+}
+
+func TestRequestIngressHostLocationIPValidation(t *testing.T) {
+	previous := operation_setting.RequestIngressHostLocationIPsJSONString()
+	t.Cleanup(func() { require.NoError(t, operation_setting.LoadRequestIngressHostLocationIPsJSON(previous)) })
+	require.NoError(t, operation_setting.LoadRequestIngressHostLocationIPsJSON(`{" EXAMPLE.Test.:08443 ":" ::ffff:8.8.8.8 "}`))
+	assert.Equal(t, "8.8.8.8", operation_setting.RequestIngressHostLocationIP("example.test:8443"))
+	for _, value := range []string{
+		`[]`, `null`, `{"x.test":null}`, `{"x.test":12}`, `{"x.test":""}`, `{"x.test":"dns.test"}`,
+		`{"https://x.test":"8.8.8.8"}`, `{"x.test/path":"8.8.8.8"}`, `{"x.test":"8.8.8.8:443"}`,
+		`{"x.test":"8.8.8.8","X.Test.":"1.1.1.1"}`, `{"x.test":"8.8.8.8","x.test":"1.1.1.1"}`,
+		`{"x.test":"127.0.0.1"}`, `{"x.test":"10.0.0.1"}`, `{"x.test":"192.0.2.1"}`, `{"x.test":"100.64.0.1"}`,
+		`{"x.test":"::1"}`, `{"x.test":"2001:db8::1"}`, `{"x.test":"fc00::1"}`, `{"x.test":"::ffff:127.0.0.1"}`,
+		`{"x.test":"2606:4700:4700::1111%eth0"}`, `{"x.test":"224.0.0.1"}`, `{"x.test":"0.0.0.0"}`,
+		`{}` + strings.Repeat(" ", 64*1024), "{\"x.test\":\"" + string([]byte{0xff}) + "\"}",
+	} {
+		require.Error(t, operation_setting.LoadRequestIngressHostLocationIPsJSON(value), value)
+		assert.Equal(t, "8.8.8.8", operation_setting.RequestIngressHostLocationIP("example.test:8443"))
+	}
+	require.NoError(t, operation_setting.LoadRequestIngressHostLocationIPsJSON(`{}`))
+	assert.Empty(t, operation_setting.RequestIngressHostLocationIP("example.test:8443"))
 }

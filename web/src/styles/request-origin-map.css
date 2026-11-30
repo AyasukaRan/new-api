@@ -53,7 +53,6 @@ For commercial licensing, please contact support@quantumnous.com
   vector-effect: non-scaling-stroke;
 }
 .origin-map-routes,
-.origin-map-gateway,
 .origin-map-activity {
   pointer-events: none;
 }
@@ -109,6 +108,11 @@ For commercial licensing, please contact support@quantumnous.com
 .origin-map-gateway-label {
   fill: var(--foreground);
   font-weight: 600;
+}
+.origin-map-gateway,
+.origin-map-gateway-label {
+  pointer-events: auto;
+  cursor: help;
 }
 .origin-map-gateway-ring {
   fill: none;

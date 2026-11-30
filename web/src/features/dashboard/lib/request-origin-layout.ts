@@ -33,16 +33,9 @@ export interface RequestOriginViewport extends RequestOriginPosition {
 export interface RequestOriginLayout {
   viewBox: string
   mode: 'china' | 'world'
-  gateway: RequestOriginPosition
   width: number
   height: number
   scale: number
-}
-
-// User-provided gateway city; Natural Earth populated-place coordinates.
-export const REQUEST_ORIGIN_GATEWAY: OriginCoordinates = {
-  longitude: 110.779997,
-  latitude: 32.570039,
 }
 
 export function projectRequestOrigin(
@@ -62,16 +55,19 @@ export function isDomesticRequestOrigin(
 }
 
 export function calculateRequestOriginLayout(
-  points: readonly Pick<RequestOriginPoint, 'country_code'>[]
+  points: readonly Pick<RequestOriginPoint, 'country_code'>[],
+  destinations: readonly Pick<RequestOriginPoint, 'country_code'>[] = []
 ): RequestOriginLayout {
-  const domestic = points.length > 0 && points.every(isDomesticRequestOrigin)
+  const domestic =
+    points.length > 0 &&
+    points.every(isDomesticRequestOrigin) &&
+    destinations.every(isDomesticRequestOrigin)
   const width = domestic ? 220 : 1000
   const height = domestic ? 155 : 500
   return {
     // China bounds include route curvature and marker halos around the edges.
     viewBox: domestic ? '374.44 70 220 155' : '0 0 1000 500',
     mode: domestic ? 'china' : 'world',
-    gateway: projectRequestOrigin(REQUEST_ORIGIN_GATEWAY),
     width,
     height,
     // Preserve marker sizes in the map's existing 2:1 SVG viewport.
@@ -80,10 +76,11 @@ export function calculateRequestOriginLayout(
 }
 
 export function createRequestOriginRoute(
-  point: OriginCoordinates
+  point: OriginCoordinates,
+  destination: OriginCoordinates
 ): string | null {
   const origin = projectRequestOrigin(point)
-  const gateway = projectRequestOrigin(REQUEST_ORIGIN_GATEWAY)
+  const gateway = projectRequestOrigin(destination)
   const distance = Math.hypot(origin.x - gateway.x, origin.y - gateway.y)
   if (distance < 0.5) return null
 
