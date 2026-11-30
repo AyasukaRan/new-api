@@ -21,20 +21,54 @@ import { createParser, type EventSourceMessage } from 'eventsource-parser'
 import { api } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
-export interface RequestOriginPoint {
-  location_id: string
+export interface RequestOriginLocation {
   country_code: string
   country: string
   region: string
   city: string
+  country_zh?: string
+  region_zh?: string
+  city_zh?: string
   latitude: number
   longitude: number
+}
+
+export interface RequestOriginPoint extends RequestOriginLocation {
+  location_id: string
+  count: number
+  last_seen: number
+}
+
+export interface RequestOriginDestination {
+  destination_id: string
+  host: string
+  display_name: string
+  location?: RequestOriginLocation
+  status:
+    | 'located'
+    | 'unmapped'
+    | 'private'
+    | 'invalid'
+    | 'unresolved'
+    | 'limited'
+  location_source: 'ip' | 'dns' | 'override'
+  count: number
+  last_seen: number
+}
+
+export interface RequestOriginRoute {
+  source_location_id: string
+  destination_id: string
   count: number
   last_seen: number
 }
 
 export interface RequestOriginsSnapshot {
   points: RequestOriginPoint[]
+  destinations?: RequestOriginDestination[]
+  routes?: RequestOriginRoute[]
+  destination_missing?: number
+  destination_unmapped?: number
   total: number
   located: number
   unmapped: number
@@ -53,13 +87,12 @@ export interface RequestOriginsParams {
   username?: string
 }
 
-export function isRequestOriginPoint(
+function isRequestOriginLocation(
   value: unknown
-): value is RequestOriginPoint {
+): value is RequestOriginLocation {
   if (!value || typeof value !== 'object') return false
-  const point = value as RequestOriginPoint
+  const point = value as RequestOriginLocation
   return (
-    typeof point.location_id === 'string' &&
     typeof point.country_code === 'string' &&
     typeof point.country === 'string' &&
     typeof point.region === 'string' &&
@@ -68,9 +101,64 @@ export function isRequestOriginPoint(
     Number.isFinite(point.longitude) &&
     Math.abs(point.latitude) <= 90 &&
     Math.abs(point.longitude) <= 180 &&
+    [point.country_zh, point.region_zh, point.city_zh].every(
+      (name) => name === undefined || typeof name === 'string'
+    )
+  )
+}
+
+export function isRequestOriginPoint(
+  value: unknown
+): value is RequestOriginPoint {
+  if (!isRequestOriginLocation(value)) return false
+  const point = value as RequestOriginPoint
+  return (
+    typeof point.location_id === 'string' &&
     Number.isSafeInteger(point.count) &&
     point.count >= 0 &&
     Number.isFinite(point.last_seen)
+  )
+}
+
+export function isRequestOriginDestination(
+  value: unknown
+): value is RequestOriginDestination {
+  if (!value || typeof value !== 'object') return false
+  const destination = value as RequestOriginDestination
+  return (
+    typeof destination.destination_id === 'string' &&
+    typeof destination.host === 'string' &&
+    typeof destination.display_name === 'string' &&
+    [
+      'located',
+      'unmapped',
+      'private',
+      'invalid',
+      'unresolved',
+      'limited',
+    ].includes(destination.status) &&
+    ['ip', 'dns', 'override'].includes(destination.location_source) &&
+    (destination.location === undefined ||
+      isRequestOriginLocation(destination.location)) &&
+    (destination.status !== 'located' ||
+      isRequestOriginLocation(destination.location)) &&
+    Number.isSafeInteger(destination.count) &&
+    destination.count >= 0 &&
+    Number.isFinite(destination.last_seen)
+  )
+}
+
+export function isRequestOriginRoute(
+  value: unknown
+): value is RequestOriginRoute {
+  if (!value || typeof value !== 'object') return false
+  const route = value as RequestOriginRoute
+  return (
+    typeof route.source_location_id === 'string' &&
+    typeof route.destination_id === 'string' &&
+    Number.isSafeInteger(route.count) &&
+    route.count >= 0 &&
+    Number.isFinite(route.last_seen)
   )
 }
 
@@ -91,6 +179,12 @@ export async function getRequestOrigins(
     !data ||
     !Array.isArray(data.points) ||
     !data.points.every(isRequestOriginPoint) ||
+    (data.destinations !== undefined &&
+      (!Array.isArray(data.destinations) ||
+        !data.destinations.every(isRequestOriginDestination))) ||
+    (data.routes !== undefined &&
+      (!Array.isArray(data.routes) ||
+        !data.routes.every(isRequestOriginRoute))) ||
     typeof data.cursor !== 'string' ||
     typeof data.geoip_available !== 'boolean' ||
     ![

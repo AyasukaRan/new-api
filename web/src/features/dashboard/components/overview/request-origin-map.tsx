@@ -66,8 +66,16 @@ import {
   zoomRequestOriginViewport,
   type RequestOriginViewport,
 } from '../../lib/request-origin-layout'
+import {
+  requestOriginCityName,
+  requestOriginRegionName,
+  REQUEST_ORIGIN_NAMES_ATTRIBUTION,
+} from '../../lib/request-origin-names'
 import type {
+  RequestOriginDestination,
+  RequestOriginLocation,
   RequestOriginPoint,
+  RequestOriginRoute,
   RequestOriginsParams,
 } from '../../lib/request-origins-api'
 import { WORLD_LAND_PATH } from '../../lib/world-land-path'
@@ -76,7 +84,7 @@ import { PanelWrapper } from '../ui/panel-wrapper'
 import '@/styles/request-origin-map.css'
 
 function countryName(
-  point: RequestOriginPoint,
+  point: RequestOriginLocation,
   names: Intl.DisplayNames
 ): string {
   if (!/^[A-Z]{2}$/.test(point.country_code)) return point.country
@@ -84,12 +92,17 @@ function countryName(
 }
 
 function locationName(
-  point: RequestOriginPoint,
-  names: Intl.DisplayNames
+  point: RequestOriginLocation,
+  names: Intl.DisplayNames,
+  language = 'en'
 ): string {
   return [
     ...new Set(
-      [point.city, point.region, countryName(point, names)].filter(Boolean)
+      [
+        requestOriginCityName(point, language),
+        requestOriginRegionName(point, language),
+        countryName(point, names),
+      ].filter(Boolean)
     ),
   ].join(', ')
 }
@@ -100,6 +113,8 @@ const WorldLand = memo(function WorldLand() {
 
 function OriginMapCanvas(props: {
   points: RequestOriginPoint[]
+  destinations: RequestOriginDestination[]
+  routes: RequestOriginRoute[]
   pulses: RequestOriginPulse[]
   selected?: string
   onSelect: (id: string) => void
@@ -108,6 +123,7 @@ function OriginMapCanvas(props: {
 }) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const language = i18n.resolvedLanguage || i18n.language
   const countryNames = useMemo(
     () => new Intl.DisplayNames([locale ?? 'en'], { type: 'region' }),
     [locale]
@@ -145,11 +161,21 @@ function OriginMapCanvas(props: {
   const layout = useMemo(
     () =>
       calculateRequestOriginLayout(
-        props.hasInternationalActivity ? [] : props.points
+        props.hasInternationalActivity ? [] : props.points,
+        props.destinations.flatMap((destination) =>
+          destination.location ? [destination.location] : []
+        )
       ),
-    [props.points, props.hasInternationalActivity]
+    [props.points, props.destinations, props.hasInternationalActivity]
   )
   const points = props.points.slice(0, 500)
+  const sources = new Map(points.map((point) => [point.location_id, point]))
+  const destinations = new Map(
+    props.destinations.map((destination) => [
+      destination.destination_id,
+      destination,
+    ])
+  )
   const [left, top] = layout.viewBox.split(' ').map(Number)
   const aspect = canvasSize.width / canvasSize.height
   const autoWidth = Math.max(layout.width, layout.height * aspect)
@@ -212,6 +238,25 @@ function OriginMapCanvas(props: {
     }
   }
   const maxCount = Math.max(1, ...points.map((point) => point.count))
+  const maxRouteCount = Math.max(1, ...props.routes.map((route) => route.count))
+  const destinationLabels = new Map<string, number>()
+  const labelPositions: { x: number; y: number }[] = []
+  for (const destination of props.destinations.slice(0, 8)) {
+    if (!destination.location || destination.status !== 'located') continue
+    const position = projectRequestOrigin(destination.location)
+    let labelY = position.y + 46 * scale
+    while (
+      labelPositions.some(
+        (label) =>
+          Math.abs(label.x - position.x) < 130 * scale &&
+          Math.abs(label.y - labelY) < 18 * scale
+      )
+    ) {
+      labelY += 18 * scale
+    }
+    labelPositions.push({ x: position.x, y: labelY })
+    destinationLabels.set(destination.destination_id, labelY - position.y)
+  }
   return (
     <>
       <svg
@@ -336,16 +381,25 @@ function OriginMapCanvas(props: {
           <WorldLand />
         </g>
         <g aria-hidden='true' className='origin-map-routes'>
-          {points.map((point) => {
-            const route = createRequestOriginRoute(point)
+          {props.routes.map((entry) => {
+            const point = sources.get(entry.source_location_id)
+            const destination = destinations.get(entry.destination_id)
+            if (
+              !point ||
+              !destination?.location ||
+              destination.status !== 'located'
+            ) {
+              return null
+            }
+            const route = createRequestOriginRoute(point, destination.location)
             if (!route) return null
             return (
               <path
-                key={point.location_id}
+                key={`${entry.source_location_id}:${entry.destination_id}`}
                 d={route}
-                data-origin-route={point.location_id}
+                data-origin-route={`${entry.source_location_id}:${entry.destination_id}`}
                 strokeWidth={
-                  (0.8 + Math.sqrt(point.count / maxCount) * 2.4) * scale
+                  (0.8 + Math.sqrt(entry.count / maxRouteCount) * 2.4) * scale
                 }
                 className={cn(
                   'origin-map-route',
@@ -363,9 +417,12 @@ function OriginMapCanvas(props: {
           const { x, y } = projectRequestOrigin(point)
           const radius = (2.7 + Math.sqrt(point.count / maxCount) * 5) * scale
           const selected = point.location_id === props.selected
-          const label = `${locationName(point, countryNames)} · ${t('{{count}} request records', { count: point.count })}`
-          const nearGateway =
-            Math.hypot(x - layout.gateway.x, y - layout.gateway.y) < 40 * scale
+          const label = `${locationName(point, countryNames, language)} · ${t('{{count}} request records', { count: point.count })}`
+          const nearGateway = props.destinations.some((destination) => {
+            if (!destination.location) return false
+            const position = projectRequestOrigin(destination.location)
+            return Math.hypot(x - position.x, y - position.y) < 40 * scale
+          })
           return (
             <g
               key={point.location_id}
@@ -385,7 +442,8 @@ function OriginMapCanvas(props: {
               }}
             >
               <title>
-                {locationName(point, countryNames)} ·{' '}
+                {locationName(point, countryNames, language)} ·{' '}
+                {point.city || point.region} ·{' '}
                 {formatNumber(point.count, locale)}
               </title>
               <circle
@@ -412,8 +470,8 @@ function OriginMapCanvas(props: {
                   className='origin-map-location-label'
                   aria-hidden='true'
                 >
-                  {point.city ||
-                    point.region ||
+                  {requestOriginCityName(point, language) ||
+                    requestOriginRegionName(point, language) ||
                     countryName(point, countryNames)}
                   <tspan className='origin-map-count'>
                     {' · '}
@@ -424,29 +482,58 @@ function OriginMapCanvas(props: {
             </g>
           )
         })}
-        {points.length > 0 && (
-          <g
-            transform={`translate(${layout.gateway.x} ${layout.gateway.y})`}
-            className='origin-map-gateway'
-            aria-label={t('Shiyan, Hubei · Gateway')}
-          >
-            <circle r={15 * scale} className='origin-map-gateway-ring' />
-            <circle r={9 * scale} className='origin-map-gateway-ring' />
-            <circle r={5 * scale} className='origin-map-dot' />
-            <text
-              y={46 * scale}
-              textAnchor='middle'
-              fontSize={13 * scale}
-              className='origin-map-gateway-label'
+        {props.destinations.map((destination) => {
+          if (!destination.location || destination.status !== 'located') {
+            return null
+          }
+          const position = projectRequestOrigin(destination.location)
+          const name = destination.display_name || destination.host
+          let source = t('Host IP location')
+          if (destination.location_source === 'dns') {
+            source = t('Current DNS location (approximate)')
+          }
+          if (destination.location_source === 'override') {
+            source = t('Configured location IP')
+          }
+          return (
+            <g
+              key={destination.destination_id}
+              data-origin-destination={destination.destination_id}
+              transform={`translate(${position.x} ${position.y})`}
+              className='origin-map-gateway'
+              aria-label={name}
             >
-              {t('Shiyan, Hubei · Gateway')}
-            </text>
-          </g>
-        )}
+              <title>
+                {name} · {destination.host} ·{' '}
+                {locationName(destination.location, countryNames, language)} ·{' '}
+                {destination.location.city || destination.location.region} ·{' '}
+                {source} ·{' '}
+                {t('{{count}} request records', { count: destination.count })}
+              </title>
+              <circle r={15 * scale} className='origin-map-gateway-ring' />
+              <circle r={9 * scale} className='origin-map-gateway-ring' />
+              <circle r={5 * scale} className='origin-map-dot' />
+              {destinationLabels.has(destination.destination_id) && (
+                <text
+                  y={destinationLabels.get(destination.destination_id)}
+                  textAnchor='middle'
+                  fontSize={13 * scale}
+                  className='origin-map-gateway-label'
+                >
+                  {name}
+                </text>
+              )}
+            </g>
+          )
+        })}
         {!props.reducedMotion &&
           props.pulses.map((point) => {
             const { x, y } = projectRequestOrigin(point)
-            const route = createRequestOriginRoute(point)
+            const target = point.destination?.location
+            const route = target
+              ? createRequestOriginRoute(point, target)
+              : null
+            const arrival = target ? projectRequestOrigin(target) : undefined
             return (
               <g
                 key={point.pulse_id}
@@ -457,7 +544,7 @@ function OriginMapCanvas(props: {
                 <g transform={`translate(${x} ${y}) scale(${scale})`}>
                   <circle r='4' className='origin-map-pulse' />
                 </g>
-                {route && (
+                {route && arrival && (
                   <>
                     <path
                       d={route}
@@ -476,7 +563,7 @@ function OriginMapCanvas(props: {
                       className='origin-map-flight-head'
                     />
                     <g
-                      transform={`translate(${layout.gateway.x} ${layout.gateway.y}) scale(${scale})`}
+                      transform={`translate(${arrival.x} ${arrival.y}) scale(${scale})`}
                     >
                       <circle r='5' className='origin-map-arrival' />
                     </g>
@@ -558,6 +645,7 @@ export function RequestOriginMap(props: {
 }) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const language = i18n.resolvedLanguage || i18n.language
   const countryNames = useMemo(
     () => new Intl.DisplayNames([locale ?? 'en'], { type: 'region' }),
     [locale]
@@ -565,12 +653,19 @@ export function RequestOriginMap(props: {
   const [paused, setPaused] = useState(false)
   const [selectedId, setSelectedId] = useState<string>()
   const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
-  const { query, status, pulses, live, isAdmin, hasInternationalActivity } =
-    useRequestOrigins({
-      params: props.params,
-      hours: props.hours ?? 24,
-      paused,
-    })
+  const {
+    query,
+    status,
+    pulses,
+    live,
+    isAdmin,
+    hasInternationalActivity,
+    destinations,
+  } = useRequestOrigins({
+    params: props.params,
+    hours: props.hours ?? 24,
+    paused,
+  })
   const data = query.data
   const points = useMemo(
     () => [...(data?.points ?? [])].sort((a, b) => b.count - a.count),
@@ -747,6 +842,8 @@ export function RequestOriginMap(props: {
               <div className='relative mx-auto aspect-[2/1] max-h-[680px] w-full'>
                 <OriginMapCanvas
                   points={points}
+                  destinations={destinations}
+                  routes={data?.routes ?? []}
                   pulses={pulses}
                   selected={selected?.location_id}
                   onSelect={setSelectedId}
@@ -776,7 +873,7 @@ export function RequestOriginMap(props: {
                     aria-hidden='true'
                   />
                   <span className='min-w-0 truncate'>
-                    {locationName(selected, countryNames)}
+                    {locationName(selected, countryNames, language)}
                   </span>
                   <strong className='ml-auto shrink-0 tabular-nums'>
                     {t('{{count}} request records', { count: selected.count })}
@@ -800,6 +897,7 @@ export function RequestOriginMap(props: {
                             'bg-accent'
                         )}
                         onClick={() => setSelectedId(point.location_id)}
+                        title={locationName(point, countryNames)}
                         aria-pressed={
                           selected?.location_id === point.location_id
                         }
@@ -810,8 +908,8 @@ export function RequestOriginMap(props: {
                         <span className='min-w-0 flex-1'>
                           <span className='flex items-center gap-2'>
                             <span className='min-w-0 flex-1 truncate text-xs font-medium'>
-                              {point.city ||
-                                point.region ||
+                              {requestOriginCityName(point, language) ||
+                                requestOriginRegionName(point, language) ||
                                 countryName(point, countryNames)}
                             </span>
                             <span className='shrink-0 text-xs tabular-nums'>
@@ -826,7 +924,11 @@ export function RequestOriginMap(props: {
                               (point.count / Math.max(1, data?.located ?? 0)) *
                               100
                             }
-                            aria-label={locationName(point, countryNames)}
+                            aria-label={locationName(
+                              point,
+                              countryNames,
+                              language
+                            )}
                             className='mt-1.5 opacity-65'
                           />
                         </span>
@@ -866,7 +968,7 @@ export function RequestOriginMap(props: {
               )}
             </p>
           )}
-          <div className='text-muted-foreground flex justify-end px-4 py-2 text-[10px] sm:px-5'>
+          <div className='text-muted-foreground flex flex-wrap justify-end gap-3 px-4 py-2 text-[10px] sm:px-5'>
             <a
               href='https://db-ip.com'
               target='_blank'
@@ -874,6 +976,22 @@ export function RequestOriginMap(props: {
               className='shrink-0 underline-offset-2 hover:underline'
             >
               IP Geolocation by DB-IP
+            </a>
+            <a
+              href={REQUEST_ORIGIN_NAMES_ATTRIBUTION.url}
+              target='_blank'
+              rel='noreferrer'
+              className='shrink-0 underline-offset-2 hover:underline'
+            >
+              {REQUEST_ORIGIN_NAMES_ATTRIBUTION.name}
+            </a>
+            <a
+              href={REQUEST_ORIGIN_NAMES_ATTRIBUTION.license_url}
+              target='_blank'
+              rel='noreferrer'
+              className='shrink-0 underline-offset-2 hover:underline'
+            >
+              {REQUEST_ORIGIN_NAMES_ATTRIBUTION.license}
             </a>
           </div>
         </>

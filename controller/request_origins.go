@@ -25,17 +25,22 @@ type requestOriginPoint struct {
 }
 
 type requestOriginSnapshot struct {
-	Points         []requestOriginPoint `json:"points"`
-	Total          int                  `json:"total"`
-	Located        int                  `json:"located"`
-	Unmapped       int                  `json:"unmapped"`
-	Private        int                  `json:"private"`
-	Invalid        int                  `json:"invalid"`
-	Truncated      bool                 `json:"truncated"`
-	SampleStart    int64                `json:"sample_start"`
-	Cursor         string               `json:"cursor"`
-	GeoIPAvailable bool                 `json:"geoip_available"`
-	GeoIPUpdatedAt int64                `json:"geoip_updated_at"`
+	Points              []requestOriginPoint       `json:"points"`
+	Destinations        []requestOriginDestination `json:"destinations"`
+	Routes              []requestOriginRoute       `json:"routes"`
+	DestinationMissing  int                        `json:"destination_missing"`
+	DestinationUnmapped int                        `json:"destination_unmapped"`
+	Total               int                        `json:"total"`
+	Located             int                        `json:"located"`
+	Unmapped            int                        `json:"unmapped"`
+	Private             int                        `json:"private"`
+	Invalid             int                        `json:"invalid"`
+	Truncated           bool                       `json:"truncated"`
+	SampleStart         int64                      `json:"sample_start"`
+	Cursor              string                     `json:"cursor"`
+	GeoIPAvailable      bool                       `json:"geoip_available"`
+	GeoIPUpdatedAt      int64                      `json:"geoip_updated_at"`
+	originLocations     map[string]string
 }
 
 type requestOriginResolver interface {
@@ -44,7 +49,7 @@ type requestOriginResolver interface {
 }
 
 func aggregateRequestOrigins(rows []model.RequestOriginRow, resolver requestOriginResolver) requestOriginSnapshot {
-	result := requestOriginSnapshot{Points: make([]requestOriginPoint, 0), Total: len(rows)}
+	result := requestOriginSnapshot{Points: make([]requestOriginPoint, 0), Destinations: make([]requestOriginDestination, 0), Routes: make([]requestOriginRoute, 0), Total: len(rows), originLocations: make(map[string]string)}
 	result.GeoIPAvailable, result.GeoIPUpdatedAt = resolver.Status()
 	points := make(map[common.GeoIPLocation]struct {
 		index   int
@@ -71,25 +76,28 @@ func aggregateRequestOrigins(rows []model.RequestOriginRow, resolver requestOrig
 		location.Region = strings.TrimSpace(location.Region)
 		location.City = strings.TrimSpace(location.City)
 		municipality := ""
+		municipalityZH := ""
 		if location.CountryCode == "CN" {
 			// A municipality subdivision is city-level evidence; district names
 			// alone are ambiguous and must never identify their parent city.
 			switch strings.ToLower(location.Region) {
 			case "beijing", "北京", "北京市":
-				municipality = "Beijing"
+				municipality, municipalityZH = "Beijing", "北京"
 			case "shanghai", "上海", "上海市":
-				municipality = "Shanghai"
+				municipality, municipalityZH = "Shanghai", "上海"
 			case "tianjin", "天津", "天津市":
-				municipality = "Tianjin"
+				municipality, municipalityZH = "Tianjin", "天津"
 			case "chongqing", "重庆", "重庆市":
-				municipality = "Chongqing"
+				municipality, municipalityZH = "Chongqing", "重庆"
 			}
 		}
 		primary := municipality == "" || strings.EqualFold(location.City, municipality) || strings.EqualFold(location.City, location.Region)
 		if municipality != "" {
 			location.Region, location.City = municipality, municipality
+			location.RegionZH, location.CityZH = municipalityZH, municipalityZH
 		}
 		identity := location
+		identity.CountryZH, identity.RegionZH, identity.CityZH = "", "", ""
 		identity.Country = strings.ToLower(identity.Country)
 		identity.Region = strings.ToLower(identity.Region)
 		identity.City = strings.ToLower(identity.City)
@@ -116,6 +124,7 @@ func aggregateRequestOrigins(rows []model.RequestOriginRow, resolver requestOrig
 			}
 		}
 		points[identity] = point
+		result.originLocations[row.Ip] = result.Points[point.index].LocationID
 		result.Points[point.index].Count++
 		result.Points[point.index].LastSeen = max(result.Points[point.index].LastSeen, row.CreatedAt)
 	}
@@ -185,12 +194,16 @@ func getRequestOrigins(c *gin.Context, all bool) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 	defer cancel()
 	cursor := model.LiveLogCursor()
-	rows, truncated, err := model.GetRequestOriginRows(ctx, filter, userID, nil)
+	includeIngress := c.GetInt("role") >= common.RoleAdminUser
+	rows, truncated, err := model.GetRequestOriginRows(ctx, filter, userID, nil, includeIngress)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
 	result := aggregateRequestOrigins(rows, common.DefaultGeoIPResolver())
+	if includeIngress {
+		addRequestOriginDestinations(ctx, &result, rows, common.DefaultGeoIPResolver(), defaultRequestOriginDNS)
+	}
 	result.Truncated = truncated
 	// Activity committed while loading the snapshot must still animate. Live
 	// pulses never increment snapshot totals, so this overlap cannot double-count.
@@ -248,6 +261,7 @@ func streamRequestOrigins(c *gin.Context, all bool) {
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()
 	seen := make(map[string]bool)
+	includeIngress := c.GetInt("role") >= common.RoleAdminUser
 	for {
 		refs, next, reset := model.LiveLogChanges(cursor, userID)
 		if reset {
@@ -255,7 +269,7 @@ func streamRequestOrigins(c *gin.Context, all bool) {
 			return
 		}
 		if len(refs) > 0 {
-			rows, _, err := model.GetRequestOriginRows(ctx, filter, userID, refs)
+			rows, _, err := model.GetRequestOriginRows(ctx, filter, userID, refs, includeIngress)
 			if err != nil {
 				write("reset", struct{}{})
 				return
@@ -272,7 +286,10 @@ func streamRequestOrigins(c *gin.Context, all bool) {
 				}
 			}
 			result := aggregateRequestOrigins(fresh, common.DefaultGeoIPResolver())
-			if len(result.Points) > 0 && !write("origins", gin.H{"points": result.Points, "cursor": next, "emitted_at": time.Now().Unix()}) {
+			if includeIngress {
+				addRequestOriginDestinations(ctx, &result, fresh, common.DefaultGeoIPResolver(), defaultRequestOriginDNS)
+			}
+			if (len(result.Points) > 0 || len(result.Destinations) > 0) && !write("origins", gin.H{"points": result.Points, "destinations": result.Destinations, "routes": result.Routes, "cursor": next, "emitted_at": time.Now().Unix()}) {
 				return
 			}
 			if len(seen) > 8192 {
@@ -286,7 +303,7 @@ func streamRequestOrigins(c *gin.Context, all bool) {
 			return
 		case <-check.C:
 		case <-heartbeat.C:
-			if !write("origins", gin.H{"points": []any{}, "cursor": cursor, "emitted_at": time.Now().Unix()}) {
+			if !write("origins", gin.H{"points": []any{}, "destinations": []any{}, "routes": []any{}, "cursor": cursor, "emitted_at": time.Now().Unix()}) {
 				return
 			}
 		}

@@ -134,6 +134,7 @@ const OPERATIONS_SECTIONS = [
     build: (settings: OperationsSettings) => (
       <RequestIngressSection
         value={settings.RequestIngressHostNames}
+        locationIPs={settings.RequestIngressHostLocationIPs}
         nodeNames={settings.NodeDisplayNames}
       />
     ),

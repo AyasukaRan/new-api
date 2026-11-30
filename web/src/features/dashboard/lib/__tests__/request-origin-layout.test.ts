@@ -23,11 +23,11 @@ import {
   clampRequestOriginViewport,
   createRequestOriginRoute,
   projectRequestOrigin,
-  REQUEST_ORIGIN_GATEWAY,
   zoomRequestOriginViewport,
 } from '../request-origin-layout'
 
 describe('request origin map layout', () => {
+  const destination = { longitude: 110.779997, latitude: 32.570039 }
   it('projects sources onto the Asia-centered world geometry with wrapped longitudes', () => {
     expect(projectRequestOrigin({ longitude: -70, latitude: 90 })).toEqual({
       x: 0,
@@ -43,7 +43,7 @@ describe('request origin map layout', () => {
     })
     expect(westCoast.x).toBeCloseTo(854.4456, 4)
     expect(westCoast.y).toBeCloseTo(145.0437, 4)
-    const gateway = projectRequestOrigin(REQUEST_ORIGIN_GATEWAY)
+    const gateway = projectRequestOrigin(destination)
     expect(gateway.x).toBeCloseTo(502.1667, 4)
     expect(gateway.y).toBeCloseTo(159.5277, 4)
   })
@@ -59,7 +59,7 @@ describe('request origin map layout', () => {
     for (const point of [
       { longitude: 70, latitude: 56 },
       { longitude: 138, latitude: 15 },
-      REQUEST_ORIGIN_GATEWAY,
+      destination,
     ]) {
       const position = projectRequestOrigin(point)
       expect(position.x).toBeGreaterThan(left)
@@ -92,12 +92,12 @@ describe('request origin map layout', () => {
     expect(calculateRequestOriginLayout(points).mode).toBe('world')
   })
 
-  it('connects each source to Shiyan with a finite curved path', () => {
+  it('connects sources to the supplied Host location with finite curved paths', () => {
     for (const point of [
       { longitude: 121.434559, latitude: 31.218398 },
       { longitude: -122.3996, latitude: 37.784263 },
     ]) {
-      const route = createRequestOriginRoute(point)
+      const route = createRequestOriginRoute(point, destination)
       expect(route).not.toBeNull()
       if (!route) throw new Error('Expected a route to Shiyan')
       const coordinates = route
@@ -106,7 +106,7 @@ describe('request origin map layout', () => {
         .map(Number)
       expect(coordinates.every(Number.isFinite)).toBe(true)
       const source = projectRequestOrigin(point)
-      const gateway = projectRequestOrigin(REQUEST_ORIGIN_GATEWAY)
+      const gateway = projectRequestOrigin(destination)
       expect(coordinates.slice(0, 2)).toEqual([source.x, source.y])
       expect(coordinates.slice(-2)).toEqual([gateway.x, gateway.y])
       expect(coordinates[3]).toBeLessThan(Math.min(source.y, gateway.y))
@@ -114,7 +114,22 @@ describe('request origin map layout', () => {
   })
 
   it('omits a flight when the source is already at the gateway', () => {
-    expect(createRequestOriginRoute(REQUEST_ORIGIN_GATEWAY)).toBeNull()
+    expect(createRequestOriginRoute(destination, destination)).toBeNull()
+  })
+
+  it('uses a world view for a domestic source routed to a foreign Host', () => {
+    expect(
+      calculateRequestOriginLayout(
+        [{ country_code: 'CN' }],
+        [{ country_code: 'US' }]
+      ).mode
+    ).toBe('world')
+    const source = { longitude: 116.4, latitude: 39.9 }
+    const us = { longitude: -118.24, latitude: 34.05 }
+    const target = projectRequestOrigin(us)
+    expect(createRequestOriginRoute(source, us)).toMatch(
+      new RegExp(`${target.x} ${target.y}$`)
+    )
   })
 
   it('keeps the wheel anchor fixed while bounding zoom from city detail to the whole world', () => {
