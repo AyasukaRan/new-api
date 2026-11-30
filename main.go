@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -279,7 +280,20 @@ func main() {
 
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	// Linux SIGUSR2 is 12. Using the value keeps Windows builds compatible;
+	// only the Linux home/satellite images advertise this deployment protocol.
+	dashboardDrainSignal := syscall.Signal(12)
+	if runtime.GOOS == "linux" {
+		signal.Notify(quit, dashboardDrainSignal)
+	}
+	defer signal.Stop(quit)
 	sig := <-quit
+	for runtime.GOOS == "linux" && sig == dashboardDrainSignal {
+		// Retire dashboard subscriptions after an ingress switch without
+		// interrupting model requests or preventing a later routing rollback.
+		controller.DrainLiveLogStreams()
+		sig = <-quit
+	}
 	common.SysLog(common.LogText("received signal: %v, shutting down...", sig))
 
 	// SSE streams may run for minutes; give them time to finish before forced exit

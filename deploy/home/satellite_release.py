@@ -14,7 +14,7 @@ import time
 import urllib.parse
 
 import edge_switch
-from rolling_release import check, command, environment, inspect, json_bytes, private_write, read_json
+from rolling_release import check, command, drain_dashboard_streams, environment, inspect, json_bytes, private_write, read_json
 
 PROJECT = Path('/data/new-api-us2')
 CADDY = 'new-api-us2-caddy'
@@ -200,6 +200,13 @@ class SatelliteRollout:
 
     def drained(self, target):
         item = self.item(target)
+        phase = self.state.get('phase')
+        if phase in ('drain', 'rollback_drain'):
+            retired, serving = (self.state['old'], self.state['new']) if phase == 'drain' else (
+                self.state['new'], self.state['old'])
+            check(target['id'] == retired['id'] and current_slot() == serving['slot'], 'serving_route_changed')
+            if drain_dashboard_streams(target['name'], target['id']):
+                self.save(dashboard_drain_signals=self.state.get('dashboard_drain_signals', 0) + 1)
         port = PORTS[target['slot']]
         upstreams = caddy_api('/reverse_proxy/upstreams')
         check(isinstance(upstreams, list), 'invalid_upstream_metrics')

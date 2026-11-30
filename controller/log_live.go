@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -18,10 +19,30 @@ type liveLogPage struct {
 }
 
 var liveLogShutdown, cancelLiveLogStreams = context.WithCancel(context.Background())
+var liveLogStreamsMu sync.Mutex
+var liveLogStreamsStopped bool
 
-// StopLiveLogStreams releases dashboard subscribers when a gateway drains.
+// DrainLiveLogStreams releases current dashboard subscribers after ingress has
+// moved away. A later rollback can still establish new dashboard subscriptions.
+func DrainLiveLogStreams() {
+	liveLogStreamsMu.Lock()
+	defer liveLogStreamsMu.Unlock()
+	if liveLogStreamsStopped {
+		return
+	}
+	previous := cancelLiveLogStreams
+	liveLogShutdown, cancelLiveLogStreams = context.WithCancel(context.Background())
+	previous()
+}
+
+// StopLiveLogStreams permanently closes dashboard subscriptions on shutdown.
 // Upstream model streams retain their ordinary graceful shutdown lifetime.
-func StopLiveLogStreams() { cancelLiveLogStreams() }
+func StopLiveLogStreams() {
+	liveLogStreamsMu.Lock()
+	defer liveLogStreamsMu.Unlock()
+	liveLogStreamsStopped = true
+	cancelLiveLogStreams()
+}
 
 func StreamAllLogChanges(c *gin.Context)  { streamLogChanges(c, true) }
 func StreamUserLogChanges(c *gin.Context) { streamLogChanges(c, false) }
@@ -29,7 +50,10 @@ func StreamUserLogChanges(c *gin.Context) { streamLogChanges(c, false) }
 func streamLogChanges(c *gin.Context, all bool) {
 	ctx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()
-	stopShutdown := context.AfterFunc(liveLogShutdown, cancel)
+	liveLogStreamsMu.Lock()
+	generation := liveLogShutdown
+	liveLogStreamsMu.Unlock()
+	stopShutdown := context.AfterFunc(generation, cancel)
 	defer stopShutdown()
 	if expires := middleware.DashboardAccessTokenExpiry(c); expires > 0 {
 		var expire context.CancelFunc
