@@ -28,6 +28,7 @@ const SatelliteSyncBodyLimit int64 = 80 << 20
 
 type SatelliteSyncRequest struct {
 	Version    int                              `json:"version"`
+	Instance   *SystemInstanceInfo              `json:"instance,omitempty"`
 	Accounting []model.SatelliteAccountingDelta `json:"accounting"`
 	Events     []model.SatelliteLogEvent        `json:"events"`
 }
@@ -93,6 +94,9 @@ func SyncSatelliteOnce(ctx context.Context, includeEvents bool) error {
 
 func syncSatelliteExchange(ctx context.Context, includeEvents bool) error {
 	request := SatelliteSyncRequest{Version: 1}
+	if info, err := currentSystemInstanceInfo(); err == nil && info.Node.Name == common.SatelliteNodeID() {
+		request.Instance = info
+	}
 	var err error
 	request.Accounting, err = model.GetSatelliteAccountingDeltas(ctx)
 	if err != nil {

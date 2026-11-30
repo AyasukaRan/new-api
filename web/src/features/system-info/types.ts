@@ -28,6 +28,7 @@ export type SystemInstanceInfo = {
     [key: string]: unknown
   }
   role?: {
+    is_satellite?: boolean
     is_master?: boolean
     [key: string]: unknown
   }

@@ -3,6 +3,7 @@ package controller
 import (
 	"crypto/hmac"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -71,6 +72,14 @@ func SatelliteSync(c *gin.Context) {
 	if err := common.Unmarshal(body, &request); err != nil || request.Version != 1 || len(request.Events) > 64 || len(request.Accounting) > 100000 {
 		c.Status(http.StatusBadRequest)
 		return
+	}
+	if err := service.RecordSatelliteSystemInstance(c.Request.Context(), nodeID, request.Instance, common.GetTimestamp()); err != nil {
+		if errors.Is(err, service.ErrInvalidSatelliteInstance) {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+		// Telemetry must not block durable log and accounting delivery.
+		common.SysError(common.LogText("satellite instance report failed for node %s", nodeID))
 	}
 	if err := model.ApplySatelliteAccountingDeltas(c.Request.Context(), nodeID, request.Accounting); err != nil {
 		common.SysError("satellite accounting import failed for node " + nodeID)

@@ -244,12 +244,13 @@ type NodeSyncStatus struct {
 
 // systemInstanceSyncStates reads what a node's registry row says it applied.
 // A row written before node sync existed, or unreadable, has none.
-func systemInstanceSyncStates(instance *model.SystemInstance) map[string]NodeSyncTopicState {
+func systemInstanceSyncStates(instance *model.SystemInstance) (map[string]NodeSyncTopicState, bool) {
 	var info struct {
 		Sync map[string]NodeSyncTopicState `json:"sync"`
+		Role SystemInstanceRoleInfo        `json:"role"`
 	}
 	_ = common.UnmarshalJsonStr(instance.Info, &info)
-	return info.Sync
+	return info.Sync, info.Role.IsSatellite
 }
 
 // GetNodeSyncStatus compares the newest sync task of every topic a node keeps,
@@ -269,15 +270,22 @@ func GetNodeSyncStatus() (NodeSyncStatus, error) {
 	}
 	nodeSync.mu.Unlock()
 	now := common.GetTimestamp()
-	applied := make([]map[string]NodeSyncTopicState, len(instances))
-	for index, instance := range instances {
-		applied[index] = systemInstanceSyncStates(instance)
+	applied := make([]map[string]NodeSyncTopicState, 0, len(instances))
+	shared := instances[:0]
+	for _, instance := range instances {
+		states, satellite := systemInstanceSyncStates(instance)
+		if satellite {
+			continue
+		}
+		shared = append(shared, instance)
+		applied = append(applied, states)
 		if now-instance.LastSeenAt <= model.SystemInstanceStaleAfterSeconds {
-			for topic := range applied[index] {
+			for topic := range states {
 				keptTopics[topic] = true
 			}
 		}
 	}
+	instances = shared
 	topics := slices.Sorted(maps.Keys(keptTopics))
 	taskTypes := make([]string, len(topics))
 	for i, topic := range topics {
@@ -357,9 +365,13 @@ func finishAppliedSyncTasks() {
 	online := make([]*model.SystemInstance, 0, len(instances))
 	applied := make([]map[string]NodeSyncTopicState, 0, len(instances))
 	for _, instance := range instances {
+		states, satellite := systemInstanceSyncStates(instance)
+		if satellite {
+			continue
+		}
 		if now-instance.LastSeenAt <= model.SystemInstanceStaleAfterSeconds {
 			online = append(online, instance)
-			applied = append(applied, systemInstanceSyncStates(instance))
+			applied = append(applied, states)
 		}
 	}
 	for _, taskType := range taskTypes {

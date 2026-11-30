@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -37,7 +38,8 @@ type SystemInstanceInfo struct {
 }
 
 type SystemInstanceRoleInfo struct {
-	IsMaster bool `json:"is_master"`
+	IsMaster    bool `json:"is_master"`
+	IsSatellite bool `json:"is_satellite,omitempty"`
 }
 
 type SystemInstanceRuntimeInfo struct {
@@ -85,11 +87,19 @@ func StartSystemInstanceReporter() {
 func ReportCurrentSystemInstance() error {
 	systemInstanceReportMu.Lock()
 	defer systemInstanceReportMu.Unlock()
+	info, err := currentSystemInstanceInfo()
+	if err != nil {
+		return err
+	}
+	return model.UpsertSystemInstance(info.Node.Name, info, info.Runtime.StartedAt, common.GetTimestamp())
+}
+
+func currentSystemInstanceInfo() (*SystemInstanceInfo, error) {
 	identity := common.GetNodeIdentity()
 	hostname, hostnameErr := os.Hostname()
 	if strings.TrimSpace(identity.Name) == "" {
 		if hostnameErr != nil || strings.TrimSpace(hostname) == "" {
-			return fmt.Errorf("system instance node name is empty")
+			return nil, fmt.Errorf("system instance node name is empty")
 		}
 		identity.Name = hostname
 		identity.Source = common.NodeNameSourceHostname
@@ -102,7 +112,8 @@ func ReportCurrentSystemInstance() error {
 		SchemaVersion: 1,
 		Node:          identity,
 		Role: SystemInstanceRoleInfo{
-			IsMaster: common.IsMasterNode,
+			IsMaster:    common.IsMasterNode,
+			IsSatellite: common.IsSatellite(),
 		},
 		Runtime: SystemInstanceRuntimeInfo{
 			Version:   common.Version,
@@ -129,7 +140,40 @@ func ReportCurrentSystemInstance() error {
 		},
 		Sync: NodeSyncStates(),
 	}
-	return model.UpsertSystemInstance(identity.Name, info, common.StartTime, common.GetTimestamp())
+	if info.Role.IsSatellite {
+		info.Role.IsMaster = false
+		info.Sync = nil
+	}
+	return &info, nil
+}
+
+var ErrInvalidSatelliteInstance = errors.New("invalid satellite instance heartbeat")
+
+// RecordSatelliteSystemInstance accepts only the identity authenticated by the
+// sync endpoint. Heartbeat time is the primary's receipt time, never peer input.
+func RecordSatelliteSystemInstance(ctx context.Context, nodeID string, info *SystemInstanceInfo, receivedAt int64) error {
+	if info == nil {
+		return nil // Older nodes do not send instance metadata.
+	}
+	if !ValidSatelliteNodeID(nodeID) || strings.EqualFold(nodeID, strings.TrimSpace(common.NodeName)) || info.Node.Name != nodeID ||
+		info.SchemaVersion != 1 || !info.Role.IsSatellite || info.Runtime.StartedAt <= 0 || info.Runtime.StartedAt > receivedAt+90 {
+		return ErrInvalidSatelliteInstance
+	}
+	// Whitelist typed runtime fields. Arbitrary extensions and shared-database
+	// sync revisions cannot be copied from an independent satellite.
+	safe := SystemInstanceInfo{
+		SchemaVersion: 1,
+		Node:          info.Node,
+		Role:          SystemInstanceRoleInfo{IsSatellite: true},
+		Runtime:       info.Runtime,
+		Host:          info.Host,
+		Resources:     info.Resources,
+	}
+	encoded, err := common.Marshal(safe)
+	if err != nil || len(encoded) > 16*1024 {
+		return ErrInvalidSatelliteInstance
+	}
+	return model.UpsertSatelliteSystemInstance(ctx, nodeID, string(encoded), safe.Runtime.StartedAt, receivedAt)
 }
 
 func reportSystemInstanceWithLog() {
