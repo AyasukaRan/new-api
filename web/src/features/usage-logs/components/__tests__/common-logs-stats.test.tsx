@@ -27,12 +27,14 @@ import {
 import {
   act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
   within,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
@@ -62,7 +64,9 @@ const stats = {
   },
 }
 const response = (data = stats) => ({ data: { success: true, data } })
-function Controls() {
+function Controls(props: { live?: boolean }) {
+  const [connected, setConnected] = useState(false)
+  const [liveEnabled, setLiveEnabled] = useState(false)
   const { sensitiveVisible, setSensitiveVisible, viewScope, setViewScope } =
     useUsageLogsContext()
   return (
@@ -79,12 +83,37 @@ function Controls() {
       >
         Toggle scope
       </button>
-      <CommonLogsStats />
+      {props.live && (
+        <>
+          <button
+            type='button'
+            onClick={() => {
+              setLiveEnabled(true)
+              setConnected(true)
+            }}
+          >
+            Connect live statistics
+          </button>
+          <button type='button' onClick={() => setConnected(false)}>
+            Disconnect live statistics
+          </button>
+        </>
+      )}
+      <CommonLogsStats
+        livePreset={liveEnabled ? 'today' : undefined}
+        streamConnected={connected}
+        liveStats={liveEnabled ? { ...stats, rpm: 37 } : undefined}
+      />
     </>
   )
 }
 async function renderStats(
-  options: { role?: number; source?: 'usage' | 'test'; search?: string } = {}
+  options: {
+    role?: number
+    source?: 'usage' | 'test'
+    search?: string
+    live?: boolean
+  } = {}
 ) {
   useAuthStore
     .getState()
@@ -97,7 +126,7 @@ async function renderStats(
     validateSearch: (search: Record<string, unknown>) => search,
     component: () => (
       <UsageLogsProvider source={options.source}>
-        <Controls />
+        <Controls live={options.live} />
       </UsageLogsProvider>
     ),
   })
@@ -127,7 +156,52 @@ afterEach(() => {
   useAuthStore.getState().auth.reset()
   useSystemConfigStore.setState(useSystemConfigStore.getInitialState(), true)
   localStorage.clear()
+  vi.useRealTimers()
   vi.restoreAllMocks()
+})
+
+it('uses stream statistics and stops polling while the connection is active', async () => {
+  const get = vi.spyOn(api, 'get').mockResolvedValue(response())
+  await renderStats({ live: true })
+  await screen.findByText('12')
+  vi.useFakeTimers()
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Connect live statistics' })
+  )
+  await act(() => vi.advanceTimersByTimeAsync(1))
+  expect(
+    within(screen.getByRole('group', { name: 'RPM' })).getByText('37')
+  ).toBeVisible()
+  const requests = get.mock.calls.length
+  await act(() => vi.advanceTimersByTimeAsync(90_000))
+  expect(get).toHaveBeenCalledTimes(requests)
+})
+
+it('uses fresh HTTP fallback after the stream disconnects instead of retaining old stream totals', async () => {
+  const get = vi.spyOn(api, 'get').mockResolvedValue(response())
+  await renderStats({ live: true })
+  await screen.findByText('12')
+  vi.useFakeTimers()
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Connect live statistics' })
+  )
+  await act(() => vi.advanceTimersByTimeAsync(1))
+  expect(
+    within(screen.getByRole('group', { name: 'RPM' })).getByText('37')
+  ).toBeVisible()
+
+  get.mockResolvedValue(response({ ...stats, rpm: 48 }))
+  const previousRequests = get.mock.calls.length
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Disconnect live statistics' })
+  )
+  await act(() => vi.advanceTimersByTimeAsync(30_000))
+  expect(get.mock.calls.length).toBeGreaterThan(previousRequests)
+  // The interval fetch schedules React Query's observer notification next.
+  await act(() => vi.advanceTimersByTimeAsync(1))
+  expect(
+    within(screen.getByRole('group', { name: 'RPM' })).getByText('48')
+  ).toBeVisible()
 })
 
 it('shows administrator cost and signed profit from the complete filtered statistics response', async () => {

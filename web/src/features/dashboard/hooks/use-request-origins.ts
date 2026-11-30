@@ -38,6 +38,9 @@ import {
 
 export interface RequestOriginPulse extends RequestOriginPoint {
   pulse_id: string
+  started_at: number
+  expires_at: number
+  lane: number
   destination?: RequestOriginDestination
 }
 
@@ -83,7 +86,9 @@ export function useRequestOrigins(options: {
   const userId = useAuthStore((state) => state.auth.user?.id)
   const role = useAuthStore((state) => state.auth.user?.role)
   const isAdmin = Boolean(role && role >= ROLE.ADMIN)
-  const [periodEnd] = useState(() => Math.floor(Date.now() / 1000))
+  const [visible, setVisible] = useState(() => !document.hidden)
+  const [mountedAt] = useState(() => Date.now())
+  const periodEnd = Math.floor(mountedAt / 1000)
   const [activity, setActivity] = useState<{
     scope: string
     pulses: RequestOriginPulse[]
@@ -136,10 +141,13 @@ export function useRequestOrigins(options: {
     },
     enabled: userId != null,
     staleTime: 30_000,
-    refetchInterval: live && !options.paused ? 30_000 : false,
+    refetchInterval: live && !options.paused && visible ? 30_000 : false,
     meta: { errorToast: false },
   })
   const latestSnapshot = useEffectEvent(() => query.data)
+  const cachedBeforeMount = useEffectEvent(
+    () => query.dataUpdatedAt < mountedAt
+  )
   const reload = useEffectEvent(() => query.refetch())
   const reloadInternational = useEffectEvent(() => {
     if (!query.isFetching) return query.refetch()
@@ -185,10 +193,43 @@ export function useRequestOrigins(options: {
   }, [activity, scope, query.data])
 
   useEffect(() => {
-    if (options.paused || !live) {
+    const onVisibility = () => setVisible(!document.hidden)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [])
+
+  useEffect(() => {
+    if (activity?.scope !== scope || !activity.pulses.length) return
+    const nextExpiry = Math.min(
+      ...activity.pulses.map((pulse) => pulse.expires_at)
+    )
+    const timer = setTimeout(
+      () => {
+        const now = Date.now()
+        setActivity((previous) =>
+          previous?.scope === scope
+            ? {
+                ...previous,
+                pulses: previous.pulses.filter(
+                  (pulse) => pulse.expires_at > now
+                ),
+              }
+            : previous
+        )
+      },
+      Math.max(0, nextExpiry - Date.now())
+    )
+    return () => clearTimeout(timer)
+  }, [activity?.pulses, activity?.scope, scope])
+
+  useEffect(() => {
+    if (options.paused || !live || !ready || !visible) {
+      let status: StreamStatus = 'connecting'
+      if (!live) status = 'history'
+      if (options.paused || !visible) status = 'paused'
       setActivity((previous) => ({
         scope,
-        status: options.paused ? 'paused' : 'history',
+        status,
         pulses: [],
         destinations: previous?.scope === scope ? previous.destinations : [],
         pendingInternational:
@@ -196,25 +237,17 @@ export function useRequestOrigins(options: {
       }))
       return
     }
-    if (!ready) return
     let stopped = false
     let active: AbortController | undefined
     let retryTimer: ReturnType<typeof setTimeout> | undefined
-    let pulseTimer: ReturnType<typeof setTimeout> | undefined
     let retryDelay = 1000
+    let needsBaseline =
+      checkpoint.current?.scope === scope || cachedBeforeMount()
     if (checkpoint.current?.scope !== scope) {
       checkpoint.current = {
         scope,
         cursor: latestSnapshot()?.cursor ?? '',
-        seen: new Set([
-          ...(latestSnapshot()?.points ?? []).map(
-            (point) => `${point.location_id}:${point.last_seen}`
-          ),
-          ...(latestSnapshot()?.routes ?? []).map(
-            (route) =>
-              `${route.source_location_id}:${route.destination_id}:${route.last_seen}`
-          ),
-        ]),
+        seen: new Set([latestSnapshot()?.cursor ?? '']),
         pendingInternational: [],
         destinations: [],
         refreshingInternational: false,
@@ -228,11 +261,7 @@ export function useRequestOrigins(options: {
         scope,
         status,
         pulses:
-          status !== 'connecting' &&
-          status !== 'paused' &&
-          previous?.scope === scope
-            ? previous.pulses
-            : [],
+          status === 'live' && previous?.scope === scope ? previous.pulses : [],
         pendingInternational: current.pendingInternational,
         destinations: current.destinations,
       }))
@@ -240,9 +269,23 @@ export function useRequestOrigins(options: {
       if (stopped || active || document.hidden) return
       const connection = new AbortController()
       active = connection
-      let reset = false
       publishStatus('connecting')
       try {
+        // A resumed stream begins at a fresh snapshot, not a cursor saved
+        // before a pause, hidden tab, or disconnected connection.
+        if (needsBaseline) {
+          const result = await reload()
+          if (stopped || connection.signal.aborted || document.hidden) return
+          if (result.isError) throw result.error
+          if (!result.data?.geoip_available) {
+            throw new Error('Request origin snapshot unavailable')
+          }
+          cursor = result.data.cursor
+          current.cursor = cursor
+          seen.clear()
+          seen.add(cursor)
+        }
+        needsBaseline = true
         // Omit the end so this connection follows newly arriving requests.
         await streamRequestOrigins(
           {
@@ -253,9 +296,8 @@ export function useRequestOrigins(options: {
           cursor,
           connection.signal,
           (event) => {
-            if (stopped || connection.signal.aborted) return
+            if (stopped || connection.signal.aborted || document.hidden) return
             if (event.event === 'reset') {
-              reset = true
               connection.abort()
               return
             }
@@ -270,8 +312,10 @@ export function useRequestOrigins(options: {
               points?: unknown[]
               destinations?: unknown[]
               routes?: unknown[]
+              emitted_at?: number
             }
             if (
+              typeof batch.cursor !== 'string' ||
               !batch.cursor ||
               !Array.isArray(batch.points) ||
               !batch.points.every(isRequestOriginPoint) ||
@@ -282,13 +326,36 @@ export function useRequestOrigins(options: {
                 (!Array.isArray(batch.routes) ||
                   !batch.routes.every(isRequestOriginRoute)))
             ) {
-              reset = true
               connection.abort()
               return
             }
+            if (seen.has(batch.cursor)) return
+            seen.add(batch.cursor)
+            while (seen.size > 1000) {
+              const oldest = seen.values().next()
+              if (oldest.done) break
+              seen.delete(oldest.value)
+            }
             cursor = batch.cursor
             current.cursor = cursor
-            const pulses: RequestOriginPulse[] = []
+            const receivedAt = Date.now()
+            const emittedAt = Number.isFinite(batch.emitted_at)
+              ? Number(batch.emitted_at)
+              : receivedAt / 1000
+            const freshAfter = emittedAt - 10
+            const pulses: Omit<RequestOriginPulse, 'lane'>[] = []
+            const appendRequestPulses = (
+              pulse: Omit<RequestOriginPulse, 'lane'>
+            ) => {
+              for (let index = 0; index < Math.min(pulse.count, 60); index++) {
+                if (pulses.length === 60) pulses.shift()
+                pulses.push({
+                  ...pulse,
+                  count: 1,
+                  pulse_id: `${pulse.pulse_id}:${index}`,
+                })
+              }
+            }
             const snapshot = latestSnapshot()
             const confirmedDestinations = new Map(
               (snapshot?.destinations ?? []).map((destination) => [
@@ -330,39 +397,32 @@ export function useRequestOrigins(options: {
             for (const route of batch.routes ?? []) {
               const source = sourcePoints.get(route.source_location_id)
               const destination = destinations.get(route.destination_id)
-              if (
-                !source ||
-                !destination?.location ||
-                destination.status !== 'located'
-              ) {
-                continue
-              }
+              if (!source || !destination) continue
               routedSources.add(source.location_id)
-              const key = `${route.source_location_id}:${route.destination_id}:${route.last_seen}`
-              if (seen.has(key)) continue
-              seen.add(key)
-              pulses.push({
+              if (route.last_seen < freshAfter) continue
+              const key = `${batch.cursor}:${route.source_location_id}:${route.destination_id}`
+              appendRequestPulses({
                 ...source,
                 count: route.count,
                 last_seen: route.last_seen,
                 pulse_id: key,
+                started_at: receivedAt,
+                expires_at: receivedAt + 3000,
                 destination,
               })
             }
             for (const point of batch.points) {
-              const key = `${point.location_id}:${point.last_seen}`
-              if (seen.has(key)) continue
-              seen.add(key)
+              if (point.last_seen < freshAfter) continue
+              const key = `${batch.cursor}:${point.location_id}`
               if (!routedSources.has(point.location_id)) {
-                pulses.push({ ...point, pulse_id: key })
+                appendRequestPulses({
+                  ...point,
+                  pulse_id: key,
+                  started_at: receivedAt,
+                  expires_at: receivedAt + 3000,
+                })
               }
             }
-            while (seen.size > 1000) {
-              const oldest = seen.values().next()
-              if (oldest.done) break
-              seen.delete(oldest.value)
-            }
-            if (!pulses.length) return
             const confirmed = new Map(
               requestActivityLocations(snapshot).map((point) => [
                 point.location_id,
@@ -392,16 +452,43 @@ export function useRequestOrigins(options: {
               }
             }
             current.pendingInternational = [...pending.values()].slice(-100)
-            setActivity((previous) => ({
-              scope,
-              status: 'live',
-              pendingInternational: current.pendingInternational,
-              destinations: current.destinations,
-              pulses: [
-                ...(previous?.scope === scope ? previous.pulses : []),
-                ...pulses,
-              ].slice(-60),
-            }))
+            setActivity((previous) => {
+              const activePulses =
+                previous?.scope === scope
+                  ? previous.pulses.filter(
+                      (pulse) => pulse.expires_at > receivedAt
+                    )
+                  : []
+              const occupied = new Map<string, Set<number>>()
+              for (const pulse of activePulses) {
+                const path = JSON.stringify([
+                  pulse.location_id,
+                  pulse.destination?.host.trim().toLowerCase() ?? null,
+                ])
+                const lanes = occupied.get(path) ?? new Set<number>()
+                lanes.add(pulse.lane)
+                occupied.set(path, lanes)
+              }
+              const additions = pulses.map((pulse) => {
+                const path = JSON.stringify([
+                  pulse.location_id,
+                  pulse.destination?.host.trim().toLowerCase() ?? null,
+                ])
+                const lanes = occupied.get(path) ?? new Set<number>()
+                let lane = 0
+                while (lanes.has(lane)) lane++
+                lanes.add(lane)
+                occupied.set(path, lanes)
+                return { ...pulse, lane }
+              })
+              return {
+                scope,
+                status: 'live',
+                pendingInternational: current.pendingInternational,
+                destinations: current.destinations,
+                pulses: [...activePulses, ...additions].slice(-60),
+              }
+            })
             if (
               !hadPending &&
               pending.size > 0 &&
@@ -418,16 +505,6 @@ export function useRequestOrigins(options: {
                 })
               }
             }
-            clearTimeout(pulseTimer)
-            pulseTimer = setTimeout(() => {
-              if (!stopped) {
-                setActivity((previous) =>
-                  previous?.scope === scope
-                    ? { ...previous, pulses: [] }
-                    : previous
-                )
-              }
-            }, 3000)
           }
         )
       } catch (error) {
@@ -439,55 +516,33 @@ export function useRequestOrigins(options: {
           publishStatus('paused')
           return
         }
-        if (!connection.signal.aborted) publishStatus('reconnecting')
       } finally {
         active = undefined
+        if (!stopped) publishStatus('reconnecting')
       }
       if (stopped || document.hidden) return
-      if (reset) {
-        const result = await reload()
-        if (stopped) return
-        cursor = result.data?.cursor ?? cursor
-        current.cursor = cursor
-      }
       retryTimer = setTimeout(() => void connect(), retryDelay)
       retryDelay = Math.min(retryDelay * 2, 10_000)
     }
-    const onVisibility = () => {
-      clearTimeout(retryTimer)
-      if (document.hidden) {
-        active?.abort()
-        setActivity({
-          scope,
-          status: 'paused',
-          pulses: [],
-          pendingInternational: current.pendingInternational,
-          destinations: current.destinations,
-        })
-      } else {
-        void reload()
-        void connect()
-      }
-    }
-    document.addEventListener('visibilitychange', onVisibility)
     void connect()
     return () => {
       stopped = true
       active?.abort()
       clearTimeout(retryTimer)
-      clearTimeout(pulseTimer)
-      document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [scope, ready, options.paused, live, isAdmin, params])
+  }, [scope, ready, options.paused, live, isAdmin, params, visible])
 
   let status: StreamStatus =
     activity?.scope === scope ? activity.status : 'connecting'
   if (!live) status = 'history'
-  if (options.paused) status = 'paused'
+  if (options.paused || !visible) status = 'paused'
   return {
     query,
     status,
-    pulses: !options.paused && activity?.scope === scope ? activity.pulses : [],
+    pulses:
+      ready && live && visible && !options.paused && activity?.scope === scope
+        ? activity.pulses
+        : [],
     params,
     isAdmin,
     live,

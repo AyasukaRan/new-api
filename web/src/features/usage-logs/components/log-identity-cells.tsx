@@ -29,6 +29,7 @@ import {
   Terminal,
   UserRound,
 } from 'lucide-react'
+import { lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
@@ -41,6 +42,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { isRequestOriginLocation } from '@/features/dashboard/lib/request-origins-api'
 import { formatAdminUserLabel } from '@/features/users/lib/admin-nickname'
 import { toIntlLocale } from '@/i18n/languages'
 import { cn } from '@/lib/utils'
@@ -319,6 +321,9 @@ const clientIcons = new Map([
   ['Go HTTP Client', Link],
 ])
 
+// Load the shared city-name dictionary after the log rows are visible.
+const LogIPLocation = lazy(() => import('./log-ip-location'))
+
 export function LogSourceCell({
   log,
   isAdmin,
@@ -344,6 +349,10 @@ export function LogSourceCell({
     'ip',
     sensitiveVisible ? log.ip : undefined
   )
+  const location =
+    sensitiveVisible && isRequestOriginLocation(other?.ip_location)
+      ? other.ip_location
+      : undefined
   const details = [
     {
       id: 'user_agent',
@@ -394,19 +403,35 @@ export function LogSourceCell({
                 {short}
               </span>
               {typeof value === 'string' && value.trim() ? (
-                <LogFilterValue
-                  field='ip'
-                  value={sensitiveVisible && id === 'ip' ? value : undefined}
-                >
-                  <TruncatedCell
-                    tabIndex={id === 'ip' && ipFilter ? undefined : 0}
-                    cellClassName={cn(
-                      id === 'user_agent' && 'text-muted-foreground'
+                <div className='flex min-w-0 items-baseline gap-1.5'>
+                  <div
+                    className={cn(
+                      'min-w-0 max-w-full',
+                      id === 'ip' && location && 'max-w-[70%] shrink-0'
                     )}
                   >
-                    {sensitiveVisible ? value : '••••'}
-                  </TruncatedCell>
-                </LogFilterValue>
+                    <LogFilterValue
+                      field='ip'
+                      value={
+                        sensitiveVisible && id === 'ip' ? value : undefined
+                      }
+                    >
+                      <TruncatedCell
+                        tabIndex={id === 'ip' && ipFilter ? undefined : 0}
+                        cellClassName={cn(
+                          id === 'user_agent' && 'text-muted-foreground'
+                        )}
+                      >
+                        {sensitiveVisible ? value : '••••'}
+                      </TruncatedCell>
+                    </LogFilterValue>
+                  </div>
+                  {id === 'ip' && location && (
+                    <Suspense fallback={null}>
+                      <LogIPLocation location={location} />
+                    </Suspense>
+                  )}
+                </div>
               ) : (
                 <span
                   className='text-muted-foreground/70'

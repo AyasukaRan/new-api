@@ -308,12 +308,17 @@ func formatLogOtherJSON(value string, visibility logOtherVisibility) string {
 // projectLogOtherJSON can defer the captured request in interactive admin lists.
 // Exports and clients using the full representation keep the original payload.
 func projectLogOtherJSON(value string, visibility logOtherVisibility, deferBody bool) string {
-	if value == "" {
+	return projectLogOtherJSONWithIPLocation(value, visibility, deferBody, nil)
+}
+
+// IP locations are current local-database projections, never trusted stored metadata.
+func projectLogOtherJSONWithIPLocation(value string, visibility logOtherVisibility, deferBody bool, ipLocation *common.GeoIPLocation) string {
+	if value == "" && ipLocation == nil {
 		return ""
 	}
 
 	var values map[string]json.RawMessage
-	if err := common.UnmarshalJsonStr(value, &values); err != nil {
+	if value != "" && common.UnmarshalJsonStr(value, &values) != nil {
 		if visibility == logOtherVisibilityRoot {
 			return value
 		}
@@ -321,6 +326,19 @@ func projectLogOtherJSON(value string, visibility logOtherVisibility, deferBody 
 	}
 
 	changed := false
+	if _, exists := values["ip_location"]; exists {
+		delete(values, "ip_location")
+		changed = true
+	}
+	if ipLocation != nil {
+		if encoded, err := common.Marshal(ipLocation); err == nil {
+			if values == nil {
+				values = make(map[string]json.RawMessage)
+			}
+			values["ip_location"] = encoded
+			changed = true
+		}
+	}
 	if visibility == logOtherVisibilityUser {
 		for _, key := range []string{logOtherAdminInfoKey, logOtherRootInfoKey, logOtherAuditInfoKey, "client_tool", "request_purpose", "invoked_tools", "invoked_tool_counts", "tool_observation"} {
 			if _, exists := values[key]; exists {
@@ -335,7 +353,9 @@ func projectLogOtherJSON(value string, visibility logOtherVisibility, deferBody 
 			}
 		}
 	} else {
-		changed = normalizeLegacyRejectReason(values)
+		if normalizeLegacyRejectReason(values) {
+			changed = true
+		}
 		// Gateway identity is useful to administrators without exposing root's
 		// runtime diagnostics. Also projects historical root-only node labels.
 		var root map[string]json.RawMessage

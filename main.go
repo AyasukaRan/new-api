@@ -265,6 +265,7 @@ func main() {
 		Addr:    net.JoinHostPort(host, port),
 		Handler: server,
 	}
+	srv.RegisterOnShutdown(controller.StopLiveLogStreams)
 
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

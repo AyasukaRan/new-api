@@ -17,10 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { ColumnDef } from '@tanstack/react-table'
+import { Ban, CalendarPlus, CircleCheck, CircleX, LogIn } from 'lucide-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { ActivityTimeCell } from '@/components/activity-time-cell'
+import { TimestampCell } from '@/components/activity-time-cell'
 import { BadgeCell } from '@/components/data-table'
 import { GroupBadge } from '@/components/group-badge'
 import { LongText } from '@/components/long-text'
@@ -33,7 +34,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { getCurrencyDisplay } from '@/lib/currency'
-import { formatQuota } from '@/lib/format'
+import { formatNumber } from '@/lib/format'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import {
@@ -151,6 +152,12 @@ export function useUsersColumns(): ColumnDef<User>[] {
         cell: ({ row }) => {
           const user = row.original
           const requestCount = user.request_count
+          let StatusIcon = Ban
+          if (isUserDeleted(user)) {
+            StatusIcon = CircleX
+          } else if (user.status === USER_STATUS.ENABLED) {
+            StatusIcon = CircleCheck
+          }
 
           const statusConfig = isUserDeleted(user)
             ? USER_STATUSES[USER_STATUS.DELETED]
@@ -162,19 +169,30 @@ export function useUsersColumns(): ColumnDef<User>[] {
 
           return (
             <Tooltip>
-              <TooltipTrigger render={<div className='-ml-1.5 cursor-help' />}>
+              <TooltipTrigger
+                render={
+                  <span
+                    role='img'
+                    aria-label={t(statusConfig.labelKey)}
+                    tabIndex={0}
+                    className='inline-flex cursor-help'
+                  />
+                }
+              >
                 <StatusBadge
-                  label={t(statusConfig.labelKey)}
+                  icon={StatusIcon}
+                  type='text'
                   variant={
                     isUserDeleted(user) ? 'neutral' : statusConfig.variant
                   }
                   copyable={false}
-                  className='font-normal'
+                  className='p-0'
                 />
               </TooltipTrigger>
               <TooltipContent>
+                <p>{t(statusConfig.labelKey)}</p>
                 <p className='text-xs'>
-                  {t('Requests:')} {requestCount.toLocaleString()}
+                  {t('Requests:')} {formatNumber(requestCount)}
                 </p>
               </TooltipContent>
             </Tooltip>
@@ -245,7 +263,16 @@ export function useUsersColumns(): ColumnDef<User>[] {
             return null
           }
 
-          return <span className='text-sm'>{t(roleConfig.labelKey)}</span>
+          const RoleIcon = roleConfig.icon
+          return (
+            <span className='inline-flex items-center gap-2 text-sm'>
+              <RoleIcon
+                className='text-muted-foreground size-3.5 shrink-0'
+                aria-hidden='true'
+              />
+              {t(roleConfig.labelKey)}
+            </span>
+          )
         },
         filterFn: (row, id, value) => {
           return value.includes(String(row.getValue(id)))
@@ -255,57 +282,52 @@ export function useUsersColumns(): ColumnDef<User>[] {
         meta: { mobileOrder: 20 },
       },
       {
-        id: 'invite_info',
-        header: t('Invite Info'),
-        cell: ({ row }) => {
-          const user = row.original
-          const affCount = user.aff_count || 0
-          const affHistoryQuota = user.aff_history_quota || 0
-          const inviterId = user.inviter_id || 0
-
-          if (affCount === 0 && affHistoryQuota === 0 && inviterId === 0) {
-            return <span className='text-muted-foreground text-sm'>—</span>
-          }
-
-          return (
-            <div
-              data-table-text='secondary'
-              className='min-w-0 space-y-1 text-xs font-normal'
-            >
-              {(affCount > 0 || affHistoryQuota !== 0) && (
-                <LongText>
-                  {t('Invited {{count}} users', { count: affCount })} ·{' '}
-                  {t('Earnings')}:{' '}
-                  <span className='tabular-nums'>
-                    {formatQuota(affHistoryQuota)}
-                  </span>
-                </LongText>
-              )}
-              {inviterId > 0 && (
-                <LongText className='text-muted-foreground'>
-                  {t('Inviter ID: {{id}}', { id: inviterId })}
-                </LongText>
-              )}
-            </div>
-          )
-        },
-        size: 240,
-        enableSorting: false,
-        meta: { mobileHidden: true },
-      },
-      {
         accessorKey: 'created_at',
         header: t('Time'),
         cell: ({ row }) => (
-          <ActivityTimeCell
-            createdAt={row.original.created_at ?? 0}
-            lastAt={row.original.last_login_at ?? 0}
-            lastLabel={t('Last Login')}
-            format='absolute'
-          />
+          <div
+            data-table-text='secondary'
+            className='text-muted-foreground grid gap-y-1 text-xs font-normal'
+          >
+            {[
+              {
+                icon: CalendarPlus,
+                label: t('Created'),
+                timestamp: row.original.created_at ?? 0,
+              },
+              {
+                icon: LogIn,
+                label: t('Last Login'),
+                timestamp: row.original.last_login_at ?? 0,
+              },
+            ].map(({ icon: Icon, label, timestamp }) => (
+              <div key={label} className='flex items-center gap-2'>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <span
+                        role='img'
+                        aria-label={label}
+                        tabIndex={0}
+                        className='shrink-0'
+                      />
+                    }
+                  >
+                    <Icon className='size-3.5' aria-hidden='true' />
+                  </TooltipTrigger>
+                  <TooltipContent>{label}</TooltipContent>
+                </Tooltip>
+                <TimestampCell
+                  timestamp={timestamp}
+                  format='absolute'
+                  justNowLabel={t('Just now')}
+                />
+              </div>
+            ))}
+          </div>
         ),
-        size: 260,
-        minSize: 240,
+        size: 220,
+        minSize: 200,
         meta: { mobileHidden: true },
       },
       {
@@ -315,7 +337,7 @@ export function useUsersColumns(): ColumnDef<User>[] {
         meta: { pinned: 'right' as const },
       },
     ],
-    // formatQuota reads the currency configuration from the store.
+    // Currency changes can keep the same symbol while updating quota values.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [t, quotaUnit, currencyConfig, setCurrentRow, setOpen]
   )

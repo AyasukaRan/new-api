@@ -34,6 +34,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { getLogStats, getUserLogStats } from '../api'
 import { getRelativeLogTimeRange, type LogTimePreset } from '../lib/time-range'
 import { buildApiParams } from '../lib/utils'
+import type { LogStatistics } from '../types'
 import { useLogsViewScope, useUsageLogsContext } from './usage-logs-provider'
 
 const route = getRouteApi('/_authenticated/usage-logs/$section')
@@ -65,9 +66,13 @@ function LogStat(props: {
 export function CommonLogsStats({
   livePreset,
   onLiveTotal,
+  streamConnected,
+  liveStats,
 }: {
   onLiveTotal?: (total: number) => void
   livePreset?: LogTimePreset
+  streamConnected?: boolean
+  liveStats?: LogStatistics
 }) {
   const { t } = useTranslation()
   const { isAdminView: isAdmin, logSource } = useLogsViewScope()
@@ -103,7 +108,7 @@ export function CommonLogsStats({
       livePreset,
       params,
     ],
-    refetchInterval: livePreset ? 30_000 : false,
+    refetchInterval: livePreset && !streamConnected ? 30_000 : false,
     queryFn: async () => {
       const range = livePreset && getRelativeLogTimeRange(livePreset)
       const request = range
@@ -125,7 +130,8 @@ export function CommonLogsStats({
     },
   })
 
-  if (isLoading) {
+  const streamStats = streamConnected ? liveStats : undefined
+  if (isLoading && !streamStats) {
     return (
       <div
         role='status'
@@ -145,11 +151,12 @@ export function CommonLogsStats({
     )
   }
 
-  const currentStats = isError ? null : stats
+  const statsError = isError && !streamStats
+  const currentStats = streamStats ?? (isError ? null : stats)
   const finance = currentStats?.finance
   let costValue = t('Not recorded')
   let profitValue = t('Not recorded')
-  if (isError) {
+  if (statsError) {
     costValue = t('Loading failed')
     profitValue = t('Loading failed')
   } else if (

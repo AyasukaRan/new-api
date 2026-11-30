@@ -99,6 +99,15 @@ func ParseAccessToken(raw string) (AuthIdentity, error) {
 	}, nil
 }
 
+// AccessTokenExpiration bounds an already authenticated dashboard stream.
+func AccessTokenExpiration(raw string) (int64, error) {
+	claims, err := parseAuthClaims(raw, accessTokenUse, authSigningKey(accessTokenUse))
+	if err != nil {
+		return 0, err
+	}
+	return claims.ExpiresAt.Unix(), nil
+}
+
 // ParseDashboardAccessToken distinguishes new-api dashboard JWTs from opaque
 // credentials. A token carrying the dashboard issuer, audience and a known
 // token use is always treated as internal, even when its signature, lifetime

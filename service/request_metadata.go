@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"math"
 	"net/http"
 	"regexp"
 	"slices"
@@ -38,6 +39,7 @@ const requestMetadataMaxUserAgentBytes = 512
 
 type requestMetadata struct {
 	activeKey         string
+	progress          *relaycommon.RequestProgress
 	mu                sync.Mutex
 	format            types.RelayFormat
 	requestedStream   bool
@@ -98,7 +100,12 @@ func BeginRequestMetadata(c *gin.Context, info *relaycommon.RelayInfo) func() {
 		if started.IsZero() {
 			started = time.Now()
 		}
-		metadata.activeKey = model.BeginActiveLog(model.Log{UserId: info.UserId, RequestId: info.RequestId, CreatedAt: started.Unix(), Username: c.GetString("username"), TokenName: c.GetString("token_name"), TokenId: info.TokenId, ModelName: info.OriginModelName, IsStream: true, ChannelId: info.GetChannelID(), ChannelName: c.GetString("channel_name"), Group: info.UsingGroup, Ip: common.RequestClientIP(c), Other: other.JSONString()})
+		metadata.progress = relaycommon.NewRequestProgress(started)
+		info.LiveProgress = metadata.progress
+		if tokens := info.GetEstimatePromptTokens(); tokens > 0 {
+			metadata.progress.SetInputTokens(tokens, false)
+		}
+		metadata.activeKey = model.BeginActiveLog(model.Log{UserId: info.UserId, RequestId: info.RequestId, CreatedAt: started.Unix(), Username: c.GetString("username"), TokenName: c.GetString("token_name"), TokenId: info.TokenId, ModelName: info.OriginModelName, IsStream: true, ChannelId: info.GetChannelID(), ChannelName: c.GetString("channel_name"), Group: info.UsingGroup, Ip: common.RequestClientIP(c), Other: other.JSONString()}, metadata.progress)
 	}
 	// Cancellation must remove the projection even while an upstream ignores
 	// its cancelled context. Later retry updates cannot recreate a removed row.
@@ -161,6 +168,7 @@ func ObserveRequestMetadataEvent(c *gin.Context, data []byte) {
 	defer metadata.mu.Unlock()
 	if len(data) > requestMetadataMaxFrameBytes {
 		metadata.partial = true
+		metadata.progress.MarkOutputIncomplete()
 		return
 	}
 	metadata.acceptResponse(data)
@@ -192,6 +200,7 @@ func (m *requestMetadata) observe(data []byte, contentType string, failed bool) 
 	if !m.stream {
 		if len(m.buffer)+len(data) > requestMetadataMaxFrameBytes {
 			m.partial = true
+			m.progress.MarkOutputIncomplete()
 			m.buffer = nil
 			m.droppingEvent = true
 		}
@@ -206,6 +215,7 @@ func (m *requestMetadata) observe(data []byte, contentType string, failed bool) 
 			m.buffer = append(m.buffer, line...)
 		} else {
 			m.partial, m.droppingLine, m.droppingEvent = true, true, true
+			m.progress.MarkOutputIncomplete()
 			m.buffer = nil
 		}
 		if !complete {
@@ -234,6 +244,7 @@ func (m *requestMetadata) acceptSSELine(line []byte) {
 		data = bytes.TrimPrefix(data, []byte{' '})
 		if len(m.event)+len(data)+1 > requestMetadataMaxFrameBytes {
 			m.partial, m.droppingEvent = true, true
+			m.progress.MarkOutputIncomplete()
 			m.event = nil
 			return
 		}
@@ -307,9 +318,13 @@ func (m *requestMetadata) acceptResponse(data []byte) {
 	}
 	if !gjson.ValidBytes(data) {
 		m.partial = true
+		m.progress.MarkOutputIncomplete()
 		return
 	}
 	payload := gjson.ParseBytes(data)
+	if m.progress != nil {
+		m.observeProgress(payload)
+	}
 	switch m.format {
 	case types.RelayFormatOpenAI:
 		choices := payload.Get("choices")
@@ -431,6 +446,117 @@ func (m *requestMetadata) acceptResponse(data []byte) {
 			}
 		}
 	}
+}
+
+// Observe only existing parsed payloads. Byte counts are a coarse display
+// estimate, not tokenizer results; full terminal snapshots never add deltas.
+// Upstream cumulative usage replaces the estimate, including an explicit zero.
+func (m *requestMetadata) observeProgress(payload gjson.Result) {
+	var usage gjson.Result
+	inputFields, outputFields := []string{"prompt_tokens"}, []string{"completion_tokens"}
+	outputBytes := 0
+	switch m.format {
+	case types.RelayFormatOpenAI:
+		usage = payload.Get("usage")
+		if m.stream {
+			payload.Get("choices").ForEach(func(_, choice gjson.Result) bool {
+				delta := choice.Get("delta")
+				for _, field := range []string{"content", "reasoning_content", "reasoning"} {
+					if text := delta.Get(field); text.Type == gjson.String {
+						outputBytes += len(text.Str)
+					}
+				}
+				if text := delta.Get("function_call.arguments"); text.Type == gjson.String {
+					outputBytes += len(text.Str)
+				}
+				delta.Get("tool_calls").ForEach(func(_, call gjson.Result) bool {
+					if text := call.Get("function.arguments"); text.Type == gjson.String {
+						outputBytes += len(text.Str)
+					}
+					return true
+				})
+				return true
+			})
+		}
+	case types.RelayFormatClaude:
+		inputFields = []string{"input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"}
+		outputFields = []string{"output_tokens"}
+		usage = payload.Get("usage")
+		switch payload.Get("type").String() {
+		case "message_start":
+			usage = payload.Get("message.usage")
+		case "content_block_delta":
+			for _, field := range []string{"text", "thinking", "partial_json"} {
+				if text := payload.Get("delta." + field); text.Type == gjson.String {
+					outputBytes += len(text.Str)
+				}
+			}
+		}
+	case types.RelayFormatOpenAIResponses:
+		inputFields, outputFields = []string{"input_tokens"}, []string{"output_tokens"}
+		usage = payload.Get("response.usage")
+		if !usage.Exists() {
+			usage = payload.Get("usage")
+		}
+		switch payload.Get("type").String() {
+		case "response.output_text.delta", "response.reasoning_text.delta", "response.reasoning_summary_text.delta", "response.function_call_arguments.delta", "response.custom_tool_call_input.delta":
+			if text := payload.Get("delta"); text.Type == gjson.String {
+				outputBytes = len(text.Str)
+			}
+		}
+	case types.RelayFormatGemini:
+		if payload.IsArray() {
+			payload.ForEach(func(_, document gjson.Result) bool {
+				if document.IsObject() {
+					m.observeProgress(document)
+				}
+				return true
+			})
+			return
+		}
+		inputFields = []string{"promptTokenCount", "toolUsePromptTokenCount"}
+		outputFields = []string{"candidatesTokenCount", "thoughtsTokenCount"}
+		usage = payload.Get("usageMetadata")
+		if m.stream {
+			payload.Get("candidates").ForEach(func(_, candidate gjson.Result) bool {
+				candidate.Get("content.parts").ForEach(func(_, part gjson.Result) bool {
+					if text := part.Get("text"); text.Type == gjson.String {
+						outputBytes += len(text.Str)
+					}
+					return true
+				})
+				return true
+			})
+		}
+	default:
+		return
+	}
+	m.progress.AddOutputBytes(outputBytes)
+	if tokens, known := observedUsageTokens(usage, inputFields); known {
+		m.progress.SetInputTokens(tokens, true)
+	}
+	if tokens, known := observedUsageTokens(usage, outputFields); known {
+		m.progress.SetOutputTokens(tokens)
+	}
+}
+
+func observedUsageTokens(usage gjson.Result, fields []string) (int, bool) {
+	total := 0
+	for index, field := range fields {
+		value := usage.Get(field)
+		if index > 0 && !value.Exists() {
+			continue
+		}
+		if value.Type != gjson.Number || !(value.Num >= 0 && value.Num <= float64(common.MaxQuota)) || math.Trunc(value.Num) != value.Num {
+			return 0, false
+		}
+		count := int(value.Num)
+		if count > common.MaxQuota-total {
+			return 0, false
+		}
+		total += count
+	}
+	return total, true
 }
 
 func (m *requestMetadata) acceptChatName(key string, name gjson.Result, fragment bool) {

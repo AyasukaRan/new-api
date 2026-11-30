@@ -16,9 +16,67 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type { RequestOriginPoint } from './request-origins-api'
+import type { RequestOriginTopology } from './request-origin-topology'
+import type {
+  RequestOriginDestination,
+  RequestOriginPoint,
+} from './request-origins-api'
 
 type OriginCoordinates = Pick<RequestOriginPoint, 'latitude' | 'longitude'>
+
+export function buildRequestOriginForwardPaths(
+  topology: RequestOriginTopology
+): { nodes: string[]; edges: string[] }[] {
+  const nodes = new Map(topology.nodes.map((node) => [node.id, node]))
+  const edges = topology.edges.filter(
+    (edge) =>
+      edge.kind === 'forward' &&
+      nodes.has(edge.source) &&
+      nodes.has(edge.target)
+  )
+  const outgoing = new Map<string, typeof edges>()
+  for (const edge of edges) {
+    const group = outgoing.get(edge.source) ?? []
+    group.push(edge)
+    outgoing.set(edge.source, group)
+  }
+  const starts = edges.filter(
+    (edge) => nodes.get(edge.source)?.kind === 'ingress'
+  )
+  const others = edges.filter(
+    (edge) => nodes.get(edge.source)?.kind !== 'ingress'
+  )
+  const covered = new Set<string>()
+  const paths: { nodes: string[]; edges: string[] }[] = []
+  for (const start of [...starts, ...others]) {
+    // Shared suffixes remain in each ingress chain. Coverage only suppresses
+    // redundant disconnected segments, never cuts an ingress off at a merge.
+    if (covered.has(start.id) && nodes.get(start.source)?.kind !== 'ingress') {
+      continue
+    }
+    const path = { nodes: [start.source], edges: [] as string[] }
+    const visited = new Set([start.source])
+    let current = start
+    while (true) {
+      path.edges.push(current.id)
+      path.nodes.push(current.target)
+      covered.add(current.id)
+      if (
+        visited.has(current.target) ||
+        nodes.get(current.target)?.kind === 'processor'
+      ) {
+        break
+      }
+      visited.add(current.target)
+      const next = outgoing.get(current.target) ?? []
+      // Split only at a branch; enumerating all combinations could explode.
+      if (next.length !== 1) break
+      current = next[0]
+    }
+    paths.push(path)
+  }
+  return paths
+}
 
 export interface RequestOriginPosition {
   x: number
@@ -28,6 +86,84 @@ export interface RequestOriginPosition {
 export interface RequestOriginViewport extends RequestOriginPosition {
   width: number
   height: number
+}
+
+export interface RequestOriginLabelCandidate extends RequestOriginPosition {
+  id: string
+  width: number
+  priority: number
+}
+
+export interface RequestOriginLabelPlacement extends RequestOriginPosition {
+  id: string
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
+// Labels are laid out in screen pixels so zoom reveals nearby places without
+// enlarging text or moving geographic markers. All node kinds share the space.
+export function placeRequestOriginLabels(
+  candidates: readonly RequestOriginLabelCandidate[],
+  viewport: RequestOriginViewport,
+  canvas: { width: number; height: number }
+): RequestOriginLabelPlacement[] {
+  const scale = Math.max(
+    viewport.width / canvas.width,
+    viewport.height / canvas.height
+  )
+  const offsetX = (canvas.width - viewport.width / scale) / 2
+  const offsetY = (canvas.height - viewport.height / scale) / 2
+  const labels: RequestOriginLabelPlacement[] = []
+  const padding = 8
+  const height = 22
+  for (const candidate of [...candidates].sort(
+    (a, b) => b.priority - a.priority
+  )) {
+    const x = (candidate.x - viewport.x) / scale + offsetX
+    const y = (candidate.y - viewport.y) / scale + offsetY
+    if (x < 0 || x > canvas.width || y < 0 || y > canvas.height) continue
+    const width = Math.min(candidate.width, canvas.width - 2 * padding)
+    const positions = [
+      { left: x - width / 2, top: y - 18 - height },
+      { left: x - width / 2, top: y + 18 },
+      { left: x + 18, top: y - height / 2 },
+      { left: x - 18 - width, top: y - height / 2 },
+    ]
+    for (const position of positions) {
+      const left = Math.max(
+        padding,
+        Math.min(canvas.width - padding - width, position.left)
+      )
+      const top = Math.max(
+        padding,
+        Math.min(canvas.height - padding - height, position.top)
+      )
+      if (
+        labels.some(
+          (label) =>
+            left < label.left + label.width + 4 &&
+            left + width + 4 > label.left &&
+            top < label.top + label.height + 4 &&
+            top + height + 4 > label.top
+        )
+      ) {
+        continue
+      }
+      labels.push({
+        id: candidate.id,
+        left,
+        top,
+        width,
+        height,
+        x: viewport.x + (left + width / 2 - offsetX) * scale,
+        y: viewport.y + (top + height / 2 - offsetY) * scale,
+      })
+      break
+    }
+  }
+  return labels
 }
 
 export interface RequestOriginLayout {
@@ -77,19 +213,75 @@ export function calculateRequestOriginLayout(
 
 export function createRequestOriginRoute(
   point: OriginCoordinates,
-  destination: OriginCoordinates
+  destination: OriginCoordinates,
+  side: 'above' | 'below' = 'above',
+  bendOffset = 0
 ): string | null {
   const origin = projectRequestOrigin(point)
   const gateway = projectRequestOrigin(destination)
   const distance = Math.hypot(origin.x - gateway.x, origin.y - gateway.y)
   if (distance < 0.5) return null
 
-  const controlX = (origin.x + gateway.x) / 2
-  const controlY = Math.max(
-    8,
-    Math.min(origin.y, gateway.y) - Math.min(72, distance * 0.22)
-  )
+  const controlX =
+    (origin.x + gateway.x) / 2 -
+    ((gateway.y - origin.y) / distance) * bendOffset
+  const bend = Math.min(72, distance * 0.22)
+  let controlY = Math.max(8, Math.min(origin.y, gateway.y) - bend)
+  if (side === 'below') {
+    controlY = Math.min(492, Math.max(origin.y, gateway.y) + bend)
+  }
+  controlY += ((gateway.x - origin.x) / distance) * bendOffset
   return `M ${origin.x} ${origin.y} Q ${controlX} ${controlY} ${gateway.x} ${gateway.y}`
+}
+
+// A live request may follow only a unique configured forwarding chain. The
+// snapshot does not identify which branch was used, and sync edges are separate.
+export function createRequestOriginPulseRoute(
+  source: OriginCoordinates,
+  destination: RequestOriginDestination,
+  topology: RequestOriginTopology,
+  bendOffset = 0
+): { path: string; arrival: RequestOriginPosition } | null {
+  const host = destination.host.trim().toLowerCase()
+  const nodes = new Map(topology.nodes.map((node) => [node.id, node]))
+  let node: RequestOriginTopology['nodes'][number] | undefined
+  for (const entry of topology.nodes) {
+    if (entry.hosts.some((value) => value.trim().toLowerCase() === host)) {
+      node = entry
+    }
+  }
+  if (node?.locationMode === 'logical') return null
+  let location =
+    destination.status === 'located' ? destination.location : undefined
+  if (node?.locationMode === 'manual') location = node.location
+  if (!location) return null
+  const waypoints: OriginCoordinates[] = [source, location]
+  const visited = new Set<string>()
+  while (node && node.kind !== 'processor') {
+    visited.add(node.id)
+    const next = topology.edges.filter(
+      (edge) => edge.kind === 'forward' && edge.source === node?.id
+    )
+    if (next.length !== 1 || visited.has(next[0].target)) break
+    const target = nodes.get(next[0].target)
+    if (!target?.location || target.locationMode === 'logical') break
+    waypoints.push(target.location)
+    node = target
+  }
+  let path = ''
+  for (let index = 1; index < waypoints.length; index++) {
+    const segment = createRequestOriginRoute(
+      waypoints[index - 1],
+      waypoints[index],
+      'above',
+      bendOffset
+    )
+    if (!segment) continue
+    path += path ? segment.slice(segment.indexOf(' Q ')) : segment
+  }
+  const arrival = waypoints.at(-1)
+  if (!path || !arrival) return null
+  return { path, arrival: projectRequestOrigin(arrival) }
 }
 
 export function clampRequestOriginViewport(

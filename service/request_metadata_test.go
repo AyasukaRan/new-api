@@ -170,6 +170,167 @@ func TestRequestMetadataIdentifiesConfirmedArithmeticProbe(t *testing.T) {
 	})
 }
 
+func TestRequestMetadataActiveProgress(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&model.User{}))
+	require.NoError(t, db.Create(&model.User{Id: 732, Username: "progress-owner"}).Error)
+	connection, err := db.DB()
+	require.NoError(t, err)
+	previousDB, previousLogging, previousRedis := model.DB, common.LogConsumeEnabled, common.RedisEnabled
+	model.DB, common.LogConsumeEnabled, common.RedisEnabled = db, true, false
+	t.Cleanup(func() {
+		model.DB, common.LogConsumeEnabled, common.RedisEnabled = previousDB, previousLogging, previousRedis
+		require.NoError(t, connection.Close())
+	})
+	feedContext, stopFeed := context.WithCancel(t.Context())
+	defer stopFeed()
+	model.StartLiveLogFeed(feedContext)
+	type progressRow struct {
+		row      *model.Log
+		progress map[string]any
+	}
+	snapshot := func() map[string]progressRow {
+		t.Helper()
+		rows, err := model.ActiveLogSnapshot(t.Context(), model.LogFilter{}, 732, common.RoleCommonUser)
+		require.NoError(t, err)
+		result := make(map[string]progressRow)
+		for _, row := range rows {
+			var other map[string]any
+			require.NoError(t, common.UnmarshalJsonStr(row.Other, &other))
+			progress, _ := other["live_progress"].(map[string]any)
+			result[row.RequestId] = progressRow{row: row, progress: progress}
+		}
+		return result
+	}
+	cases := []struct {
+		name   string
+		format types.RelayFormat
+		mode   int
+		delta  string
+		zero   string
+		final  string
+	}{
+		{name: "chat", format: types.RelayFormatOpenAI, mode: relayconstant.RelayModeChatCompletions,
+			delta: `{"choices":[{"delta":{"content":"abcdefgh"}}]}`,
+			zero:  `{"choices":[],"usage":{"prompt_tokens":150,"completion_tokens":0}}`,
+			final: `{"choices":[{"message":{"content":"abcdefghabcdefgh"}}],"usage":{"prompt_tokens":150,"completion_tokens":11}}`},
+		{name: "claude", format: types.RelayFormatClaude,
+			delta: `{"type":"content_block_delta","delta":{"type":"text_delta","text":"abcdefgh"}}`,
+			zero:  `{"type":"message_start","message":{"usage":{"input_tokens":125,"cache_read_input_tokens":20,"cache_creation_input_tokens":5,"output_tokens":0}}}`,
+			final: `{"type":"message_delta","usage":{"output_tokens":11}}`},
+		{name: "responses", format: types.RelayFormatOpenAIResponses, mode: relayconstant.RelayModeResponses,
+			delta: `{"type":"response.output_text.delta","delta":"abcdefgh"}`,
+			zero:  `{"type":"response.in_progress","response":{"usage":{"input_tokens":150,"output_tokens":0}}}`,
+			final: `{"type":"response.completed","response":{"output":[{"type":"message","content":[{"type":"output_text","text":"abcdefghabcdefgh"}]}],"usage":{"input_tokens":150,"output_tokens":11}}}`},
+		{name: "gemini", format: types.RelayFormatGemini,
+			delta: `{"candidates":[{"content":{"parts":[{"text":"abcdefgh"}]}}]}`,
+			zero:  `{"usageMetadata":{"promptTokenCount":150,"candidatesTokenCount":0}}`,
+			final: `{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"abcdefghabcdefgh"}]}}],"usageMetadata":{"promptTokenCount":150,"candidatesTokenCount":9,"thoughtsTokenCount":2}}`},
+	}
+	contexts := make(map[string]*gin.Context)
+	infos := make(map[string]*relaycommon.RelayInfo)
+	for _, test := range cases {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/progress-test", nil)
+		info := &relaycommon.RelayInfo{UserId: 732, RequestId: test.name, OriginModelName: "progress-model", IsStream: true, StartTime: time.Now().Add(-time.Second), RelayFormat: test.format, RelayMode: test.mode}
+		defer BeginRequestMetadata(c, info)()
+		contexts[test.name], infos[test.name] = c, info
+	}
+	initial := snapshot()
+	require.Len(t, initial, len(cases), "requests must be visible before input estimation or a first response")
+	for _, row := range initial {
+		assert.Empty(t, row.progress["input_source"])
+		assert.Empty(t, row.progress["output_source"])
+	}
+	for _, test := range cases {
+		info, c := infos[test.name], contexts[test.name]
+		info.SetEstimatePromptTokens(120)
+		info.ResetFirstResponseTime()
+		info.SetFirstResponseTime()
+		c.Header("Content-Type", "text/event-stream")
+		_, err := c.Writer.WriteString("data: " + test.delta + "\n\n")
+		require.NoError(t, err)
+	}
+	require.Eventually(t, func() bool {
+		rows := snapshot()
+		for _, test := range cases {
+			row := rows[test.name]
+			if row.row.PromptTokens != 120 || row.row.CompletionTokens != 2 || row.progress["output_source"] != "estimated" || row.progress["input_source"] != "estimated" {
+				return false
+			}
+		}
+		return true
+	}, 3*time.Second, 20*time.Millisecond)
+	for _, row := range snapshot() {
+		assert.Positive(t, row.progress["first_response_ms"])
+		assert.Positive(t, row.progress["elapsed_ms"])
+		assert.Positive(t, row.progress["output_tps"])
+		assert.Zero(t, row.row.Quota, "live observations are not a settlement")
+		assert.NotContains(t, row.row.Other, "abcdefgh", "the progress projection retains no response text")
+	}
+	for _, test := range cases {
+		_, err := contexts[test.name].Writer.WriteString("data: " + test.zero + "\n\n")
+		require.NoError(t, err)
+	}
+	require.Eventually(t, func() bool {
+		rows := snapshot()
+		for _, test := range cases {
+			row := rows[test.name]
+			if row.row.PromptTokens != 150 || row.row.CompletionTokens != 0 || row.progress["output_source"] != "reported" || row.progress["input_source"] != "reported" {
+				return false
+			}
+		}
+		return true
+	}, 3*time.Second, 20*time.Millisecond)
+	oversizedFrame := "data: " + strings.Repeat("x", requestMetadataMaxFrameBytes+1) + "\n\n"
+	for _, test := range cases {
+		_, err := contexts[test.name].Writer.WriteString(oversizedFrame)
+		require.NoError(t, err)
+	}
+	require.Eventually(t, func() bool {
+		rows := snapshot()
+		for _, test := range cases {
+			row := rows[test.name]
+			if row.row.CompletionTokens != 0 || row.progress["output_source"] != "estimated" {
+				return false
+			}
+		}
+		return true
+	}, 3*time.Second, 20*time.Millisecond)
+	for _, test := range cases {
+		_, err := contexts[test.name].Writer.WriteString("data: " + test.delta + "\n\n")
+		require.NoError(t, err)
+	}
+	require.Eventually(t, func() bool {
+		rows := snapshot()
+		for _, test := range cases {
+			row := rows[test.name]
+			if row.row.CompletionTokens != 2 || row.progress["output_source"] != "estimated" {
+				return false
+			}
+		}
+		return true
+	}, 3*time.Second, 20*time.Millisecond)
+	for _, test := range cases {
+		_, err := contexts[test.name].Writer.WriteString("data: " + test.final + "\n\n")
+		require.NoError(t, err)
+	}
+	require.Eventually(t, func() bool {
+		rows := snapshot()
+		for _, test := range cases {
+			row := rows[test.name]
+			if row.row.CompletionTokens != 11 || row.progress["output_source"] != "reported" {
+				return false
+			}
+		}
+		return true
+	}, 3*time.Second, 20*time.Millisecond)
+	for _, info := range infos {
+		assert.Equal(t, 120, info.GetEstimatePromptTokens(), "observed usage must not replace the request's billing estimate")
+	}
+}
+
 func TestRequestIngressHostCaptureDoesNotTrustForwardedHeaders(t *testing.T) {
 	for _, host := range []string{"US2.Example.com.:8443", "[2001:0db8::1]:8079", "", "bad.example/path"} {
 		t.Run(host, func(t *testing.T) {

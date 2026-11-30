@@ -181,35 +181,58 @@ export async function streamUsageLogs(
   signal: AbortSignal,
   onEvent: (event: EventSourceMessage) => void
 ) {
-  const response = await api.get<ReadableStream<Uint8Array>>(
-    `${buildApiPath('/api/log', isAdmin)}/stream`,
-    {
-      params: { ...params, cursor, compact: isAdmin ? 1 : undefined },
-      paramsSerializer: {
-        serialize: (values) => buildQueryParams(values).toString(),
-      },
-      headers: { Accept: 'text/event-stream' },
-      // The server rotates this stream every 45 seconds. Recover a stalled hop.
-      timeout: 75_000,
-      adapter: 'fetch',
-      responseType: 'stream',
-      signal,
-      disableDuplicate: true,
-      skipErrorHandler: true,
-    }
-  )
-  const reader = response.data.getReader()
-  const decoder = new TextDecoder()
-  const parser = createParser({ onEvent })
+  const idle = new AbortController()
+  const connectionSignal = AbortSignal.any([signal, idle.signal])
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const markActivity = () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => idle.abort(), 75_000)
+  }
+  markActivity()
   try {
-    while (!signal.aborted) {
-      const { done, value } = await reader.read()
-      if (done || signal.aborted) break
-      parser.feed(decoder.decode(value, { stream: true }))
+    const response = await api.get<ReadableStream<Uint8Array>>(
+      `${buildApiPath('/api/log', isAdmin)}/stream`,
+      {
+        params: {
+          ...params,
+          cursor,
+          stats: 1,
+          compact: isAdmin ? 1 : undefined,
+        },
+        paramsSerializer: {
+          serialize: (values) => buildQueryParams(values).toString(),
+        },
+        headers: { Accept: 'text/event-stream' },
+        // Heartbeats bound inactivity; a healthy stream has no fixed lifetime.
+        timeout: 0,
+        adapter: 'fetch',
+        responseType: 'stream',
+        signal: connectionSignal,
+        disableDuplicate: true,
+        skipErrorHandler: true,
+      }
+    )
+    const reader = response.data.getReader()
+    const cancelRead = () => {
+      void reader.cancel().catch(() => {})
+    }
+    connectionSignal.addEventListener('abort', cancelRead, { once: true })
+    const decoder = new TextDecoder()
+    const parser = createParser({ onEvent })
+    try {
+      while (!connectionSignal.aborted) {
+        const { done, value } = await reader.read()
+        if (done || connectionSignal.aborted) break
+        markActivity()
+        parser.feed(decoder.decode(value, { stream: true }))
+      }
+    } finally {
+      connectionSignal.removeEventListener('abort', cancelRead)
+      await reader.cancel().catch(() => {})
+      reader.releaseLock()
     }
   } finally {
-    await reader.cancel().catch(() => {})
-    reader.releaseLock()
+    clearTimeout(timer)
   }
 }
 

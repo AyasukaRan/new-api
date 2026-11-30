@@ -21,7 +21,6 @@ import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 
 import { formatQuotaWithCurrency } from '@/lib/currency'
-import { formatQuota, formatTimestamp } from '@/lib/format'
 
 import { UserQuotaCell } from '../user-quota-cell'
 
@@ -36,20 +35,7 @@ const subscription = {
   end_time: 2200000000,
 }
 
-it('shows subscription usage and scheduled reset even when the wallet is empty', () => {
-  render(
-    <UserQuotaCell used={0} remaining={0} subscriptions={[subscription]} />
-  )
-  expect(screen.getByText('Daily plan')).toBeVisible()
-  expect(
-    screen.getByText(`${formatQuota(250000)} / ${formatQuota(1000000)}`)
-  ).toBeVisible()
-  expect(
-    screen.getByText(formatTimestamp(subscription.next_reset_time))
-  ).toBeVisible()
-})
-
-it('shows unlimited usage and no automatic reset without inventing a zero limit or date', () => {
+it('keeps long subscription details out of the row and shows their active count with an empty wallet', () => {
   render(
     <UserQuotaCell
       used={0}
@@ -57,27 +43,46 @@ it('shows unlimited usage and no automatic reset without inventing a zero limit 
       subscriptions={[
         {
           ...subscription,
-          amount_total: 0,
-          next_reset_time: 0,
+          plan_title: 'A very long daily subscription plan',
+          free_allowance: true,
+          applicable_models: 'model-a,model-b,model-c',
         },
       ]}
     />
   )
-  expect(screen.getByText(`${formatQuota(250000)} / Unlimited`)).toBeVisible()
-  expect(screen.getByText('No automatic reset')).toBeVisible()
+  expect(
+    screen.getByRole('img', { name: 'Active subscriptions: 1' })
+  ).toHaveTextContent('1')
+  expect(
+    screen.queryByText('A very long daily subscription plan')
+  ).not.toBeInTheDocument()
+  expect(screen.queryByText('Next reset')).not.toBeInTheDocument()
+  expect(screen.queryByText('model-a,model-b,model-c')).not.toBeInTheDocument()
+  expect(
+    screen.getByRole('button', { name: 'Available Balance 0; Used amount 0' })
+  ).toBeVisible()
 })
 
 it('distinguishes no active subscriptions from unavailable subscription data', () => {
   const view = render(
     <UserQuotaCell used={0} remaining={0} subscriptions={[]} />
   )
-  expect(screen.getByText('No active subscriptions')).toBeVisible()
+  expect(
+    screen.getByRole('img', { name: 'No active subscriptions' })
+  ).toHaveTextContent('0')
+  expect(
+    screen.getByRole('img', { name: 'No active subscriptions' })
+  ).toHaveClass('text-muted-foreground')
   view.rerender(<UserQuotaCell used={0} remaining={0} />)
-  expect(screen.getByText('Subscription usage unavailable')).toBeVisible()
-  expect(screen.queryByText('No active subscriptions')).not.toBeInTheDocument()
+  expect(
+    screen.getByRole('img', { name: 'Subscription usage unavailable' })
+  ).toHaveTextContent('—')
+  expect(
+    screen.queryByRole('img', { name: 'No active subscriptions' })
+  ).not.toBeInTheDocument()
 })
 
-it('shows two subscriptions and opens the complete management view by keyboard', async () => {
+it('opens the existing complete management view from the compact subscription count by keyboard', async () => {
   const manage = vi.fn()
   render(
     <UserQuotaCell
@@ -91,13 +96,16 @@ it('shows two subscriptions and opens the complete management view by keyboard',
       ]}
     />
   )
-  expect(screen.getByText('Weekly plan')).toBeVisible()
+  expect(screen.queryByText('Weekly plan')).not.toBeInTheDocument()
   expect(screen.queryByText('Monthly plan')).not.toBeInTheDocument()
-  const button = screen.getByRole('button', { name: 'Manage Subscriptions' })
+  const button = screen.getByRole('button', {
+    name: 'Manage Subscriptions: Active subscriptions: 3',
+  })
+  expect(button).toHaveTextContent('3')
   button.focus()
   await userEvent.keyboard('{Enter}')
   expect(manage).toHaveBeenCalledOnce()
-  expect(screen.getByText('+1 more subscriptions')).toBeVisible()
+  expect(screen.queryByText('+1 more subscriptions')).not.toBeInTheDocument()
 })
 
 it('shows wallet balance without deriving a wallet total from mixed cumulative usage', () => {

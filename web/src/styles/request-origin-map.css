@@ -52,20 +52,8 @@ For commercial licensing, please contact support@quantumnous.com
   stroke-width: 0.55;
   vector-effect: non-scaling-stroke;
 }
-.origin-map-routes,
 .origin-map-activity {
   pointer-events: none;
-}
-.origin-map-route {
-  fill: none;
-  stroke: var(--origin-flow);
-  opacity: 0.25;
-}
-.origin-map-route-selected {
-  opacity: 0.8;
-}
-.origin-map-route-dimmed {
-  opacity: 0.1;
 }
 .origin-map-marker {
   cursor: pointer;
@@ -97,12 +85,39 @@ For commercial licensing, please contact support@quantumnous.com
 .origin-map-location-label,
 .origin-map-gateway-label {
   fill: var(--muted-foreground);
-  stroke: var(--card);
-  stroke-width: 3;
-  stroke-linejoin: round;
-  paint-order: stroke;
   pointer-events: none;
-  vector-effect: non-scaling-stroke;
+}
+.origin-map-label rect {
+  fill: var(--card);
+  fill-opacity: 0.9;
+  stroke: var(--border);
+  stroke-width: 0.5;
+}
+.origin-map-label {
+  cursor: help;
+}
+.origin-map-label-leader {
+  stroke: var(--muted-foreground);
+  stroke-width: 0.6;
+  opacity: 0.45;
+  pointer-events: none;
+}
+.origin-map-source-label {
+  pointer-events: none;
+}
+.origin-map-source-label .origin-map-location-label {
+  fill: var(--foreground);
+}
+.origin-map-topology-node {
+  fill: var(--foreground);
+  stroke: var(--card);
+  stroke-width: 1;
+  cursor: help;
+}
+.origin-map-topology-node .origin-map-topology-halo {
+  fill: var(--muted-foreground);
+  fill-opacity: 0.12;
+  stroke: none;
 }
 .origin-map-count,
 .origin-map-gateway-label {
@@ -121,18 +136,25 @@ For commercial licensing, please contact support@quantumnous.com
   opacity: 0.4;
   vector-effect: non-scaling-stroke;
 }
+.origin-map-flight-arrow {
+  fill: var(--origin-flow);
+}
+.origin-map-flight-route {
+  fill: none;
+  stroke: var(--origin-flow);
+  opacity: 0.4;
+  animation: origin-request-route var(--origin-flight-duration) linear both;
+}
 .origin-map-pulse,
 .origin-map-arrival {
   fill: none;
   stroke: var(--origin-flow);
   stroke-width: 1.4;
   vector-effect: non-scaling-stroke;
-  animation: origin-request-pulse 0.8s ease-out both;
+  animation: origin-request-pulse var(--origin-flight-duration) ease-out both;
 }
 .origin-map-arrival {
-  opacity: 0;
-  animation-delay: 2.1s;
-  animation-fill-mode: forwards;
+  animation-name: origin-request-arrival;
 }
 .origin-map-flight-head {
   fill: var(--card);
@@ -140,7 +162,7 @@ For commercial licensing, please contact support@quantumnous.com
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
   offset-rotate: 0deg;
-  animation: origin-request-flight 2.4s linear both;
+  animation: origin-request-flight var(--origin-flight-duration) linear both;
 }
 .origin-map-flight-glow {
   fill: var(--origin-flow);
@@ -152,14 +174,45 @@ For commercial licensing, please contact support@quantumnous.com
   stroke: var(--origin-flow);
   stroke-linecap: round;
   stroke-dasharray: 0.07 1;
-  animation: origin-request-trail 2.4s linear both;
+  animation: origin-request-trail var(--origin-flight-duration) linear both;
+}
+.origin-map-activity-reduced .origin-map-flight-route {
+  animation: none;
+}
+@keyframes origin-request-route {
+  0% {
+    opacity: 0;
+  }
+  8%,
+  75% {
+    opacity: 0.4;
+  }
+  100% {
+    opacity: 0;
+  }
 }
 @keyframes origin-request-pulse {
-  from {
+  0% {
     r: 4;
     opacity: 0.9;
   }
-  to {
+  30%,
+  100% {
+    r: 28;
+    opacity: 0;
+  }
+}
+@keyframes origin-request-arrival {
+  0%,
+  75% {
+    r: 4;
+    opacity: 0;
+  }
+  76% {
+    r: 4;
+    opacity: 0.9;
+  }
+  100% {
     r: 28;
     opacity: 0;
   }
@@ -170,9 +223,10 @@ For commercial licensing, please contact support@quantumnous.com
     opacity: 0;
   }
   8%,
-  90% {
+  74% {
     opacity: 1;
   }
+  80%,
   100% {
     offset-distance: 100%;
     opacity: 0;
@@ -184,16 +238,23 @@ For commercial licensing, please contact support@quantumnous.com
     opacity: 0;
   }
   8%,
-  90% {
+  74% {
     opacity: 0.8;
   }
+  80%,
   100% {
     stroke-dashoffset: -0.93;
     opacity: 0;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .origin-map-activity {
+  .origin-map-flight-route {
+    animation: none;
+  }
+  .origin-map-flight-head,
+  .origin-map-flight-trail,
+  .origin-map-arrival,
+  .origin-map-pulse {
     display: none;
   }
 }

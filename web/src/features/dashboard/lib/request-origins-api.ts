@@ -34,6 +34,7 @@ export interface RequestOriginLocation {
 }
 
 export interface RequestOriginPoint extends RequestOriginLocation {
+  source_ip?: string
   location_id: string
   count: number
   last_seen: number
@@ -87,7 +88,7 @@ export interface RequestOriginsParams {
   username?: string
 }
 
-function isRequestOriginLocation(
+export function isRequestOriginLocation(
   value: unknown
 ): value is RequestOriginLocation {
   if (!value || typeof value !== 'object') return false
@@ -114,6 +115,8 @@ export function isRequestOriginPoint(
   const point = value as RequestOriginPoint
   return (
     typeof point.location_id === 'string' &&
+    (point.source_ip === undefined ||
+      (typeof point.source_ip === 'string' && point.source_ip.length <= 64)) &&
     Number.isSafeInteger(point.count) &&
     point.count >= 0 &&
     Number.isFinite(point.last_seen)
@@ -173,6 +176,8 @@ export async function getRequestOrigins(
   }>(isAdmin ? '/api/data/origins' : '/api/data/origins/self', {
     params,
     signal,
+    // React Query owns deduplication. A remount must not reuse an aborted GET.
+    disableDuplicate: true,
   })
   const data = requireServerSuccess(response.data).data
   if (

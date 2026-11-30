@@ -675,6 +675,68 @@ func TestAccessTokenIdentityAndSingleLookup(t *testing.T) {
 	}
 }
 
+func TestDashboardStreamRevalidatesCurrentCredential(t *testing.T) {
+	for _, credential := range []string{"session", "PAT"} {
+		for _, change := range []string{"unchanged", "revoked", "expired", "disabled", "role", "group", "auth_version", "scope"} {
+			if change == "scope" && credential == "session" {
+				continue
+			}
+			t.Run(credential+"/"+change, func(t *testing.T) {
+				setupDashboardAuthMiddlewareTest(t)
+				user := createMiddlewarePATUser(t, "stream-reader", "legacy-stream")
+				require.NoError(t, model.DB.Model(user).Update("role", common.RoleAdminUser).Error)
+				raw, pat := createMiddlewareScopedToken(t, user.Id, time.Now().Add(time.Hour).Unix(), "log:read")
+				expires := pat.ExpiresAt
+				var bundle *service.AuthBundle
+				if credential == "session" {
+					var err error
+					bundle, err = service.CreateLoginSession(user.Id, "password", "127.0.0.1", "stream-test")
+					require.NoError(t, err)
+					raw, expires = bundle.AccessToken, bundle.AccessExpiresAt
+				}
+				router := gin.New()
+				router.GET("/api/log/stream", AdminAuth(), func(c *gin.Context) {
+					assert.Equal(t, expires, DashboardAccessTokenExpiry(c))
+					require.True(t, RevalidateDashboardStream(c))
+					switch change {
+					case "revoked":
+						if credential == "session" {
+							_, err := model.RevokeUserSession(user.Id, bundle.Session.SID, "test")
+							require.NoError(t, err)
+						} else {
+							_, err := model.DeleteUserAccessToken(user.Id, pat.Id)
+							require.NoError(t, err)
+						}
+					case "expired":
+						if credential == "session" {
+							identity, ok := GetSessionAuthIdentity(c)
+							require.True(t, ok)
+							c.Request.Header.Set("Authorization", "Bearer "+issueExpiredDashboardAccessToken(t, identity))
+						} else {
+							require.NoError(t, model.DB.Model(pat).Update("expires_at", time.Now().Unix()-1).Error)
+						}
+					case "disabled":
+						require.NoError(t, model.DB.Model(user).Update("status", common.UserStatusDisabled).Error)
+					case "role":
+						require.NoError(t, model.DB.Model(user).Update("role", common.RoleCommonUser).Error)
+					case "group":
+						require.NoError(t, model.DB.Model(user).Update("group", "changed").Error)
+					case "auth_version":
+						require.NoError(t, model.DB.Model(user).Update("auth_version", user.AuthVersion+1).Error)
+					case "scope":
+						_, err := model.UpdateUserAccessToken(user.Id, pat.Id, pat.Name, []string{"profile:read"})
+						require.NoError(t, err)
+					}
+					assert.Equal(t, change == "unchanged", RevalidateDashboardStream(c))
+					c.Status(http.StatusNoContent)
+				})
+				response := middlewareBearerRequest(router, "/api/log/stream", raw)
+				require.Equal(t, http.StatusNoContent, response.Code, response.Body.String())
+			})
+		}
+	}
+}
+
 func TestAPIKeyFromWebSocketSubprotocol(t *testing.T) {
 	tests := []struct {
 		name      string

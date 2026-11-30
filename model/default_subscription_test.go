@@ -38,7 +38,7 @@ func seedDefaultSubscriptionPlan(t *testing.T, id int, enabled bool) *Subscripti
 func insertSubscriptionTestUser(t *testing.T, username string) *User {
 	t.Helper()
 	user := &User{Username: username, Password: "placeholder", DisplayName: username}
-	require.NoError(t, user.Insert(0))
+	require.NoError(t, user.Insert())
 	return user
 }
 
@@ -119,7 +119,7 @@ func TestInsertWithTxGrantsDefaultSubscription(t *testing.T) {
 
 	user := &User{Username: "sso_tx_plan", Password: "placeholder", DisplayName: "sso_tx_plan"}
 	require.NoError(t, DB.Transaction(func(tx *gorm.DB) error {
-		return user.InsertWithTx(tx, 0)
+		return user.InsertWithTx(tx)
 	}))
 
 	subs := activeSubscriptionsOf(t, user.Id)

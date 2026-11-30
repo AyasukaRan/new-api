@@ -43,8 +43,6 @@ function Fixture() {
           defaultValues={{
             QuotaForNewUser: 0,
             DefaultSubscriptionPlanId: 0,
-            QuotaForInviter: 0,
-            QuotaForInvitee: 0,
             TopUpLink: '',
             quota_setting: {
               enable_free_model_pre_consume: true,
@@ -78,6 +76,20 @@ async function renderSettings() {
 
 beforeEach(() => {
   vi.spyOn(api, 'put').mockResolvedValue({ data: { success: true } })
+})
+
+test('quota settings retain new-user credits without invitation reward controls', async () => {
+  await renderSettings()
+
+  expect(
+    screen.getByRole('spinbutton', { name: 'New User Quota' })
+  ).toBeVisible()
+  expect(
+    screen.queryByRole('spinbutton', { name: 'Inviter Reward' })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('spinbutton', { name: 'Invitee Reward' })
+  ).not.toBeInTheDocument()
 })
 
 test.each(['0.5', '1.5', '2.5', '0.0001'])(

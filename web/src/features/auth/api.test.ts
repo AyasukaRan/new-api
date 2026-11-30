@@ -23,7 +23,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import { api, type RefreshOutcome } from '@/lib/api'
 import { useAuthStore, type AuthBundle } from '@/stores/auth-store'
 
-import { executeLogout } from './api'
+import { createOAuthAuthorization, executeLogout } from './api'
 import { useOAuthLogin } from './hooks/use-oauth-login'
 import { consumeOAuthLoginRedirect } from './lib/oauth-callback-mode'
 
@@ -88,6 +88,62 @@ test.each([true, false])(
         'Telegram OAuth is not configured or enabled. Please contact your administrator.'
       )
     }
+  }
+)
+
+test.each(['login', 'bind', 'verify'] as const)(
+  'ignores legacy referral storage for OAuth %s while preserving authorization binding',
+  async (intent) => {
+    vi.spyOn(window, 'localStorage', 'get').mockReturnValue(
+      window.sessionStorage
+    )
+    window.localStorage.setItem('aff', 'legacy-referral')
+    const post = vi.spyOn(api, 'post').mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          flow_token: 'server-bound-state',
+          authorization_url: 'https://provider.example/authorize?state=bound',
+        },
+      },
+    })
+    const signal = new AbortController().signal
+    const operation =
+      intent === 'login'
+        ? undefined
+        : {
+            scope: 'account.binding.bind' as const,
+            context: { provider: 'github' },
+          }
+    const proofToken = intent === 'bind' ? 'single-use-proof' : undefined
+
+    const authorization = await createOAuthAuthorization(
+      'github',
+      intent,
+      operation,
+      signal,
+      proofToken
+    )
+
+    expect(authorization).toEqual({
+      state: 'server-bound-state',
+      authorizationUrl: 'https://provider.example/authorize?state=bound',
+    })
+    expect(post).toHaveBeenCalledWith(
+      '/api/oauth/state',
+      {
+        provider: 'github',
+        intent,
+        scope: operation?.scope,
+        ...(operation ? { context: operation.context } : {}),
+      },
+      expect.objectContaining({
+        ...(proofToken ? { headers: { 'X-Security-Proof': proofToken } } : {}),
+        signal,
+        singleUseAuthorization: intent === 'bind',
+        skipAuthRefresh: intent === 'login',
+      })
+    )
   }
 )
 

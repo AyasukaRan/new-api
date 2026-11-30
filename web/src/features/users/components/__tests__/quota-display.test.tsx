@@ -142,7 +142,7 @@ afterEach(() => {
     .setConfig({ currency: { ...DEFAULT_CURRENCY_CONFIG } })
 })
 
-it('shows balance above secondary usage text and opens quota details on click', async () => {
+it('shows two labeled icon amounts without repeated text and opens quota details on click', async () => {
   render(
     <I18nextProvider i18n={i18n}>
       <QuotaTable remaining={1900} used={1100} />
@@ -159,8 +159,10 @@ it('shows balance above secondary usage text and opens quota details on click', 
     within(cells[0]).queryByText('Available Balance')
   ).not.toBeInTheDocument()
   expect(within(cells[0]).getByText('0.0022')).toBeInTheDocument()
-  expect(screen.getByText('0.0038').parentElement).toHaveClass('grid-cols-1')
-  expect(screen.getByText('Used amount').parentElement).toHaveAttribute(
+  expect(screen.getByRole('img', { name: 'Available Balance' })).toBeVisible()
+  expect(screen.getByRole('img', { name: 'Used amount' })).toBeVisible()
+  expect(screen.queryByText('Used amount')).not.toBeInTheDocument()
+  expect(screen.getByText('0.0022').parentElement).toHaveAttribute(
     'data-table-text',
     'secondary'
   )
@@ -184,30 +186,27 @@ it('shows balance above secondary usage text and opens quota details on click', 
 })
 
 it.each([0, 500000])(
-  'shows usage for a zero balance only when used quota is nonzero (used=%s)',
+  'keeps both amount rows when the wallet balance is zero (used=%s)',
   async (used) => {
     render(
       <I18nextProvider i18n={i18n}>
         <QuotaTable remaining={0} used={used} />
       </I18nextProvider>
     )
-    if (used === 0) {
-      expect(
-        screen.getByRole('button', { name: 'No Quota' })
-      ).toHaveTextContent('No Quota')
-      expect(screen.queryByText('Used amount')).not.toBeInTheDocument()
-      await userEvent.click(screen.getByRole('button', { name: 'No Quota' }))
-      const detail = await screen.findByRole('dialog', { name: 'Quota ($)' })
-      expect(within(detail).getAllByText('0')).toHaveLength(2)
-      return
-    }
     expect(screen.queryByText('No Quota')).not.toBeInTheDocument()
+    const trigger = screen.getByRole('button', {
+      name: `Available Balance 0; Used amount ${used === 0 ? '0' : '1'}`,
+    })
     expect(
-      within(screen.getAllByRole('cell')[0]).getByText('0')
-    ).toBeInTheDocument()
+      within(trigger).getByRole('img', { name: 'Available Balance' })
+    ).toBeVisible()
     expect(
-      within(screen.getAllByRole('cell')[0]).getByText('1')
-    ).toBeInTheDocument()
+      within(trigger).getByRole('img', { name: 'Used amount' })
+    ).toBeVisible()
+    await userEvent.click(trigger)
+    const detail = await screen.findByRole('dialog', { name: 'Quota ($)' })
+    expect(within(detail).getByText('Total Used')).toBeVisible()
+    expect(within(detail).getAllByText('0')).toHaveLength(used === 0 ? 2 : 1)
   }
 )
 
@@ -264,7 +263,7 @@ function UsersPage() {
   )
 }
 
-async function renderUsersList(emptyInvitation = false) {
+async function renderUsersList(status = 1) {
   useAuthStore.getState().auth.setUser({ id: 1, username: 'admin', role: 100 })
   const usersResponse = {
     data: {
@@ -276,16 +275,13 @@ async function renderUsersList(emptyInvitation = false) {
             username: 'long-user-name-for-table-layout',
             display_name: 'A display name',
             role: 1,
-            status: 1,
+            status,
             quota: 1900,
             used_quota: 1100,
             request_count: 0,
             created_at: Math.floor(Date.now() / 1000) - 86400,
             last_login_at: Math.floor(Date.now() / 1000) - 20,
             group: 'default',
-            aff_count: emptyInvitation ? 0 : 2,
-            aff_history_quota: emptyInvitation ? 0 : 500000,
-            inviter_id: emptyInvitation ? 0 : 42,
           },
         ],
         total: 1,
@@ -326,7 +322,7 @@ async function renderUsersList(emptyInvitation = false) {
   return get
 }
 
-it('sends balance sorting to the server and keeps invitation details on two lines', async () => {
+it('keeps server balance sorting while removing the invitation column and its view option', async () => {
   const get = await renderUsersList()
   expect(
     screen.getByRole('columnheader', { name: 'User Group' })
@@ -343,8 +339,14 @@ it('sends balance sorting to the server and keeps invitation details on two line
   expect(
     screen.queryByRole('button', { name: 'Total Used' })
   ).not.toBeInTheDocument()
-  expect(screen.getByText('Inviter ID: 42')).toBeInTheDocument()
-  expect(screen.getByText(/Invited 2 users · Earnings:/)).toBeInTheDocument()
+  expect(
+    screen.queryByRole('columnheader', { name: 'Invite Info' })
+  ).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'View' }))
+  expect(
+    screen.queryByRole('menuitemcheckbox', { name: 'Invite Info' })
+  ).not.toBeInTheDocument()
+  await userEvent.keyboard('{Escape}')
 })
 
 it('shows balance above usage on mobile cards in Chinese', async () => {
@@ -358,7 +360,7 @@ it('shows balance above usage on mobile cards in Chinese', async () => {
   try {
     await renderUsersList()
     expect(screen.getByText('可用余额 ($)')).toBeInTheDocument()
-    expect(screen.getByText('已用')).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: '已用' })).toBeInTheDocument()
     expect(screen.getByText('0.0038')).toBeInTheDocument()
     expect(screen.getByText('0.0022')).toBeInTheDocument()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
@@ -376,7 +378,7 @@ it('shows balance above usage on mobile cards in Chinese', async () => {
 
 it('combines creation and last login into one column with full dates visible directly', async () => {
   vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 8, 8, 12))
-  await renderUsersList(true)
+  await renderUsersList()
   expect(screen.getByRole('columnheader', { name: /Time/ })).toBeInTheDocument()
   expect(
     screen.queryByRole('columnheader', { name: /Last Login/ })
@@ -384,7 +386,6 @@ it('combines creation and last login into one column with full dates visible dir
   const row = screen.getByRole('row', {
     name: /long-user-name-for-table-layout/,
   })
-  expect(within(row).getByText('—')).toBeInTheDocument()
   const times = within(row).getAllByRole('time')
   expect(times).toHaveLength(2)
   expect(times[0]).toHaveTextContent(
@@ -394,8 +395,10 @@ it('combines creation and last login into one column with full dates visible dir
     formatTimestampToDate(Math.floor(Date.now() / 1000) - 20)
   )
   expect(within(row).queryByText('Just now')).not.toBeInTheDocument()
-  expect(within(row).getByText('Created')).toBeInTheDocument()
-  expect(within(row).getByText('Last Login')).toBeInTheDocument()
+  expect(within(row).getByRole('img', { name: 'Created' })).toBeVisible()
+  expect(within(row).getByRole('img', { name: 'Last Login' })).toBeVisible()
+  expect(within(row).queryByText('Created')).not.toBeInTheDocument()
+  expect(within(row).queryByText('Last Login')).not.toBeInTheDocument()
   expect(screen.queryByText('No Inviter')).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'View' }))
   await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Time' }))
@@ -403,6 +406,24 @@ it('combines creation and last login into one column with full dates visible dir
     screen.queryByRole('columnheader', { name: /Time/ })
   ).not.toBeInTheDocument()
 })
+
+it.each([
+  [1, 'Enabled'],
+  [2, 'Disabled'],
+] as const)(
+  'labels status icons and keeps a compact desktop row for status %s',
+  async (status, label) => {
+    await renderUsersList(status)
+    const row = screen.getByRole('row', {
+      name: /long-user-name-for-table-layout/,
+    })
+    const icon = within(row).getByRole('img', { name: label })
+    expect(icon).toBeVisible()
+    expect(within(row).queryByText(label)).not.toBeInTheDocument()
+    expect(row).toHaveClass('h-16!')
+    expect(icon).toHaveAttribute('tabindex', '0')
+  }
+)
 
 it('updates the header unit and converted amounts together when currency settings change', () => {
   render(

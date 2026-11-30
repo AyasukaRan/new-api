@@ -63,6 +63,7 @@ import { useCommonLogsColumns } from '../columns/common-logs-columns'
 import { CommonLogMobileCard } from '../common-log-mobile-card'
 import { DetailsDialog } from '../dialogs/details-dialog'
 import { LogChargeDetails } from '../log-charge-details'
+import { TokenPerformanceCell } from '../token-performance-cell'
 import { UsageLogsProvider } from '../usage-logs-provider'
 
 vi.mock('@lobehub/icons', () => ({}))
@@ -217,6 +218,55 @@ function renderPreview(other: LogOtherData, isAdmin = true, type?: number) {
   )
   return screen.getByRole('button', { name: /./ })
 }
+
+test('processing metrics show reported and estimated progress without settlement actions', () => {
+  const other: LogOtherData = {
+    live_progress: {
+      input_source: 'estimated',
+      output_source: 'reported',
+      output_tokens: 24,
+      first_response_ms: 250,
+      elapsed_ms: 1500,
+      output_tps: 19.2,
+      updated_at_ms: 1500,
+    },
+  }
+  const log = {
+    ...makeLog(other, 0),
+    in_progress: true,
+    is_stream: true,
+    prompt_tokens: 1200,
+    completion_tokens: 24,
+  }
+  const { rerender } = render(
+    <TokenPerformanceCell log={log} other={other} />,
+    { wrapper: DetailProviders }
+  )
+  const metric = (name: string) =>
+    screen.getByRole('term', { name }).nextElementSibling
+  expect(metric('Total input tokens')).toHaveTextContent('≈1,200')
+  expect(metric('Output Tokens')).toHaveTextContent(/^24$/)
+  expect(metric('Time to first token')).toHaveTextContent('250ms')
+  expect(metric('Total time')).toHaveTextContent('1.5s')
+  expect(metric('Output speed')).toHaveTextContent('19 t/s')
+  expect(screen.queryByRole('button')).not.toBeInTheDocument()
+
+  const updated: LogOtherData = {
+    live_progress: {
+      ...other.live_progress,
+      input_source: 'reported',
+      output_source: 'estimated',
+      output_tokens: 40,
+      output_tps: 20,
+      elapsed_ms: 2250,
+      updated_at_ms: 2250,
+    },
+  }
+  rerender(<TokenPerformanceCell log={log} other={updated} />)
+  expect(metric('Total input tokens')).toHaveTextContent(/^1,200$/)
+  expect(metric('Output Tokens')).toHaveTextContent('≈40')
+  expect(metric('Output speed')).toHaveTextContent('≈20 t/s')
+})
 
 const longContextOther: LogOtherData = {
   billing_mode: 'tiered_expr',

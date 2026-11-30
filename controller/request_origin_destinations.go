@@ -230,9 +230,11 @@ func addRequestOriginDestinations(ctx context.Context, result *requestOriginSnap
 		host := common.NormalizeRequestIngressHost(row.IngressHost)
 		index, exists := byHost[host]
 		origin := result.originLocations[row.Ip]
-		if !exists || origin == "" || result.Destinations[index].Location == nil {
+		if !exists || origin == "" {
 			continue
 		}
+		// Preserve the observed Host even when GeoIP has no coordinates;
+		// the map may have an administrator-configured location for it.
 		destination := result.Destinations[index].DestinationID
 		key := [2]string{origin, destination}
 		route, exists := byRoute[key]

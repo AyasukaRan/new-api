@@ -34,6 +34,7 @@ export type NodeProps = ComponentProps<typeof Card> & {
   handles: {
     target: boolean
     source: boolean
+    connectable?: boolean
   }
 }
 
@@ -45,8 +46,20 @@ export const Node = ({ handles, className, ...props }: NodeProps) => (
     )}
     {...props}
   >
-    {handles.target && <Handle position={Position.Left} type='target' />}
-    {handles.source && <Handle position={Position.Right} type='source' />}
+    {handles.target && (
+      <Handle
+        position={Position.Left}
+        type='target'
+        isConnectable={handles.connectable}
+      />
+    )}
+    {handles.source && (
+      <Handle
+        position={Position.Right}
+        type='source'
+        isConnectable={handles.connectable}
+      />
+    )}
     {props.children}
   </Card>
 )

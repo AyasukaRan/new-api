@@ -148,7 +148,7 @@ export function SidebarModulesSection({
       },
       redemption: {
         title: t('Redeem codes'),
-        description: t('Create and review invite or credit codes.'),
+        description: t('Create and review redemption codes.'),
       },
       user: {
         title: t('Users'),

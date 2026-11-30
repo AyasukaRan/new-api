@@ -58,6 +58,37 @@ export function TokenPerformanceCell(props: {
   const formatCount = (value: number | null) =>
     value == null ? '—' : formatNumber(value, locale)
   const totals = getLogTokenTotals(log, other)
+  const progress = log.in_progress ? other?.live_progress : undefined
+  const inputKnown =
+    (progress?.input_source === 'reported' ||
+      progress?.input_source === 'estimated') &&
+    Number.isFinite(log.prompt_tokens) &&
+    log.prompt_tokens >= 0
+  const outputTokens = progress?.output_tokens ?? log.completion_tokens
+  const outputKnown =
+    (progress?.output_source === 'reported' ||
+      progress?.output_source === 'estimated') &&
+    Number.isFinite(outputTokens) &&
+    outputTokens >= 0
+  let liveInput = '—'
+  let inputTitle: string | undefined
+  let outputTitle: string | undefined
+  if (inputKnown) {
+    const prefix = progress?.input_source === 'estimated' ? '≈' : ''
+    liveInput = `${prefix}${formatCount(log.prompt_tokens)}`
+    inputTitle = t(
+      progress?.input_source === 'estimated'
+        ? 'Estimated usage'
+        : 'Reported by upstream'
+    )
+  }
+  if (outputKnown) {
+    outputTitle = t(
+      progress?.output_source === 'estimated'
+        ? 'Estimated usage'
+        : 'Reported by upstream'
+    )
+  }
   const cache = log.in_progress
     ? { total: null, read: null, write: null, percent: null }
     : totals.cache
@@ -78,18 +109,51 @@ export function TokenPerformanceCell(props: {
   const hasMeasuredDuration =
     durationMs != null && Number.isFinite(durationMs) && durationMs >= 0
   const measuredElapsed = hasMeasuredDuration ? durationMs / 1000 : log.use_time
-  const elapsed = log.in_progress ? -1 : measuredElapsed
-  const first =
+  let elapsed = measuredElapsed
+  if (log.in_progress) {
+    elapsed = -1
+    if (
+      progress?.elapsed_ms != null &&
+      Number.isFinite(progress.elapsed_ms) &&
+      progress.elapsed_ms >= 0
+    ) {
+      elapsed = progress.elapsed_ms / 1000
+    }
+  }
+  let first =
     log.is_stream &&
     other?.frt != null &&
     Number.isFinite(other.frt) &&
     (other.frt > 0 || (other.frt === 0 && hasMeasuredDuration))
       ? other.frt
       : null
-  const speed =
+  if (
+    progress?.first_response_ms != null &&
+    Number.isFinite(progress.first_response_ms) &&
+    progress.first_response_ms >= 0
+  ) {
+    first = progress.first_response_ms
+  }
+  let speed =
     elapsed > 0 && log.completion_tokens > 0
       ? Math.round(log.completion_tokens / elapsed)
       : null
+  let output = hasTokens ? formatCount(log.completion_tokens) : '—'
+  let speedPrefix = ''
+  if (log.in_progress) {
+    speed = null
+    if (outputKnown) {
+      speedPrefix = progress?.output_source === 'estimated' ? '≈' : ''
+      output = `${speedPrefix}${formatCount(outputTokens)}`
+      if (
+        progress?.output_tps != null &&
+        Number.isFinite(progress.output_tps) &&
+        progress.output_tps >= 0
+      ) {
+        speed = Math.round(progress.output_tps)
+      }
+    }
+  }
   const tokenDetails = <LogTokenBreakdown log={log} other={other} />
   const tokenTriggerClass =
     'decoration-muted-foreground/65 h-auto border-0 p-0 font-mono text-xs font-semibold text-inherit underline decoration-dotted underline-offset-4 after:absolute after:inset-0'
@@ -118,25 +182,27 @@ export function TokenPerformanceCell(props: {
           <dl className={cn(metricGroup, 'relative')}>
             {renderLogMetricTerm('Total input tokens', t)}
             <dd className='inline-flex items-center gap-0.5 text-emerald-700 dark:text-emerald-300'>
-              {hasTokens ? (
-                <LogMetricPopover
-                  label={t('Token Breakdown')}
-                  trigger={
-                    <Button
-                      variant='link'
-                      size='xs'
-                      aria-label={t('Token Breakdown')}
-                      className={tokenTriggerClass}
-                    >
-                      {formatCount(cache.total)}
-                    </Button>
-                  }
-                >
-                  {tokenDetails}
-                </LogMetricPopover>
-              ) : (
-                '—'
-              )}
+              {log.in_progress && <span title={inputTitle}>{liveInput}</span>}
+              {!log.in_progress &&
+                (hasTokens ? (
+                  <LogMetricPopover
+                    label={t('Token Breakdown')}
+                    trigger={
+                      <Button
+                        variant='link'
+                        size='xs'
+                        aria-label={t('Token Breakdown')}
+                        className={tokenTriggerClass}
+                      >
+                        {formatCount(cache.total)}
+                      </Button>
+                    }
+                  >
+                    {tokenDetails}
+                  </LogMetricPopover>
+                ) : (
+                  '—'
+                ))}
               {longContext && (
                 <span className='relative z-10 inline-flex'>
                   <LongContextBillingTag billing={longContext} />
@@ -144,8 +210,11 @@ export function TokenPerformanceCell(props: {
               )}
             </dd>
             {renderLogMetricTerm('Output Tokens', t)}
-            <dd className='text-blue-700 dark:text-blue-300'>
-              {hasTokens ? formatCount(log.completion_tokens) : '—'}
+            <dd
+              className='text-blue-700 dark:text-blue-300'
+              title={outputTitle}
+            >
+              {output}
             </dd>
           </dl>
         )
@@ -207,21 +276,25 @@ export function TokenPerformanceCell(props: {
           )}
           {renderLogMetricTerm('Total time', t)}
           <dd>
-            {elapsed >= 0 ? (
+            {log.in_progress &&
+              elapsed >= 0 &&
+              formatFirstResponseTime(elapsed * 1000)}
+            {!log.in_progress && elapsed >= 0 && (
               <LogDurationPopover
                 log={log}
                 other={other}
                 isAdmin={props.isAdmin === true}
               />
-            ) : (
-              '—'
             )}
+            {elapsed < 0 && '—'}
           </dd>
           {!tokenlessTask && (
             <>
               {renderLogMetricTerm('Output speed', t)}
               <dd className='text-sky-700 dark:text-sky-300'>
-                {speed != null ? `${formatCount(speed)} t/s` : '—'}
+                {speed != null
+                  ? `${speedPrefix}${formatCount(speed)} t/s`
+                  : '—'}
               </dd>
             </>
           )}

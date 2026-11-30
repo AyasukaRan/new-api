@@ -206,3 +206,58 @@ test('clears active rows when switching filters or user scope', async () => {
   await live.emit('active', { items: [] })
   expect(live.result.current.view?.items.map((row) => row.id)).toEqual([3])
 })
+
+test('receives live statistics without changing the rows being read', async () => {
+  const live = startLiveView()
+  await live.emit('ready', {})
+  live.read(true)
+  await live.emit('logs', { items: [entry(2)], cursor: 'next' })
+  await live.emit('stats', { quota: 120, rpm: 8, tpm: 240, live_total: 2 })
+
+  expect(live.result.current.connected).toBe(true)
+  expect(live.result.current.view?.stats).toEqual({
+    quota: 120,
+    rpm: 8,
+    tpm: 240,
+    live_total: 2,
+  })
+  expect(live.result.current.view?.items.map((row) => row.id)).toEqual([1])
+  expect(live.result.current.view?.pending).toBe(1)
+  expect(live.refetch).not.toHaveBeenCalled()
+})
+
+test('updates processing progress in place and buffers updates while reading', async () => {
+  const live = startLiveView()
+  const row = { ...entry(2), live_key: 'active-2', in_progress: true }
+  await live.emit('active', { items: [{ ...row, completion_tokens: 5 }] })
+  await live.emit('active', { items: [{ ...row, completion_tokens: 20 }] })
+  expect(live.result.current.view?.items[0]).toMatchObject({
+    live_key: 'active-2',
+    completion_tokens: 20,
+  })
+  live.read(true)
+  await live.emit('active', { items: [{ ...row, completion_tokens: 40 }] })
+  expect(live.result.current.view?.items[0].completion_tokens).toBe(20)
+  live.read(false)
+  act(() => live.result.current.showLatest())
+  expect(live.result.current.view?.items[0].completion_tokens).toBe(40)
+  expect(live.result.current.view?.total).toBe(1)
+})
+
+test('keeps a healthy stream beyond ninety seconds and reconnects only after missing heartbeats', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-11-30T12:00:00Z'))
+  const live = startLiveView()
+  await live.emit('ready', {})
+  for (const cursor of ['heartbeat-1', 'heartbeat-2', 'heartbeat-3']) {
+    await act(() => vi.advanceTimersByTimeAsync(30_000))
+    await live.emit('logs', { items: [], cursor })
+  }
+  expect(api.get).toHaveBeenCalledTimes(1)
+  expect(live.result.current.connected).toBe(true)
+
+  await act(() => vi.advanceTimersByTimeAsync(76_000))
+  expect(api.get).toHaveBeenCalledTimes(2)
+  expect(live.result.current.connected).toBe(false)
+  expect(live.refetch).not.toHaveBeenCalled()
+})

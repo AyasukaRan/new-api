@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/oauth"
 	"github.com/QuantumNous/new-api/service"
@@ -673,7 +675,7 @@ func setupAuthFlowControllerTest(t *testing.T) *authFlowTestOAuthProvider {
 	return provider
 }
 
-func TestGenerateOAuthCodeCarriesAffiliateInLoginFlow(t *testing.T) {
+func TestGenerateOAuthCodeIgnoresRetiredReferral(t *testing.T) {
 	setupAuthFlowControllerTest(t)
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
@@ -695,9 +697,9 @@ func TestGenerateOAuthCodeCarriesAffiliateInLoginFlow(t *testing.T) {
 		Purpose: model.AuthFlowPurposeOAuth, Provider: "auth-flow-test", Intent: model.AuthFlowIntentLogin,
 	})
 	require.NoError(t, err)
-	var payload oauthFlowPayload
+	var payload map[string]any
 	require.NoError(t, common.UnmarshalJsonStr(flow.Payload, &payload))
-	assert.Equal(t, "invite-code", payload.AffiliateCode)
+	assert.NotContains(t, payload, "affiliate_code")
 	assert.Zero(t, flow.UserId)
 	assert.Empty(t, flow.SessionId)
 }
@@ -1179,45 +1181,100 @@ func TestOAuthBindIgnoresLegacyGitHubUsernames(t *testing.T) {
 	}
 }
 
-func TestOAuthRegistrationPersistsInviter(t *testing.T) {
-	db, dialect := openTaskDialectDatabase(t, &model.User{}, &model.Log{}, &model.ExternalIdentityClaim{})
+func TestRegistrationWithoutReferrals(t *testing.T) {
+	db, dialect := openTaskDialectDatabase(t, &model.User{}, &model.Log{}, &model.Option{}, &model.ExternalIdentityClaim{})
 	oldDB, oldLogDB := model.DB, model.LOG_DB
 	oldMain, oldLog := common.MainDatabaseType(), common.LogDatabaseType()
 	oldRedis, oldRegister := common.RedisEnabled, common.RegisterEnabled
-	oldNew, oldInvitee, oldInviter := common.QuotaForNewUser, common.QuotaForInvitee, common.QuotaForInviter
+	oldNew, oldDefaultPlan := common.QuotaForNewUser, common.DefaultSubscriptionPlanId
+	oldPasswordRegister, oldEmailVerification, oldDefaultToken := common.PasswordRegisterEnabled, common.EmailVerificationEnabled, constant.GenerateDefaultToken
+	common.OptionMapRWMutex.Lock()
+	oldOptions := maps.Clone(common.OptionMap)
+	common.OptionMapRWMutex.Unlock()
 	model.DB, model.LOG_DB = db, db
 	common.SetDatabaseTypes(dialect, dialect)
 	common.RedisEnabled, common.RegisterEnabled = false, true
-	common.QuotaForNewUser, common.QuotaForInvitee, common.QuotaForInviter = 0, 0, 0
+	common.QuotaForNewUser, common.DefaultSubscriptionPlanId = 100, 0
+	common.PasswordRegisterEnabled, common.EmailVerificationEnabled, constant.GenerateDefaultToken = true, false, false
 	t.Cleanup(func() {
 		model.DB, model.LOG_DB = oldDB, oldLogDB
 		common.SetDatabaseTypes(oldMain, oldLog)
 		common.RedisEnabled, common.RegisterEnabled = oldRedis, oldRegister
-		common.QuotaForNewUser, common.QuotaForInvitee, common.QuotaForInviter = oldNew, oldInvitee, oldInviter
+		common.QuotaForNewUser, common.DefaultSubscriptionPlanId = oldNew, oldDefaultPlan
+		common.PasswordRegisterEnabled, common.EmailVerificationEnabled, constant.GenerateDefaultToken = oldPasswordRegister, oldEmailVerification, oldDefaultToken
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = oldOptions
+		common.OptionMapRWMutex.Unlock()
 	})
-	inviter := model.User{Username: "inviter", AffCode: "valid-aff", Status: common.UserStatusEnabled}
+	inviter := model.User{Username: "legacy-inviter", AffCode: "valid-aff", Status: common.UserStatusEnabled, Quota: 20000, AffQuota: 1000, AffHistoryQuota: 3000, AffCount: 7}
 	require.NoError(t, db.Create(&inviter).Error)
-	for _, tc := range []struct {
-		name, code string
-		want       int
-	}{
-		{"valid", "valid-aff", inviter.Id}, {"missing", "", 0}, {"invalid", "unknown-aff", 0},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, key := range []string{"QuotaForInviter", "QuotaForInvitee"} {
+		require.NoError(t, db.Create(&model.Option{Key: key, Value: "50000"}).Error)
+		require.Error(t, model.UpdateOption(key, "100000"))
+		require.Error(t, model.UpdateOptionsBulk(map[string]string{key: "100000"}))
+	}
+	require.NoError(t, model.LoadOptionsFromDatabase())
+	common.OptionMapRWMutex.RLock()
+	assert.NotContains(t, common.OptionMap, "QuotaForInviter")
+	assert.NotContains(t, common.OptionMap, "QuotaForInvitee")
+	common.OptionMapRWMutex.RUnlock()
+
+	for _, method := range []string{"password", "oauth"} {
+		t.Run(method, func(t *testing.T) {
 			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
-			provider := &oauth.GitHubProvider{}
-			identity := &oauth.OAuthUser{ProviderUserID: "inviter-test-" + tc.name, Username: "oauth-" + tc.name}
-			created, _, err := findOrCreateOAuthUser(ctx, provider, identity, &oauth.OAuthToken{}, tc.code)
-			require.NoError(t, err)
+			username := "no-referral-" + method
+			if method == "password" {
+				body, err := common.Marshal(map[string]any{
+					"username": username, "password": "Correct-Horse-Battery-42!", "aff_code": inviter.AffCode,
+					"inviter_id": inviter.Id, "aff_quota": 50000, "quota": 50000, "role": common.RoleRootUser,
+				})
+				require.NoError(t, err)
+				recorder := httptest.NewRecorder()
+				ctx, _ = gin.CreateTestContext(recorder)
+				ctx.Request = httptest.NewRequest(http.MethodPost, "/api/user/register", strings.NewReader(string(body)))
+				Register(ctx)
+				var response struct {
+					Success bool `json:"success"`
+				}
+				require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+				require.True(t, response.Success, recorder.Body.String())
+			} else {
+				provider := &oauth.GitHubProvider{}
+				identity := &oauth.OAuthUser{ProviderUserID: "no-referral-oauth-id", Username: username}
+				created, _, err := findOrCreateOAuthUser(ctx, provider, identity, &oauth.OAuthToken{})
+				require.NoError(t, err)
+				existing, _, err := findOrCreateOAuthUser(ctx, provider, identity, &oauth.OAuthToken{})
+				require.NoError(t, err)
+				assert.Equal(t, created.Id, existing.Id)
+				assert.Equal(t, identity.ProviderUserID, existing.GitHubId)
+			}
 			var stored model.User
-			require.NoError(t, db.First(&stored, created.Id).Error)
-			assert.Equal(t, tc.want, stored.InviterId)
-			assert.Equal(t, identity.ProviderUserID, stored.GitHubId)
-			existing, _, err := findOrCreateOAuthUser(ctx, provider, identity, &oauth.OAuthToken{}, "valid-aff")
-			require.NoError(t, err)
-			assert.Equal(t, created.Id, existing.Id)
-			require.NoError(t, db.First(&stored, created.Id).Error)
-			assert.Equal(t, tc.want, stored.InviterId, "login must not reassign the inviter")
+			require.NoError(t, db.First(&stored, "username = ?", username).Error)
+			assert.Zero(t, stored.InviterId)
+			assert.Zero(t, stored.AffQuota)
+			assert.Zero(t, stored.AffHistoryQuota)
+			assert.Zero(t, stored.AffCount)
+			assert.Equal(t, 100, stored.Quota, "ordinary sign-up allowance remains unchanged")
+			assert.Equal(t, common.RoleCommonUser, stored.Role)
+			if method == "password" {
+				assert.NotEqual(t, "Correct-Horse-Battery-42!", stored.Password)
+			}
 		})
+	}
+	var unchanged model.User
+	require.NoError(t, db.First(&unchanged, inviter.Id).Error)
+	assert.Equal(t, inviter.Quota, unchanged.Quota)
+	assert.Equal(t, inviter.AffQuota, unchanged.AffQuota)
+	assert.Equal(t, inviter.AffHistoryQuota, unchanged.AffHistoryQuota)
+	assert.Equal(t, inviter.AffCount, unchanged.AffCount)
+	assert.Equal(t, inviter.AffCode, unchanged.AffCode)
+	for _, value := range []any{unchanged, buildSelfUserData(&unchanged)} {
+		encoded, err := common.Marshal(value)
+		require.NoError(t, err)
+		var data map[string]any
+		require.NoError(t, common.Unmarshal(encoded, &data))
+		for _, key := range []string{"aff_code", "aff_count", "aff_quota", "aff_history_quota", "inviter_id"} {
+			assert.NotContains(t, data, key)
+		}
 	}
 }
