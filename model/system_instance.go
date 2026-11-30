@@ -1,6 +1,9 @@
 package model
 
 import (
+	"context"
+	"errors"
+
 	"github.com/QuantumNous/new-api/common"
 
 	"gorm.io/gorm"
@@ -73,6 +76,28 @@ func ListSystemInstances() ([]*SystemInstance, error) {
 	var instances []*SystemInstance
 	err := DB.Order("last_seen_at desc").Find(&instances).Error
 	return instances, err
+}
+
+// UpsertSatelliteSystemInstance keeps the newest process authoritative during
+// a rolling handover. Older processes may drain requests but cannot refresh a
+// newer process's heartbeat or overwrite its version and resources.
+func UpsertSatelliteSystemInstance(ctx context.Context, nodeName, info string, startedAt, receivedAt int64) error {
+	instance := &SystemInstance{NodeName: nodeName, Info: info, StartedAt: startedAt, LastSeenAt: receivedAt, UpdatedAt: receivedAt}
+	return DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(instance).Error; err != nil {
+			return err
+		}
+		var stored struct{ NodeName string }
+		if err := lockForUpdate(tx.Model(&SystemInstance{})).Select("node_name").Where("node_name = ?", nodeName).Take(&stored).Error; err != nil {
+			return err
+		}
+		if stored.NodeName != nodeName {
+			return errors.New("system instance node identity conflict")
+		}
+		return tx.Model(&SystemInstance{}).Where("node_name = ?", nodeName).
+			Where("started_at < ? OR (started_at = ? AND last_seen_at <= ?)", startedAt, startedAt, receivedAt).
+			Updates(map[string]any{"info": info, "started_at": startedAt, "last_seen_at": receivedAt, "updated_at": receivedAt}).Error
+	})
 }
 
 func DeleteStaleSystemInstances(now int64) (int64, error) {

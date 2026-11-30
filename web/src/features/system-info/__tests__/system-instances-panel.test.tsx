@@ -105,13 +105,16 @@ const sync: NodeSync = {
   ],
 }
 
+let responseInstances = instances
+
 beforeEach(() => {
+  responseInstances = instances
   useAuthStore
     .getState()
     .auth.setUser({ id: 1, username: 'root', role: ROLE.SUPER_ADMIN })
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
     if (url === '/api/system-info/instances') {
-      return { data: { success: true, message: '', data: instances } }
+      return { data: { success: true, message: '', data: responseInstances } }
     }
     if (url === '/api/system-info/sync') {
       return { data: { success: true, message: '', data: sync } }
@@ -190,4 +193,63 @@ test('hovering a node lists each topic with its state and failures', async () =>
     'PluginsUpdate failedincho: missing export',
     'search_indexUpdate failedindex busy',
   ])
+})
+
+test.each(['online', 'stale'] as const)(
+  'a %s satellite shows its independent database role without claiming shared-database sync',
+  async (status) => {
+    const satellite = instance('node-satellite', status)
+    satellite.info = {
+      role: { is_master: true, is_satellite: true },
+      sync: { options: applied },
+    }
+    responseInstances = [...instances, satellite]
+    const user = userEvent.setup()
+    renderPanel()
+    const row = await screen.findByRole('row', { name: /node-satellite/ })
+    const role = within(row).getByRole('button', { name: 'Node role' })
+    expect(role).toHaveTextContent('Satellite')
+    expect(role).not.toHaveTextContent('master')
+    expect(role).not.toHaveTextContent('worker')
+    const column = screen
+      .getAllByRole('columnheader')
+      .findIndex((header) => header.textContent === 'Sync status')
+    const cell = within(row).getAllByRole('cell')[column]
+    expect(cell).not.toHaveTextContent('Synced')
+    expect(cell).not.toHaveTextContent('Updating')
+    if (status === 'stale') {
+      expect(cell).toHaveTextContent(/^-$/)
+      return
+    }
+    expect(cell).toHaveTextContent('Independent database')
+    await user.hover(within(cell).getByText('Independent database'))
+    await waitFor(() => {
+      const tooltip = document.querySelector('[data-slot="tooltip-content"]')
+      expect(tooltip).toHaveTextContent(
+        'Satellite nodes use an independent database and synchronize periodically with the primary.'
+      )
+    })
+  }
+)
+
+test('shared-database instances retain their master and worker roles', async () => {
+  responseInstances = [
+    {
+      ...instance('node-master', 'online'),
+      info: { role: { is_master: true } },
+    },
+    {
+      ...instance('node-worker', 'online'),
+      info: { role: { is_master: false } },
+    },
+  ]
+  renderPanel()
+  const master = await screen.findByRole('row', { name: /node-master/ })
+  const worker = await screen.findByRole('row', { name: /node-worker/ })
+  expect(
+    within(master).getByRole('button', { name: 'Node role' })
+  ).toHaveTextContent('master')
+  expect(
+    within(worker).getByRole('button', { name: 'Node role' })
+  ).toHaveTextContent('worker')
 })

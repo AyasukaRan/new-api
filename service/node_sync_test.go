@@ -4,8 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
@@ -176,6 +180,12 @@ func TestNodeSyncStatusComparesEveryNodeWithTheLatestRevision(t *testing.T) {
 	require.NoError(t, model.UpsertSystemInstance("node-d", map[string]any{"sync": map[string]NodeSyncTopicState{
 		"delta": {Revision: 40, AppliedAt: 80},
 	}}, now-200, now-model.SystemInstanceStaleAfterSeconds-1))
+	// Independent databases must not invent topics or join this comparison,
+	// even if an older stored heartbeat contains their local revisions.
+	require.NoError(t, model.UpsertSystemInstance("satellite", SystemInstanceInfo{
+		Role: SystemInstanceRoleInfo{IsSatellite: true},
+		Sync: map[string]NodeSyncTopicState{"private-topic": {Revision: 999, AppliedAt: now}},
+	}, now, now))
 
 	status, err := GetNodeSyncStatus()
 	require.NoError(t, err)
@@ -235,6 +245,10 @@ func TestMasterFinishesSyncTasksEveryOnlineNodeApplied(t *testing.T) {
 	report("node-b", now, map[string]NodeSyncTopicState{"alpha": {Revision: alpha[1], AppliedAt: now}, "gamma": {Error: "database is down"}})
 	// An offline node waits for nothing.
 	report("node-c", now-model.SystemInstanceStaleAfterSeconds-1, map[string]NodeSyncTopicState{"alpha": {AppliedAt: now}, "beta": {AppliedAt: now}})
+	require.NoError(t, model.UpsertSystemInstance("satellite", SystemInstanceInfo{
+		Role: SystemInstanceRoleInfo{IsSatellite: true},
+		Sync: map[string]NodeSyncTopicState{"alpha": {Revision: 0}, "beta": {Revision: 0}},
+	}, now, now))
 	type view struct {
 		status model.SystemTaskStatus
 		state  string
@@ -388,4 +402,135 @@ func TestNodeSyncCapsWhatTheRegistryRowCarries(t *testing.T) {
 	for _, message := range state.Errors {
 		assert.Equal(t, 300, utf8.RuneCountInString(message))
 	}
+}
+
+func TestSatelliteInstanceHeartbeatPreservesIdentityAndNewestProcess(t *testing.T) {
+	database := useNodeSync(t)
+	common.NodeName = "home"
+	now := common.GetTimestamp()
+	require.NoError(t, model.UpsertSystemInstance("home", map[string]any{"primary": true}, now-200, now))
+	info := &SystemInstanceInfo{
+		SchemaVersion: 1,
+		Node:          common.NodeIdentity{Name: "test-us2", Source: common.NodeNameSourceManual, ManuallyConfigured: true},
+		Role:          SystemInstanceRoleInfo{IsMaster: true, IsSatellite: true},
+		Runtime:       SystemInstanceRuntimeInfo{Version: "old", GOOS: "linux", GOARCH: "amd64", StartedAt: now - 100},
+		Host:          SystemInstanceHostInfo{Hostname: "satellite-host"},
+		Resources:     SystemInstanceResources{CPU: SystemInstanceResourceUsage{UsagePercent: 12.5}},
+		Sync:          map[string]NodeSyncTopicState{"private-topic": {Revision: 999, Error: "private-sync-error"}},
+		Extra:         map[string]any{"private-credential": "must-not-copy"},
+	}
+	ctx := context.Background()
+	require.NoError(t, RecordSatelliteSystemInstance(ctx, "test-us2", info, now))
+	var stored model.SystemInstance
+	require.NoError(t, database.First(&stored, "node_name = ?", "test-us2").Error)
+	assert.Equal(t, now, stored.LastSeenAt)
+	assert.Equal(t, now-100, stored.StartedAt)
+	assert.NotContains(t, stored.Info, "private-")
+	assert.NotContains(t, stored.Info, "must-not-copy")
+	var received SystemInstanceInfo
+	require.NoError(t, common.UnmarshalJsonStr(stored.Info, &received))
+	assert.True(t, received.Role.IsSatellite)
+	assert.False(t, received.Role.IsMaster)
+	assert.Empty(t, received.Sync)
+	assert.Empty(t, received.Extra)
+	assert.Equal(t, "old", received.Runtime.Version)
+	assert.Equal(t, 12.5, received.Resources.CPU.UsagePercent)
+	assert.NotEmpty(t, info.Extra, "receipt sanitization must not mutate the caller's snapshot")
+	assert.Equal(t, model.SystemInstanceStatusOnline, stored.ToResponse(now+90).Status)
+	assert.Equal(t, model.SystemInstanceStatusStale, stored.ToResponse(now+91).Status)
+
+	newer := *info
+	newer.Runtime.StartedAt, newer.Runtime.Version = now-50, "new"
+	newer.Resources.CPU.UsagePercent = 3
+	require.NoError(t, RecordSatelliteSystemInstance(ctx, "test-us2", &newer, now+10))
+	require.NoError(t, RecordSatelliteSystemInstance(ctx, "test-us2", info, now+20))
+	stale := newer
+	stale.Runtime.Version = "outdated-sample"
+	require.NoError(t, RecordSatelliteSystemInstance(ctx, "test-us2", &stale, now+5))
+	stored = model.SystemInstance{}
+	require.NoError(t, database.First(&stored, "node_name = ?", "test-us2").Error)
+	assert.Equal(t, now-50, stored.StartedAt)
+	assert.Equal(t, now+10, stored.LastSeenAt, "a draining old process must not keep its replacement online")
+	require.NoError(t, common.UnmarshalJsonStr(stored.Info, &received))
+	assert.Equal(t, "new", received.Runtime.Version)
+	assert.Equal(t, 3.0, received.Resources.CPU.UsagePercent)
+
+	for _, invalid := range []SystemInstanceInfo{
+		{SchemaVersion: 1, Node: common.NodeIdentity{Name: "home"}, Role: info.Role, Runtime: info.Runtime},
+		{SchemaVersion: 1, Node: info.Node, Role: info.Role, Runtime: SystemInstanceRuntimeInfo{StartedAt: now + 91}},
+		{SchemaVersion: 1, Node: info.Node, Runtime: info.Runtime},
+	} {
+		require.ErrorIs(t, RecordSatelliteSystemInstance(ctx, "test-us2", &invalid, now), ErrInvalidSatelliteInstance)
+	}
+	self := *info
+	self.Node.Name = "home"
+	require.ErrorIs(t, RecordSatelliteSystemInstance(ctx, "home", &self, now), ErrInvalidSatelliteInstance)
+	self.Node.Name = "HOME"
+	require.ErrorIs(t, RecordSatelliteSystemInstance(ctx, "HOME", &self, now), ErrInvalidSatelliteInstance)
+	require.NoError(t, RecordSatelliteSystemInstance(ctx, "test-us2", nil, now+30), "legacy sync without heartbeat remains compatible")
+	var primary model.SystemInstance
+	require.NoError(t, database.First(&primary, "node_name = ?", "home").Error)
+	assert.JSONEq(t, `{"primary":true}`, primary.Info)
+	assert.Equal(t, now, primary.LastSeenAt)
+	var count int64
+	require.NoError(t, database.Model(&model.SystemInstance{}).Count(&count).Error)
+	assert.EqualValues(t, 2, count)
+	// A case-insensitive database must not turn a separately authenticated
+	// satellite identity into an update of another node's existing row.
+	alias := newer
+	alias.Node.Name = "TEST-US2"
+	alias.Runtime.StartedAt, alias.Runtime.Version = now-1, "different-node"
+	err := RecordSatelliteSystemInstance(ctx, "TEST-US2", &alias, now+30)
+	if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+		require.Error(t, err)
+	} else {
+		require.NoError(t, err)
+	}
+	stored = model.SystemInstance{}
+	require.NoError(t, database.First(&stored, "node_name = ?", "test-us2").Error)
+	assert.Equal(t, "test-us2", stored.NodeName)
+	assert.Equal(t, now+10, stored.LastSeenAt)
+	require.NoError(t, common.UnmarshalJsonStr(stored.Info, &received))
+	assert.Equal(t, "new", received.Runtime.Version)
+}
+
+func TestSatelliteSyncSendsCurrentInstanceHeartbeat(t *testing.T) {
+	database := useNodeSync(t)
+	require.NoError(t, database.AutoMigrate(&model.SatelliteAccountingState{}))
+	t.Cleanup(func() { require.NoError(t, database.Migrator().DropTable(&model.SatelliteAccountingState{})) })
+	t.Setenv("SATELLITE_ROLE", "satellite")
+	t.Setenv("SATELLITE_NODE_ID", "test-us2")
+	secret := strings.Repeat("s", 32)
+	t.Setenv("SATELLITE_SYNC_SECRET", secret)
+	common.NodeName = "test-us2"
+	previousStart, previousVersion := common.StartTime, common.Version
+	common.StartTime, common.Version = common.GetTimestamp()-10, "heartbeat-version"
+	t.Cleanup(func() { common.StartTime, common.Version = previousStart, previousVersion })
+	type capture struct {
+		body   []byte
+		header http.Header
+	}
+	captured := make(chan capture, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		captured <- capture{body: body, header: r.Header.Clone()}
+		w.WriteHeader(http.StatusBadRequest) // Stop before applying any configuration.
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("SATELLITE_SYNC_URL", server.URL)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	require.EqualError(t, SyncSatelliteOnce(ctx, false), "satellite primary returned HTTP 400")
+	wire := <-captured
+	var request SatelliteSyncRequest
+	require.NoError(t, common.Unmarshal(wire.body, &request))
+	require.NotNil(t, request.Instance)
+	assert.Equal(t, "test-us2", request.Instance.Node.Name)
+	assert.Equal(t, "heartbeat-version", request.Instance.Runtime.Version)
+	assert.Equal(t, common.StartTime, request.Instance.Runtime.StartedAt)
+	assert.True(t, request.Instance.Role.IsSatellite)
+	assert.False(t, request.Instance.Role.IsMaster)
+	assert.Empty(t, request.Instance.Sync)
+	assert.Empty(t, request.Instance.Extra)
+	assert.Equal(t, SatelliteSyncSignature(secret, "request", "test-us2", wire.header.Get("X-Satellite-Time"), wire.header.Get("X-Satellite-Nonce"), wire.body), wire.header.Get("X-Satellite-Signature"))
 }

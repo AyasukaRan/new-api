@@ -100,6 +100,9 @@ function roleLabel(instance: SystemInstance) {
 }
 
 function roleDescriptionKey(instance: SystemInstance) {
+  if (instance.info?.role?.is_satellite) {
+    return 'Satellite nodes use an independent database and synchronize periodically with the primary.'
+  }
   if (instance.info?.role?.is_master) {
     return 'Master instances run scheduled background tasks.'
   }
@@ -249,15 +252,29 @@ type SyncCellProps = {
 /** Whether a node has loaded the latest settings, channels, plugins and so on. */
 function SyncCell(props: SyncCellProps) {
   const { t } = useTranslation()
+  if (props.instance.status !== 'online') {
+    return <span className='text-muted-foreground text-xs'>-</span>
+  }
+  if (props.instance.info?.role?.is_satellite) {
+    return (
+      <TooltipProvider delay={100}>
+        <Tooltip>
+          <TooltipTrigger className='inline-flex shrink-0 rounded-full focus-visible:ring-2 focus-visible:outline-none'>
+            <Badge variant='outline'>{t('Independent database')}</Badge>
+          </TooltipTrigger>
+          <TooltipContent className='max-w-80'>
+            {t(
+              'Satellite nodes use an independent database and synchronize periodically with the primary.'
+            )}
+          </TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
+    )
+  }
   const node = props.sync?.nodes.find(
     (item) => item.node_name === props.instance.node_name
   )
-  if (
-    !props.sync ||
-    !node ||
-    props.instance.status !== 'online' ||
-    !props.instance.info?.sync
-  ) {
+  if (!props.sync || !node || !props.instance.info?.sync) {
     return <span className='text-muted-foreground text-xs'>-</span>
   }
   const stateText: Record<NodeSyncState, string> = {
@@ -474,7 +491,11 @@ function SystemInstancesList(props: SystemInstancesTableProps) {
                         className='inline-flex shrink-0 rounded-full focus-visible:ring-2 focus-visible:outline-none'
                         aria-label={t('Node role')}
                       >
-                        <Badge variant='outline'>{roleLabel(instance)}</Badge>
+                        <Badge variant='outline'>
+                          {instance.info?.role?.is_satellite
+                            ? t('Satellite')
+                            : roleLabel(instance)}
+                        </Badge>
                       </TooltipTrigger>
                       <TooltipContent>
                         {t(roleDescriptionKey(instance))}
