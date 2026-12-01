@@ -929,6 +929,22 @@ func TestRequestOriginSyncCacheRefresh(t *testing.T) {
 
 func TestRequestOriginSyncStreamRefresh(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		admin, _ := setupAccessTokenAudit(t)
+		db, err := model.DB.DB()
+		require.NoError(t, err)
+		defer db.Close()
+		_, credential := createAccessTokenTestSession(t, admin.Id, "persistent-origin-map")
+		liveLogStreamsMu.Lock()
+		previousContext, previousCancel, previousStopped := liveLogShutdown, cancelLiveLogStreams, liveLogStreamsStopped
+		liveLogShutdown, cancelLiveLogStreams = context.WithCancel(context.Background())
+		liveLogStreamsStopped = false
+		liveLogStreamsMu.Unlock()
+		defer func() {
+			liveLogStreamsMu.Lock()
+			cancelLiveLogStreams()
+			liveLogShutdown, cancelLiveLogStreams, liveLogStreamsStopped = previousContext, previousCancel, previousStopped
+			liveLogStreamsMu.Unlock()
+		}()
 		previous := defaultRequestOriginSyncCache
 		t.Cleanup(func() { defaultRequestOriginSyncCache = previous })
 		calls := 0
@@ -939,22 +955,138 @@ func TestRequestOriginSyncStreamRefresh(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		response := httptest.NewRecorder()
-		request, _ := gin.CreateTestContext(response)
-		request.Request = httptest.NewRequest(http.MethodGet, "/api/data/origins/stream", nil).WithContext(ctx)
-		request.Set("id", 1)
-		request.Set("role", common.RoleAdminUser)
+		request := httptest.NewRequest(http.MethodGet, "/api/data/origins/stream", nil).WithContext(ctx)
+		request.Header.Set("Authorization", "Bearer "+credential)
+		request.Header.Set("Last-Event-ID", model.LiveLogCursor())
+		router := gin.New()
+		router.GET("/api/data/origins/stream", middleware.AdminAuth(), StreamAllRequestOrigins)
 		finished := make(chan struct{})
 		go func() {
-			StreamAllRequestOrigins(request)
+			router.ServeHTTP(response, request)
 			close(finished)
 		}()
 		synctest.Wait()
-		time.Sleep(5 * time.Second)
+		// Virtual time crosses the removed 45-second deadline and two
+		// authorization checks without waiting on real time or traffic.
+		time.Sleep(65 * time.Second)
 		synctest.Wait()
-		cancel()
+		select {
+		case <-finished:
+			t.Fatal("a healthy map stream rotated instead of retaining its connection")
+		default:
+		}
+		DrainLiveLogStreams()
+		synctest.Wait()
+		select {
+		case <-finished:
+		default:
+			t.Fatal("drain left the map stream open")
+		}
 		<-finished
-		assert.Equal(t, 2, calls)
-		assert.Equal(t, 2, strings.Count(response.Body.String(), "event: sync\n"), "one connection receives the initial and periodic synchronization snapshots")
+		assert.Equal(t, 14, calls)
+		assert.Equal(t, 14, strings.Count(response.Body.String(), "event: sync\n"), "one connection receives synchronization updates beyond 45 seconds")
 		assert.Equal(t, 1, strings.Count(response.Body.String(), "event: ready\n"))
+		assert.Equal(t, 4, strings.Count(response.Body.String(), "event: origins\n"), "quiet streams keep heartbeats and the reconnect cursor")
+		assert.NotContains(t, response.Body.String(), "event: reset\n")
+		assert.Contains(t, response.Body.String(), `"cursor":"`+request.Header.Get("Last-Event-ID")+`"`)
+
+		// Drain is reversible for rollback subscriptions; shutdown is not.
+		reconnected := httptest.NewRecorder()
+		reconnectedDone := make(chan struct{})
+		go func() {
+			router.ServeHTTP(reconnected, request.Clone(ctx))
+			close(reconnectedDone)
+		}()
+		synctest.Wait()
+		select {
+		case <-reconnectedDone:
+			t.Fatal("drain prevented a later map subscription")
+		default:
+		}
+		StopLiveLogStreams()
+		synctest.Wait()
+		select {
+		case <-reconnectedDone:
+		default:
+			t.Fatal("shutdown left the map stream open")
+		}
 	})
+}
+
+func TestRequestOriginStreamCredentialChanges(t *testing.T) {
+	for _, change := range []string{"session revoked", "PAT scope removed", "PAT expiry"} {
+		t.Run(change, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				admin, _ := setupAccessTokenAudit(t)
+				db, err := model.DB.DB()
+				require.NoError(t, err)
+				defer db.Close()
+				previous := defaultRequestOriginSyncCache
+				t.Cleanup(func() { defaultRequestOriginSyncCache = previous })
+				defaultRequestOriginSyncCache = &requestOriginSyncCache{load: func() ([]*model.SystemInstance, error) { return nil, nil }}
+				expires := time.Now().Add(time.Hour).Unix()
+				if change == "PAT expiry" {
+					expires = time.Now().Add(10 * time.Second).Unix()
+				}
+				credential, token := createScopedAccessToken(t, admin.Id, expires, "log:read")
+				const sid = "origin-revoked-session"
+				if change == "session revoked" {
+					_, credential = createAccessTokenTestSession(t, admin.Id, sid)
+				}
+				router := gin.New()
+				router.GET("/api/data/origins/stream", middleware.AdminAuth(), StreamAllRequestOrigins)
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				request := httptest.NewRequest(http.MethodGet, "/api/data/origins/stream?cursor="+model.LiveLogCursor(), nil).WithContext(ctx)
+				request.Header.Set("Authorization", "Bearer "+credential)
+				response := httptest.NewRecorder()
+				done := make(chan struct{})
+				go func() {
+					router.ServeHTTP(response, request)
+					close(done)
+				}()
+				synctest.Wait()
+				require.Contains(t, response.Body.String(), "event: ready\n")
+				switch change {
+				case "session revoked":
+					_, err = model.RevokeUserSession(admin.Id, sid, "test")
+					require.NoError(t, err)
+				case "PAT scope removed":
+					_, err = model.UpdateUserAccessToken(admin.Id, token.Id, token.Name, []string{"profile:read"})
+					require.NoError(t, err)
+				}
+				wait := 31 * time.Second
+				if change == "PAT expiry" {
+					wait = 11 * time.Second
+				}
+				time.Sleep(wait)
+				synctest.Wait()
+				select {
+				case <-done:
+				default:
+					t.Fatal("a map stream kept its obsolete authentication or permission")
+				}
+				body := response.Body.String()
+				time.Sleep(20 * time.Second)
+				synctest.Wait()
+				assert.Equal(t, body, response.Body.String(), "no map data may follow credential rejection")
+				assert.NotContains(t, body, "event: reset\n", "authorization failure must not ask the client to reload sensitive data")
+			})
+		})
+	}
+}
+
+func TestRequestOriginRecentRequests(t *testing.T) {
+	recent := requestOriginRecentRequests{keys: make(map[string]bool)}
+	require.True(t, recent.add("first"))
+	assert.False(t, recent.add("first"), "repeat logs for one request produce one pulse")
+	// Fill the exact retained window and advance one event beyond its boundary.
+	for i := 1; i < len(recent.order); i++ {
+		require.True(t, recent.add(fmt.Sprint(i)))
+	}
+	assert.False(t, recent.add("first"))
+	assert.True(t, recent.add("newest"), "a full deduplication window must keep accepting new request pulses")
+	assert.False(t, recent.add("newest"))
+	assert.True(t, recent.add("first"), "only the oldest request is evicted")
+	assert.Len(t, recent.keys, len(recent.order), "connection memory stays bounded")
 }

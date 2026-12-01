@@ -29,6 +29,7 @@ import type {
   RequestOriginPoint,
   RequestOriginRoute,
   RequestOriginsSnapshot,
+  RequestOriginsParams,
   RequestOriginSyncSnapshot,
 } from '../../lib/request-origins-api'
 import { useRequestOrigins } from '../use-request-origins'
@@ -103,7 +104,10 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function liveOrigins(snapshotCursor = 'snapshot-1') {
+async function liveOrigins(
+  snapshotCursor = 'snapshot-1',
+  params?: RequestOriginsParams
+) {
   let snapshot: RequestOriginsSnapshot = {
     points: [point('historical', now / 1000 - 60)],
     destinations: [],
@@ -160,10 +164,13 @@ async function liveOrigins(snapshotCursor = 'snapshot-1') {
     )
   }
   const hook = renderHook(
-    ({ paused }) => useRequestOrigins({ hours: 24, paused }),
+    ({ paused }) => useRequestOrigins({ hours: 24, paused, params }),
     { initialProps: { paused: false }, wrapper: Wrapper }
   )
-  await waitFor(() => expect(hook.result.current.status).toBe('live'))
+  const history = params && params.end_timestamp < now / 1000 - 90
+  await waitFor(() =>
+    expect(hook.result.current.status).toBe(history ? 'history' : 'live')
+  )
   return {
     ...hook,
     streams,
@@ -461,17 +468,106 @@ test('a hidden tab clears activity and resumes with a fresh cursor instead of re
   expect(view.streams[1].cursor).toBe('visible-snapshot')
 })
 
-test('disconnect immediately clears pulses and the retry starts at a fresh snapshot', async () => {
+test.each(['error', 'eof'])(
+  'a stream %s clears pulses and resumes the last confirmed cursor without reloading totals',
+  async (reason) => {
+    const view = await liveOrigins()
+    vi.useFakeTimers()
+    await view.emit('before-disconnect', [point('first')])
+    await act(async () => {
+      if (reason === 'error') {
+        view.streams[0].controller.error(new Error('offline'))
+      } else {
+        view.streams[0].controller.close()
+      }
+    })
+    expect(view.result.current.status).toBe('reconnecting')
+    expect(view.result.current.pulses).toEqual([])
+    view.baseline('reconnected-snapshot')
+    await act(async () => vi.advanceTimersByTimeAsync(1000))
+    expect(view.streams).toHaveLength(2)
+    expect(view.streams[1].cursor).toBe('before-disconnect')
+    expect(
+      view.get.mock.calls.filter(([url]) => !String(url).endsWith('/stream'))
+    ).toHaveLength(1)
+    await view.emit('before-disconnect', [point('first')])
+    expect(view.result.current.pulses).toEqual([])
+    await view.emit('after-disconnect', [point('second')])
+    expect(
+      view.result.current.pulses.map((pulse) => pulse.location_id)
+    ).toEqual(['second'])
+  }
+)
+
+test('server reset reloads the snapshot before starting a new baseline', async () => {
   const view = await liveOrigins()
   vi.useFakeTimers()
-  await view.emit('before-disconnect', [point('first')])
-  await act(async () => view.streams[0].controller.error(new Error('offline')))
-  expect(view.result.current.status).toBe('reconnecting')
+  await view.emit('before-reset', [point('first')])
+  view.baseline('reset-snapshot')
+  await act(async () =>
+    view.streams[0].controller.enqueue(
+      encoder.encode('event: reset\ndata: {}\n\n')
+    )
+  )
   expect(view.result.current.pulses).toEqual([])
-  view.baseline('reconnected-snapshot')
+  await act(async () => vi.advanceTimersByTimeAsync(1000))
+  expect(view.streams[1].cursor).toBe('reset-snapshot')
+  expect(
+    view.get.mock.calls.filter(([url]) => !String(url).endsWith('/stream'))
+  ).toHaveLength(2)
+})
+
+test('healthy heartbeats and totals refresh keep one stream beyond ninety seconds; only inactivity reconnects it', async () => {
+  const view = await liveOrigins()
+  vi.useFakeTimers()
+  view.baseline('refreshed-total-snapshot')
+  await act(async () => view.result.current.query.refetch())
+  for (const cursor of ['heartbeat-1', 'heartbeat-2', 'heartbeat-3']) {
+    await act(async () => vi.advanceTimersByTimeAsync(30_000))
+    await view.emit(cursor, [])
+  }
+  expect(view.streams).toHaveLength(1)
+  expect(view.streams[0].signal.aborted).toBe(false)
+  expect(view.result.current.query.data?.cursor).toBe(
+    'refreshed-total-snapshot'
+  )
+  expect(
+    view.get.mock.calls.find(([url]) => String(url).endsWith('/stream'))?.[1]
+      ?.timeout
+  ).toBe(0)
+  await act(async () => vi.advanceTimersByTimeAsync(76_000))
+  expect(view.streams[0].signal.aborted).toBe(true)
+  expect(view.streams).toHaveLength(2)
+  expect(view.streams[1].cursor).toBe('heartbeat-3')
+})
+
+test('ready followed by immediate EOF backs off instead of restarting every second', async () => {
+  const view = await liveOrigins()
+  vi.useFakeTimers()
+  await act(async () => view.streams[0].controller.close())
   await act(async () => vi.advanceTimersByTimeAsync(1000))
   expect(view.streams).toHaveLength(2)
-  expect(view.streams[1].cursor).toBe('reconnected-snapshot')
+  await act(async () => view.streams[1].controller.close())
+  await act(async () => vi.advanceTimersByTimeAsync(1000))
+  expect(view.streams).toHaveLength(2)
+  await act(async () => vi.advanceTimersByTimeAsync(1000))
+  expect(view.streams).toHaveLength(3)
+  expect(
+    view.get.mock.calls.filter(([url]) => !String(url).endsWith('/stream'))
+  ).toHaveLength(1)
+})
+
+test('historical ranges load a static snapshot without opening a live stream', async () => {
+  const view = await liveOrigins('history', {
+    start_timestamp: now / 1000 - 7200,
+    end_timestamp: now / 1000 - 3600,
+  })
+  await waitFor(() =>
+    expect(view.result.current.query.data?.cursor).toBe('history')
+  )
+  expect(view.streams).toHaveLength(0)
+  expect(view.result.current.status).toBe('history')
+  expect(view.result.current.pulses).toEqual([])
 })
 
 test('GeoIP becoming unavailable removes request pulses while administrator sync stays connected', async () => {

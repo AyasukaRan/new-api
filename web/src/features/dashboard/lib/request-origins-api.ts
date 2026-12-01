@@ -306,27 +306,47 @@ export async function streamRequestOrigins(
   const endpoint = isAdmin
     ? '/api/data/origins/stream'
     : '/api/data/origins/self/stream'
-  const response = await api.get<ReadableStream<Uint8Array>>(endpoint, {
-    params: { ...params, cursor },
-    headers: { Accept: 'text/event-stream' },
-    timeout: 75_000,
-    adapter: 'fetch',
-    responseType: 'stream',
-    signal,
-    disableDuplicate: true,
-    skipErrorHandler: true,
-  })
-  const reader = response.data.getReader()
-  const decoder = new TextDecoder()
-  const parser = createParser({ onEvent })
+  // Match the usage-log stream: heartbeats bound inactivity, rather than the
+  // total lifetime of an otherwise healthy authenticated connection.
+  const idle = new AbortController()
+  const connectionSignal = AbortSignal.any([signal, idle.signal])
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const markActivity = () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => idle.abort(), 75_000)
+  }
+  markActivity()
   try {
-    while (!signal.aborted) {
-      const { done, value } = await reader.read()
-      if (done || signal.aborted) break
-      parser.feed(decoder.decode(value, { stream: true }))
+    const response = await api.get<ReadableStream<Uint8Array>>(endpoint, {
+      params: { ...params, cursor },
+      headers: { Accept: 'text/event-stream' },
+      timeout: 0,
+      adapter: 'fetch',
+      responseType: 'stream',
+      signal: connectionSignal,
+      disableDuplicate: true,
+      skipErrorHandler: true,
+    })
+    const reader = response.data.getReader()
+    const cancelRead = () => {
+      void reader.cancel().catch(() => {})
+    }
+    connectionSignal.addEventListener('abort', cancelRead, { once: true })
+    const decoder = new TextDecoder()
+    const parser = createParser({ onEvent })
+    try {
+      while (!connectionSignal.aborted) {
+        const { done, value } = await reader.read()
+        if (done || connectionSignal.aborted) break
+        markActivity()
+        parser.feed(decoder.decode(value, { stream: true }))
+      }
+    } finally {
+      connectionSignal.removeEventListener('abort', cancelRead)
+      await reader.cancel().catch(() => {})
+      reader.releaseLock()
     }
   } finally {
-    await reader.cancel().catch(() => {})
-    reader.releaseLock()
+    clearTimeout(timer)
   }
 }

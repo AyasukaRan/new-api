@@ -333,12 +333,18 @@ func streamRequestOrigins(c *gin.Context, all bool) {
 	if !ok {
 		return
 	}
-	lifetime := 45 * time.Second
-	if expires := middleware.DashboardAccessTokenExpiry(c); expires > 0 {
-		lifetime = min(lifetime, time.Until(time.Unix(expires, 0)))
-	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), lifetime)
+	ctx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()
+	liveLogStreamsMu.Lock()
+	generation := liveLogShutdown
+	liveLogStreamsMu.Unlock()
+	stopShutdown := context.AfterFunc(generation, cancel)
+	defer stopShutdown()
+	if expires := middleware.DashboardAccessTokenExpiry(c); expires > 0 {
+		var expire context.CancelFunc
+		ctx, expire = context.WithDeadline(ctx, time.Unix(expires, 0))
+		defer expire()
+	}
 	cursor := c.Query("cursor")
 	if cursor == "" {
 		cursor = c.GetHeader("Last-Event-ID")
@@ -398,16 +404,25 @@ func streamRequestOrigins(c *gin.Context, all bool) {
 	defer check.Stop()
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()
-	seen := make(map[string]bool)
+	nextAuthorization := time.Now().Add(30 * time.Second)
+	seen := requestOriginRecentRequests{keys: make(map[string]bool)}
 	for {
+		if !time.Now().Before(nextAuthorization) {
+			if !middleware.RevalidateDashboardStream(c) {
+				return
+			}
+			nextAuthorization = time.Now().Add(30 * time.Second)
+		}
 		refs, next, reset := model.LiveLogChanges(cursor, userID)
 		if reset {
 			write("reset", struct{}{})
 			return
 		}
 		if len(refs) > 0 {
-			rows, _, err := model.GetRequestOriginRows(ctx, filter, userID, refs, includeIngress)
+			batchCtx, cancelBatch := context.WithTimeout(ctx, 15*time.Second)
+			rows, _, err := model.GetRequestOriginRows(batchCtx, filter, userID, refs, includeIngress)
 			if err != nil {
+				cancelBatch()
 				write("reset", struct{}{})
 				return
 			}
@@ -417,20 +432,16 @@ func streamRequestOrigins(c *gin.Context, all bool) {
 				if row.RequestId == "" {
 					key = fmt.Sprintf("%d/%d/%d", row.UserId, row.CreatedAt, row.Id)
 				}
-				if !seen[key] {
-					seen[key] = true
+				if seen.add(key) {
 					fresh = append(fresh, row)
 				}
 			}
 			result := aggregateRequestOrigins(fresh, common.DefaultGeoIPResolver())
 			if includeIngress {
-				addRequestOriginDestinations(ctx, &result, fresh, common.DefaultGeoIPResolver(), defaultRequestOriginDNS)
+				addRequestOriginDestinations(batchCtx, &result, fresh, common.DefaultGeoIPResolver(), defaultRequestOriginDNS)
 			}
+			cancelBatch()
 			if (len(result.Points) > 0 || len(result.Destinations) > 0) && !write("origins", gin.H{"points": result.Points, "destinations": result.Destinations, "routes": result.Routes, "cursor": next, "emitted_at": time.Now().Unix()}) {
-				return
-			}
-			if len(seen) > 8192 {
-				write("reset", struct{}{})
 				return
 			}
 		}
@@ -449,4 +460,23 @@ func streamRequestOrigins(c *gin.Context, all bool) {
 			}
 		}
 	}
+}
+
+// Keep retry deduplication bounded without rotating a healthy connection when
+// its lifetime request count exceeds the retained window.
+type requestOriginRecentRequests struct {
+	keys  map[string]bool
+	order [8192]string
+	next  int
+}
+
+func (recent *requestOriginRecentRequests) add(key string) bool {
+	if recent.keys[key] {
+		return false
+	}
+	delete(recent.keys, recent.order[recent.next])
+	recent.keys[key] = true
+	recent.order[recent.next] = key
+	recent.next = (recent.next + 1) % len(recent.order)
+	return true
 }

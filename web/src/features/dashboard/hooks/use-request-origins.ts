@@ -320,6 +320,7 @@ export function useRequestOrigins(options: {
       if (stopped || active || document.hidden) return
       const connection = new AbortController()
       active = connection
+      let connectedAt: number | undefined
       publishStatus('connecting')
       setSyncActivity((previous) =>
         previous?.scope === scope
@@ -330,8 +331,8 @@ export function useRequestOrigins(options: {
       // pause or reconnect must not masquerade as new synchronization work.
       let previousSync: RequestOriginSyncSnapshot | undefined
       try {
-        // A resumed stream begins at a fresh snapshot, not a cursor saved
-        // before a pause, hidden tab, or disconnected connection.
+        // Deliberate pauses and server resets need a fresh baseline. Ordinary
+        // transport reconnects retain the cursor and batch deduplication.
         if (needsBaseline) {
           const result = await reload()
           if (stopped || connection.signal.aborted || document.hidden) return
@@ -344,8 +345,9 @@ export function useRequestOrigins(options: {
           seen.clear()
           seen.add(cursor)
         }
-        needsBaseline = true
+        needsBaseline = false
         // Omit the end so this connection follows newly arriving requests.
+        connectedAt = Date.now()
         await streamRequestOrigins(
           {
             start_timestamp: params.start_timestamp,
@@ -357,11 +359,11 @@ export function useRequestOrigins(options: {
           (event) => {
             if (stopped || connection.signal.aborted || document.hidden) return
             if (event.event === 'reset') {
+              needsBaseline = true
               connection.abort()
               return
             }
             if (event.event === 'ready') {
-              retryDelay = 1000
               publishStatus('live')
               return
             }
@@ -479,6 +481,7 @@ export function useRequestOrigins(options: {
                 (!Array.isArray(batch.routes) ||
                   !batch.routes.every(isRequestOriginRoute)))
             ) {
+              needsBaseline = true
               connection.abort()
               return
             }
@@ -674,6 +677,11 @@ export function useRequestOrigins(options: {
         if (!stopped) publishStatus('reconnecting')
       }
       if (stopped || document.hidden) return
+      // A ready event alone is not a healthy connection: a proxy may accept
+      // headers and immediately close the body repeatedly.
+      if (connectedAt != null && Date.now() - connectedAt >= 30_000) {
+        retryDelay = 1000
+      }
       retryTimer = setTimeout(() => void connect(), retryDelay)
       retryDelay = Math.min(retryDelay * 2, 10_000)
     }
