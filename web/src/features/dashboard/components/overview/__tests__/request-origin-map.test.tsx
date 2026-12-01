@@ -39,6 +39,7 @@ import type {
   RequestOriginDestination,
   RequestOriginPoint,
   RequestOriginsSnapshot,
+  RequestOriginSyncSnapshot,
 } from '../../../lib/request-origins-api'
 import { RequestOriginMap } from '../request-origin-map'
 
@@ -186,6 +187,272 @@ function renderMap(props: Parameters<typeof RequestOriginMap>[0] = {}) {
     </QueryClientProvider>
   )
 }
+
+function syncTopology(): RequestOriginTopology {
+  return {
+    nodes: [
+      {
+        id: 'home-node',
+        name: 'R730XD',
+        kind: 'processor',
+        hosts: [],
+        nodeId: 'ran-110',
+        locationMode: 'manual',
+        location: home.location,
+      },
+      {
+        id: 'us-node',
+        name: 'Los Angeles 2',
+        kind: 'processor',
+        hosts: [],
+        nodeId: 'ran-us2',
+        locationMode: 'manual',
+        location: us.location,
+      },
+    ],
+    edges: [
+      {
+        id: 'config',
+        source: 'home-node',
+        target: 'us-node',
+        kind: 'config_sync',
+        label: '',
+      },
+      {
+        id: 'usage',
+        source: 'us-node',
+        target: 'home-node',
+        kind: 'usage_sync',
+        label: '',
+      },
+    ],
+  }
+}
+
+function syncSnapshot(lastSuccess: number): RequestOriginSyncSnapshot {
+  const lane = {
+    active: false,
+    last_success_at: lastSuccess,
+    last_failure_at: 0,
+    last_ack_count: 0,
+    duration_ms: 30,
+  }
+  return {
+    primary_node_id: 'ran-110',
+    emitted_at: initialTimestamp + 1,
+    nodes: [
+      {
+        node_id: 'ran-us2',
+        started_at: initialTimestamp - 3600,
+        last_seen_at: initialTimestamp,
+        stale_after_seconds: 60,
+        progress: {
+          updated_at: initialTimestamp,
+          config: lane,
+          logs: {
+            ...lane,
+            pending_count: 108,
+            last_ack_count: 64,
+            oldest_pending_at: initialTimestamp - 60,
+          },
+          traces: {
+            ...lane,
+            pending_count: 4096,
+            last_ack_count: 128,
+            oldest_pending_at: initialTimestamp - 600,
+          },
+        },
+      },
+    ],
+  }
+}
+
+it.each([false, true])(
+  'shows only fresh sync confirmations on their configured directions, with reduced motion %s',
+  async (reducedMotion) => {
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 1, username: 'admin', role: 10, quota: 0 })
+    vi.mocked(window.matchMedia).mockImplementation((query) => ({
+      matches: reducedMotion && query === '(prefers-reduced-motion: reduce)',
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+    sharedTopology = syncTopology()
+    mockOrigins({ ...snapshot, points: [], geoip_available: false })
+    const { container } = renderMap()
+    await screen.findByText('Live')
+    await act(async () => {
+      streams[0].enqueue(
+        encoder.encode(
+          `event: sync\ndata: ${JSON.stringify(syncSnapshot(initialTimestamp - 30))}\n\n`
+        )
+      )
+    })
+    const summary = screen.getByRole('region', { name: 'Sync progress' })
+    expect(container.querySelectorAll('[data-origin-sync-pulse]')).toHaveLength(
+      0
+    )
+    expect(
+      within(summary).getByRole('button', {
+        name: /Model Logs · Los Angeles 2 → R730XD/,
+      })
+    ).toHaveTextContent('108')
+
+    await act(async () => {
+      streams[0].enqueue(
+        encoder.encode(
+          `event: sync\ndata: ${JSON.stringify(syncSnapshot(initialTimestamp + 1))}\n\n`
+        )
+      )
+    })
+    const config = container.querySelector('[data-sync-kind="config"]')
+    const logs = container.querySelector('[data-sync-kind="logs"]')
+    const traces = container.querySelector('[data-sync-kind="traces"]')
+    expect(container.querySelectorAll('[data-origin-sync-pulse]')).toHaveLength(
+      3
+    )
+    expect(config).toHaveAttribute('data-sync-source', 'ran-110')
+    expect(config).toHaveAttribute('data-sync-target', 'ran-us2')
+    expect(logs).toHaveAttribute('data-sync-source', 'ran-us2')
+    expect(logs).toHaveAttribute('data-sync-target', 'ran-110')
+    expect(traces).toHaveAttribute('data-sync-source', 'ran-us2')
+    expect(traces).toHaveAttribute('data-sync-target', 'ran-110')
+    if (!home.location || !us.location) {
+      throw new Error('Sync fixture requires processor coordinates')
+    }
+    const homePosition = projectRequestOrigin(home.location)
+    const usPosition = projectRequestOrigin(us.location)
+    expect(config?.querySelector('path')?.getAttribute('d')).toMatch(
+      new RegExp(`^M ${homePosition.x} ${homePosition.y} Q `)
+    )
+    expect(
+      config
+        ?.querySelector('path')
+        ?.getAttribute('d')
+        ?.endsWith(`${usPosition.x} ${usPosition.y}`)
+    ).toBe(true)
+    expect(
+      logs
+        ?.querySelector('path')
+        ?.getAttribute('d')
+        ?.endsWith(`${homePosition.x} ${homePosition.y}`)
+    ).toBe(true)
+    expect(logs?.querySelector('path')?.getAttribute('d')).not.toBe(
+      traces?.querySelector('path')?.getAttribute('d')
+    )
+    expect(container.querySelectorAll('.origin-map-flight-head')).toHaveLength(
+      reducedMotion ? 0 : 3
+    )
+    expect(container.querySelectorAll('[data-origin-live-route]')).toHaveLength(
+      0
+    )
+
+    await userEvent.hover(
+      within(summary).getByRole('button', {
+        name: /Request Trace · Los Angeles 2 → R730XD/,
+      })
+    )
+    const tooltip = (await screen.findByText('Last batch records')).closest(
+      '[data-slot="tooltip-content"]'
+    )
+    expect(tooltip).toHaveTextContent('Last batch records')
+    expect(tooltip).toHaveTextContent('Trace records and chunks')
+    expect(tooltip).toHaveTextContent('128')
+    expect(tooltip).toHaveTextContent('4,096')
+
+    const failed = syncSnapshot(initialTimestamp + 1)
+    failed.nodes[0].progress.logs.error_code = 'sync_failed'
+    await act(async () => {
+      streams[0].enqueue(
+        encoder.encode(`event: sync\ndata: ${JSON.stringify(failed)}\n\n`)
+      )
+    })
+    expect(container.querySelector('[data-sync-kind="logs"]')).toBeNull()
+    expect(container.querySelectorAll('[data-origin-sync-pulse]')).toHaveLength(
+      2
+    )
+    expect(
+      within(summary).getByRole('button', { name: /Model Logs.*Sync failed/ })
+    ).toBeInTheDocument()
+    const recovered = syncSnapshot(initialTimestamp + 1)
+    recovered.nodes[0].progress.logs.pending_count = 0
+    recovered.nodes[0].progress.logs.last_failure_at = initialTimestamp + 2
+    await act(async () => {
+      streams[0].enqueue(
+        encoder.encode(`event: sync\ndata: ${JSON.stringify(recovered)}\n\n`)
+      )
+    })
+    expect(
+      within(summary).getByRole('button', { name: /Model Logs.*Synced/ })
+    ).toBeInTheDocument()
+    expect(container.querySelector('[data-sync-kind="logs"]')).toBeNull()
+    const stale = syncSnapshot(initialTimestamp + 1)
+    stale.nodes[0].progress.updated_at = initialTimestamp - 61
+    await act(async () => {
+      streams[0].enqueue(
+        encoder.encode(`event: sync\ndata: ${JSON.stringify(stale)}\n\n`)
+      )
+    })
+    expect(
+      within(summary).getAllByRole('button', { name: /Sync report is stale/ })
+    ).toHaveLength(3)
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Pause live map' })
+    )
+    expect(container.querySelectorAll('[data-origin-sync-pulse]')).toHaveLength(
+      0
+    )
+  }
+)
+
+it.each(['missing edge', 'logical location', 'unknown node'] as const)(
+  'keeps sync progress visible without inventing a map path for %s',
+  async (missing) => {
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 1, username: 'admin', role: 10, quota: 0 })
+    sharedTopology = syncTopology()
+    if (missing === 'missing edge') sharedTopology.edges = []
+    if (missing === 'logical location') {
+      sharedTopology.nodes[1].locationMode = 'logical'
+    }
+    if (missing === 'unknown node') {
+      sharedTopology.nodes[1].nodeId = 'different-node'
+    }
+    mockOrigins()
+    const { container } = renderMap()
+    await screen.findByText('Live')
+    await act(async () => {
+      streams[0].enqueue(
+        encoder.encode(
+          `event: sync\ndata: ${JSON.stringify(syncSnapshot(initialTimestamp - 30))}\n\n`
+        )
+      )
+    })
+    await act(async () => {
+      streams[0].enqueue(
+        encoder.encode(
+          `event: sync\ndata: ${JSON.stringify(syncSnapshot(initialTimestamp + 1))}\n\n`
+        )
+      )
+    })
+    expect(
+      screen.getByRole('region', { name: 'Sync progress' })
+    ).toHaveTextContent('4,096')
+    expect(container.querySelectorAll('[data-origin-sync-pulse]')).toHaveLength(
+      0
+    )
+    expect(container.querySelectorAll('[data-origin-live-route]')).toHaveLength(
+      0
+    )
+  }
+)
 
 it('shows historical Host markers without drawing request connections before live traffic', async () => {
   useAuthStore

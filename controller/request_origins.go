@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -42,6 +43,105 @@ type requestOriginSnapshot struct {
 	GeoIPAvailable      bool                       `json:"geoip_available"`
 	GeoIPUpdatedAt      int64                      `json:"geoip_updated_at"`
 	originLocations     map[string]string
+}
+
+// The map exposes synchronization activity, not the root-only instance report.
+type requestOriginSyncLane struct {
+	Active          bool   `json:"active"`
+	PendingCount    *int64 `json:"pending_count,omitempty"`
+	OldestPendingAt *int64 `json:"oldest_pending_at,omitempty"`
+	LastSuccessAt   int64  `json:"last_success_at"`
+	LastFailureAt   int64  `json:"last_failure_at"`
+	DurationMS      int64  `json:"duration_ms"`
+	LastAckCount    int    `json:"last_ack_count"`
+	ErrorCode       string `json:"error_code,omitempty"`
+}
+
+type requestOriginSyncProgress struct {
+	UpdatedAt int64                 `json:"updated_at"`
+	Config    requestOriginSyncLane `json:"config"`
+	Logs      requestOriginSyncLane `json:"logs"`
+	Traces    requestOriginSyncLane `json:"traces"`
+}
+
+type requestOriginSyncNode struct {
+	NodeID            string                     `json:"node_id"`
+	StartedAt         int64                      `json:"started_at"`
+	LastSeenAt        int64                      `json:"last_seen_at"`
+	StaleAfterSeconds int64                      `json:"stale_after_seconds"`
+	Progress          *requestOriginSyncProgress `json:"progress"`
+}
+
+type requestOriginSyncSnapshot struct {
+	PrimaryNodeID string                  `json:"primary_node_id"`
+	EmittedAt     int64                   `json:"emitted_at"`
+	Nodes         []requestOriginSyncNode `json:"nodes"`
+}
+
+type requestOriginSyncCache struct {
+	mu        sync.Mutex
+	expiresAt time.Time
+	instances []*model.SystemInstance
+	err       error
+	load      func() ([]*model.SystemInstance, error)
+}
+
+var defaultRequestOriginSyncCache = &requestOriginSyncCache{load: model.ListSystemInstances}
+
+func (cache *requestOriginSyncCache) get() ([]*model.SystemInstance, error) {
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if !time.Now().Before(cache.expiresAt) {
+		cache.instances, cache.err = cache.load()
+		cache.expiresAt = time.Now().Add(5 * time.Second)
+	}
+	return cache.instances, cache.err
+}
+
+func projectRequestOriginSync(instances []*model.SystemInstance, primaryNodeID string, now int64) (requestOriginSyncSnapshot, error) {
+	result := requestOriginSyncSnapshot{PrimaryNodeID: primaryNodeID, EmittedAt: now, Nodes: make([]requestOriginSyncNode, 0)}
+	var topology operation_setting.RequestOriginTopology
+	if err := common.UnmarshalJsonStr(operation_setting.RequestOriginTopologyJSONString(), &topology); err != nil {
+		return result, err
+	}
+	nodeIDs := make(map[string]string, len(topology.Nodes))
+	for _, node := range topology.Nodes {
+		nodeIDs[node.ID] = node.NodeID
+	}
+	peers := make(map[string]bool)
+	for _, edge := range topology.Edges {
+		source, target := nodeIDs[edge.Source], nodeIDs[edge.Target]
+		if edge.Kind == "config_sync" && source == primaryNodeID && target != "" && target != primaryNodeID {
+			peers[target] = true
+		}
+		if edge.Kind == "usage_sync" && target == primaryNodeID && source != "" && source != primaryNodeID {
+			peers[source] = true
+		}
+	}
+	for _, instance := range instances {
+		if instance == nil || !peers[instance.NodeName] {
+			continue
+		}
+		var info struct {
+			Role struct {
+				IsSatellite bool `json:"is_satellite"`
+			} `json:"role"`
+			Progress *requestOriginSyncProgress `json:"satellite_sync"`
+		}
+		if common.UnmarshalJsonStr(instance.Info, &info) != nil || !info.Role.IsSatellite || info.Progress == nil {
+			continue
+		}
+		for _, lane := range []*requestOriginSyncLane{&info.Progress.Config, &info.Progress.Logs, &info.Progress.Traces} {
+			if lane.ErrorCode != "" && lane.ErrorCode != "sync_failed" && lane.ErrorCode != "queue_unavailable" {
+				lane.ErrorCode = "sync_failed"
+			}
+		}
+		result.Nodes = append(result.Nodes, requestOriginSyncNode{
+			NodeID: instance.NodeName, StartedAt: instance.StartedAt, LastSeenAt: instance.LastSeenAt,
+			StaleAfterSeconds: model.SystemInstanceStaleAfterSeconds, Progress: info.Progress,
+		})
+	}
+	return result, nil
 }
 
 type requestOriginResolver interface {
@@ -269,12 +369,36 @@ func streamRequestOrigins(c *gin.Context, all bool) {
 	if !write("ready", struct{}{}) {
 		return
 	}
+	includeIngress := c.GetInt("role") >= common.RoleAdminUser
+	includeSync := all && includeIngress
+	writeSync := func() bool {
+		if !includeSync {
+			return true
+		}
+		instances, err := defaultRequestOriginSyncCache.get()
+		if err != nil {
+			return true // Missing telemetry must not interrupt request-origin events.
+		}
+		snapshot, err := projectRequestOriginSync(instances, common.NodeName, time.Now().Unix())
+		if err != nil {
+			return true
+		}
+		return write("sync", snapshot)
+	}
+	if !writeSync() {
+		return
+	}
+	var syncCheck <-chan time.Time
+	if includeSync {
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		syncCheck = ticker.C
+	}
 	check := time.NewTicker(time.Second)
 	defer check.Stop()
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()
 	seen := make(map[string]bool)
-	includeIngress := c.GetInt("role") >= common.RoleAdminUser
 	for {
 		refs, next, reset := model.LiveLogChanges(cursor, userID)
 		if reset {
@@ -315,6 +439,10 @@ func streamRequestOrigins(c *gin.Context, all bool) {
 		case <-ctx.Done():
 			return
 		case <-check.C:
+		case <-syncCheck:
+			if !writeSync() {
+				return
+			}
 		case <-heartbeat.C:
 			if !write("origins", gin.H{"points": []any{}, "destinations": []any{}, "routes": []any{}, "cursor": cursor, "emitted_at": time.Now().Unix()}) {
 				return
