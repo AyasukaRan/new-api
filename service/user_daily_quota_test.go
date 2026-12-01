@@ -105,11 +105,24 @@ func TestUserDailyQuotaDatabaseMatrix(t *testing.T) {
 				return value
 			}
 			require.NoError(t, db.Model(&model.User{}).Where("id = ?", 1).Update("daily_quota_limit", 100).Error)
-			assert.ErrorIs(t, model.ApplyDailyQuotaOperation(ctx, "primary", op("first", "reserve", 1, 70)), model.ErrDailyQuotaInitializing)
+			require.NoError(t, model.ApplyDailyQuotaOperation(ctx, "primary", op("initializing", "reserve", 1, 150)), "initial history preparation does not block live requests")
+			assert.EqualValues(t, 150, budget().Reserved)
+			require.NoError(t, model.ApplyDailyQuotaOperation(ctx, "primary", op("initializing", "settle", 2, 120)))
+			require.NoError(t, model.ApplyDailyQuotaOperation(ctx, "primary", op("initializing", "settle", 2, 120)), "initialization settlement remains idempotent")
+			require.NoError(t, model.ApplyDailyQuotaOperation(ctx, "primary", op("initializing", "reserve", 1, 150)), "a delayed admission cannot restore a settled reservation")
+			assert.EqualValues(t, 120, budget().Used)
+			assert.Zero(t, budget().Reserved)
 			require.NoError(t, model.MarkDailyQuotaHistoryReady(ctx, model.DailyQuotaNodeID(), day))
-			assert.ErrorIs(t, model.ApplyDailyQuotaOperation(ctx, "primary", op("first", "reserve", 1, 70)), model.ErrDailyQuotaInitializing, "a satellite still has unsynchronized history")
+			require.NoError(t, model.ApplyDailyQuotaOperation(ctx, "primary", op("first", "reserve", 1, 70)), "a satellite's unfinished history does not block live requests")
 			require.NoError(t, model.MarkDailyQuotaHistoryReady(ctx, "daily-us2", day))
-			require.NoError(t, model.ApplyDailyQuotaOperation(ctx, "primary", op("first", "reserve", 1, 70)))
+			assert.ErrorIs(t, model.ApplyDailyQuotaOperation(ctx, "daily-us2", op("ready-blocked", "reserve", 1, 1)), model.ErrDailyQuotaExceeded, "ready budgets include charges accepted during initialization")
+			require.NoError(t, model.ApplyDailyQuotaOperation(ctx, "primary", op("first", "reserve", 1, 70)), "replaying an accepted admission after readiness does not re-evaluate its limit")
+			assert.EqualValues(t, 70, budget().Reserved)
+			require.NoError(t, model.ApplyDailyQuotaOperation(ctx, "primary", op("initializing", "settle", 3, 0)))
+			t.Run("readiness failures are not initialization", func(t *testing.T) {
+				t.Setenv("SATELLITE_SYNC_NODES", "invalid configuration")
+				assert.ErrorIs(t, model.ApplyDailyQuotaOperation(ctx, "primary", op("invalid-readiness", "reserve", 1, 1)), model.ErrDailyQuotaUnavailable)
+			})
 			assert.ErrorIs(t, model.ApplyDailyQuotaOperation(ctx, "daily-us2", op("second", "reserve", 1, 40)), model.ErrDailyQuotaExceeded)
 			require.NoError(t, model.ApplyDailyQuotaOperation(ctx, "primary", op("first", "settle", 2, 60)))
 			require.NoError(t, model.ApplyDailyQuotaOperation(ctx, "daily-us2", op("second", "reserve", 1, 40)))
@@ -409,7 +422,7 @@ func TestUserDailyQuotaDatabaseMatrix(t *testing.T) {
 					response := SatelliteSyncResponse{Version: 1}
 					for _, op := range request.DailyQuota {
 						result := model.DailyQuotaResult{RequestID: op.RequestID, Revision: op.Revision}
-						if op.Action == "reserve" {
+						if op.Action == "reserve" && op.RequestID != "remote-accepted" {
 							result.Code = "limit_exceeded"
 						}
 						response.DailyQuota = append(response.DailyQuota, result)
@@ -428,8 +441,21 @@ func TestUserDailyQuotaDatabaseMatrix(t *testing.T) {
 				}))
 				defer server.Close()
 				t.Setenv("SATELLITE_SYNC_URL", server.URL)
+				queued, stageErr := model.StageDailyQuotaOperation(ctx, "unrelated-pending-history", 1, now, "history", 1)
+				require.NoError(t, stageErr)
+				beforeAdmission := calls.Load()
 				info := &relaycommon.RelayInfo{UserId: 1, RequestId: "remote-denied", StartTime: time.Unix(now, 0)}
 				assert.ErrorIs(t, reserveDailyQuota(info, 1, true), model.ErrDailyQuotaExceeded)
+				assert.Equal(t, beforeAdmission+1, calls.Load(), "admission sends only the current reservation, without flushing unrelated accounting")
+				var historical model.DailyQuotaOutbox
+				require.NoError(t, db.Where("request_id = ?", queued.RequestID).First(&historical).Error)
+				assert.True(t, historical.Pending, "the background worker retains ownership of queued history")
+				acceptedInfo := &relaycommon.RelayInfo{UserId: 1, RequestId: "remote-accepted", StartTime: time.Unix(now, 0)}
+				require.NoError(t, reserveDailyQuota(acceptedInfo, 1, true), "a permitted request proceeds while unrelated history is still pending")
+				assert.Equal(t, beforeAdmission+2, calls.Load())
+				require.NoError(t, db.Where("request_id = ?", queued.RequestID).First(&historical).Error)
+				assert.True(t, historical.Pending)
+				releaseDailyQuota(acceptedInfo)
 				releaseDailyQuota(info)
 				unavailable.Store(true)
 				assert.Error(t, flushDailyQuotaOperations(ctx))
@@ -463,7 +489,7 @@ func TestUserDailyQuotaDatabaseMatrix(t *testing.T) {
 				require.NoError(t, db.Transaction(func(tx *gorm.DB) error { return managed.EditWithTx(tx, false, &managed.DailyQuotaLimit) }))
 				firstVersion := managed.DailyQuotaRevision
 				require.Positive(t, firstVersion)
-				assert.ErrorIs(t, model.ApplyDailyQuotaOperation(ctx, "primary", op("barrier", "reserve", 1, 1)), model.ErrDailyQuotaInitializing)
+				require.NoError(t, model.ApplyDailyQuotaOperation(ctx, "primary", op("barrier", "reserve", 1, 1)), "a new configuration revision does not interrupt requests while its history catches up")
 				require.NoError(t, model.MarkDailyQuotaHistoryReady(ctx, "primary", day, firstVersion))
 				require.NoError(t, model.MarkDailyQuotaHistoryReady(ctx, "daily-us2", day, firstVersion))
 				require.NoError(t, model.ApplyDailyQuotaOperation(ctx, "primary", op("barrier", "reserve", 1, 1)))
@@ -481,7 +507,9 @@ func TestUserDailyQuotaDatabaseMatrix(t *testing.T) {
 				stale.DailyQuotaLimit = 0
 				require.NoError(t, db.Transaction(func(tx *gorm.DB) error { return stale.EditWithTx(tx, false) }))
 				assert.Equal(t, 201, stale.DailyQuotaLimit, "unrelated edits preserve the transaction's current cap rather than a stale caller value")
-				assert.ErrorIs(t, model.ApplyDailyQuotaOperation(ctx, "primary", op("barrier-next", "reserve", 1, 1)), model.ErrDailyQuotaInitializing)
+				require.NoError(t, model.ApplyDailyQuotaOperation(ctx, "primary", op("barrier-next", "reserve", 1, 1)), "the peer can prepare the new revision asynchronously")
+				require.NoError(t, model.MarkDailyQuotaHistoryReady(ctx, "daily-us2", day, managed.DailyQuotaRevision))
+				assert.ErrorIs(t, model.ApplyDailyQuotaOperation(ctx, "primary", op("updated-ready-limit", "reserve", 1, 201)), model.ErrDailyQuotaExceeded, "the configured limit applies to new requests once the new revision is ready")
 				oldDay := day - 31*86400
 				oldRows := []model.DailyQuotaOutbox{{RequestID: "cleanup-complete", UserID: 1, StartedAt: oldDay, Revision: 1, Action: "settle", Amount: 3}, {RequestID: "cleanup-pending", UserID: 1, StartedAt: oldDay, Revision: 1, Action: "settle", Pending: true}, {RequestID: "cleanup-task", UserID: 1, StartedAt: oldDay, Revision: 1, Action: "settle", Retain: true}, {RequestID: "cleanup-live", UserID: 1, StartedAt: oldDay, Revision: 1, Action: "reserve"}}
 				require.NoError(t, db.Create(&oldRows).Error)

@@ -188,12 +188,18 @@ func ApplyDailyQuotaOperation(ctx context.Context, nodeID string, op DailyQuotaO
 		}
 		usedDelta, reservedDelta := used-oldUsed, reserved-previous.Reserved
 		if op.Action == "reserve" && user.DailyQuotaLimit > 0 {
-			if err := dailyQuotaReady(tx, DailyQuotaDay(time.Now().Unix()), user.DailyQuotaRevision); err != nil {
-				return err
+			readyErr := dailyQuotaReady(tx, DailyQuotaDay(time.Now().Unix()), user.DailyQuotaRevision)
+			if readyErr != nil && !errors.Is(readyErr, ErrDailyQuotaInitializing) {
+				return readyErr
 			}
-			limit := int64(user.DailyQuotaLimit)
-			if budget.Used >= limit || budget.Reserved > limit-budget.Used || reservedDelta > limit-budget.Used-budget.Reserved {
-				return ErrDailyQuotaExceeded
+			// Historical accounting must not interrupt live requests. Preserve
+			// their reservations and actual charges while the limit initializes;
+			// enforce it for new admissions after all nodes are ready.
+			if readyErr == nil {
+				limit := int64(user.DailyQuotaLimit)
+				if budget.Used >= limit || budget.Reserved > limit-budget.Used || reservedDelta > limit-budget.Used-budget.Reserved {
+					return ErrDailyQuotaExceeded
+				}
 			}
 		}
 		if usedDelta > 0 && budget.Used > common.MaxWalletQuota-usedDelta || usedDelta < 0 && budget.Used < -common.MaxWalletQuota-usedDelta || reservedDelta > 0 && budget.Reserved > common.MaxWalletQuota-reservedDelta || budget.Reserved+reservedDelta < 0 {

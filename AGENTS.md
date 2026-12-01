@@ -2,6 +2,14 @@
 
 Keep replies to what the task needs; leave out unrequested asides and suggestions.
 
+## Production request continuity
+
+- User requests in progress and normal admission must remain available during maintenance, verification and deployment. Do not interrupt them to make a check pass.
+- Run tests, migration rehearsals and synthetic requests in isolated environments. Do not create production users or use real customer traffic as test fixtures.
+- Keep historical backfills, synchronization and feature initialization out of the request waiting path. A new feature that is not ready must preserve the previous request behavior instead of rejecting requests because initialization is pending.
+- Prepare and validate the replacement before routing new traffic to it. Drain existing model requests before retiring the old instance; do not force-close them or stop production monitoring to satisfy drain checks.
+- If a change affects live requests, restore availability first. Preserve the prior configuration and accounting data; do not delete records or mark unfinished synchronization ready to bypass the problem.
+
 ## Home deployment backups
 
 - Store all new home-instance backups directly on the SSD at `/data/new-api-ran-backups/` on server 110. Do not write backups to `/storage/` and then copy them to the SSD.

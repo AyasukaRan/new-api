@@ -154,6 +154,11 @@ func RecordCacheUsage(info *relaycommon.RelayInfo, read, write, write5m, write1h
 // ServePrometheus never accepts application API keys, browser cookies or query
 // credentials. The dedicated random token is carried only over a local tunnel.
 func ServePrometheus(w http.ResponseWriter, r *http.Request) {
+	// Scrapes must not keep an idle application connection alive during a
+	// draining rollout. This affects only the private HTTP/1 metrics endpoint.
+	if r.ProtoMajor == 1 {
+		w.Header().Set("Connection", "close")
+	}
 	p := exportedMetrics
 	if p == nil || len(strings.TrimSpace(os.Getenv("METRICS_TOKEN"))) < 32 {
 		http.NotFound(w, r)
