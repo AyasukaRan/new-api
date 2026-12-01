@@ -48,19 +48,22 @@ export function MonitoredModelHotspots(props: {
   })
   const rows = useMemo(() => {
     return props.models
-      .filter((model) => model.request_count > 0)
+      .filter((model) => model.request_count != null && model.request_count > 0)
       .map((model) => ({
         ...model,
-        failed: model.request_count - model.success_count,
+        failed:
+          model.request_count != null && model.success_count != null
+            ? Math.max(0, model.request_count - model.success_count)
+            : null,
       }))
       .sort((a, b) => {
         const delta =
           sort.field === 'requests'
-            ? a.request_count - b.request_count
-            : a.failed - b.failed
+            ? (a.request_count ?? 0) - (b.request_count ?? 0)
+            : (a.failed ?? -1) - (b.failed ?? -1)
         return (
           (sort.descending ? -delta : delta) ||
-          b.request_count - a.request_count ||
+          (b.request_count ?? 0) - (a.request_count ?? 0) ||
           a.model_name.localeCompare(b.model_name)
         )
       })
@@ -130,16 +133,20 @@ export function MonitoredModelHotspots(props: {
                 {model.model_name}
               </TableHead>
               <TableCell className='text-right'>
-                {formatNumber(model.request_count, locale)}
+                {model.request_count != null
+                  ? formatNumber(model.request_count, locale)
+                  : '—'}
               </TableCell>
               <TableCell
                 className={
-                  model.failed > 0
+                  model.failed != null && model.failed > 0
                     ? 'text-destructive text-right'
                     : 'text-muted-foreground text-right'
                 }
               >
-                {formatNumber(model.failed, locale)}
+                {model.failed != null
+                  ? formatNumber(model.failed, locale)
+                  : '—'}
               </TableCell>
               <TableCell className='text-right'>
                 {model.avg_ttft_ms === 0
@@ -147,7 +154,7 @@ export function MonitoredModelHotspots(props: {
                   : formatLatency(model.avg_ttft_ms ?? Number.NaN)}
               </TableCell>
               <TableCell className='text-right'>
-                {formatLatency(model.avg_latency_ms)}
+                {formatLatency(model.avg_latency_ms ?? Number.NaN)}
               </TableCell>
             </TableRow>
           ))}

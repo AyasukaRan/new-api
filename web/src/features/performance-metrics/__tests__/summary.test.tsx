@@ -26,9 +26,10 @@ import {
   PerformanceHealthPanel,
   ResponsePerformancePanel,
 } from '@/features/dashboard/components/overview/performance-health-panel'
-import { api } from '@/lib/api'
+import { DashboardPanelView } from '@/features/dashboard/custom/panel'
 import { ModelDetailsPerformance } from '@/features/pricing/components/model-details-performance'
 import { UptimeSparkline } from '@/features/pricing/components/model-details-uptime-sparkline'
+import { api } from '@/lib/api'
 
 const chart = vi.hoisted(() =>
   vi.fn(
@@ -139,6 +140,218 @@ function renderModelDetails() {
 }
 
 describe('server performance summaries', () => {
+  it('labels sampled multi-node diagnostics and keeps missing measurements distinct from zero', async () => {
+    const counts = {
+      request_count: 12.5,
+      success_count: 10,
+      avg_latency_ms: 250,
+      avg_ttft_ms: 0,
+      avg_tps: null,
+      peak_concurrency: 7,
+      p95_latency_ms: 500,
+      latency_sample_count: 12.5,
+    }
+    client.setQueryData(['perf-metrics-summary', 24, 'diagnostics'], {
+      success: true,
+      data: {
+        monitoring: {
+          scope: 'global',
+          source: 'prometheus',
+          approximate: true,
+          scrape_interval_seconds: 5,
+          models_truncated: true,
+          coverage: {
+            state: 'partial',
+            nodes: [
+              { node: 'ran-110', up: true },
+              { node: 'ran-us2', up: false },
+            ],
+            observed_from: windowStart,
+            observed_until: windowEnd,
+            resolution_seconds: 5,
+          },
+        },
+        diagnostics: {
+          total: counts,
+          hours: [{ ...counts, ts: windowStart }],
+          models: [],
+        },
+        models: [],
+      },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <ResponsePerformancePanel />
+      </QueryClientProvider>
+    )
+    expect(screen.getByText('All nodes')).toBeVisible()
+    expect(screen.getByText(/Sampled estimates/)).toBeVisible()
+    expect(
+      screen.getByText(/Some monitored nodes are unavailable/)
+    ).toBeVisible()
+    expect(
+      screen.getByText('Throughput', { selector: 'dt' }).nextElementSibling
+    ).toHaveTextContent('—')
+    expect(
+      screen.getByText('Average TTFT', { selector: 'dt' }).nextElementSibling
+    ).toHaveTextContent('0ms')
+    expect(screen.getByText('P95 samples: ≈ 12.5')).toBeVisible()
+    expect(
+      screen.getByText(
+        'P95 is estimated from the combined latency histogram of all monitored nodes.'
+      )
+    ).toBeVisible()
+    await userEvent.hover(screen.getByText('All nodes'))
+    expect(await screen.findByText(/ran-us2 · Offline/)).toBeVisible()
+    expect(screen.getByText(/Model series limit reached/)).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: 'Concurrency' }))
+    expect(
+      screen.getByText(
+        'Peak concurrency is the highest sampled total across all monitored nodes.'
+      )
+    ).toBeVisible()
+    expect(
+      screen.queryByText(
+        'Peak concurrency is the highest number of simultaneous requests on a single gateway instance.'
+      )
+    ).not.toBeInTheDocument()
+  })
+
+  it.each([
+    { label: 'global', global: true, measured: true },
+    { label: 'global without samples', global: true, measured: false },
+    { label: 'legacy local', global: false, measured: true },
+  ])(
+    'keeps the custom live panel scope and unknown values correct for $label',
+    async ({ global, measured }) => {
+      const point = {
+        ts: windowStart,
+        model: '',
+        requests: measured ? 3 : null,
+        success_count: measured ? 3 : null,
+        latency_ms: null,
+        ttft_ms: null,
+        tps: null,
+        p95_ms: null,
+        concurrency: measured ? 4 : null,
+      }
+      const request = vi.spyOn(api, 'get').mockResolvedValue({
+        data: {
+          success: true,
+          data: {
+            instance: global ? '' : 'local-instance',
+            observed_from: windowStart,
+            window_start: windowStart,
+            window_end: windowEnd,
+            step_seconds: 60,
+            active: measured ? 2 : null,
+            total: point,
+            totals: [point],
+            series: [],
+            summary: [],
+            models_truncated: false,
+            p95_limited: false,
+            ...(global && {
+              monitoring: {
+                scope: 'global',
+                source: 'prometheus',
+                approximate: true,
+                scrape_interval_seconds: 5,
+                coverage: {
+                  state: measured ? 'complete' : 'none',
+                  nodes: [
+                    { node: 'ran-110', up: measured },
+                    { node: 'ran-us2', up: measured },
+                  ],
+                  observed_from: measured ? windowStart : null,
+                  observed_until: measured ? windowEnd : null,
+                  resolution_seconds: 5,
+                },
+              },
+            }),
+          },
+        },
+      })
+      try {
+        render(
+          <QueryClientProvider client={client}>
+            <DashboardPanelView
+              userId={7}
+              isAdmin
+              time={{ range: '15m', granularity: 'minute', refresh: 0 }}
+              panel={{
+                id: 'concurrency',
+                title: 'Concurrency',
+                source: 'live',
+                metric: 'concurrency',
+                chart: 'stat',
+                dimension: 'total',
+                filters: {},
+                layout: { x: 0, y: 0, w: 6, h: 4 },
+              }}
+            />
+          </QueryClientProvider>
+        )
+        expect(
+          await screen.findByText(
+            global ? 'All nodes' : /This gateway instance/
+          )
+        ).toBeVisible()
+        expect(
+          screen.getByText(`Active requests: ${measured ? '2' : '—'}`)
+        ).toBeVisible()
+        if (global) {
+          expect(
+            screen.queryByText(/This gateway instance/)
+          ).not.toBeInTheDocument()
+        }
+        if (!measured) {
+          expect(
+            screen.getByText(/No monitored nodes are available/)
+          ).toBeVisible()
+          expect(screen.getByText('—', { exact: true })).toBeVisible()
+        }
+      } finally {
+        request.mockRestore()
+      }
+    }
+  )
+
+  it('does not turn missing health counts into zero successes or failures', () => {
+    const unknown = {
+      request_count: null,
+      success_count: null,
+      avg_latency_ms: null,
+      avg_ttft_ms: null,
+      avg_tps: null,
+    }
+    client.setQueryData(['perf-metrics-summary', 24, 'diagnostics'], {
+      success: true,
+      data: {
+        diagnostics: {
+          total: unknown,
+          hours: [{ ...unknown, ts: windowStart }],
+          models: [],
+        },
+        models: [],
+      },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <PerformanceHealthPanel timelineOnly />
+      </QueryClientProvider>
+    )
+    for (const label of ['Requests', 'Success', 'Failed']) {
+      expect(
+        screen.getByText(label, { selector: 'dt' }).nextElementSibling
+      ).toHaveTextContent('Unavailable')
+    }
+    expect(
+      screen.getByText('Success rate', { selector: 'dt' }).nextElementSibling
+    ).toHaveTextContent('—')
+    expect(screen.getByText('No data available')).toBeVisible()
+  })
+
   it('requests the administrator diagnostics rather than public model metrics', async () => {
     const request = vi.spyOn(api, 'get').mockResolvedValue({
       data: { success: true, data: { diagnostics: { hours: [], models: [] } } },
@@ -149,10 +362,12 @@ describe('server performance summaries', () => {
           <GatewayModelHotspotsPanel />
         </QueryClientProvider>
       )
-      await waitFor(() => expect(request).toHaveBeenCalledWith(
-        '/api/data/perf-metrics/summary',
-        expect.objectContaining({ params: { hours: 24, diagnostics: true } })
-      ))
+      await waitFor(() =>
+        expect(request).toHaveBeenCalledWith(
+          '/api/data/perf-metrics/summary',
+          expect.objectContaining({ params: { hours: 24, diagnostics: true } })
+        )
+      )
     } finally {
       request.mockRestore()
     }

@@ -544,11 +544,13 @@ class RollingReleaseTests(unittest.TestCase):
                 observability_values = {}
                 if observability_mode == 'rotate':
                     old['Config']['Env'] += ['METRICS_TOKEN=' + 'old-token-' * 4,
-                                            'GRAFANA_UPSTREAM_URL=http://old-grafana:3000']
+                                            'GRAFANA_UPSTREAM_URL=http://old-grafana:3000',
+                                            'PROMETHEUS_QUERY_URL=http://old-prometheus:9090']
                 if observability_mode:
                     observability_path = root / 'observability.env'
                     observability_values = {'METRICS_TOKEN': 'new-token-' * 4,
-                                            'GRAFANA_UPSTREAM_URL': 'http://new-api-ran-grafana:3000'}
+                                            'GRAFANA_UPSTREAM_URL': 'http://new-api-ran-grafana:3000',
+                                            'PROMETHEUS_QUERY_URL': 'http://new-api-ran-prometheus:9090'}
                     observability_path.write_text(''.join(name + '=' + value + '\n'
                                                           for name, value in observability_values.items()))
                     observability_path.chmod(0o600)
@@ -608,8 +610,12 @@ class RollingReleaseTests(unittest.TestCase):
     def test_observability_environment_rejects_unsafe_files_and_values(self):
         valid = 'METRICS_TOKEN=' + 'test-token-' * 4 + '\n'
         grafana = 'GRAFANA_UPSTREAM_URL=http://new-api-ran-grafana:3000\n'
+        prometheus = 'PROMETHEUS_QUERY_URL=http://new-api-ran-prometheus:9090\n'
         invalid = ['', grafana, 'METRICS_TOKEN=short\n', valid + valid,
                    valid + 'SQL_DSN=forbidden\n', valid + grafana + grafana,
+                   valid + prometheus + prometheus,
+                   valid + 'PROMETHEUS_QUERY_URL=https://example.com\n',
+                   valid + 'PROMETHEUS_QUERY_URL=http://new-api-ran-prometheus:9090/\n',
                    valid + 'GRAFANA_UPSTREAM_URL=https://example.com\n',
                    valid + 'GRAFANA_UPSTREAM_URL=http://new-api-ran-grafana:3000/\n',
                    valid + '\n', valid.replace('\n', '\r\n'), valid.replace('test', 'te\x00st', 1),
@@ -628,6 +634,12 @@ class RollingReleaseTests(unittest.TestCase):
                 release.observability_environment(path)
             values, binding = release.observability_environment(path, allow_grafana=True)
             self.assertEqual(values['GRAFANA_UPSTREAM_URL'], 'http://new-api-ran-grafana:3000')
+            self.assertEqual(binding, {'path': str(path), 'sha256': release.digest(path)})
+            path.write_text(valid + prometheus)
+            with self.assertRaisesRegex(RuntimeError, 'invalid_observability_environment'):
+                release.observability_environment(path)
+            values, binding = release.observability_environment(path, allow_grafana=True)
+            self.assertEqual(values['PROMETHEUS_QUERY_URL'], 'http://new-api-ran-prometheus:9090')
             self.assertEqual(binding, {'path': str(path), 'sha256': release.digest(path)})
             path.write_text(valid)
             for mode in (0o644, 0o400, 0o1600):

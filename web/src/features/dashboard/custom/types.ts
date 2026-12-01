@@ -1,3 +1,5 @@
+import type { PerformanceMonitoring } from '@/features/performance-metrics/types'
+
 export type BoardRange =
   | '15m'
   | '1h'
@@ -60,8 +62,8 @@ export interface DashboardConfigResponse {
 export interface LivePoint {
   ts: number
   model: string
-  requests: number
-  success_count: number
+  requests: number | null
+  success_count: number | null
   latency_ms: number | null
   ttft_ms: number | null
   tps: number | null
@@ -70,11 +72,12 @@ export interface LivePoint {
 }
 export interface LiveDashboardResponse {
   instance: string
-  observed_from: number
+  observed_from: number | null
   window_start: number
   window_end: number
   step_seconds: number
-  active: number
+  active: number | null
+  monitoring?: PerformanceMonitoring
   models_truncated: boolean
   p95_limited: boolean
   series: LivePoint[]

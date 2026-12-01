@@ -10,6 +10,7 @@ import (
 	"net/http/httptrace"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -25,6 +26,260 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func usePrometheusQueryFixture(t *testing.T, handler http.HandlerFunc) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	t.Setenv("PROMETHEUS_QUERY_URL", server.URL)
+	prometheusDashboardQueries.Lock()
+	oldCache, oldClock := prometheusDashboardQueries.cache, prometheusDashboardQueries.now
+	prometheusDashboardQueries.cache = make(map[string]*GlobalLiveDashboard)
+	prometheusDashboardQueries.now = func() time.Time { return time.Unix(1800000000, 0) }
+	prometheusDashboardQueries.Unlock()
+	t.Cleanup(func() {
+		prometheusDashboardQueries.Lock()
+		prometheusDashboardQueries.cache = oldCache
+		prometheusDashboardQueries.now = oldClock
+		prometheusDashboardQueries.Unlock()
+	})
+	return server
+}
+
+func TestGlobalDashboardPrometheusAggregation(t *testing.T) {
+	const end int64 = 1800000000
+	var calls atomic.Int32
+	usePrometheusQueryFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if !assert.NoError(t, r.ParseForm()) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		assert.Equal(t, "2s", r.Form.Get("timeout"))
+		query := r.Form.Get("query")
+		assert.Contains(t, query, `node!="",slot=~"main|bridge|blue|green"`)
+		assert.Contains(t, query, `sum(increase(new_api_requests_total{`)
+		assert.Contains(t, query, `outcome=~"success|failure"`)
+		assert.Contains(t, query, `histogram_quantile(0.95,sum by (le)(increase(`)
+		assert.Contains(t, query, `max_over_time((sum(new_api_requests_active{`)
+		assert.Contains(t, query, `new_api_request_duration_seconds_count`)
+		result := []map[string]any{}
+		appendSeries := func(scope, model, stat string, value string, times ...int64) {
+			labels := map[string]string{"scope": scope, "stat": stat}
+			if model != "" {
+				labels["model"] = model
+			}
+			if stat == "up" {
+				labels["node"] = model
+				delete(labels, "model")
+			}
+			row := map[string]any{"metric": labels}
+			if r.URL.Path == "/api/v1/query" {
+				row["value"] = []any{end, value}
+			} else {
+				values := [][]any{}
+				for _, ts := range times {
+					values = append(values, []any{ts, value})
+				}
+				row["values"] = values
+			}
+			result = append(result, row)
+		}
+		if r.URL.Path == "/api/v1/query" {
+			appendSeries("total", "", "requests", "6")
+			appendSeries("total", "", "success", "4")
+			appendSeries("total", "", "latency", "2000")
+			appendSeries("total", "", "p95", "5000")
+			appendSeries("total", "", "samples", "6")
+			appendSeries("total", "", "peak", "7")
+			appendSeries("", "", "active", "3")
+			appendSeries("model", "a", "requests", "4")
+			appendSeries("model", "a", "success", "4")
+			appendSeries("model", "a", "latency", "1000")
+			appendSeries("model", "b", "requests", "2")
+			appendSeries("model", "b", "latency", "4000")
+			appendSeries("", "ran-110", "up", "1")
+			appendSeries("", "ran-us2", "up", "1")
+		} else {
+			assert.Equal(t, strconv.FormatInt(end-3600+60, 10), r.Form.Get("start"))
+			assert.Equal(t, "60", r.Form.Get("step"))
+			appendSeries("total", "", "requests", "1.25", end-120, end)
+			appendSeries("total", "", "latency", "1500", end-120, end)
+			appendSeries("total", "", "p95", "NaN", end-120, end)
+			appendSeries("total", "", "peak", "5", end-120, end)
+			appendSeries("model", "a", "requests", "1.25", end-120, end)
+			appendSeries("", "ran-110", "up", "1", end-120, end)
+			appendSeries("", "ran-us2", "up", "1", end-120, end)
+		}
+		kind := "vector"
+		if r.URL.Path == "/api/v1/query_range" {
+			kind = "matrix"
+		}
+		body, err := common.Marshal(map[string]any{"status": "success", "data": map[string]any{"resultType": kind, "result": result}})
+		if !assert.NoError(t, err) {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_, _ = w.Write(body)
+	})
+	result, err := QueryGlobalDashboard(t.Context(), 3600, 60, "")
+	require.NoError(t, err)
+	assert.Equal(t, "global", result.Monitoring.Scope)
+	assert.Equal(t, []MonitoringNode{{Node: "ran-110", Up: true}, {Node: "ran-us2", Up: true}}, result.Monitoring.Coverage.Nodes)
+	assert.Equal(t, "complete", result.Monitoring.Coverage.State)
+	assert.Equal(t, end-120, *result.ObservedFrom)
+	assert.InDelta(t, 2000, *result.Total.LatencyMs, .001, "the API preserves request-weighted sum/count, not averages of nodes")
+	assert.Equal(t, 7.0, *result.Total.Concurrency)
+	assert.Equal(t, 3.0, *result.Active)
+	require.Len(t, result.Totals, 60, "null buckets preserve gaps without inventing measurements")
+	assert.Equal(t, 1.25, *result.Totals[59].Requests, "counter increase remains an estimate, not a fabricated exact integer")
+	assert.Nil(t, result.Totals[59].P95Ms, "NaN is an absent measurement")
+	assert.Equal(t, end-120, result.Totals[58].Ts)
+	assert.Nil(t, result.Totals[58].Requests, "the missing interval between two observations must break the chart line")
+	assert.Nil(t, result.Totals[58].SuccessCount)
+	assert.Nil(t, result.Totals[58].Concurrency)
+	require.Len(t, result.Series, 120)
+	assert.Nil(t, result.Series[116].Requests, "per-model series also preserve explicit gaps")
+	require.Len(t, result.Summary, 2)
+	assert.Zero(t, *result.Summary[1].SuccessCount, "observed failures without a success series still have zero successes")
+	assert.Nil(t, result.Summary[1].Concurrency, "model concurrency is not exported")
+	view := result.PerformanceSummary()
+	assert.Equal(t, 4.0, *view.Diagnostics.Total.SuccessCount)
+	assert.Nil(t, view.Diagnostics.Total.AvgTps)
+	assert.Nil(t, view.Summary)
+	assert.Empty(t, view.Models, "public model-summary DTOs remain separate from global diagnostics")
+	assert.Len(t, view.Diagnostics.Hours, 60)
+	encoded, err := common.Marshal(view)
+	require.NoError(t, err)
+	assert.NotContains(t, string(encoded), "NaN")
+	_, err = QueryGlobalDashboard(t.Context(), 3600, 60, "")
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, calls.Load(), "identical dashboard reads share the bounded cache")
+}
+
+func TestGlobalDashboardMissingAndFailedMonitoring(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		status    int
+		body      string
+		wantError bool
+	}{
+		{"no samples", 200, `{"status":"success","data":{"resultType":"vector","result":[]}}`, false},
+		{"partial", 200, `{"status":"success","data":{"resultType":"vector","result":[{"metric":{"stat":"up","node":"ran-110"},"value":[1800000000,"1"]},{"metric":{"stat":"up","node":"ran-us2"},"value":[1800000000,"0"]}]}}`, false},
+		{"unavailable", 503, `{}`, true},
+		{"query error", 200, `{"status":"error","error":"private backend details"}`, true},
+		{"incomplete warning", 200, `{"status":"success","warnings":["partial data"],"data":{"resultType":"vector","result":[]}}`, true},
+		{"invalid json", 200, `{`, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			usePrometheusQueryFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(test.status)
+				if r.URL.Path == "/api/v1/query_range" {
+					_, _ = io.WriteString(w, `{"status":"success","data":{"resultType":"matrix","result":[]}}`)
+					return
+				}
+				_, _ = io.WriteString(w, test.body)
+			})
+			result, err := QueryGlobalDashboard(t.Context(), 3600, 60, "")
+			if test.wantError {
+				require.ErrorIs(t, err, ErrGlobalMonitoringUnavailable)
+				assert.Nil(t, result)
+				assert.NotContains(t, err.Error(), "private")
+				return
+			}
+			require.NoError(t, err)
+			assert.Nil(t, result.Total.Requests)
+			assert.Nil(t, result.Active)
+			assert.Nil(t, result.ObservedFrom)
+			require.Len(t, result.Totals, 60)
+			for _, point := range result.Totals {
+				assert.Nil(t, point.Requests)
+				assert.Nil(t, point.Concurrency)
+			}
+			assert.Empty(t, result.Series)
+			assert.Empty(t, result.Summary)
+			assert.Nil(t, result.PerformanceSummary().Summary)
+			if test.name == "partial" {
+				assert.Equal(t, "partial", result.Monitoring.Coverage.State)
+			} else {
+				assert.Equal(t, "none", result.Monitoring.Coverage.State)
+			}
+		})
+	}
+	t.Run("literal model filter", func(t *testing.T) {
+		modelName := `a"} or vector(99) #`
+		usePrometheusQueryFixture(t, func(w http.ResponseWriter, r *http.Request) {
+			if !assert.NoError(t, r.ParseForm()) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			assert.Contains(t, r.Form.Get("query"), ",model="+strconv.Quote(modelName))
+			assert.NotContains(t, r.Form.Get("query"), "max_over_time", "no fabricated per-model active count")
+			kind := "vector"
+			if r.URL.Path == "/api/v1/query_range" {
+				kind = "matrix"
+			}
+			_, _ = fmt.Fprintf(w, `{"status":"success","data":{"resultType":"%s","result":[]}}`, kind)
+		})
+		_, err := QueryGlobalDashboard(t.Context(), 900, 60, modelName)
+		require.NoError(t, err)
+	})
+	t.Run("step larger than window", func(t *testing.T) {
+		usePrometheusQueryFixture(t, func(w http.ResponseWriter, r *http.Request) {
+			if !assert.NoError(t, r.ParseForm()) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			kind := "vector"
+			if r.URL.Path == "/api/v1/query_range" {
+				kind = "matrix"
+				assert.Equal(t, r.Form.Get("end"), r.Form.Get("start"), "a valid short window produces one bucket")
+				assert.Equal(t, "900", r.Form.Get("step"))
+			}
+			_, _ = fmt.Fprintf(w, `{"status":"success","data":{"resultType":"%s","result":[]}}`, kind)
+		})
+		result, err := QueryGlobalDashboard(t.Context(), 900, 3600, "")
+		require.NoError(t, err)
+		assert.EqualValues(t, 900, result.StepSeconds)
+	})
+	t.Run("unconfigured remains local", func(t *testing.T) {
+		t.Setenv("PROMETHEUS_QUERY_URL", "")
+		assert.False(t, GlobalMonitoringConfigured())
+	})
+}
+
+func TestGlobalDashboardQueriesHaveBoundedIndependentAdmission(t *testing.T) {
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	var calls atomic.Int32
+	usePrometheusQueryFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		kind := "matrix"
+		if r.URL.Path == "/api/v1/query" {
+			kind = "vector"
+			entered <- struct{}{}
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		_, _ = fmt.Fprintf(w, `{"status":"success","data":{"resultType":"%s","result":[]}}`, kind)
+	})
+	answers := make(chan error, 3)
+	for _, name := range []string{"a", "b"} {
+		go func() { _, err := QueryGlobalDashboard(t.Context(), 900, 60, name); answers <- err }()
+		<-entered
+	}
+	_, err := QueryGlobalDashboard(t.Context(), 900, 60, "c")
+	require.ErrorIs(t, err, ErrGlobalMonitoringUnavailable, "dashboard queries cannot grow an unbounded waiting queue")
+	go func() { _, err := QueryGlobalDashboard(t.Context(), 900, 60, "a"); answers <- err }()
+	close(release)
+	for range 3 {
+		require.NoError(t, <-answers)
+	}
+	assert.EqualValues(t, 4, calls.Load(), "two admitted scopes each use one summary and one range query; duplicates coalesce")
+}
 
 func TestPrometheusExportUsesLiveEventsAndIsolatedCredentials(t *testing.T) {
 	metricValue := func(metric prometheus.Metric) float64 {

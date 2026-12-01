@@ -130,7 +130,7 @@ def observability_environment(path, allow_grafana=False):
     check(all(char == '\n' or 32 <= ord(char) < 127 for char in text),
           'invalid_observability_environment')
     values = {}
-    allowed = {'METRICS_TOKEN', 'GRAFANA_UPSTREAM_URL'} if allow_grafana else {'METRICS_TOKEN'}
+    allowed = {'METRICS_TOKEN', 'GRAFANA_UPSTREAM_URL', 'PROMETHEUS_QUERY_URL'} if allow_grafana else {'METRICS_TOKEN'}
     for line in text.splitlines():
         key, separator, value = line.partition('=')
         check(separator and key in allowed and key not in values, 'invalid_observability_environment')
@@ -141,6 +141,9 @@ def observability_environment(path, allow_grafana=False):
     if 'GRAFANA_UPSTREAM_URL' in values:
         check(values['GRAFANA_UPSTREAM_URL'] == 'http://new-api-ran-grafana:3000',
               'invalid_grafana_upstream')
+    if 'PROMETHEUS_QUERY_URL' in values:
+        check(values['PROMETHEUS_QUERY_URL'] == 'http://new-api-ran-prometheus:9090',
+              'invalid_prometheus_upstream')
     return values, {'path': str(path), 'sha256': hashlib.sha256(raw).hexdigest()}
 
 

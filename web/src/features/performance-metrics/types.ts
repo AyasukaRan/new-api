@@ -121,16 +121,31 @@ export type PerfModelSummary = {
 
 export type RequestDiagnostics = {
   avg_ttft_ms: number | null
-  request_count: number
-  success_count: number
-  avg_latency_ms: number
-  avg_tps: number
+  request_count: number | null
+  success_count: number | null
+  avg_latency_ms: number | null
+  avg_tps: number | null
+}
+
+export type PerformanceMonitoring = {
+  scope: 'global'
+  source: 'prometheus'
+  approximate: boolean
+  scrape_interval_seconds: number
+  models_truncated?: boolean
+  coverage: {
+    state: 'complete' | 'partial' | 'none'
+    nodes: Array<{ node: string; up: boolean }>
+    observed_from: number | null
+    observed_until: number | null
+    resolution_seconds: number
+  }
 }
 
 type GatewayWindowDiagnostics = RequestDiagnostics & {
   p95_latency_ms?: number | null
   peak_concurrency?: number | null
-  latency_sample_count?: number
+  latency_sample_count?: number | null
 }
 
 export type GatewayDiagnostics = {
@@ -148,6 +163,7 @@ export type PerfSummaryAllData = {
     window_start?: number
     window_end?: number
     diagnostics?: GatewayDiagnostics
+    monitoring?: PerformanceMonitoring
     models: PerfModelSummary[]
     recent_success_series?: Record<string, SuccessRatePoint[]>
   }
