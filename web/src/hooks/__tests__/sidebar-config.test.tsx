@@ -283,13 +283,13 @@ describe('model pricing badge', () => {
     expect(badgedEntries()).toHaveLength(1)
   })
 
-  it('inside System Settings shows the count on Billing & Payment and Model Pricing', async () => {
+  it('inside System Settings shows the count on Billing and Model Pricing', async () => {
     await renderSidebar('/system-settings/site', ROLE.SUPER_ADMIN, () => [
       issue('kling-v3', 'kling'),
     ])
 
     expect(await screen.findByText('Model Pricing: 1')).toBeInTheDocument()
-    expect(screen.getByText('Billing & Payment: 1')).toBeInTheDocument()
+    expect(screen.getByText('Billing: 1')).toBeInTheDocument()
     expect(badgedEntries()).toHaveLength(2)
   })
 
