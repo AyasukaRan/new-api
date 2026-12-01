@@ -64,19 +64,6 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
         size: 200,
       },
       {
-        accessorFn: (row) => row.plan.price_amount,
-        id: 'price',
-        header: t('Price'),
-        cell: ({ row }) => (
-          <span className='font-semibold text-emerald-600'>
-            {row.original.plan.free_allowance
-              ? t('Free allowance')
-              : `$${Number(row.original.plan.price_amount || 0).toFixed(2)}`}
-          </span>
-        ),
-        size: 100,
-      },
-      {
         id: 'duration',
         header: t('Validity'),
         cell: ({ row }) => (
@@ -131,36 +118,6 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
             />
           ),
         size: 80,
-      },
-      {
-        id: 'payment',
-        header: t('Payment Channel'),
-        meta: { mobileHidden: true },
-        cell: ({ row }) => {
-          const plan = row.original.plan
-          return (
-            <BadgeCell>
-              {plan.stripe_price_id && (
-                <StatusBadge
-                  label='Stripe'
-                  variant='neutral'
-                  copyable={false}
-                />
-              )}
-              {plan.creem_product_id && (
-                <StatusBadge label='Creem' variant='neutral' copyable={false} />
-              )}
-              {plan.waffo_pancake_product_id && (
-                <StatusBadge
-                  label='Waffo Pancake'
-                  variant='neutral'
-                  copyable={false}
-                />
-              )}
-            </BadgeCell>
-          )
-        },
-        size: 140,
       },
       {
         id: 'total_amount',

@@ -453,7 +453,7 @@ it('shows private free quotas in the wallet without making them purchasable', as
         new QueryClient({ defaultOptions: { queries: { retry: false } } })
       }
     >
-      <SubscriptionPlansCard topupInfo={null} />
+      <SubscriptionPlansCard />
     </QueryClientProvider>
   )
   expect(await screen.findByText('Free allowance #11')).toBeVisible()

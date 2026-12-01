@@ -67,7 +67,7 @@ var accessTokenStaticResources = []AccessTokenResource{
 	}},
 	{Resource: "wallet", LabelKey: "Wallet", group: AccessTokenGroupPersonal, minRole: common.RoleCommonUser, Actions: []authz.ActionDefinition{
 		accessTokenView("View balance, top-up records, and subscriptions."),
-		accessTokenEdit("Top up, pay for subscriptions, and check in."),
+		accessTokenEdit("Change the billing preference for existing balance and subscriptions."),
 	}},
 	{Resource: "account_security", LabelKey: "Account security", group: AccessTokenGroupPersonal, minRole: common.RoleCommonUser, Actions: []authz.ActionDefinition{
 		accessTokenView("View Passkey, two-factor, and sign-in binding status."),
@@ -79,7 +79,7 @@ var accessTokenStaticResources = []AccessTokenResource{
 	}},
 	{Resource: "billing", LabelKey: "Billing management", group: AccessTokenGroupAdmin, minRole: common.RoleAdminUser, Actions: []authz.ActionDefinition{
 		accessTokenView("View all top-up records, subscription plans, and user subscriptions."),
-		accessTokenEdit("Complete top-up orders and manage subscription plans and user subscriptions."),
+		accessTokenEdit("Manage subscription plans and user subscriptions."),
 	}},
 	{Resource: "model", LabelKey: "Models", group: AccessTokenGroupAdmin, minRole: common.RoleAdminUser, Actions: []authz.ActionDefinition{
 		accessTokenView("View models and vendors, and preview upstream sync."),
@@ -91,10 +91,6 @@ var accessTokenStaticResources = []AccessTokenResource{
 	}},
 	{Resource: "log", LabelKey: "Logs", group: AccessTokenGroupAdmin, minRole: common.RoleAdminUser, Actions: []authz.ActionDefinition{
 		accessTokenView("View all users' usage logs, statistics, and tasks."),
-	}},
-	{Resource: "redemption", LabelKey: "Redemption codes", group: AccessTokenGroupAdmin, minRole: common.RoleAdminUser, Actions: []authz.ActionDefinition{
-		accessTokenView("View redemption codes."),
-		accessTokenEdit("Create, edit, and delete redemption codes."),
 	}},
 	{Resource: "group", LabelKey: "Groups", group: AccessTokenGroupAdmin, minRole: common.RoleAdminUser, Actions: []authz.ActionDefinition{
 		accessTokenView("View groups and prefill groups."),

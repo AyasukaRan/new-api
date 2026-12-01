@@ -203,6 +203,11 @@ func InitOptionMap() {
 	// 自动添加所有注册的模型配置
 	modelConfigs := config.GlobalConfig.ExportAllConfigs()
 	maps.Copy(common.OptionMap, modelConfigs)
+	for key := range common.OptionMap {
+		if IsRetiredSelfServiceBillingOption(key) {
+			delete(common.OptionMap, key)
+		}
+	}
 
 	common.OptionMapRWMutex.Unlock()
 	if err := LoadOptionsFromDatabase(); err != nil {
@@ -264,8 +269,19 @@ func updatesRequestRules(values map[string]string) bool {
 	return false
 }
 
+// IsRetiredSelfServiceBillingOption excludes configuration for removed purchase
+// and automatic grant paths while preserving saved records for historical use.
+func IsRetiredSelfServiceBillingOption(key string) bool {
+	switch key {
+	case "QuotaForNewUser", "DefaultSubscriptionPlanId", "TopUpLink", "PayAddress", "CustomCallbackAddress", "EpayId", "EpayKey", "MinTopUp", "TopupGroupRatio", "PayMethods":
+		return true
+	}
+	return strings.HasPrefix(key, "payment_setting.") || strings.HasPrefix(key, "checkin_setting.") ||
+		strings.HasPrefix(key, "Stripe") || strings.HasPrefix(key, "Creem") || strings.HasPrefix(key, "Waffo")
+}
+
 func validateOptionValue(key string, value string) error {
-	if key == "QuotaForInviter" || key == "QuotaForInvitee" {
+	if key == "QuotaForInviter" || key == "QuotaForInvitee" || IsRetiredSelfServiceBillingOption(key) {
 		return common.NewMessage("Invalid parameters")
 	}
 	if key == ratio_setting.UserAllowedGroupsOption {
@@ -482,7 +498,7 @@ func UpdateOptionsBulk(values map[string]string) error {
 }
 
 func updateOptionMap(key string, value string) (err error) {
-	if key == retiredThemeOptionKey || key == legacyAccessTokenRetireAtKey || key == "QuotaForInviter" || key == "QuotaForInvitee" {
+	if key == retiredThemeOptionKey || key == legacyAccessTokenRetireAtKey || key == "QuotaForInviter" || key == "QuotaForInvitee" || IsRetiredSelfServiceBillingOption(key) {
 		common.OptionMapRWMutex.Lock()
 		delete(common.OptionMap, key)
 		common.OptionMapRWMutex.Unlock()
@@ -790,10 +806,6 @@ func updateOptionMap(key string, value string) (err error) {
 		common.TurnstileSiteKey = value
 	case "TurnstileSecretKey":
 		common.TurnstileSecretKey = value
-	case "QuotaForNewUser":
-		common.QuotaForNewUser, _ = strconv.Atoi(value)
-	case "DefaultSubscriptionPlanId":
-		common.DefaultSubscriptionPlanId, _ = strconv.Atoi(value)
 	case "QuotaRemindThreshold":
 		common.QuotaRemindThreshold, _ = strconv.Atoi(value)
 	case "PreConsumedQuota":

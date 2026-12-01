@@ -157,10 +157,9 @@ var TurnstileSecretKey = ""
 var TelegramBotToken = ""
 var TelegramBotName = ""
 
+// Legacy configuration values retained for upgrade compatibility; registration
+// never grants balance or subscriptions, even when these values are nonzero.
 var QuotaForNewUser = 0
-
-// DefaultSubscriptionPlanId grants every newly registered user this
-// subscription plan; 0 disables the behaviour.
 var DefaultSubscriptionPlanId = 0
 var ChannelDisableThreshold = 5.0
 var AutomaticDisableChannelEnabled = false

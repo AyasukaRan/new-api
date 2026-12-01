@@ -20,6 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/go-redis/redis/v8"
 
@@ -272,6 +273,53 @@ func TestUserSubscriptionUsageAdminFlow(t *testing.T) {
 			assert.Equal(t, users[0].Quota, savedUser.Quota)
 			assert.Equal(t, users[0].UsedQuota, savedUser.UsedQuota)
 			assert.Equal(t, users[0].RequestCount, savedUser.RequestCount)
+
+			// Manual grants and existing plan metadata do not depend on payment setup.
+			payment := operation_setting.GetPaymentSetting()
+			previousPayment := *payment
+			payment.ComplianceConfirmed = false
+			t.Cleanup(func() { *payment = previousPayment })
+			require.NoError(t, db.Model(&model.SubscriptionPlan{}).Where("id = ?", 7201).Updates(map[string]any{"enabled": false, "max_purchase_per_user": 1}).Error)
+			model.InvalidateSubscriptionPlanCache(7201)
+			t.Cleanup(func() { model.InvalidateSubscriptionPlanCache(7201) })
+			for _, scenario := range []struct{ userID, count int }{{7101, 2}, {7102, 0}} {
+				recorder := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(recorder)
+				c.Request = httptest.NewRequest(http.MethodGet, "/api/subscription/plans", nil)
+				c.Set("id", scenario.userID)
+				GetSubscriptionPlans(c)
+				var response struct {
+					Success bool                  `json:"success"`
+					Data    []SubscriptionPlanDTO `json:"data"`
+				}
+				require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+				require.True(t, response.Success, recorder.Body.String())
+				assert.Len(t, response.Data, scenario.count, "only the user's assigned plans are visible, including disabled ones")
+			}
+			for range 2 {
+				recorder := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(recorder)
+				c.Request = httptest.NewRequest(http.MethodPost, "/api/subscription/admin/bind", strings.NewReader(`{"user_id":7102,"plan_id":7201}`))
+				c.Request.Header.Set("Content-Type", "application/json")
+				c.Set("id", 7999)
+				c.Set("role", common.RoleRootUser)
+				AdminBindSubscription(c)
+				var response struct {
+					Success bool `json:"success"`
+				}
+				require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+				require.True(t, response.Success, recorder.Body.String())
+			}
+			var manualSubscriptions []model.UserSubscription
+			require.NoError(t, db.Where("user_id = ?", 7102).Find(&manualSubscriptions).Error)
+			require.Len(t, manualSubscriptions, 2, "legacy purchase limits must not prevent administrator grants")
+			for _, subscription := range manualSubscriptions {
+				assert.Equal(t, "admin", subscription.Source)
+				assert.Greater(t, subscription.NextResetTime, int64(0))
+			}
+			var walletUser model.User
+			require.NoError(t, db.First(&walletUser, 7102).Error)
+			assert.Equal(t, users[1].Quota, walletUser.Quota, "manual subscription grants never charge the wallet")
 		})
 	}
 }

@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 
 	"github.com/bytedance/gopkg/util/gopool"
@@ -290,22 +289,20 @@ func generateDefaultSidebarConfigForRole(userRole int) string {
 	if userRole == common.RoleAdminUser {
 		// 管理员可以访问管理员区域，但不能访问系统设置
 		defaultConfig["admin"] = map[string]any{
-			"enabled":    true,
-			"channel":    true,
-			"models":     true,
-			"redemption": true,
-			"user":       true,
-			"setting":    false, // 管理员不能访问系统设置
+			"enabled": true,
+			"channel": true,
+			"models":  true,
+			"user":    true,
+			"setting": false, // 管理员不能访问系统设置
 		}
 	} else if userRole == common.RoleRootUser {
 		// 超级管理员可以访问所有功能
 		defaultConfig["admin"] = map[string]any{
-			"enabled":    true,
-			"channel":    true,
-			"models":     true,
-			"redemption": true,
-			"user":       true,
-			"setting":    true,
+			"enabled": true,
+			"channel": true,
+			"models":  true,
+			"user":    true,
+			"setting": true,
 		}
 	}
 	// 普通用户不包含admin区域
@@ -655,7 +652,7 @@ func (user *User) Insert() error {
 			if err := user.prepareForInsert(tx); err != nil {
 				return err
 			}
-			user.Quota = common.QuotaForNewUser
+			user.Quota = 0
 			// Keep the legacy unique index satisfied without issuing referral codes.
 			user.AffCode = common.GetRandomString(32)
 
@@ -666,10 +663,7 @@ func (user *User) Insert() error {
 				user.SetSetting(defaultSetting)
 			}
 
-			if err := tx.Create(user).Error; err != nil {
-				return err
-			}
-			return GrantDefaultSubscriptionTx(tx, user.Id)
+			return tx.Create(user).Error
 		})
 	}); err != nil {
 		return err
@@ -694,9 +688,6 @@ func (user *User) finishInsert() {
 		}
 	}
 
-	if common.QuotaForNewUser > 0 {
-		RecordLog(user.Id, LogTypeSystem, common.NewMessage("New user sign-up bonus {{quota}}", map[string]any{"quota": logger.FormatQuota(common.QuotaForNewUser)}))
-	}
 }
 
 func (user *User) FinishInsert() {
@@ -711,7 +702,7 @@ func (user *User) InsertWithTx(tx *gorm.DB) error {
 		if err := user.prepareForInsert(tx); err != nil {
 			return err
 		}
-		user.Quota = common.QuotaForNewUser
+		user.Quota = 0
 		// Keep the legacy unique index satisfied without issuing referral codes.
 		user.AffCode = common.GetRandomString(32)
 
@@ -721,10 +712,7 @@ func (user *User) InsertWithTx(tx *gorm.DB) error {
 			user.SetSetting(defaultSetting)
 		}
 
-		if err := tx.Create(user).Error; err != nil {
-			return err
-		}
-		return GrantDefaultSubscriptionTx(tx, user.Id)
+		return tx.Create(user).Error
 	})
 }
 
@@ -743,9 +731,6 @@ func (user *User) FinalizeOAuthUserCreation() {
 		}
 	}
 
-	if common.QuotaForNewUser > 0 {
-		RecordLog(user.Id, LogTypeSystem, common.NewMessage("New user sign-up bonus {{quota}}", map[string]any{"quota": logger.FormatQuota(common.QuotaForNewUser)}))
-	}
 }
 
 func (user *User) Update(updatePassword bool) error {
