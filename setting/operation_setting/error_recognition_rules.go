@@ -1,6 +1,7 @@
 package operation_setting
 
 import (
+	"net/http"
 	"regexp"
 	"slices"
 	"strconv"
@@ -58,7 +59,7 @@ var defaultErrorRules = sync.OnceValue(func() *errorRulesSnapshot {
 		{"accounts", "No available upstream accounts", "no available accounts|无可用账号"},
 		{"balance", "Insufficient upstream balance", "insufficient[_ ](?:quota|(?:account )?balance|credits)|(?:balance|credit).{0,20}(?:insufficient|exhaust|deplet)|billing_hard_limit|余额不足|额度(?:不足|耗尽)"},
 		{"authentication", "Upstream authentication failed", "authentication fails|invalid[_ ](?:api[_ ]?key|authentication)|api key.{0,60}(?:invalid|expired)|unauthorized|密钥.{0,12}(?:无效|失效)|认证失败"},
-		{"tool_mismatch", "Tool call mismatch", "duplicate .?call_id|no tool call found for tool output|missing field.{0,20}tool_call_id|tool_use.{0,120}tool_result|tool_result.{0,120}tool_use|tool[_ ]call.{0,80}(?:not found|missing|must|match)|工具.{0,20}(?:不匹配|缺失|不完整)"},
+		{"tool_mismatch", "Tool call mismatch", "duplicate .?call_id|no tool call found for tool output|missing field.{0,20}tool_call_id|tool_use.{0,120}tool_result|tool_result.{0,120}tool_use|tool[_ ]calls?.{0,80}(?:not found|missing|must|match)|messages with role .tool. must be a response|工具.{0,20}(?:不匹配|缺失|不完整)"},
 		{"content_blocked", "Content blocked", "content exists risk|content[_ ](?:policy|filter)|safety.{0,20}(?:block|violation)|内容.{0,12}(?:违规|拦截)"},
 		{"security_challenge", "Upstream security challenge", "cf-chl-|challenge-platform|security verification|just a moment|captcha|安全验证|人机验证"},
 		{"model", "Model unavailable", "unknown provider for model|supported API model names are|model[_ ]not[_ ]found|model.{0,60}(?:not exist|not available|not supported|does not exist)|no available channel|模型.{0,12}(?:不存在|不可用|不支持)|无可用渠道"},
@@ -72,7 +73,7 @@ var defaultErrorRules = sync.OnceValue(func() *errorRulesSnapshot {
 		{"connection", "Upstream connection failed", "connection (?:refused|reset)|dial tcp|do request failed|no such host|tls handshake|network is unreachable|连接.{0,12}(?:拒绝|重置|失败)"},
 		{"access", "Upstream access denied", "access forbidden|access denied|permission denied|拒绝访问|权限不足"},
 		{"unavailable", "Upstream unavailable", "service is too busy|Google服务波动|overload|temporarily unavailable|service unavailable|origin web server.{0,100}(?:invalid|incomplete)|服务.{0,10}(?:不可用|过载)"},
-		{"invalid_request", "Invalid request", "either input or instructions must be provided|invalid[_ ](?:request|parameter|max_tokens)|failed to deserialize|unknown variant|invalid.*(?:request|parameter)|invalid temperature|completion limit must|missing (?:required|field)"},
+		{"invalid_request", "Invalid request", "either input or instructions must be provided|invalid[_ ](?:request|parameter|max_tokens)|failed to deserialize|unknown variant|invalid.*(?:request|parameter)|invalid (?:temperature|base64|file_id)|invalid .tools\\[.{0,80}function.name|completion limit must|missing (?:required|field)|check the request parameters|参数非法|不支持关闭思考"},
 		{"internal_error", "Upstream error", "internal server error|无法安全处理上游响应"},
 		{"status_rejected", "Upstream request rejected", "bad response status code [0-9]+"},
 	}
@@ -94,6 +95,25 @@ var defaultErrorRules = sync.OnceValue(func() *errorRulesSnapshot {
 	}
 	return snapshot
 })
+
+// IsRequestParameterError uses built-in semantics, independently of editable
+// display rules: resending the same invalid body cannot repair the request.
+func IsRequestParameterError(status int, message string) bool {
+	switch status {
+	case http.StatusRequestEntityTooLarge, http.StatusRequestURITooLong, http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity:
+		return true
+	}
+	text, _ := RequestErrorText(message, "")
+	for _, compiled := range defaultErrorRules().rules {
+		switch compiled.rule.Name {
+		case "context_length", "thinking_replay", "image_format", "tool_choice", "reasoning_content", "tool_definition", "response_format", "tool_mismatch", "model_tools", "invalid_request":
+			if compiled.regex != nil && compiled.regex.MatchString(text) {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 func ErrorRecognitionRulesJSONString() string {
 	if snapshot := errorRecognitionRules.Load(); snapshot != nil {

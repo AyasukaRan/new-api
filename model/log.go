@@ -62,30 +62,34 @@ func sanitizeClickHouseLikePattern(input string) (string, error) {
 }
 
 type Log struct {
-	InProgress          bool   `json:"in_progress,omitempty" gorm:"-"`
-	RetryCount          int    `json:"retry_count,omitempty" gorm:"-"`
-	RetryGroupRequestID string `json:"retry_group_request_id,omitempty" gorm:"-"`
-	RetryStartedAt      int64  `json:"retry_started_at,omitempty" gorm:"-"`
-	LiveKey             string `json:"live_key,omitempty" gorm:"-"`
-	Id                  int    `json:"id" gorm:"index:idx_created_at_id,priority:2;index:idx_user_id_id,priority:2"`
-	UserId              int    `json:"user_id" gorm:"index;index:idx_user_id_id,priority:1"`
-	CreatedAt           int64  `json:"created_at" gorm:"bigint;index:idx_created_at_id,priority:1;index:idx_created_at_type"`
-	Type                int    `json:"type" gorm:"index:idx_created_at_type"`
-	Content             string `json:"content"`
-	Username            string `json:"username" gorm:"index;index:index_username_model_name,priority:2;default:''"`
-	UserAdminNickname   string `json:"user_admin_nickname,omitempty" gorm:"-"`
-	TokenName           string `json:"token_name" gorm:"index;default:''"`
-	ModelName           string `json:"model_name" gorm:"index;index:index_username_model_name,priority:1;default:''"`
-	Quota               int    `json:"quota" gorm:"default:0"`
-	PromptTokens        int    `json:"prompt_tokens" gorm:"default:0"`
-	CompletionTokens    int    `json:"completion_tokens" gorm:"default:0"`
-	UseTime             int    `json:"use_time" gorm:"default:0"`
-	IsStream            bool   `json:"is_stream"`
-	ChannelId           int    `json:"channel" gorm:"index"`
-	ChannelName         string `json:"channel_name" gorm:"->"`
-	TokenId             int    `json:"token_id" gorm:"default:0;index"`
-	Group               string `json:"group" gorm:"index"`
-	Ip                  string `json:"ip" gorm:"index;default:''"`
+	InProgress            bool   `json:"in_progress,omitempty" gorm:"-"`
+	RetryCount            int    `json:"retry_count,omitempty" gorm:"-"`
+	RetryGroupRequestID   string `json:"retry_group_request_id,omitempty" gorm:"-"`
+	RetryStartedAt        int64  `json:"retry_started_at,omitempty" gorm:"-"`
+	LiveKey               string `json:"live_key,omitempty" gorm:"-"`
+	Id                    int    `json:"id" gorm:"index:idx_created_at_id,priority:2;index:idx_user_id_id,priority:2"`
+	UserId                int    `json:"user_id" gorm:"index;index:idx_user_id_id,priority:1"`
+	CreatedAt             int64  `json:"created_at" gorm:"bigint;index:idx_created_at_id,priority:1;index:idx_created_at_type;index:idx_daily_quota_history,priority:2"`
+	Type                  int    `json:"type" gorm:"index:idx_created_at_type"`
+	Content               string `json:"content"`
+	Username              string `json:"username" gorm:"index;index:index_username_model_name,priority:2;default:''"`
+	UserAdminNickname     string `json:"user_admin_nickname,omitempty" gorm:"-"`
+	TokenName             string `json:"token_name" gorm:"index;default:''"`
+	ModelName             string `json:"model_name" gorm:"index;index:index_username_model_name,priority:1;default:''"`
+	Quota                 int    `json:"quota" gorm:"default:0"`
+	DailyQuotaRecorded    bool   `json:"-" gorm:"index:idx_daily_quota_history,priority:1;index:idx_daily_quota_recovery,priority:1"`
+	DailyQuotaOperationID string `json:"-" gorm:"type:varchar(128)"`
+	DailyQuotaStartedAt   int64  `json:"-" gorm:"type:bigint;index:idx_daily_quota_recovery,priority:2"`
+	DailyQuotaAction      string `json:"-" gorm:"type:varchar(16)"`
+	PromptTokens          int    `json:"prompt_tokens" gorm:"default:0"`
+	CompletionTokens      int    `json:"completion_tokens" gorm:"default:0"`
+	UseTime               int    `json:"use_time" gorm:"default:0"`
+	IsStream              bool   `json:"is_stream"`
+	ChannelId             int    `json:"channel" gorm:"index"`
+	ChannelName           string `json:"channel_name" gorm:"->"`
+	TokenId               int    `json:"token_id" gorm:"default:0;index"`
+	Group                 string `json:"group" gorm:"index"`
+	Ip                    string `json:"ip" gorm:"index;default:''"`
 	// NULL is an old row awaiting projection; an empty value is a recorded absence.
 	IngressHost       *string `json:"-" gorm:"type:text"`
 	RequestId         string  `json:"request_id,omitempty" gorm:"type:varchar(64);index:idx_logs_request_id;default:''"`
@@ -539,6 +543,9 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 	// not consume logs are kept.
 	common.SetContextKey(c, constant.ContextKeyConsumeLog, &params)
 	if !common.LogConsumeEnabled {
+		if !c.GetBool("daily_quota_recorded") {
+			recordDailyQuotaRecoveryLog(userId, params.Quota, LogTypeConsume, &DailyQuotaOperation{RequestID: c.GetString("daily_quota_operation_id"), StartedAt: c.GetInt64("daily_quota_started_at"), Action: c.GetString("daily_quota_action")})
+		}
 		return
 	}
 	logger.LogInfo(c, common.LogText("record consume log: userId=%d, params=%s", userId, common.GetJsonString(params)))
@@ -564,25 +571,29 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 	content := other.setContent(params.Content)
 	otherStr := other.JSONString()
 	log := &Log{
-		UserId:            userId,
-		Username:          username,
-		CreatedAt:         createdAt,
-		Type:              logType,
-		Content:           content,
-		PromptTokens:      params.PromptTokens,
-		CompletionTokens:  params.CompletionTokens,
-		TokenName:         params.TokenName,
-		ModelName:         params.ModelName,
-		Quota:             params.Quota,
-		ChannelId:         params.ChannelId,
-		TokenId:           params.TokenId,
-		UseTime:           params.UseTimeSeconds,
-		IsStream:          params.IsStream,
-		Group:             params.Group,
-		Ip:                common.RequestClientIP(c),
-		RequestId:         requestId,
-		UpstreamRequestId: upstreamRequestId,
-		Other:             otherStr,
+		UserId:                userId,
+		Username:              username,
+		CreatedAt:             createdAt,
+		Type:                  logType,
+		Content:               content,
+		PromptTokens:          params.PromptTokens,
+		CompletionTokens:      params.CompletionTokens,
+		TokenName:             params.TokenName,
+		ModelName:             params.ModelName,
+		Quota:                 params.Quota,
+		DailyQuotaRecorded:    c.GetBool("daily_quota_recorded"),
+		DailyQuotaOperationID: c.GetString("daily_quota_operation_id"),
+		DailyQuotaStartedAt:   c.GetInt64("daily_quota_started_at"),
+		DailyQuotaAction:      c.GetString("daily_quota_action"),
+		ChannelId:             params.ChannelId,
+		TokenId:               params.TokenId,
+		UseTime:               params.UseTimeSeconds,
+		IsStream:              params.IsStream,
+		Group:                 params.Group,
+		Ip:                    common.RequestClientIP(c),
+		RequestId:             requestId,
+		UpstreamRequestId:     upstreamRequestId,
+		Other:                 otherStr,
 	}
 	err := createLog(log)
 	if err != nil {
@@ -617,21 +628,26 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 }
 
 type RecordTaskBillingLogParams struct {
-	ClientIP  string
-	UserId    int
-	LogType   int
-	Content   []*common.Message
-	ChannelId int
-	ModelName string
-	Quota     int
-	TokenId   int
-	Group     string
-	Other     *LogOther
-	NodeName  string // 任务发起节点；为空时回退当前节点
+	DailyQuotaOperation *DailyQuotaOperation
+	DailyQuotaRecorded  bool
+	ClientIP            string
+	UserId              int
+	LogType             int
+	Content             []*common.Message
+	ChannelId           int
+	ModelName           string
+	Quota               int
+	TokenId             int
+	Group               string
+	Other               *LogOther
+	NodeName            string // 任务发起节点；为空时回退当前节点
 }
 
 func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 	if params.LogType == LogTypeConsume && !common.LogConsumeEnabled {
+		if !params.DailyQuotaRecorded {
+			recordDailyQuotaRecoveryLog(params.UserId, params.Quota, params.LogType, params.DailyQuotaOperation)
+		}
 		return
 	}
 	username, _ := GetUsernameById(params.UserId, false)
@@ -644,20 +660,25 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 	createdAt := common.GetTimestamp()
 	other := params.Other
 	log := &Log{
-		UserId:    params.UserId,
-		Ip:        params.ClientIP,
-		Username:  username,
-		CreatedAt: createdAt,
-		Type:      params.LogType,
-		Content:   other.setContent(params.Content),
-		TokenName: tokenName,
-		ModelName: params.ModelName,
-		Quota:     params.Quota,
-		ChannelId: params.ChannelId,
-		TokenId:   params.TokenId,
-		Group:     params.Group,
-		Other:     other.JSONString(),
+		UserId:             params.UserId,
+		Ip:                 params.ClientIP,
+		Username:           username,
+		CreatedAt:          createdAt,
+		Type:               params.LogType,
+		Content:            other.setContent(params.Content),
+		TokenName:          tokenName,
+		ModelName:          params.ModelName,
+		Quota:              params.Quota,
+		DailyQuotaRecorded: params.DailyQuotaRecorded,
+		ChannelId:          params.ChannelId,
+		TokenId:            params.TokenId,
+		Group:              params.Group,
+		Other:              other.JSONString(),
 	}
+	if op := params.DailyQuotaOperation; op != nil {
+		log.DailyQuotaOperationID, log.DailyQuotaStartedAt, log.DailyQuotaAction = op.RequestID, op.StartedAt, op.Action
+	}
+
 	err := createLog(log)
 	if err != nil {
 		common.SysLog(common.LogText("failed to record task billing log: %s", err.Error()))

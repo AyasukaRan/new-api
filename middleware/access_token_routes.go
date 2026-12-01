@@ -47,6 +47,7 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/pricing":                    accessTokenAnyRule,
 	"GET /api/perf-metrics/summary":       accessTokenAnyRule,
 	"GET /api/dashboard/live":             accessTokenScopeRule("log:read"),
+	"POST /api/dashboard/grafana/session": accessTokenSessionRule,
 	"GET /api/user/self/dashboards":       accessTokenScopeRule("profile:read"),
 	"PUT /api/user/self/dashboards":       accessTokenScopeRule("profile:write"),
 	"GET /api/perf-metrics/admin":         accessTokenScopeRule("log:read"),

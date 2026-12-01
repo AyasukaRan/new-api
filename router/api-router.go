@@ -43,6 +43,7 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.GET("/home_page_content", controller.GetHomePageContent)
 		apiRouter.GET("/pricing", middleware.DisableCache(), middleware.HeaderNavModuleAuth("pricing"), controller.GetPricing)
 		apiRouter.GET("/dashboard/live", middleware.DisableCache(), middleware.AdminAuth(), controller.GetLiveDashboardMetrics)
+		apiRouter.POST("/dashboard/grafana/session", middleware.DisableCache(), middleware.AdminAuth(), controller.CreateGrafanaSession)
 		apiRouter.GET("/perf-metrics/admin", middleware.DisableCache(), middleware.AdminAuth(), controller.GetAdminPerfMetrics)
 		perfMetricsRoute := apiRouter.Group("/perf-metrics")
 		perfMetricsRoute.Use(middleware.DisableCache(), middleware.HeaderNavModulePublicOrUserAuth("pricing"))

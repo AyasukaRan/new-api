@@ -1,0 +1,11 @@
+apiVersion: 1
+providers:
+  - name: new-api Gateway
+    orgId: 1
+    folder: new-api
+    type: file
+    disableDeletion: true
+    allowUiUpdates: true
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana-dashboards

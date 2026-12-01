@@ -56,6 +56,14 @@ type SatelliteLogEvent struct {
 	Payload  json.RawMessage `json:"payload"`
 }
 
+type satelliteUsageLog struct {
+	Log
+	DailyQuotaRecorded    bool   `json:"daily_quota_recorded"`
+	DailyQuotaOperationID string `json:"daily_quota_operation_id,omitempty"`
+	DailyQuotaStartedAt   int64  `json:"daily_quota_started_at,omitempty"`
+	DailyQuotaAction      string `json:"daily_quota_action,omitempty"`
+}
+
 // RequestTrace's public JSON deliberately hides storage and conversation fields.
 // The node protocol must include them to preserve replay and conversation trees.
 type satelliteTraceRecord struct {
@@ -112,7 +120,7 @@ func createSatelliteLog(log *Log) error {
 		if err := tx.Create(log).Error; err != nil {
 			return err
 		}
-		return queueSatelliteLogEvent(tx, "log", strconv.Itoa(log.Id), log.CreatedAt, log)
+		return queueSatelliteLogEvent(tx, "log", strconv.Itoa(log.Id), log.CreatedAt, satelliteUsageLog{Log: *log, DailyQuotaRecorded: log.DailyQuotaRecorded, DailyQuotaOperationID: log.DailyQuotaOperationID, DailyQuotaStartedAt: log.DailyQuotaStartedAt, DailyQuotaAction: log.DailyQuotaAction})
 	})
 	if err != nil {
 		return errors.New("satellite log persistence failed")
@@ -387,10 +395,13 @@ func importSatelliteLogEventTx(tx *gorm.DB, sourceNode string, event SatelliteLo
 	}
 	switch event.Kind {
 	case "log":
-		var row Log
-		if common.Unmarshal(event.Payload, &row) != nil || row.Id <= 0 || strconv.Itoa(row.Id) != event.SourceID || len(row.RequestId) > 64 || len(row.UpstreamRequestId) > 128 || row.CreatedAt <= 0 || row.UserId < 0 {
+		var record satelliteUsageLog
+		if common.Unmarshal(event.Payload, &record) != nil || record.Id <= 0 || strconv.Itoa(record.Id) != event.SourceID || len(record.RequestId) > 64 || len(record.UpstreamRequestId) > 128 || record.CreatedAt <= 0 || record.UserId < 0 {
 			return nil, nil, errors.New("invalid satellite log payload")
 		}
+		row := record.Log
+		row.DailyQuotaRecorded = record.DailyQuotaRecorded
+		row.DailyQuotaOperationID, row.DailyQuotaStartedAt, row.DailyQuotaAction = record.DailyQuotaOperationID, record.DailyQuotaStartedAt, record.DailyQuotaAction
 		row.Id = 0
 		ensureLogNodeName(&row, sourceNode)
 		if err := tx.Create(&row).Error; err != nil {

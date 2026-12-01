@@ -7,6 +7,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
+	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
@@ -41,6 +42,9 @@ func PreConsumeBilling(c *gin.Context, preConsumedQuota int, relayInfo *relaycom
 	}
 	if relayInfo != nil && relayInfo.Billing != nil {
 		if err := relayInfo.Billing.ReserveBeforeSubmit(preConsumedQuota); err != nil {
+			if IsDailyQuotaAdmissionError(err) {
+				return dailyQuotaAdmissionError(c, err)
+			}
 			var apiErr *types.NewAPIError
 			if errors.As(err, &apiErr) {
 				return apiErr
@@ -49,8 +53,13 @@ func PreConsumeBilling(c *gin.Context, preConsumedQuota int, relayInfo *relaycom
 		}
 		return nil
 	}
+	if err := reserveDailyQuota(relayInfo, preConsumedQuota, true); err != nil {
+		releaseDailyQuota(relayInfo)
+		return dailyQuotaAdmissionError(c, err)
+	}
 	session, apiErr := NewBillingSession(c, relayInfo, preConsumedQuota)
 	if apiErr != nil {
+		releaseDailyQuota(relayInfo)
 		return apiErr
 	}
 	relayInfo.Billing = session
@@ -76,6 +85,9 @@ func PrepareBillingForSelectedChannel(c *gin.Context, info *relaycommon.RelayInf
 	info.PriceData.FreeModel = false
 	if info.PriceData.QuotaToPreConsume > info.Billing.GetPreConsumedQuota() {
 		if err := info.Billing.Reserve(info.PriceData.QuotaToPreConsume); err != nil {
+			if IsDailyQuotaAdmissionError(err) {
+				return dailyQuotaAdmissionError(c, err)
+			}
 			return types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
 		}
 	}
@@ -112,8 +124,31 @@ func SettleBilling(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuo
 			))
 		}
 
-		if err := relayInfo.Billing.Settle(actualQuota); err != nil {
-			return err
+		settleErr := relayInfo.Billing.Settle(actualQuota)
+		fundingCommitted := settleErr == nil
+		if session, ok := relayInfo.Billing.(*BillingSession); ok {
+			session.mu.Lock()
+			fundingCommitted = session.settled || session.fundingSettled
+			if fundingCommitted {
+				actualQuota = session.committedActual
+			}
+			session.mu.Unlock()
+		}
+		var dailyErr error
+		if fundingCommitted {
+			relayInfo.BillingFundingCommitted = true
+			recordRequestBilledQuota(relayInfo, actualQuota)
+			dailyErr = settleDailyQuota(ctx, relayInfo, actualQuota)
+		} else if ctx != nil {
+			// A failed funding commit is not a new charge. Keep its reservation
+			// conservative until the ordinary refund path releases it.
+			ctx.Set("daily_quota_recorded", true)
+		}
+		if dailyErr != nil {
+			common.SysError("daily billing settlement must be recovered from its financial log")
+		}
+		if settleErr != nil {
+			return settleErr
 		}
 
 		// 发送额度通知（订阅计费使用订阅剩余额度）
@@ -133,8 +168,30 @@ func SettleBilling(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuo
 
 	// 回退：无 BillingSession 时使用旧路径
 	quotaDelta := actualQuota - relayInfo.FinalPreConsumedQuota
+	var fundingErr error
 	if quotaDelta != 0 {
-		return PostConsumeQuota(relayInfo, quotaDelta, relayInfo.FinalPreConsumedQuota, true)
+		result, err := postConsumeQuotaWithResult(relayInfo, quotaDelta, relayInfo.FinalPreConsumedQuota, true)
+		if !result.FundingApplied {
+			return err
+		}
+		fundingErr = err
 	}
-	return nil
+	relayInfo.BillingFundingCommitted = true
+	recordRequestBilledQuota(relayInfo, actualQuota)
+	dailyErr := settleDailyQuota(ctx, relayInfo, actualQuota)
+	if dailyErr != nil {
+		common.SysError("daily billing settlement must be recovered from its financial log")
+	}
+	return fundingErr
+}
+
+// Realtime partial charges and final settlement share this request total;
+// repeating an idempotent settlement must not publish the same charge again.
+func recordRequestBilledQuota(info *relaycommon.RelayInfo, actual int) {
+	if info == nil || info.IsChannelTest || actual < 0 {
+		return
+	}
+	delta := actual - info.MetricsBilledQuota
+	perfmetrics.RecordBilledQuota(info.OriginModelName, info.GetChannelID(), delta)
+	info.MetricsBilledQuota = actual
 }

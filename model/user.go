@@ -93,6 +93,8 @@ type User struct {
 	AccessToken          *string `json:"-" gorm:"type:char(32);column:access_token;uniqueIndex"` // Deprecated: 旧版面板访问令牌，仅在升级后的过渡期内使用；删除 users.access_token 列时一并移除。
 	AccessTokenCreatedAt *int64  `json:"-" gorm:"type:bigint;column:access_token_created_at"`    // Deprecated: 旧版面板访问令牌，仅在升级后的过渡期内使用；删除 users.access_token 列时一并移除。
 	Quota                int     `json:"quota" gorm:"type:int;default:0"`
+	DailyQuotaRevision   int64   `json:"-" gorm:"type:bigint;default:0"`
+	DailyQuotaLimit      int     `json:"daily_quota_limit" gorm:"type:bigint;default:0"`
 	UsedQuota            int     `json:"used_quota" gorm:"type:int;default:0;column:used_quota"` // used quota
 	RequestCount         int     `json:"request_count" gorm:"type:int;default:0;"`               // request number
 	Group                string  `json:"group" gorm:"type:varchar(64);default:'default'"`
@@ -783,6 +785,8 @@ func (user *User) UpdateWithTx(tx *gorm.DB, updatePassword bool) error {
 		"setting", // Preference writers merge their independently versioned fields.
 		"access_token",
 		"quota",
+		"daily_quota_limit",
+		"daily_quota_revision",
 		"used_quota",
 		"request_count",
 		"aff_count",
@@ -815,7 +819,7 @@ func (user *User) Edit(updatePassword bool) error {
 	return nil
 }
 
-func (user *User) EditWithTx(tx *gorm.DB, updatePassword bool) error {
+func (user *User) EditWithTx(tx *gorm.DB, updatePassword bool, dailyLimit ...*int) error {
 	var err error
 	if updatePassword {
 		user.Password, err = common.HashAccountPassword(user.Password)
@@ -836,8 +840,22 @@ func (user *User) EditWithTx(tx *gorm.DB, updatePassword bool) error {
 	}
 
 	current := User{}
-	if err = tx.First(&current, user.Id).Error; err != nil {
+	if err = lockForUpdate(tx).First(&current, user.Id).Error; err != nil {
 		return err
+	}
+	if len(dailyLimit) > 0 && dailyLimit[0] != nil {
+		limit := *dailyLimit[0]
+		if limit < 0 || limit > common.MaxWalletQuota {
+			return ErrDailyQuotaUnavailable
+		}
+		updates["daily_quota_limit"] = limit
+		if current.DailyQuotaLimit != limit && limit > 0 {
+			revision, err := nextDailyQuotaConfigurationVersion(tx)
+			if err != nil {
+				return err
+			}
+			updates["daily_quota_revision"] = revision
+		}
 	}
 	authChanged := (updatePassword && current.Password != newUser.Password) || current.Group != newUser.Group
 	if authChanged {

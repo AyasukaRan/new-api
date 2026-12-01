@@ -24,29 +24,38 @@ import (
 )
 
 const SatelliteSyncPath = "/internal/satellite/sync"
+const SatelliteDailyQuotaPath = "/internal/satellite/daily-quota"
 const SatelliteSyncBodyLimit int64 = 80 << 20
 
 type SatelliteSyncRequest struct {
-	Version      int                              `json:"version"`
-	Mode         string                           `json:"mode,omitempty"`
-	ConfigDigest string                           `json:"config_digest,omitempty"`
-	Instance     *SystemInstanceInfo              `json:"instance,omitempty"`
-	Accounting   []model.SatelliteAccountingDelta `json:"accounting,omitempty"`
-	Events       []model.SatelliteLogEvent        `json:"events,omitempty"`
+	Version            int                              `json:"version"`
+	Mode               string                           `json:"mode,omitempty"`
+	ConfigDigest       string                           `json:"config_digest,omitempty"`
+	Instance           *SystemInstanceInfo              `json:"instance,omitempty"`
+	Accounting         []model.SatelliteAccountingDelta `json:"accounting,omitempty"`
+	Events             []model.SatelliteLogEvent        `json:"events,omitempty"`
+	DailyQuota         []model.DailyQuotaOperation      `json:"daily_quota,omitempty"`
+	DailyQuotaReadyDay int64                            `json:"daily_quota_ready_day,omitempty"`
+	DailyQuotaVersion  int64                            `json:"daily_quota_version,omitempty"`
 }
 
 type SatelliteSyncResponse struct {
 	Version      int                            `json:"version"`
 	Acknowledged []int64                        `json:"acknowledged"`
 	Config       *model.SatelliteConfigSnapshot `json:"config"`
+	DailyQuota   []model.DailyQuotaResult       `json:"daily_quota,omitempty"`
 }
 
 // Signing covers the endpoint, identity, expiry window, nonce and exact bytes.
 // The connection additionally must be TLS or loopback inside the SSH tunnel.
 func SatelliteSyncSignature(secret, purpose, nodeID, timestamp, nonce string, body []byte) string {
+	return SatelliteEndpointSignature(secret, purpose, SatelliteSyncPath, nodeID, timestamp, nonce, body)
+}
+
+func SatelliteEndpointSignature(secret, purpose, endpoint, nodeID, timestamp, nonce string, body []byte) string {
 	hash := sha256.Sum256(body)
 	mac := hmac.New(sha256.New, []byte(secret))
-	fmt.Fprintf(mac, "%s\n%s\n%s\n%s\n%s\n%x", purpose, SatelliteSyncPath, nodeID, timestamp, nonce, hash)
+	fmt.Fprintf(mac, "%s\n%s\n%s\n%s\n%s\n%x", purpose, endpoint, nodeID, timestamp, nonce, hash)
 	return hex.EncodeToString(mac.Sum(nil))
 }
 

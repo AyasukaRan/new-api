@@ -14,7 +14,7 @@ import time
 import urllib.parse
 
 import edge_switch
-from rolling_release import check, command, drain_dashboard_streams, environment, inspect, json_bytes, private_write, read_json
+from rolling_release import check, command, drain_dashboard_streams, environment, inspect, json_bytes, observability_environment, private_write, read_json
 
 PROJECT = Path('/data/new-api-us2')
 CADDY = 'new-api-us2-caddy'
@@ -115,10 +115,11 @@ def validate_runtime(item):
     return values
 
 
-def candidate_config(old, image, slot, journal):
+def candidate_config(old, image, slot, journal, observability=None):
     values = validate_runtime(old)
     values['PORT'] = str(PORTS[slot])
     values['SATELLITE_DIRECT_UPSTREAM'] = 'true'
+    values.update(observability or {})
     config = {key: copy.deepcopy(old['Config'][key]) for key in (
         'User', 'WorkingDir', 'Entrypoint', 'Cmd', 'Volumes', 'StopSignal', 'StopTimeout')
         if key in old['Config']}
@@ -169,6 +170,11 @@ class SatelliteRollout:
         check(item['Id'] == target['id'] and item['Image'] == target['image_id'], 'application_identity_changed')
         return item
 
+    def observability_values(self):
+        values, binding = observability_environment(getattr(self.args, 'observability_env', None))
+        check(self.state.get('observability_env') == binding, 'observability_environment_changed')
+        return values
+
     def record_active(self, target):
         original = (self.private / 'compose.before.json').read_bytes()
         compose = json.loads(original)
@@ -178,6 +184,7 @@ class SatelliteRollout:
         values['PORT'] = str(PORTS[target['slot']])
         if target['id'] == self.state['new'].get('id'):
             values['SATELLITE_DIRECT_UPSTREAM'] = 'true'
+            values.update(self.observability_values())
         service['environment'] = values
         service['healthcheck']['test'] = ['CMD', 'wget', '-q', '-T', '3', '-O', '/dev/null',
                                         f'http://127.0.0.1:{PORTS[target["slot"]]}/api/status']
@@ -193,6 +200,7 @@ class SatelliteRollout:
         before['PORT'] = str(PORTS[target['slot']])
         if target['id'] == self.state['new'].get('id'):
             before['SATELLITE_DIRECT_UPSTREAM'] = 'true'
+            before.update(self.observability_values())
         check(values == before and item['HostConfig']['Binds'] == expected['HostConfig']['Binds'],
               'application_configuration_changed')
         edge_switch.status('127.0.0.1', PORTS[target['slot']], target['version'])
@@ -250,7 +258,7 @@ class SatelliteRollout:
                 probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 probe.bind(('127.0.0.1', PORTS[target['slot']]))
             config = candidate_config(read_json(self.private / 'app.before.json'), target['image_id'],
-                                      target['slot'], self.args.state)
+                                      target['slot'], self.args.state, self.observability_values())
             response = command('curl', '--fail', '--silent', '--show-error', '--unix-socket', '/var/run/docker.sock',
                                '-H', 'Content-Type: application/json', '--data-binary', '@-',
                                'http://localhost/containers/create?name=' + target['name'], input=json.dumps(config))
@@ -274,6 +282,7 @@ class SatelliteRollout:
                 time.sleep(.5)
 
     def guard(self):
+        self.observability_values()
         check(self.state['commit'] == self.args.commit and self.state['image'] == self.args.image
               and self.state['new']['version'] == self.args.version, 'release_arguments_changed')
         check(inspect(CADDY)['Id'] == self.state['caddy_id'], 'caddy_container_changed')
@@ -405,6 +414,7 @@ class SatelliteRollout:
 
 
 def prepare(args):
+    _, observability_binding = observability_environment(getattr(args, 'observability_env', None))
     check(re.fullmatch(r'[0-9a-f]{40}', args.commit) and re.fullmatch(r'ran-[0-9a-f]{9}', args.version)
           and args.version == 'ran-' + args.commit[:9], 'invalid_release_identity')
     image = inspect(args.image, image=True)
@@ -439,6 +449,7 @@ def prepare(args):
     old = {'name': item['Name'].lstrip('/'), 'id': item['Id'], 'image_id': item['Image'],
            'slot': old_slot, 'version': payload['data']['version']}
     state = {'phase': 'prepared', 'started_at': int(time.time()), 'bootstrap': args.bootstrap,
+             'observability_env': observability_binding,
              'image': args.image, 'commit': args.commit, 'caddy_id': inspect(CADDY)['Id'], 'old': old,
              'new': {'name': f'new-api-us2-{slot}-{args.commit[:9]}-' + hashlib.sha256(str(args.state).encode()).hexdigest()[:8], 'slot': slot,
                      'image_id': image['Id'], 'version': args.version}}
@@ -452,7 +463,7 @@ def prepare(args):
     return state
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--image', required=True)
     parser.add_argument('--commit', required=True)
@@ -463,11 +474,18 @@ def main():
     parser.add_argument('--rollback', action='store_true')
     parser.add_argument('--timeout', type=int, default=30)
     parser.add_argument('--ready-timeout', type=int, default=120)
-    args = parser.parse_args()
+    parser.add_argument('--observability-env', type=Path,
+                        help='Root-owned 0600 file containing only METRICS_TOKEN for the new satellite')
+    args = parser.parse_args(argv)
     check(os.geteuid() == 0 and args.state.is_absolute(), 'root_and_absolute_journal_required')
     check(not args.rollback or args.apply, 'rollback_requires_apply')
     if not args.apply:
-        state = prepare(args)
+        if args.state.exists():
+            flow = SatelliteRollout(args)
+            flow.guard()
+            state = flow.state
+        else:
+            state = prepare(args)
         print(json.dumps({'result': 'preflight_passed', 'bootstrap': state['bootstrap'],
                           'old': state['old']['version'], 'new': state['new']['version']}))
         return

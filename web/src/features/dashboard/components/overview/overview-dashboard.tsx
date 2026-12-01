@@ -37,7 +37,15 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
-import { lazy, Suspense, useId, useMemo, useRef, useState } from 'react'
+import {
+  lazy,
+  Suspense,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -474,7 +482,7 @@ function CompactQuickAction(props: { action: QuickAction }) {
   )
 }
 
-export function OverviewDashboard() {
+export function OverviewDashboard(props: { analytics?: ReactNode }) {
   const { t } = useTranslation()
   const setupGuideId = useId()
   const setupGuideToggleRef = useRef<HTMLButtonElement>(null)
@@ -496,7 +504,8 @@ export function OverviewDashboard() {
   const isAdmin = Boolean(user?.role && user.role >= ROLE.ADMIN)
 
   const apiKeysQuery = useQuery({
-    queryKey: ['dashboard', 'overview', 'api-keys'],
+    queryKey: ['dashboard', 'overview', 'api-keys', user?.id],
+    enabled: user?.id != null,
     queryFn: async () => {
       const result = requireServerSuccess(await getApiKeys({ p: 1, size: 10 }))
       return result.success ? (result.data?.items ?? []) : []
@@ -670,12 +679,16 @@ export function OverviewDashboard() {
               <GatewayDiagnostics overview />
             </Suspense>
           )}
-          <Suspense fallback={<Skeleton className='h-80 w-full' />}>
-            <RequestOriginMap />
-          </Suspense>
-          <Suspense fallback={<Skeleton className='h-72 w-full' />}>
-            <UsageTrend />
-          </Suspense>
+          {props.analytics || (
+            <>
+              <Suspense fallback={<Skeleton className='h-80 w-full' />}>
+                <RequestOriginMap />
+              </Suspense>
+              <Suspense fallback={<Skeleton className='h-72 w-full' />}>
+                <UsageTrend />
+              </Suspense>
+            </>
+          )}
           <div id={setupGuideId} hidden={!setupGuideExpanded}>
             {setupGuideExpanded && (
               <CardStaggerContainer className='grid items-stretch gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]'>

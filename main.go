@@ -154,6 +154,7 @@ func main() {
 	}
 	service.StartNodeSync()
 	service.StartSatelliteSync(context.Background())
+	service.StartDailyQuotaAccounting(context.Background())
 
 	// 热更新配置
 	go model.SyncOptions(common.SyncFrequency)

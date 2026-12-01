@@ -81,6 +81,7 @@ it('restricts cost controls and financial summary to administrators when the ses
           start_timestamp: new Date('2026-10-28T00:00:00Z'),
           end_timestamp: new Date('2026-10-29T00:00:00Z'),
           time_granularity: 'hour',
+          username: 'fp',
         }}
       />
     </QueryClientProvider>
@@ -118,4 +119,22 @@ it('restricts cost controls and financial summary to administrators when the ses
     'aria-selected',
     'true'
   )
+  expect(
+    request.mock.calls.find(([url]) => url === '/api/data/flow/self')?.[1]
+      ?.params
+  ).not.toHaveProperty('username')
+
+  request.mockClear()
+  act(() =>
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 3, username: 'alice', role: 1, quota: 0 })
+  )
+  await waitFor(() =>
+    expect(request).toHaveBeenCalledWith(
+      '/api/data/flow/self',
+      expect.anything()
+    )
+  )
+  expect(request.mock.calls[0][1]?.params).not.toHaveProperty('username')
 })

@@ -60,6 +60,7 @@ export const userSchema = z.object({
   email: z.string().optional(),
   quota: z.number(),
   used_quota: z.number(),
+  daily_quota_limit: z.number().optional(),
   subscriptions: z.array(userSubscriptionSummarySchema).optional(),
   request_count: z.number(),
   group: z.string(),
@@ -135,6 +136,7 @@ export interface UserFormData {
   password?: string
   role?: number // Only used when creating user
   quota?: number // Only used when updating user
+  daily_quota_limit?: number // Admin-only update; 0 disables the daily limit
   group?: string // Only used when updating user
   remark?: string // Only used when updating user
   admin_permissions?: AdminPermissionMatrix

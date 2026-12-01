@@ -31,6 +31,7 @@ import (
 	"github.com/QuantumNous/new-api/oauth"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/pquerna/otp/totp"
@@ -1098,4 +1099,112 @@ func TestSatelliteSyncCompressedQueues(t *testing.T) {
 	require.NoError(t, writer.Close())
 	_, err = service.DecodeSatelliteSyncBody(compressed.Bytes(), "gzip")
 	assert.ErrorIs(t, err, service.ErrSatelliteSyncBodyTooLarge)
+}
+
+func TestDailyQuotaManagementAndSignedAdmission(t *testing.T) {
+	user, identity := setupSecurityEnrollmentTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.UserDailyQuota{}, &model.DailyQuotaRequest{}, &model.DailyQuotaOutbox{}, &model.DailyQuotaHistoryState{}, &model.SatelliteSyncNonce{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.SystemTask{}))
+	require.NoError(t, authz.Init(model.DB))
+	t.Setenv("SATELLITE_ROLE", "primary")
+	secret := strings.Repeat("daily-security-", 4)
+	peers, err := common.Marshal(map[string]string{"daily-us2": secret})
+	require.NoError(t, err)
+	t.Setenv("SATELLITE_SYNC_NODES", string(peers))
+	admin := func(c *gin.Context) { c.Set("role", common.RoleRootUser); UpdateUser(c) }
+	update := func(handler gin.HandlerFunc, limit string) bool {
+		payload := fmt.Sprintf(`{"id":%d,"username":%q,"display_name":%q,"group":%q%s}`, user.Id, user.Username, user.DisplayName, user.Group, limit)
+		response := securityEnrollmentRequest(http.MethodPut, "/api/user/", payload, "", identity, handler)
+		var result struct {
+			Success bool `json:"success"`
+		}
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+		return result.Success
+	}
+	assert.False(t, update(UpdateUser, `,"daily_quota_limit":100`), "ordinary users cannot configure their cap through the admin handler")
+	assert.False(t, update(admin, `,"daily_quota_limit":-1`))
+	assert.True(t, update(admin, `,"daily_quota_limit":100`))
+	var stored model.User
+	require.NoError(t, model.DB.First(&stored, user.Id).Error)
+	assert.Equal(t, 100, stored.DailyQuotaLimit)
+	require.Positive(t, stored.DailyQuotaRevision)
+	assert.True(t, update(admin, ""))
+	require.NoError(t, model.DB.First(&stored, user.Id).Error)
+	assert.Equal(t, 100, stored.DailyQuotaLimit, "omitted field preserves configured cap")
+	self := securityEnrollmentRequest(http.MethodPut, "/api/user/self", `{"display_name":"renamed","daily_quota_limit":0}`, "", identity, UpdateSelf)
+	assert.NotEqual(t, http.StatusInternalServerError, self.Code)
+	require.NoError(t, model.DB.First(&stored, user.Id).Error)
+	assert.Equal(t, 100, stored.DailyQuotaLimit, "self profile cannot remove the cap")
+	day := model.DailyQuotaDay(time.Now().Unix())
+	require.NoError(t, model.MarkDailyQuotaHistoryReady(t.Context(), "primary", day, stored.DailyQuotaRevision))
+	require.NoError(t, model.MarkDailyQuotaHistoryReady(t.Context(), "daily-us2", day, stored.DailyQuotaRevision))
+	engine := gin.New()
+	engine.POST(service.SatelliteDailyQuotaPath, SatelliteSync)
+	engine.POST(service.SatelliteSyncPath, SatelliteSync)
+	operation := model.DailyQuotaOperation{RequestID: "signed-budget", UserID: user.Id, StartedAt: time.Now().Unix(), Revision: 1, Action: "reserve", Amount: 60}
+	requestBody := service.SatelliteSyncRequest{Version: 1, Mode: "daily_quota", DailyQuota: []model.DailyQuotaOperation{operation}}
+	serial := 0
+	send := func(path, signPath string, payload []byte, nonce string) *httptest.ResponseRecorder {
+		serial++
+		if nonce == "" {
+			nonce = fmt.Sprintf("%048x", 1000+serial)
+		}
+		stamp := fmt.Sprint(time.Now().Unix())
+		request := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(payload))
+		request.Header.Set("X-Satellite-Node", "daily-us2")
+		request.Header.Set("X-Satellite-Time", stamp)
+		request.Header.Set("X-Satellite-Nonce", nonce)
+		request.Header.Set("X-Satellite-Authorization", service.SatelliteEndpointSignature(secret, "admission", signPath, "daily-us2", stamp, nonce, nil))
+		request.Header.Set("X-Satellite-Signature", service.SatelliteEndpointSignature(secret, "request", signPath, "daily-us2", stamp, nonce, payload))
+		response := httptest.NewRecorder()
+		engine.ServeHTTP(response, request)
+		if response.Code == http.StatusOK {
+			assert.Equal(t, service.SatelliteEndpointSignature(secret, "response", path, "daily-us2", stamp, nonce, response.Body.Bytes()), response.Header().Get("X-Satellite-Signature"))
+		}
+		return response
+	}
+	body, err := common.Marshal(requestBody)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusUnauthorized, send(service.SatelliteDailyQuotaPath, service.SatelliteSyncPath, body, "").Code, "signatures are bound to their endpoint")
+	assert.Equal(t, http.StatusBadRequest, send(service.SatelliteSyncPath, service.SatelliteSyncPath, body, "").Code, "old replication path cannot bypass admission budget")
+	nonce := strings.Repeat("b", 48)
+	accepted := send(service.SatelliteDailyQuotaPath, service.SatelliteDailyQuotaPath, body, nonce)
+	require.Equal(t, http.StatusOK, accepted.Code, accepted.Body.String())
+	var result service.SatelliteSyncResponse
+	require.NoError(t, common.Unmarshal(accepted.Body.Bytes(), &result))
+	require.Len(t, result.DailyQuota, 1)
+	assert.Empty(t, result.DailyQuota[0].Code)
+	assert.Nil(t, result.Config)
+	assert.Empty(t, result.Acknowledged)
+	assert.Equal(t, http.StatusConflict, send(service.SatelliteDailyQuotaPath, service.SatelliteDailyQuotaPath, body, nonce).Code)
+	repeat := send(service.SatelliteDailyQuotaPath, service.SatelliteDailyQuotaPath, body, "")
+	require.Equal(t, http.StatusOK, repeat.Code)
+	var budget model.UserDailyQuota
+	require.NoError(t, model.DB.Where("user_id = ? AND day = ?", user.Id, day).First(&budget).Error)
+	assert.EqualValues(t, 60, budget.Reserved)
+	for _, action := range []string{"settle", "reserve"} {
+		missing := service.SatelliteSyncRequest{Version: 1, Mode: "daily_quota", DailyQuota: []model.DailyQuotaOperation{{RequestID: "deleted-peer-" + action, UserID: user.Id + 999999, StartedAt: time.Now().Unix(), Revision: 1, Action: action, Amount: 5}}}
+		payload, err := common.Marshal(missing)
+		require.NoError(t, err)
+		response := send(service.SatelliteDailyQuotaPath, service.SatelliteDailyQuotaPath, payload, "")
+		require.Equal(t, http.StatusOK, response.Code)
+		var reply service.SatelliteSyncResponse
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &reply))
+		require.Len(t, reply.DailyQuota, 1)
+		if action == "settle" {
+			assert.Equal(t, "user_deleted", reply.DailyQuota[0].Code)
+		} else {
+			assert.Equal(t, "unavailable", reply.DailyQuota[0].Code)
+		}
+	}
+	for _, bad := range []string{`{"version":1,"mode":"logs"}`, `{"version":1,"mode":"daily_quota","accounting":[{}]}`, `{"version":1,"mode":"daily_quota","events":[{}]}`, `{"version":1,"mode":"daily_quota","instance":{}}`, `{"version":1,"mode":"daily_quota","daily_quota_version":-1}`} {
+		assert.Equal(t, http.StatusBadRequest, send(service.SatelliteDailyQuotaPath, service.SatelliteDailyQuotaPath, []byte(bad), "").Code)
+	}
+	requestBody.DailyQuota = make([]model.DailyQuotaOperation, 65)
+	tooMany, err := common.Marshal(requestBody)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, send(service.SatelliteDailyQuotaPath, service.SatelliteDailyQuotaPath, tooMany, "").Code)
+	assert.Equal(t, http.StatusRequestEntityTooLarge, send(service.SatelliteDailyQuotaPath, service.SatelliteDailyQuotaPath, []byte(strings.Repeat("x", (64<<10)+1)), "").Code)
+	assert.True(t, update(admin, `,"daily_quota_limit":0`))
+	require.NoError(t, model.DB.First(&stored, user.Id).Error)
+	assert.Zero(t, stored.DailyQuotaLimit)
 }

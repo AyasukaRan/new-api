@@ -504,6 +504,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 // recordChannelKeyFailoverFailure runs after mirror failover is exhausted. It
 // quarantines an upstream failure, independently of this request's retry budget.
 func recordChannelKeyFailoverFailure(c *gin.Context, channel *model.Channel, info *relaycommon.RelayInfo, apiErr *types.NewAPIError, observation *bool) {
+	if service.IsRequestParameterError(apiErr) {
+		return
+	}
 	if c == nil || c.Request == nil || c.Request.Context().Err() != nil || !service.HasChannelKeyFailover(c) ||
 		info == nil || info.IsChannelTest || info.TaskRelayInfo != nil || info.ApiKey == "" || channel == nil ||
 		observation == nil || *observation {
@@ -1210,6 +1213,9 @@ func executeTaskSubmissionWith(
 	task.PrivateData.ClientIP = common.RequestClientIP(c)
 	task.PrivateData.TrackTerminalMetric = true
 	task.PrivateData.Execution = service.TaskExecutionSnapshotFromContext(c)
+	if task.PrivateData.Execution != nil && !relayInfo.StartTime.IsZero() {
+		task.PrivateData.Execution.RequestStartedAt = relayInfo.StartTime.Unix()
+	}
 	task.PrivateData.UpstreamTaskID = result.UpstreamTaskID
 	task.PrivateData.BillingSource = relayInfo.BillingSource
 	task.PrivateData.SubscriptionId = relayInfo.SubscriptionId
@@ -1270,6 +1276,9 @@ func executeTaskSubmissionWith(
 		if c.Writer.Written() {
 			if settleErr := service.SettleBilling(c, relayInfo, result.Quota); settleErr != nil {
 				common.SysError(common.LogText("settle task billing error: %s", settleErr.Error()))
+				if relayInfo.BillingFundingCommitted {
+					service.LogTaskConsumption(c, relayInfo, task)
+				}
 				return nil, taskErr
 			}
 			service.LogTaskConsumption(c, relayInfo, task)
@@ -1288,6 +1297,9 @@ func executeTaskSubmissionWith(
 
 	if settleErr := service.SettleBilling(c, relayInfo, result.Quota); settleErr != nil {
 		common.SysError(common.LogText("settle task billing error: %s", settleErr.Error()))
+		if relayInfo.BillingFundingCommitted {
+			service.LogTaskConsumption(c, relayInfo, task)
+		}
 		taskErr = service.TaskErrorWrapperLocal(errors.New("failed to settle task billing"), "task_billing_settlement_failed", http.StatusInternalServerError)
 		diagnostics.failed("settle", "billing_error", taskErr, true)
 		return nil, taskErr
@@ -1409,6 +1421,8 @@ func decideTaskRetry(c *gin.Context, taskErr *taskdto.TaskError, retryTimes int)
 		stop.Reason = "task_accepted"
 	case requestplugin.Stopped(taskErr):
 		stop.Reason, stop.Source = "local_rejection", "plugin"
+	case service.IsRequestParameterError(taskSubmissionAPIError(taskErr)):
+		stop.Reason = "non_retryable_error"
 	case service.ShouldSkipRetryAfterChannelAffinityFailure(c):
 		stop.Reason, stop.Source = "strict_session", "session_rule"
 		if source := service.RequestPolicy(c).SessionModeSource; source != "" {

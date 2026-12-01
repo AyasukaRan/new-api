@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync"
@@ -16,9 +18,80 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/prometheus/client_golang/prometheus"
+	promdto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestPrometheusExportUsesLiveEventsAndIsolatedCredentials(t *testing.T) {
+	metricValue := func(metric prometheus.Metric) float64 {
+		var sample promdto.Metric
+		require.NoError(t, metric.Write(&sample))
+		if sample.Gauge != nil {
+			return sample.Gauge.GetValue()
+		}
+		return sample.GetCounter().GetValue()
+	}
+	const secret = "test-only-metrics-secret-at-least-32-characters"
+	t.Setenv("METRICS_TOKEN", secret)
+	old := exportedMetrics
+	p := newPrometheusMetrics(secret)
+	exportedMetrics = p
+	t.Cleanup(func() { exportedMetrics = old })
+	finish := BeginGatewayRequest(time.Now())
+	assert.Equal(t, 1.0, metricValue(p.active))
+	finish()
+	finish()
+	assert.Zero(t, metricValue(p.active), "finish must be idempotent")
+	assert.Equal(t, 1.0, metricValue(p.started))
+	p.recordResult(Sample{Model: "model-a", ChannelID: 2, LatencyMs: 3000, TtftMs: 500, HasTtft: true, OutputTokens: 250}, OutcomeSuccess)
+	p.recordResult(Sample{Model: "model-a", ChannelID: 2, LatencyMs: 10}, OutcomeIgnored)
+	p.recordUsage("model-a", 2, 1000, 250)
+	RecordBilledQuota("model-a", 2, 50)
+	RecordBilledQuota("model-a", 2, -10)
+	assert.Equal(t, 250.0, metricValue(p.output.WithLabelValues("model-a", "2")))
+	assert.Equal(t, 2.5, metricValue(p.generation.WithLabelValues("model-a", "2")))
+	assert.Equal(t, 1000.0, metricValue(p.tokens.WithLabelValues("model-a", "2", "input")))
+	assert.Equal(t, 50.0, metricValue(p.billed.WithLabelValues("model-a", "2")))
+	assert.Equal(t, 10.0, metricValue(p.refunded.WithLabelValues("model-a", "2")))
+	cacheInfo := &relaycommon.RelayInfo{OriginModelName: "cache-model"}
+	p.recordUsage("cache-model", 0, 100, 25)
+	RecordCacheUsage(cacheInfo, 800, 100, 60, 40, 0, true)
+	assert.Equal(t, 1000.0, metricValue(p.tokens.WithLabelValues("cache-model", "0", "input")), "exclusive input includes cached tokens once")
+	assert.Equal(t, 800.0, metricValue(p.cache.WithLabelValues("cache-model", "0", "read", "")))
+	assert.Equal(t, 60.0, metricValue(p.cache.WithLabelValues("cache-model", "0", "write", "5m")))
+	assert.Equal(t, 40.0, metricValue(p.cache.WithLabelValues("cache-model", "0", "write", "1h")))
+	RecordCacheUsage(cacheInfo, 20, 0, 0, 0, 0, false)
+	assert.Equal(t, 1000.0, metricValue(p.tokens.WithLabelValues("cache-model", "0", "input")), "inclusive input must not add cache twice")
+	// Unknown TTFT contributes no invented throughput observation.
+	p.recordResult(Sample{Model: "model-a", ChannelID: 2, LatencyMs: 3000, OutputTokens: 100}, OutcomeSuccess)
+	assert.Equal(t, 250.0, metricValue(p.output.WithLabelValues("model-a", "2")))
+	for _, tc := range []struct {
+		header string
+		status int
+	}{{"", 401}, {"Bearer api-key", 401}, {"Bearer " + secret, 200}} {
+		request := httptest.NewRequest(http.MethodGet, "/internal/metrics?token="+secret, nil)
+		request.Header.Set("Authorization", tc.header)
+		response := httptest.NewRecorder()
+		ServePrometheus(response, request)
+		assert.Equal(t, tc.status, response.Code)
+		assert.NotContains(t, response.Body.String(), secret)
+		if tc.status == 200 {
+			assert.Contains(t, response.Body.String(), `new_api_request_duration_seconds_count{channel="2",model="model-a"} 2`)
+			assert.Contains(t, response.Body.String(), `new_api_ttft_seconds_count{channel="2",model="model-a"} 1`)
+		}
+	}
+	// Cardinality overflow still counts traffic without retaining attacker names.
+	for i := range 129 {
+		p.recordUsage(fmt.Sprintf("extra-%d", i), 3, 1, 0)
+	}
+	assert.Greater(t, metricValue(p.tokens.WithLabelValues("other", "other", "input")), 0.0)
+	t.Setenv("METRICS_TOKEN", "")
+	response := httptest.NewRecorder()
+	ServePrometheus(response, httptest.NewRequest(http.MethodGet, "/internal/metrics", nil))
+	assert.Equal(t, http.StatusNotFound, response.Code)
+}
 
 func TestClassifyRelayOutcome(t *testing.T) {
 	canceled, cancel := context.WithCancel(context.Background())

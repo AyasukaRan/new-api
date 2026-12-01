@@ -1,0 +1,14 @@
+apiVersion: 1
+datasources:
+  - name: new-api Prometheus
+    uid: new-api-prometheus
+    type: prometheus
+    access: proxy
+    url: http://new-api-ran-prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      httpMethod: POST
+      timeInterval: 5s
+      queryTimeout: 30s
+      prometheusType: Prometheus
