@@ -142,7 +142,7 @@ func syncSatelliteExchange(ctx context.Context, mode string, reload bool) (int, 
 	case SatelliteSyncModeLogs:
 		request.Events, err = model.PendingSatelliteLogEvents(ctx, 64, 4<<20, "log")
 	case SatelliteSyncModeTraces:
-		request.Events, err = model.PendingSatelliteLogEvents(ctx, 64, 4<<20, "trace", "trace_chunk")
+		request.Events, err = model.PendingSatelliteLogEvents(ctx, 128, 4<<20, "trace", "trace_chunk")
 	default:
 		return 0, errors.New("unsupported satellite synchronization mode")
 	}
@@ -276,10 +276,10 @@ func runSatelliteSyncWorker(ctx context.Context, mode string) {
 	backoff := time.Second
 	for ctx.Err() == nil {
 		delay := time.Second
-		// Trace payloads are lower priority. Do not start another batch while
-		// completed model requests are still waiting to reach the primary.
+		// Yield while model logs need more than one batch. A small live queue
+		// must not starve trace delivery under continuous request traffic.
 		if mode == SatelliteSyncModeTraces {
-			pending, err := model.HasPendingSatelliteModelLogs(ctx)
+			pending, err := model.HasSatelliteModelLogBacklog(ctx)
 			if err != nil || pending {
 				if !waitSatelliteSync(ctx, time.Second) {
 					return
@@ -299,10 +299,8 @@ func runSatelliteSyncWorker(ctx context.Context, mode string) {
 			switch {
 			case mode == SatelliteSyncModeConfig:
 				delay = 10 * time.Second
-			case count > 0 && mode == SatelliteSyncModeLogs:
-				delay = 250 * time.Millisecond
 			case count > 0:
-				delay = 500 * time.Millisecond
+				delay = 250 * time.Millisecond
 			}
 		}
 		if !waitSatelliteSync(ctx, delay) {

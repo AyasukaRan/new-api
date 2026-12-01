@@ -212,7 +212,7 @@ func (b *traceObjectBuffer) Write(p []byte) {
 		return
 	}
 	needed := len(b.data) + len(p)
-	if needed > b.limit || !b.memory.grow(needed, b.limit) {
+	if common.RequestBodyDiskPressure() || needed > b.limit || !b.memory.grow(needed, b.limit) {
 		b.overflow = true
 		b.Close()
 		return
@@ -603,12 +603,17 @@ func (job *traceWriteJob) persist() {
 			body, complete := b.CompletePayload()
 			if complete {
 				body = redactor.scrub(body)
-				if conversation {
-					conversationBody = body
-				}
-				if err := model.StoreRequestTraceBody(leg.record, body, job.userID); err != nil {
-					common.SysError("failed to store complete request trace payload: " + err.Error())
+				if common.RequestBodyDiskPressure() {
+					b.degradeToEmergencyPreview()
 					complete = false
+				} else {
+					if conversation {
+						conversationBody = body
+					}
+					if err := model.StoreRequestTraceBody(leg.record, body, job.userID); err != nil {
+						common.SysError("failed to store complete request trace payload: " + err.Error())
+						complete = false
+					}
 				}
 			}
 			// Materialize the preview only when the complete body is unavailable.
@@ -618,6 +623,10 @@ func (job *traceWriteJob) persist() {
 			b.Close()
 		}
 		if leg.object != nil {
+			if common.RequestBodyDiskPressure() {
+				leg.object.overflow = true
+				leg.object.Close()
+			}
 			leg.record.BodySize = leg.object.total
 			leg.record.Truncated = leg.object.overflow
 			leg.record.ContentType = leg.objectContentType
@@ -974,11 +983,18 @@ func StartRequestTraceCleanup() {
 
 func cleanupExpiredRequestTraces() {
 	days := common.RequestTraceRetentionDays
+	satellite := common.IsSatellite()
+	// Satellites retain a local delivery buffer, not a second long-term archive.
+	// The primary keeps its configured retention; unacknowledged payloads below
+	// still pin the cutoff, including their entire shared chunk day bucket.
+	if satellite && (days <= 0 || days > 1) {
+		days = 1
+	}
 	if days <= 0 {
 		return
 	}
 	cutoff := time.Now().AddDate(0, 0, -days).Unix()
-	if common.IsSatellite() {
+	if satellite {
 		var err error
 		cutoff, err = model.SatelliteTraceCleanupCutoff(context.Background(), cutoff)
 		if err != nil {
@@ -988,7 +1004,9 @@ func cleanupExpiredRequestTraces() {
 	}
 	// Objects first: a row deleted before its payload would leave the payload
 	// with nothing pointing at it, and object storage has no other index.
-	if ObjectStoreEnabled() {
+	// Imported primary traces share these object keys. Only the primary owns
+	// object expiry; deleting a satellite's local row must not remove its archive.
+	if !satellite && ObjectStoreEnabled() {
 		keys, err := model.RequestTraceObjectKeysBefore(cutoff)
 		if err != nil {
 			common.SysError("failed to list expiring request trace payloads: " + err.Error())

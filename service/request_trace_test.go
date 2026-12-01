@@ -17,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -677,4 +678,182 @@ func TestObjectCapturableRequiresAConfiguredStore(t *testing.T) {
 	assert.False(t, ObjectStoreEnabled(), "test process has no object store configured")
 	assert.False(t, objectCapturable("audio/mpeg"))
 	assert.False(t, objectCapturable("application/json"))
+}
+
+func TestTraceDiskPressureKeepsBoundedPreviewAndRelayBytes(t *testing.T) {
+	previousPressure := common.RequestBodyDiskPressure()
+	common.ObserveRequestBodyDiskSpace(common.DiskSpaceInfo{Total: 20 << 30, Free: 10 << 30})
+	t.Cleanup(func() {
+		free := uint64(10 << 30)
+		if previousPressure {
+			free = 1 << 30
+		}
+		common.ObserveRequestBodyDiskSpace(common.DiskSpaceInfo{Total: 20 << 30, Free: free})
+	})
+	buffer := newTraceCaptureBuffer(4 << 20)
+	t.Cleanup(buffer.Close)
+	prefix := "HEAD" + strings.Repeat("x", tracePreviewBytes+1024)
+	buffer.Write([]byte(prefix))
+	path := buffer.filePath
+	require.NotEmpty(t, path)
+	common.ObserveRequestBodyDiskSpace(common.DiskSpaceInfo{Total: 20 << 30, Free: 1 << 30})
+	tail := strings.Repeat("y", 4096) + "TAIL"
+	tee := &traceBodyTee{ReadCloser: io.NopCloser(strings.NewReader(tail)), collector: &requestTraceCollector{}, sink: buffer}
+	relayed, err := io.ReadAll(tee)
+	require.NoError(t, err)
+	assert.Equal(t, tail, string(relayed))
+	preview, size, truncated := buffer.Payload()
+	assert.EqualValues(t, len(prefix)+len(tail), size)
+	assert.True(t, truncated)
+	assert.True(t, strings.HasPrefix(preview, "HEAD"))
+	assert.True(t, strings.HasSuffix(preview, "TAIL"))
+	assert.LessOrEqual(t, len(preview), (2<<10)+100)
+	assert.Empty(t, buffer.filePath)
+	_, err = os.Stat(path)
+	assert.True(t, os.IsNotExist(err), "pressure must release the spool and its reserved slot")
+	_, complete := buffer.CompletePayload()
+	assert.False(t, complete)
+
+	fresh := newTraceCaptureBuffer(4 << 20)
+	t.Cleanup(fresh.Close)
+	fresh.Write([]byte(prefix))
+	assert.Empty(t, fresh.filePath, "low disk capture must never create a full spool")
+	object := newTraceObjectBuffer(4 << 20)
+	t.Cleanup(object.Close)
+	object.Write([]byte(prefix))
+	assert.True(t, object.overflow)
+	assert.Empty(t, object.data)
+	assert.EqualValues(t, len(prefix), object.total)
+
+	common.ObserveRequestBodyDiskSpace(common.DiskSpaceInfo{Total: 20 << 30, Free: 10 << 30})
+	recovered := newTraceCaptureBuffer(4 << 20)
+	t.Cleanup(recovered.Close)
+	recovered.Write([]byte("new request after recovery"))
+	body, complete := recovered.CompletePayload()
+	assert.True(t, complete)
+	assert.Equal(t, "new request after recovery", body)
+	_, complete = buffer.CompletePayload()
+	assert.False(t, complete, "recovery cannot make previously discarded bytes complete")
+}
+
+func TestTraceWriterDiskPressureAvoidsQueuedChunksAndObjects(t *testing.T) {
+	previousPressure := common.RequestBodyDiskPressure()
+	common.ObserveRequestBodyDiskSpace(common.DiskSpaceInfo{Total: 20 << 30, Free: 10 << 30})
+	t.Cleanup(func() {
+		free := uint64(10 << 30)
+		if previousPressure {
+			free = 1 << 30
+		}
+		common.ObserveRequestBodyDiskSpace(common.DiskSpaceInfo{Total: 20 << 30, Free: free})
+	})
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	driver, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, driver.Close()) })
+	require.NoError(t, db.AutoMigrate(&model.RequestTrace{}, &model.RequestTracePayloadChunk{}))
+	previous := model.LOG_DB
+	model.LOG_DB = db
+	t.Cleanup(func() { model.LOG_DB = previous })
+
+	secret := "sk-queued-private-token"
+	payload := "HEAD " + secret + strings.Repeat("x", tracePreviewBytes+1024) + " TAIL"
+	buffer := newTraceCaptureBuffer(4 << 20)
+	buffer.Write([]byte(payload))
+	path := buffer.filePath
+	require.NotEmpty(t, path)
+	object := newTraceObjectBuffer(4 << 20)
+	object.Write([]byte(payload))
+	require.NotEmpty(t, object.data)
+	job := traceWriteJob{secrets: []string{secret}, legs: []*traceLeg{
+		{buffer: buffer, record: &model.RequestTrace{TraceId: "low-disk", Seq: 0}},
+		{object: object, objectContentType: "audio/mpeg", record: &model.RequestTrace{TraceId: "low-disk", Seq: 1}},
+	}}
+	t.Cleanup(job.close)
+	common.ObserveRequestBodyDiskSpace(common.DiskSpaceInfo{Total: 20 << 30, Free: 1 << 30})
+	job.persist()
+	var saved []model.RequestTrace
+	require.NoError(t, db.Order("seq").Find(&saved).Error)
+	require.Len(t, saved, 2)
+	assert.True(t, saved[0].Truncated)
+	assert.EqualValues(t, len(payload), saved[0].BodySize)
+	assert.LessOrEqual(t, len(saved[0].Body), (2<<10)+100)
+	assert.NotContains(t, saved[0].Body, secret)
+	assert.Contains(t, saved[0].Body, redactedPlaceholder)
+	assert.Empty(t, saved[0].BodyEncoding)
+	assert.True(t, saved[1].Truncated)
+	assert.EqualValues(t, len(payload), saved[1].BodySize)
+	assert.Empty(t, saved[1].ObjectKey)
+	assert.Empty(t, object.data)
+	var chunks int64
+	require.NoError(t, db.Model(&model.RequestTracePayloadChunk{}).Count(&chunks).Error)
+	assert.Zero(t, chunks, "queued diagnostic bodies must not add chunks after pressure starts")
+	_, err = os.Stat(path)
+	assert.True(t, os.IsNotExist(err))
+}
+
+func TestSatelliteTraceRetentionKeepsPendingAndPrimaryArchive(t *testing.T) {
+	db := useProviderPluginDatabase(t)
+	tables := []any{&model.RequestTrace{}, &model.RequestTracePayloadChunk{}, &model.SatelliteLogOutbox{}}
+	require.NoError(t, db.AutoMigrate(tables...))
+	t.Cleanup(func() { require.NoError(t, db.Migrator().DropTable(tables...)) })
+	previousDays := common.RequestTraceRetentionDays
+	t.Cleanup(func() { common.RequestTraceRetentionDays = previousDays })
+	common.RequestTraceRetentionDays = 365
+	t.Setenv("SATELLITE_ROLE", "")
+	base := time.Now().Add(-72 * time.Hour).Truncate(24 * time.Hour).Unix()
+	const day = int64(24 * 60 * 60)
+	traces := []model.RequestTrace{
+		{TraceId: "old-acknowledged", CreatedAt: base - 4*day, ObjectKey: "traces/shared-old-object"},
+		{TraceId: "old-pending", CreatedAt: base + 3600, ObjectKey: "traces/shared-pending-object"},
+		{TraceId: "recent", CreatedAt: time.Now().Add(-2 * time.Hour).Unix()},
+	}
+	require.NoError(t, db.Create(&traces).Error)
+	chunks := []model.RequestTracePayloadChunk{
+		{Owner: "u:1", Bucket: base - 4*day, Digest: "old-acknowledged", Size: 3, Data: "old"},
+		{Owner: "u:1", Bucket: base, Digest: "old-pending", Size: 7, Data: "pending"},
+	}
+	require.NoError(t, db.Create(&chunks).Error)
+	pending := model.SatelliteLogOutbox{Kind: "trace", SourceID: "pending-source", Payload: "{}", CreatedAt: base + 3600}
+	require.NoError(t, db.Create(&pending).Error)
+	cleanupExpiredRequestTraces()
+	var count int64
+	require.NoError(t, db.Model(&model.RequestTrace{}).Count(&count).Error)
+	assert.EqualValues(t, 3, count, "primary keeps the configured 365-day archive")
+	assert.Equal(t, 365, common.RequestTraceRetentionDays)
+
+	// Any accidental object deletion either hits this server or fails before
+	// deleting the local row. Both outcomes fail the assertions below.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("satellite cleanup must not delete an object shared by the primary")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(server.Close)
+	previousObjectClient := objectStore()
+	endpoint := server.URL
+	objectStoreClient = s3.New(s3.Options{BaseEndpoint: &endpoint, Region: "us-east-1", HTTPClient: server.Client()})
+	t.Cleanup(func() { objectStoreClient = previousObjectClient })
+	t.Setenv("SATELLITE_ROLE", "satellite")
+	cleanupExpiredRequestTraces()
+	var remaining []string
+	require.NoError(t, db.Model(&model.RequestTrace{}).Order("trace_id").Pluck("trace_id", &remaining).Error)
+	assert.Equal(t, []string{"old-pending", "recent"}, remaining)
+	var remainingChunks []model.RequestTracePayloadChunk
+	require.NoError(t, db.Find(&remainingChunks).Error)
+	require.Len(t, remainingChunks, 1)
+	assert.Equal(t, "old-pending", remainingChunks[0].Digest)
+	var preserved model.SatelliteLogOutbox
+	require.NoError(t, db.First(&preserved, pending.ID).Error)
+	assert.Equal(t, pending.Payload, preserved.Payload, "cleanup must not rewrite unacknowledged delivery bytes")
+	assert.Equal(t, 365, common.RequestTraceRetentionDays, "the local cap must not modify the shared option")
+
+	require.NoError(t, model.AcknowledgeSatelliteLogEvents(t.Context(), []int64{pending.ID}))
+	common.RequestTraceRetentionDays = 0
+	cleanupExpiredRequestTraces()
+	remaining = nil
+	require.NoError(t, db.Model(&model.RequestTrace{}).Pluck("trace_id", &remaining).Error)
+	assert.Equal(t, []string{"recent"}, remaining, "satellite expiry remains bounded even when primary expiry is disabled")
+	require.NoError(t, db.Model(&model.RequestTracePayloadChunk{}).Count(&count).Error)
+	assert.Zero(t, count, "only fully acknowledged, closed chunk days expire locally")
+	assert.Zero(t, common.RequestTraceRetentionDays)
 }

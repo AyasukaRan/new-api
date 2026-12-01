@@ -267,14 +267,27 @@ func TestSatelliteLogDeliveryDatabaseMatrix(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, priorityEvents, 1)
 			assert.Equal(t, strconv.Itoa(priorityLog.Id), priorityEvents[0].SourceID)
-			hasLogs, err := HasPendingSatelliteModelLogs(ctx)
+			hasLogs, err := HasSatelliteModelLogBacklog(ctx)
 			require.NoError(t, err)
-			assert.True(t, hasLogs)
+			assert.False(t, hasLogs, "one live request must not starve trace delivery")
+			var backlog []SatelliteLogOutbox
+			for index := range 64 {
+				backlog = append(backlog, SatelliteLogOutbox{Kind: "log", SourceID: "fairness-extra-" + strconv.Itoa(index), CreatedAt: 301, Payload: `{}`})
+			}
+			require.NoError(t, db.Create(&backlog).Error)
+			hasLogs, err = HasSatelliteModelLogBacklog(ctx)
+			require.NoError(t, err)
+			assert.True(t, hasLogs, "more than one 64-event model log batch gets priority")
+			require.NoError(t, db.Delete(&backlog[0]).Error)
+			hasLogs, err = HasSatelliteModelLogBacklog(ctx)
+			require.NoError(t, err)
+			assert.False(t, hasLogs, "exactly one model log batch can run beside trace delivery")
+			require.NoError(t, db.Where("source_id LIKE ?", "fairness-extra-%").Delete(&SatelliteLogOutbox{}).Error)
 			queue, err := SatelliteLogQueueStates(ctx)
 			require.NoError(t, err)
 			assert.Contains(t, queue, SatelliteLogQueueState{Kind: "log", PendingCount: 1, OldestPendingAt: 300})
 			require.NoError(t, AcknowledgeSatelliteLogEvents(ctx, []int64{priorityEvents[0].ID}))
-			hasLogs, err = HasPendingSatelliteModelLogs(ctx)
+			hasLogs, err = HasSatelliteModelLogBacklog(ctx)
 			require.NoError(t, err)
 			assert.False(t, hasLogs)
 			traceEvents, err := PendingSatelliteLogEvents(ctx, 128, 4<<20, "trace", "trace_chunk")
@@ -283,12 +296,48 @@ func TestSatelliteLogDeliveryDatabaseMatrix(t *testing.T) {
 			require.NoError(t, db.Where("id = ?", trace.Id).Delete(&RequestTrace{}).Error)
 			require.NoError(t, db.Where("owner = ?", "u:7").Delete(&RequestTracePayloadChunk{}).Error)
 			t.Setenv("SATELLITE_ROLE", "primary")
+			// A malformed final event must roll back every earlier payload and
+			// receipt, while retaining the sender's complete unacknowledged queue.
+			invalidBatch := append([]SatelliteLogEvent(nil), traceEvents...)
+			invalidBatch = append(invalidBatch, SatelliteLogEvent{ID: 9002, Kind: "trace", SourceID: "9002", Payload: []byte(`{}`)})
+			require.Error(t, ImportSatelliteTraceEvents(ctx, "test-us2", invalidBatch))
+			require.NoError(t, db.Model(&RequestTrace{}).Where("trace_id = ?", trace.TraceId).Count(&count).Error)
+			assert.Zero(t, count)
+			require.NoError(t, db.Model(&RequestTracePayloadChunk{}).Where("owner = ?", "u:7").Count(&count).Error)
+			assert.Zero(t, count)
+			require.NoError(t, db.Model(&SatelliteLogReceipt{}).Where("source_node = ? AND kind IN ?", "test-us2", []string{"trace", "trace_chunk"}).Count(&count).Error)
+			assert.Zero(t, count)
+			require.NoError(t, db.Model(&SatelliteLogOutbox{}).Count(&count).Error)
+			assert.EqualValues(t, len(traceEvents), count)
+			require.Error(t, ImportSatelliteTraceEvents(ctx, "test-us2", events), "the trace path cannot import model logs")
+			require.NoError(t, ImportSatelliteTraceEvents(ctx, "test-us2", traceEvents))
+			// The sender may miss the ACK after the entire transaction commits.
+			require.NoError(t, ImportSatelliteTraceEvents(ctx, "test-us2", traceEvents))
 			var ack []int64
 			for _, event := range traceEvents {
-				require.NoError(t, ImportSatelliteLogEvent(ctx, "test-us2", event))
-				require.NoError(t, ImportSatelliteLogEvent(ctx, "test-us2", event))
+				require.NoError(t, ImportSatelliteLogEvent(ctx, "test-us2", event), "legacy single-event replay remains compatible")
 				ack = append(ack, event.ID)
 			}
+			require.NoError(t, db.Model(&SatelliteLogReceipt{}).Where("source_node = ? AND kind IN ?", "test-us2", []string{"trace", "trace_chunk"}).Count(&count).Error)
+			assert.EqualValues(t, len(traceEvents), count)
+
+			newTrace := satelliteTraceRecord{RequestTrace: RequestTrace{Id: 9002, TraceId: "batch-conflict-rollback", Seq: 0, CreatedAt: 201, Body: "diagnostic"}}
+			newPayload, err := common.Marshal(newTrace)
+			require.NoError(t, err)
+			conflictingTrace := traceEvents[len(traceEvents)-1]
+			require.Equal(t, "trace", conflictingTrace.Kind)
+			var changedTrace satelliteTraceRecord
+			require.NoError(t, common.Unmarshal(conflictingTrace.Payload, &changedTrace))
+			changedTrace.Headers = `{"changed":true}`
+			conflictingTrace.Payload, err = common.Marshal(changedTrace)
+			require.NoError(t, err)
+			require.Error(t, ImportSatelliteTraceEvents(ctx, "test-us2", []SatelliteLogEvent{
+				{ID: 9002, Kind: "trace", SourceID: "9002", Payload: newPayload}, conflictingTrace,
+			}))
+			require.NoError(t, db.Model(&RequestTrace{}).Where("trace_id = ?", newTrace.TraceId).Count(&count).Error)
+			assert.Zero(t, count, "a replay hash conflict must not leave preceding traces committed")
+			require.NoError(t, db.Model(&SatelliteLogReceipt{}).Where("source_node = ? AND kind = ? AND source_id = ?", "test-us2", "trace", "9002").Count(&count).Error)
+			assert.Zero(t, count)
 			stored, err := GetRequestTraceLegContext(ctx, trace.TraceId, trace.Seq)
 			require.NoError(t, err)
 			assert.Equal(t, body, stored.Body)

@@ -69,6 +69,7 @@ type traceCaptureBuffer struct {
 	preview   *traceBuffer
 	memory    traceBufferReservation
 	emergency bool
+	degraded  bool
 	limit     int64
 	file      *os.File
 	filePath  string
@@ -85,28 +86,15 @@ func (b *traceCaptureBuffer) Write(p []byte) {
 	if len(p) == 0 {
 		return
 	}
+	if common.RequestBodyDiskPressure() {
+		b.degradeToEmergencyPreview()
+	}
 	limit := b.preview.headCap + b.preview.tailCap
 	want := int(min(int64(limit), b.preview.total+int64(len(p))))
-	if !b.emergency && !b.memory.grow(want, limit) {
-		// A rejected large buffer releases its small-body reservation as it
-		// degrades. Keep at most 2 KiB from a separate emergency budget.
-		old := b.preview
-		b.memory.release()
-		size := 0
-		select {
-		case traceEmergencyPreviews <- struct{}{}:
-			b.emergency = true
-			size = min(2<<10, limit)
-		default:
-		}
-		b.preview = &traceBuffer{headCap: size / 2, tailCap: size - size/2, allocationLimit: size}
-		b.preview.Write(old.head)
-		b.preview.Write(old.tail)
-		b.preview.total = old.total
-		b.failed = true
-		b.closeSpool()
+	if !b.degraded && !b.memory.grow(want, limit) {
+		b.degradeToEmergencyPreview()
 	}
-	if !b.emergency {
+	if !b.degraded {
 		b.preview.allocationLimit = int(b.memory)
 	}
 	defer b.preview.Write(p)
@@ -157,6 +145,29 @@ func (b *traceCaptureBuffer) Write(p []byte) {
 	}
 }
 
+// Both disk and memory pressure retain only a bounded diagnostic preview.
+func (b *traceCaptureBuffer) degradeToEmergencyPreview() {
+	if b.degraded {
+		return
+	}
+	b.degraded, b.failed = true, true
+	old := b.preview
+	b.memory.release()
+	size := 0
+	select {
+	case traceEmergencyPreviews <- struct{}{}:
+		b.emergency = true
+		size = min(2<<10, old.headCap+old.tailCap)
+	default:
+	}
+	b.preview = &traceBuffer{headCap: size / 2, tailCap: size - size/2, allocationLimit: size}
+	b.preview.Write(old.head)
+	b.preview.Write(old.tail[old.tailStart:])
+	b.preview.Write(old.tail[:old.tailStart])
+	b.preview.total = old.total
+	b.closeSpool()
+}
+
 func (b *traceCaptureBuffer) Payload() (string, int64, bool) {
 	return b.payload(nil)
 }
@@ -170,6 +181,9 @@ func (b *traceCaptureBuffer) payload(redactor *requestTraceCollector) (string, i
 // over-limit body leaves the head/tail preview available, never a false claim
 // that a partial payload is complete.
 func (b *traceCaptureBuffer) CompletePayload() (string, bool) {
+	if common.RequestBodyDiskPressure() {
+		b.degradeToEmergencyPreview()
+	}
 	if b.failed {
 		return "", false
 	}

@@ -167,7 +167,11 @@ func attachRequestBody(c *gin.Context, other *LogOther) {
 		return
 	}
 	defer reader.Close()
-	body, err := io.ReadAll(io.LimitReader(reader, maxLoggedRequestBodyBytes))
+	limit := int64(maxLoggedRequestBodyBytes)
+	if common.RequestBodyDiskPressure() {
+		limit = 2 << 10
+	}
+	body, err := io.ReadAll(io.LimitReader(reader, limit))
 	if err != nil || len(body) == 0 {
 		return
 	}

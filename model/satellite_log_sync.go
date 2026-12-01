@@ -202,10 +202,10 @@ func PendingSatelliteLogEvents(ctx context.Context, limit, maxBytes int, kinds .
 	return events, nil
 }
 
-func HasPendingSatelliteModelLogs(ctx context.Context) (bool, error) {
+func HasSatelliteModelLogBacklog(ctx context.Context) (bool, error) {
 	var ids []int64
 	err := satelliteLogStore(LOG_DB).WithContext(ctx).Model(&SatelliteLogOutbox{}).
-		Where("kind = ?", "log").Limit(1).Pluck("id", &ids).Error
+		Where("kind = ?", "log").Order("id").Offset(64).Limit(1).Pluck("id", &ids).Error
 	return len(ids) > 0, err
 }
 
@@ -269,107 +269,15 @@ func ImportSatelliteLogEvent(ctx context.Context, sourceNode string, event Satel
 	if common.IsSatellite() || common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		return errors.New("satellite log receiver requires a primary transactional log database")
 	}
-	if sourceNode == "" || len(sourceNode) > 64 || strings.ContainsAny(sourceNode, "\x00\r\n") ||
-		event.ID <= 0 || event.SourceID == "" || len(event.SourceID) > 64 || len(event.Payload) == 0 || len(event.Payload) > SatelliteLogEventMaxBytes {
-		return errors.New("invalid satellite log event")
+	if err := validateSatelliteLogEvent(sourceNode, event); err != nil {
+		return err
 	}
-	if event.Kind != "log" && event.Kind != "trace" && event.Kind != "trace_chunk" {
-		return errors.New("unsupported satellite log event kind")
-	}
-	digest := sha256.Sum256(event.Payload)
-	receipt := SatelliteLogReceipt{SourceNode: sourceNode, Kind: event.Kind, SourceID: event.SourceID,
-		PayloadHash: hex.EncodeToString(digest[:]), CreatedAt: common.GetTimestamp()}
 	var importedLog *Log
 	var importedTrace *RequestTrace
 	err := satelliteLogStore(LOG_DB).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		claim := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&receipt)
-		if claim.Error != nil {
-			return claim.Error
-		}
-		if claim.RowsAffected == 0 {
-			var previous SatelliteLogReceipt
-			if err := tx.Where("source_node = ? AND kind = ? AND source_id = ?", sourceNode, event.Kind, event.SourceID).First(&previous).Error; err != nil {
-				return err
-			}
-			if previous.PayloadHash != receipt.PayloadHash {
-				return errors.New("satellite log event conflicts with a stored receipt")
-			}
-			if event.Kind == "log" {
-				var row Log
-				if err := tx.First(&row, previous.TargetID).Error; err != nil {
-					// An acknowledged source may outlive the main node's retention.
-					if errors.Is(err, gorm.ErrRecordNotFound) {
-						return nil
-					}
-					return err
-				}
-				importedLog = &row
-			}
-			return nil
-		}
-		switch event.Kind {
-		case "log":
-			var row Log
-			if common.Unmarshal(event.Payload, &row) != nil || row.Id <= 0 || strconv.Itoa(row.Id) != event.SourceID || len(row.RequestId) > 64 || len(row.UpstreamRequestId) > 128 || row.CreatedAt <= 0 || row.UserId < 0 {
-				return errors.New("invalid satellite log payload")
-			}
-			row.Id = 0
-			ensureLogNodeName(&row, sourceNode)
-			if err := tx.Create(&row).Error; err != nil {
-				return err
-			}
-			receipt.TargetID, importedLog = row.Id, &row
-		case "trace":
-			var record satelliteTraceRecord
-			if common.Unmarshal(event.Payload, &record) != nil || record.Id <= 0 || strconv.Itoa(record.Id) != event.SourceID || record.TraceId == "" || len(record.TraceId) > 64 || record.Seq < 0 || record.CreatedAt <= 0 || len(record.Body) > requestTraceBodyMaxBytes || record.BodySize < 0 {
-				return errors.New("invalid satellite trace payload")
-			}
-			row := record.RequestTrace
-			row.Id, row.BodyEncoding = 0, record.BodyEncoding
-			row.ConversationKey, row.ConversationParentKey = record.ConversationKey, record.ConversationParentKey
-			row.ConversationTurnKey, row.ConversationParentTurnKey = record.ConversationTurnKey, record.ConversationParentTurnKey
-			row.ConversationAgent, row.ConversationUserId = record.ConversationAgent, record.ConversationUserId
-			row.ConversationClient, row.ConversationGreeting = record.ConversationClient, record.ConversationGreeting
-			row.ConversationTitle, row.ConversationModel = record.ConversationTitle, record.ConversationModel
-			if row.BodyEncoding != "" && row.BodyEncoding != requestTraceChunksEncoding {
-				return errors.New("unsupported satellite trace encoding")
-			}
-			if err := tx.Create(&row).Error; err != nil {
-				return err
-			}
-			receipt.TargetID, importedTrace = row.Id, &row
-		case "trace_chunk":
-			var row RequestTracePayloadChunk
-			if common.Unmarshal(event.Payload, &row) != nil || row.Owner == "" || len(row.Owner) > 72 || row.Bucket < 0 || row.Bucket%requestTraceBucketSeconds != 0 || len(row.Digest) != 64 || row.Size <= 0 || row.Size > requestTraceChunkMaxBytes || len(row.Data) > 64<<10 {
-				return errors.New("invalid satellite trace chunk payload")
-			}
-			identity := requestTraceDigest([]byte(row.Owner + "/" + strconv.FormatInt(row.Bucket, 10) + "/" + row.Digest))
-			if identity != event.SourceID {
-				return errors.New("invalid satellite trace chunk identity")
-			}
-			compressed, err := base64.StdEncoding.DecodeString(row.Data)
-			if err != nil {
-				return errors.New("invalid satellite trace chunk encoding")
-			}
-			reader, err := gzip.NewReader(bytes.NewReader(compressed))
-			if err != nil {
-				return errors.New("invalid satellite trace chunk compression")
-			}
-			body, readErr := io.ReadAll(io.LimitReader(reader, requestTraceChunkMaxBytes+1))
-			closeErr := reader.Close()
-			if readErr != nil || closeErr != nil || len(body) != row.Size || requestTraceDigest(body) != row.Digest {
-				return errors.New("satellite trace chunk integrity check failed")
-			}
-			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
-				return err
-			}
-		}
-		if importedLog != nil && DB == LOG_DB {
-			if err := projectSatelliteLogQuota(tx, sourceNode, event.SourceID, importedLog); err != nil {
-				return err
-			}
-		}
-		return tx.Model(&SatelliteLogReceipt{}).Where("source_node = ? AND kind = ? AND source_id = ?", sourceNode, event.Kind, event.SourceID).Update("target_id", receipt.TargetID).Error
+		var err error
+		importedLog, importedTrace, err = importSatelliteLogEventTx(tx, sourceNode, event)
+		return err
 	})
 	if err != nil {
 		return errors.New("satellite log import failed")
@@ -393,6 +301,158 @@ func ImportSatelliteLogEvent(ctx context.Context, sourceNode string, event Satel
 		NotifyRetryTraceLogs([]*RequestTrace{importedTrace})
 	}
 	return nil
+}
+
+func validateSatelliteLogEvent(sourceNode string, event SatelliteLogEvent) error {
+	if sourceNode == "" || len(sourceNode) > 64 || strings.ContainsAny(sourceNode, "\x00\r\n") ||
+		event.ID <= 0 || event.SourceID == "" || len(event.SourceID) > 64 || len(event.Payload) == 0 || len(event.Payload) > SatelliteLogEventMaxBytes {
+		return errors.New("invalid satellite log event")
+	}
+	if event.Kind != "log" && event.Kind != "trace" && event.Kind != "trace_chunk" {
+		return errors.New("unsupported satellite log event kind")
+	}
+	return nil
+}
+
+// ImportSatelliteTraceEvents commits one bounded payload batch before any ACK
+// or live notification. Model logs retain their independent accounting path.
+func ImportSatelliteTraceEvents(ctx context.Context, sourceNode string, events []SatelliteLogEvent) error {
+	if common.IsSatellite() || common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		return errors.New("satellite log receiver requires a primary transactional log database")
+	}
+	if len(events) > 128 {
+		return errors.New("too many satellite trace events")
+	}
+	for _, event := range events {
+		if event.Kind != "trace" && event.Kind != "trace_chunk" {
+			return errors.New("unsupported satellite trace event kind")
+		}
+		if err := validateSatelliteLogEvent(sourceNode, event); err != nil {
+			return err
+		}
+	}
+	if len(events) == 0 {
+		return nil
+	}
+	traces := make([]*RequestTrace, 0, len(events))
+	err := satelliteLogStore(LOG_DB).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for _, event := range events {
+			_, trace, err := importSatelliteLogEventTx(tx, sourceNode, event)
+			if err != nil {
+				return err
+			}
+			if trace != nil {
+				traces = append(traces, trace)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return errors.New("satellite trace import failed")
+	}
+	NotifyRetryTraceLogs(traces)
+	return nil
+}
+
+func importSatelliteLogEventTx(tx *gorm.DB, sourceNode string, event SatelliteLogEvent) (*Log, *RequestTrace, error) {
+	digest := sha256.Sum256(event.Payload)
+	receipt := SatelliteLogReceipt{SourceNode: sourceNode, Kind: event.Kind, SourceID: event.SourceID,
+		PayloadHash: hex.EncodeToString(digest[:]), CreatedAt: common.GetTimestamp()}
+	var importedLog *Log
+	var importedTrace *RequestTrace
+	claim := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&receipt)
+	if claim.Error != nil {
+		return nil, nil, claim.Error
+	}
+	if claim.RowsAffected == 0 {
+		var previous SatelliteLogReceipt
+		if err := tx.Where("source_node = ? AND kind = ? AND source_id = ?", sourceNode, event.Kind, event.SourceID).First(&previous).Error; err != nil {
+			return nil, nil, err
+		}
+		if previous.PayloadHash != receipt.PayloadHash {
+			return nil, nil, errors.New("satellite log event conflicts with a stored receipt")
+		}
+		if event.Kind == "log" {
+			var row Log
+			if err := tx.First(&row, previous.TargetID).Error; err != nil {
+				// An acknowledged source may outlive the main node's retention.
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return importedLog, importedTrace, nil
+				}
+				return nil, nil, err
+			}
+			importedLog = &row
+		}
+		return importedLog, importedTrace, nil
+	}
+	switch event.Kind {
+	case "log":
+		var row Log
+		if common.Unmarshal(event.Payload, &row) != nil || row.Id <= 0 || strconv.Itoa(row.Id) != event.SourceID || len(row.RequestId) > 64 || len(row.UpstreamRequestId) > 128 || row.CreatedAt <= 0 || row.UserId < 0 {
+			return nil, nil, errors.New("invalid satellite log payload")
+		}
+		row.Id = 0
+		ensureLogNodeName(&row, sourceNode)
+		if err := tx.Create(&row).Error; err != nil {
+			return nil, nil, err
+		}
+		receipt.TargetID, importedLog = row.Id, &row
+	case "trace":
+		var record satelliteTraceRecord
+		if common.Unmarshal(event.Payload, &record) != nil || record.Id <= 0 || strconv.Itoa(record.Id) != event.SourceID || record.TraceId == "" || len(record.TraceId) > 64 || record.Seq < 0 || record.CreatedAt <= 0 || len(record.Body) > requestTraceBodyMaxBytes || record.BodySize < 0 {
+			return nil, nil, errors.New("invalid satellite trace payload")
+		}
+		row := record.RequestTrace
+		row.Id, row.BodyEncoding = 0, record.BodyEncoding
+		row.ConversationKey, row.ConversationParentKey = record.ConversationKey, record.ConversationParentKey
+		row.ConversationTurnKey, row.ConversationParentTurnKey = record.ConversationTurnKey, record.ConversationParentTurnKey
+		row.ConversationAgent, row.ConversationUserId = record.ConversationAgent, record.ConversationUserId
+		row.ConversationClient, row.ConversationGreeting = record.ConversationClient, record.ConversationGreeting
+		row.ConversationTitle, row.ConversationModel = record.ConversationTitle, record.ConversationModel
+		if row.BodyEncoding != "" && row.BodyEncoding != requestTraceChunksEncoding {
+			return nil, nil, errors.New("unsupported satellite trace encoding")
+		}
+		if err := tx.Create(&row).Error; err != nil {
+			return nil, nil, err
+		}
+		receipt.TargetID, importedTrace = row.Id, &row
+	case "trace_chunk":
+		var row RequestTracePayloadChunk
+		if common.Unmarshal(event.Payload, &row) != nil || row.Owner == "" || len(row.Owner) > 72 || row.Bucket < 0 || row.Bucket%requestTraceBucketSeconds != 0 || len(row.Digest) != 64 || row.Size <= 0 || row.Size > requestTraceChunkMaxBytes || len(row.Data) > 64<<10 {
+			return nil, nil, errors.New("invalid satellite trace chunk payload")
+		}
+		identity := requestTraceDigest([]byte(row.Owner + "/" + strconv.FormatInt(row.Bucket, 10) + "/" + row.Digest))
+		if identity != event.SourceID {
+			return nil, nil, errors.New("invalid satellite trace chunk identity")
+		}
+		compressed, err := base64.StdEncoding.DecodeString(row.Data)
+		if err != nil {
+			return nil, nil, errors.New("invalid satellite trace chunk encoding")
+		}
+		reader, err := gzip.NewReader(bytes.NewReader(compressed))
+		if err != nil {
+			return nil, nil, errors.New("invalid satellite trace chunk compression")
+		}
+		body, readErr := io.ReadAll(io.LimitReader(reader, requestTraceChunkMaxBytes+1))
+		closeErr := reader.Close()
+		if readErr != nil || closeErr != nil || len(body) != row.Size || requestTraceDigest(body) != row.Digest {
+			return nil, nil, errors.New("satellite trace chunk integrity check failed")
+		}
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
+			return nil, nil, err
+		}
+	}
+	if importedLog != nil && DB == LOG_DB {
+		if err := projectSatelliteLogQuota(tx, sourceNode, event.SourceID, importedLog); err != nil {
+			return nil, nil, err
+		}
+	}
+	// Chunks use their composite identity; their receipt already has target ID 0.
+	if receipt.TargetID == 0 {
+		return importedLog, importedTrace, nil
+	}
+	err := tx.Model(&SatelliteLogReceipt{}).Where("source_node = ? AND kind = ? AND source_id = ?", sourceNode, event.Kind, event.SourceID).Update("target_id", receipt.TargetID).Error
+	return importedLog, importedTrace, err
 }
 
 // The receipt is in the primary database with quota_data, so a separate LOG_DB

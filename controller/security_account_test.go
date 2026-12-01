@@ -982,6 +982,7 @@ func TestSatelliteSyncRequiresScopedFreshSignedRequests(t *testing.T) {
 func TestSatelliteSyncCompressedQueues(t *testing.T) {
 	setupSecurityEnrollmentTest(t)
 	require.NoError(t, model.DB.AutoMigrate(&model.SatelliteSyncNonce{}))
+	require.NoError(t, model.LOG_DB.AutoMigrate(&model.RequestTrace{}, &model.SatelliteLogReceipt{}))
 	t.Setenv("SATELLITE_ROLE", "primary")
 	secret := strings.Repeat("test-secret-", 4)
 	peers, err := common.Marshal(map[string]string{"test-us2": secret})
@@ -989,22 +990,52 @@ func TestSatelliteSyncCompressedQueues(t *testing.T) {
 	t.Setenv("SATELLITE_SYNC_NODES", string(peers))
 	engine := gin.New()
 	engine.POST(service.SatelliteSyncPath, SatelliteSync)
-	for index, tc := range []struct {
+	type syncCase struct {
 		name, payload, encoding string
-		status                  int
+		status, acknowledged    int
+	}
+	cases := []syncCase{
+		{"logs do not export configuration", `{"version":1,"mode":"logs"}`, "gzip", http.StatusOK, 0},
+		{"traces do not export configuration", `{"version":1,"mode":"traces"}`, "gzip", http.StatusOK, 0},
+		{"uncompressed peer", `{"version":1,"mode":"logs"}`, "", http.StatusOK, 0},
+		{"logs cannot mutate accounting", `{"version":1,"mode":"logs","accounting":[{}]}`, "gzip", http.StatusBadRequest, 0},
+		{"configuration cannot import logs", `{"version":1,"mode":"config","events":[{"kind":"log"}]}`, "gzip", http.StatusBadRequest, 0},
+		{"traces cannot import logs", `{"version":1,"mode":"traces","events":[{"kind":"log"}]}`, "gzip", http.StatusBadRequest, 0},
+		{"logs cannot import traces", `{"version":1,"mode":"logs","events":[{"kind":"trace"}]}`, "gzip", http.StatusBadRequest, 0},
+		{"unknown mode", `{"version":1,"mode":"unknown"}`, "gzip", http.StatusBadRequest, 0},
+		{"unsupported encoding", `{"version":1,"mode":"logs"}`, "br", http.StatusBadRequest, 0},
+		{"tampered compressed body", `{"version":1,"mode":"logs"}`, "gzip", http.StatusUnauthorized, 0},
+		{"malformed gzip", `{"version":1,"mode":"logs"}`, "gzip", http.StatusBadRequest, 0},
+	}
+	for _, batch := range []struct {
+		name, mode    string
+		count, status int
 	}{
-		{"logs do not export configuration", `{"version":1,"mode":"logs"}`, "gzip", http.StatusOK},
-		{"traces do not export configuration", `{"version":1,"mode":"traces"}`, "gzip", http.StatusOK},
-		{"uncompressed peer", `{"version":1,"mode":"logs"}`, "", http.StatusOK},
-		{"logs cannot mutate accounting", `{"version":1,"mode":"logs","accounting":[{}]}`, "gzip", http.StatusBadRequest},
-		{"configuration cannot import logs", `{"version":1,"mode":"config","events":[{"kind":"log"}]}`, "gzip", http.StatusBadRequest},
-		{"traces cannot import logs", `{"version":1,"mode":"traces","events":[{"kind":"log"}]}`, "gzip", http.StatusBadRequest},
-		{"logs cannot import traces", `{"version":1,"mode":"logs","events":[{"kind":"trace"}]}`, "gzip", http.StatusBadRequest},
-		{"unknown mode", `{"version":1,"mode":"unknown"}`, "gzip", http.StatusBadRequest},
-		{"unsupported encoding", `{"version":1,"mode":"logs"}`, "br", http.StatusBadRequest},
-		{"tampered compressed body", `{"version":1,"mode":"logs"}`, "gzip", http.StatusUnauthorized},
-		{"malformed gzip", `{"version":1,"mode":"logs"}`, "gzip", http.StatusBadRequest},
+		{"trace batch accepts 128", "traces", 128, http.StatusOK},
+		{"trace batch rejects 129", "traces", 129, http.StatusBadRequest},
+		{"legacy batch retains 64 limit", "", 65, http.StatusBadRequest},
+		{"log batch retains 64 limit", "logs", 65, http.StatusBadRequest},
 	} {
+		request := service.SatelliteSyncRequest{Version: 1, Mode: batch.mode}
+		for index := range batch.count {
+			id := index + 1
+			payload, err := common.Marshal(model.RequestTrace{Id: id, TraceId: fmt.Sprintf("bounded-trace-%d", id), CreatedAt: 1, Body: "{}", BodySize: 2})
+			require.NoError(t, err)
+			kind := "trace"
+			if batch.mode == "logs" {
+				kind = "log"
+			}
+			request.Events = append(request.Events, model.SatelliteLogEvent{ID: int64(id), Kind: kind, SourceID: fmt.Sprint(id), Payload: payload})
+		}
+		payload, err := common.Marshal(request)
+		require.NoError(t, err)
+		acknowledged := 0
+		if batch.status == http.StatusOK {
+			acknowledged = batch.count
+		}
+		cases = append(cases, syncCase{batch.name, string(payload), "gzip", batch.status, acknowledged})
+	}
+	for index, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			body := []byte(tc.payload)
 			wire := body
@@ -1043,7 +1074,15 @@ func TestSatelliteSyncCompressedQueues(t *testing.T) {
 			var result service.SatelliteSyncResponse
 			require.NoError(t, common.Unmarshal(decoded, &result))
 			assert.Nil(t, result.Config, "queue-only delivery does not depend on configuration tables")
-			assert.Empty(t, result.Acknowledged)
+			require.Len(t, result.Acknowledged, tc.acknowledged)
+			for index, id := range result.Acknowledged {
+				assert.EqualValues(t, index+1, id)
+			}
+			if tc.acknowledged > 0 {
+				var count int64
+				require.NoError(t, model.LOG_DB.Model(&model.RequestTrace{}).Where("trace_id LIKE ?", "bounded-trace-%").Count(&count).Error)
+				assert.EqualValues(t, tc.acknowledged, count, "ACKs follow the committed trace batch")
+			}
 			replay := httptest.NewRequest(http.MethodPost, service.SatelliteSyncPath, bytes.NewReader(wire))
 			replay.Header = request.Header.Clone()
 			response = httptest.NewRecorder()
