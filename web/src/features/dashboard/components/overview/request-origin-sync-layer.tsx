@@ -27,7 +27,11 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { toIntlLocale } from '@/i18n/languages'
-import { formatNumber, formatTimestampToDate } from '@/lib/format'
+import {
+  formatCompactNumber,
+  formatNumber,
+  formatTimestampToDate,
+} from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import type { RequestOriginSyncPulse } from '../../hooks/use-request-origins'
@@ -252,7 +256,20 @@ export function RequestOriginSyncSummary(props: {
                       <span className='tabular-nums'>
                         {lane.pending_count === undefined
                           ? '—'
-                          : formatNumber(lane.pending_count, locale)}
+                          : formatCompactNumber(lane.pending_count, locale, {
+                              notation: 'si',
+                            })}
+                      </span>
+                    )}
+                    <span className={cn('text-[10px]', statusClass)}>
+                      {status}
+                    </span>
+                    {lane.last_success_at > 0 && (
+                      <span
+                        className='text-muted-foreground text-[10px] tabular-nums'
+                        title={formatTimestampToDate(lane.last_success_at)}
+                      >
+                        {formatTimestampToDate(lane.last_success_at).slice(11)}
                       </span>
                     )}
                     {(stale || failed) && (
@@ -299,10 +316,6 @@ export function RequestOriginSyncSummary(props: {
                       <dt>{t('Last successful sync')}</dt>
                       <dd className='text-right'>
                         {formatTimestampToDate(lane.last_success_at)}
-                      </dd>
-                      <dt>{t('Last updated')}</dt>
-                      <dd className='text-right'>
-                        {formatTimestampToDate(node.last_seen_at)}
                       </dd>
                     </dl>
                   </TooltipContent>

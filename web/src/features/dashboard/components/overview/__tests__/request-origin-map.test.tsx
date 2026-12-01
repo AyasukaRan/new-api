@@ -31,6 +31,7 @@ import i18next from 'i18next'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { formatTimestampToDate } from '@/lib/format'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { projectRequestOrigin } from '../../../lib/request-origin-layout'
@@ -444,7 +445,7 @@ it.each(['missing edge', 'logical location', 'unknown node'] as const)(
     })
     expect(
       screen.getByRole('region', { name: 'Sync progress' })
-    ).toHaveTextContent('4,096')
+    ).toHaveTextContent('4.1K')
     expect(container.querySelectorAll('[data-origin-sync-pulse]')).toHaveLength(
       0
     )
@@ -614,6 +615,105 @@ it('renders concurrent requests as separate curves while preserving destination 
   ).toBeInTheDocument()
 })
 
+it('keeps map counts in K/M/G when the interface language changes and preserves exact hover values', async () => {
+  await i18next.changeLanguage('zhCN')
+  mockOrigins({
+    ...snapshot,
+    total: 1_200_000_000,
+    located: 1_200_000,
+    unmapped: 1_198_800_000,
+    private: 1500,
+    points: [
+      { ...beijing, count: 1_200_000, city_zh: '北京', region_zh: '北京' },
+    ],
+  })
+  const { container } = renderMap({
+    params: { start_timestamp: 50, end_timestamp: 200 },
+  })
+  await waitFor(() =>
+    expect(
+      container.querySelector('[data-origin-location="beijing"]')
+    ).toBeInTheDocument()
+  )
+  const total = screen
+    .getByText(i18next.t('Request records'))
+    .parentElement?.querySelector('strong')
+  expect(total).toHaveTextContent('1.2G')
+  expect(total).toHaveAttribute('title', '1,200,000,000')
+  expect(
+    screen.getByText(i18next.t('Located')).parentElement
+  ).toHaveTextContent('1.2M')
+  expect(
+    container.querySelector('[data-origin-label="source:beijing"]')
+  ).toHaveTextContent('1.2M')
+  expect(container.querySelector('ol li button')).toHaveTextContent('1.2M')
+  expect(container.querySelector('ol li button')).toHaveAttribute(
+    'title',
+    expect.stringContaining('1,200,000')
+  )
+  await act(async () => {
+    await i18next.changeLanguage('fr')
+  })
+  expect(
+    screen.getByText(i18next.t('Request records')).parentElement
+  ).toHaveTextContent('1,2G')
+  expect(container.querySelector('ol li button')).toHaveTextContent('1,2M')
+  await act(async () => {
+    await i18next.changeLanguage('zhTW')
+  })
+  expect(
+    screen.getByText(i18next.t('Request records')).parentElement
+  ).toHaveTextContent('1.2G')
+  expect(
+    container.querySelector('[data-origin-label="source:beijing"]')
+  ).toHaveTextContent('1.2M')
+})
+
+it('shows each sync lane status and its own completion time with compact backlog counts', async () => {
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 1, username: 'admin', role: 10, quota: 0 })
+  sharedTopology = syncTopology()
+  mockOrigins()
+  renderMap()
+  await screen.findByText('Live')
+  const frame = syncSnapshot(initialTimestamp - 10)
+  frame.nodes[0].progress.config.last_success_at = initialTimestamp - 40
+  frame.nodes[0].progress.logs.last_success_at = initialTimestamp - 30
+  frame.nodes[0].progress.logs.active = true
+  frame.nodes[0].progress.traces.last_success_at = initialTimestamp - 20
+  await act(async () => {
+    streams[0].enqueue(
+      encoder.encode(`event: sync\ndata: ${JSON.stringify(frame)}\n\n`)
+    )
+  })
+  const summary = screen.getByRole('region', { name: 'Sync progress' })
+  const config = within(summary).getByRole('button', {
+    name: /Configuration sync/,
+  })
+  const logs = within(summary).getByRole('button', { name: /Model Logs/ })
+  const traces = within(summary).getByRole('button', { name: /Request Trace/ })
+  expect(config).toHaveTextContent('Synced')
+  expect(config).toHaveTextContent(
+    formatTimestampToDate(initialTimestamp - 40).slice(11)
+  )
+  expect(logs).toHaveTextContent('Updating')
+  expect(logs).toHaveTextContent(
+    formatTimestampToDate(initialTimestamp - 30).slice(11)
+  )
+  expect(traces).toHaveTextContent('Pending')
+  expect(traces).toHaveTextContent(
+    formatTimestampToDate(initialTimestamp - 20).slice(11)
+  )
+  expect(traces).toHaveTextContent('4.1K')
+  await userEvent.hover(traces)
+  const tooltip = (await screen.findByText('Last batch records')).closest(
+    '[data-slot="tooltip-content"]'
+  )
+  expect(tooltip).toHaveTextContent('4,096')
+  expect(tooltip).not.toHaveTextContent('Last updated')
+})
+
 it('shows Chinese city labels without changing source identity and preserves original names on hover', async () => {
   await i18next.changeLanguage('zhCN')
   mockOrigins({
@@ -777,9 +877,9 @@ it.each([{ points: [beijing] }, { points: [beijing, shanghai] }])(
     marker.focus()
     await userEvent.keyboard(' ')
     expect(marker).toHaveAttribute('aria-pressed', 'true')
-    expect(
-      screen.getByText('7 request records', { selector: 'strong' })
-    ).toBeInTheDocument()
+    expect(screen.getByTitle('7 request records')).toHaveTextContent(
+      'Request records 7'
+    )
     expect(
       screen.queryByText('Marker size and route width show request counts.')
     ).not.toBeInTheDocument()

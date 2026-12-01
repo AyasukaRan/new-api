@@ -57,9 +57,32 @@ export function formatBytes(
 
 export function formatCompactNumber(
   value: number | null | undefined,
-  locales?: Intl.LocalesArgument
+  locales?: Intl.LocalesArgument,
+  options?: { notation: 'si' }
 ): string {
   if (value == null || Number.isNaN(value as number)) return '-'
+  if (options?.notation === 'si' && Number.isFinite(value)) {
+    const units = ['', 'K', 'M', 'G']
+    let scaled = value
+    let unit = 0
+    while (Math.abs(scaled) >= 1000 && unit < units.length - 1) {
+      scaled /= 1000
+      unit += 1
+    }
+    // Carry a rounded 1000K/M into the next unit without rounding small counts.
+    if (
+      unit > 0 &&
+      unit < units.length - 1 &&
+      Math.round(Math.abs(scaled) * 10) >= 10_000
+    ) {
+      scaled /= 1000
+      unit += 1
+    }
+    return `${Intl.NumberFormat(locales, {
+      maximumFractionDigits: unit === 0 ? 20 : 1,
+      useGrouping: false,
+    }).format(scaled)}${units[unit]}`
+  }
   return Intl.NumberFormat(locales, {
     notation: 'compact',
     maximumFractionDigits: 1,
