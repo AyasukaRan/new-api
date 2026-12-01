@@ -486,7 +486,7 @@ function GroupPricingGuide({ open, onOpenChange }: GroupPricingGuideProps) {
                 </span>
                 {': '}
                 {t(
-                  'decides the top-up ratio, which groups the user can pick for tokens, and whether an override ratio applies.'
+                  'decides which groups the user can pick for tokens and whether an override ratio applies.'
                 )}
               </p>
             </div>

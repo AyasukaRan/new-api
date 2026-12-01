@@ -66,7 +66,7 @@ function getSystemSettingsNavGroups(
           items: getAuthSectionNavItems(t),
         },
         {
-          title: t('Billing & Payment'),
+          title: t('Billing'),
           icon: CreditCard,
           badge: badges.modelPricing,
           items: getBillingSectionNavItems(t, {
