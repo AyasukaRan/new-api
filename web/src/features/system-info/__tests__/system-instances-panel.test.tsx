@@ -29,6 +29,7 @@ import { SystemInstancesPanel } from '../components/system-instances-panel'
 import type {
   NodeSync,
   NodeSyncTopicState,
+  SatelliteSyncLane,
   SystemInstance,
   SystemInstanceStatus,
 } from '../types'
@@ -109,6 +110,7 @@ let responseInstances = instances
 
 beforeEach(() => {
   responseInstances = instances
+  vi.spyOn(Date, 'now').mockReturnValue(1730650000 * 1000)
   useAuthStore
     .getState()
     .auth.setUser({ id: 1, username: 'root', role: ROLE.SUPER_ADMIN })
@@ -217,18 +219,15 @@ test.each(['online', 'stale'] as const)(
     const cell = within(row).getAllByRole('cell')[column]
     expect(cell).not.toHaveTextContent('Synced')
     expect(cell).not.toHaveTextContent('Updating')
-    if (status === 'stale') {
-      expect(cell).toHaveTextContent(/^-$/)
-      return
-    }
-    expect(cell).toHaveTextContent('Independent database')
-    await user.hover(within(cell).getByText('Independent database'))
-    await waitFor(() => {
-      const tooltip = document.querySelector('[data-slot="tooltip-content"]')
-      expect(tooltip).toHaveTextContent(
-        'Satellite nodes use an independent database and synchronize periodically with the primary.'
-      )
-    })
+    expect(cell).toHaveTextContent('Not reported')
+    await user.click(
+      within(cell).getByRole('button', { name: 'Sync progress' })
+    )
+    const dialog = screen.getByRole('dialog', { name: 'Sync progress' })
+    expect(
+      within(dialog).getByRole('region', { name: 'Model Logs' })
+    ).toHaveTextContent('Unknown')
+    expect(within(dialog).queryByText('Synced')).not.toBeInTheDocument()
   }
 )
 
@@ -252,4 +251,132 @@ test('shared-database instances retain their master and worker roles', async () 
   expect(
     within(worker).getByRole('button', { name: 'Node role' })
   ).toHaveTextContent('worker')
+})
+
+test('shows separate configuration, model-log and trace backlogs and a 43-minute oldest wait', async () => {
+  const lane: SatelliteSyncLane = {
+    active: false,
+    pending_count: 0,
+    last_success_at: 1730649940,
+    last_failure_at: 0,
+    duration_ms: 120,
+    last_ack_count: 100,
+  }
+  const satellite = instance('node-satellite', 'online')
+  satellite.info = {
+    role: { is_satellite: true },
+    satellite_sync: {
+      updated_at: 1730650000,
+      config: { ...lane, digest: 'config-revision-3' },
+      logs: {
+        ...lane,
+        active: true,
+        pending_count: 5610,
+        oldest_pending_at: 1730647420,
+      },
+      traces: {
+        ...lane,
+        pending_count: 159329,
+        oldest_pending_at: 1730647420,
+        error_code: 'sync_failed',
+        last_failure_at: 1730649990,
+      },
+    },
+  }
+  responseInstances = [satellite]
+  const user = userEvent.setup()
+  renderPanel()
+  const row = await screen.findByRole('row', { name: /node-satellite/ })
+  const trigger = within(row).getByRole('button', { name: 'Sync progress' })
+  expect(trigger).toHaveTextContent('Pending model logs5,610')
+  expect(trigger).toHaveTextContent('Pending request traces159,329')
+  expect(trigger).toHaveTextContent('Sync failed')
+  await user.click(trigger)
+  const dialog = screen.getByRole('dialog', { name: 'Sync progress' })
+  const configuration = within(dialog).getByRole('region', {
+    name: 'Configuration and billing sync',
+  })
+  const logs = within(dialog).getByRole('region', { name: 'Model Logs' })
+  const traces = within(dialog).getByRole('region', { name: 'Request Trace' })
+  expect(configuration).toHaveTextContent('Synced')
+  expect(configuration).toHaveTextContent('config-revision-3')
+  expect(logs).toHaveTextContent('Updating')
+  expect(logs).toHaveTextContent('5,610')
+  expect(logs).toHaveTextContent('43 minutes ago')
+  expect(logs).not.toHaveTextContent('159,329')
+  expect(traces).toHaveTextContent('159,329')
+  expect(traces).toHaveTextContent('Trace records and chunks')
+  expect(within(traces).getByRole('alert')).toHaveTextContent('Sync failed')
+  expect(within(dialog).queryByRole('progressbar')).not.toBeInTheDocument()
+})
+
+test.each(['stale', 'expired'] as const)(
+  'marks a %s satellite report as historical rather than healthy',
+  async (condition) => {
+    const lane: SatelliteSyncLane = {
+      active: false,
+      pending_count: 0,
+      last_success_at: 1730649940,
+      last_failure_at: 0,
+      duration_ms: 120,
+      last_ack_count: 100,
+    }
+    const satellite = instance(
+      'node-satellite',
+      condition === 'stale' ? 'stale' : 'online'
+    )
+    satellite.info = {
+      role: { is_satellite: true },
+      satellite_sync: {
+        updated_at: condition === 'expired' ? 1730649800 : 1730650000,
+        config: lane,
+        logs: lane,
+        traces: lane,
+      },
+    }
+    responseInstances = [satellite]
+    const user = userEvent.setup()
+    renderPanel()
+    const row = await screen.findByRole('row', { name: /node-satellite/ })
+    const trigger = within(row).getByRole('button', { name: 'Sync progress' })
+    expect(trigger).toHaveTextContent('Sync report is stale.')
+    await user.click(trigger)
+    expect(
+      within(screen.getByRole('dialog')).queryByText('Synced')
+    ).not.toBeInTheDocument()
+  }
+)
+
+test('keeps missing queue counts unknown and translates safe queue errors', async () => {
+  const lane: SatelliteSyncLane = {
+    active: false,
+    last_success_at: 1730649940,
+    last_failure_at: 1730649990,
+    duration_ms: 120,
+    last_ack_count: 0,
+    error_code: 'queue_unavailable',
+  }
+  const satellite = instance('node-satellite', 'online')
+  satellite.info = {
+    role: { is_satellite: true },
+    satellite_sync: {
+      updated_at: 1730650000,
+      config: lane,
+      logs: lane,
+      traces: lane,
+    },
+  }
+  responseInstances = [satellite]
+  const user = userEvent.setup()
+  renderPanel()
+  await user.click(await screen.findByRole('button', { name: 'Sync progress' }))
+  const logs = within(screen.getByRole('dialog')).getByRole('region', {
+    name: 'Model Logs',
+  })
+  expect(logs).toHaveTextContent('Pending recordsUnknown')
+  expect(within(logs).getByRole('alert')).toHaveTextContent(
+    'Sync queue unavailable'
+  )
+  expect(logs).not.toHaveTextContent('queue_unavailable')
+  expect(logs).not.toHaveTextContent('Synced')
 })

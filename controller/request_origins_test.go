@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
@@ -70,10 +71,12 @@ func TestRequestOriginsDatabaseMatrix(t *testing.T) {
 			}
 			oldOptions := common.OptionMap
 			oldLocations := operation_setting.RequestIngressHostLocationIPsJSONString()
+			oldTopology := operation_setting.RequestOriginTopologyJSONString()
 			common.OptionMap = make(map[string]string)
 			t.Cleanup(func() {
 				common.OptionMap = oldOptions
 				require.NoError(t, operation_setting.LoadRequestIngressHostLocationIPsJSON(oldLocations))
+				require.NoError(t, operation_setting.LoadRequestOriginTopologyJSON(oldTopology))
 			})
 			const optionKey = operation_setting.RequestIngressHostLocationIPsOptionKey
 			require.NoError(t, model.UpdateOption(optionKey, `{" US2.Example.Test. ":" 1.1.1.1 "}`))
@@ -91,6 +94,32 @@ func TestRequestOriginsDatabaseMatrix(t *testing.T) {
 			model.DB = mainDB
 			require.Error(t, err)
 			assert.Equal(t, "1.1.1.1", operation_setting.RequestIngressHostLocationIP("us2.example.test"))
+			const topologyKey = operation_setting.RequestOriginTopologyOptionKey
+			require.NoError(t, model.UpdateOption(topologyKey, requestOriginTopologyFixture))
+			canonical := operation_setting.RequestOriginTopologyJSONString()
+			saved = model.Option{}
+			require.NoError(t, mainDB.First(&saved, model.Option{Key: topologyKey}).Error)
+			assert.JSONEq(t, canonical, saved.Value, "persist the same canonical configuration returned to clients")
+			for range 2 {
+				require.NoError(t, operation_setting.LoadRequestOriginTopologyJSON(`{"nodes":[],"edges":[]}`))
+				require.NoError(t, operation_setting.LoadRequestOriginTopologyJSON(saved.Value))
+				assert.Equal(t, canonical, operation_setting.RequestOriginTopologyJSONString())
+			}
+			require.Error(t, model.UpdateOptionsBulk(map[string]string{topologyKey: `{"nodes":[],"edges":[{}]}`, "topology-unrelated": "must-not-save"}))
+			var unrelated int64
+			require.NoError(t, mainDB.Model(&model.Option{}).Where(&model.Option{Key: "topology-unrelated"}).Count(&unrelated).Error)
+			assert.Zero(t, unrelated)
+			model.DB = mainDB.WithContext(cancelled)
+			err = model.UpdateOption(topologyKey, `{"nodes":[],"edges":[]}`)
+			model.DB = mainDB
+			require.Error(t, err)
+			assert.Equal(t, canonical, operation_setting.RequestOriginTopologyJSONString(), "a failed save must not publish an empty map")
+			t.Run("satellite accepts replicated data but cannot write", func(t *testing.T) {
+				t.Setenv("SATELLITE_ROLE", "satellite")
+				require.Error(t, model.UpdateOption(topologyKey, `{"nodes":[],"edges":[]}`))
+				require.NoError(t, operation_setting.LoadRequestOriginTopologyJSON(saved.Value))
+				assert.Equal(t, canonical, operation_setting.RequestOriginTopologyJSONString())
+			})
 			versionSQL := "SELECT version()"
 			if tc.kind == "sqlite" {
 				versionSQL = "SELECT sqlite_version()"
@@ -669,4 +698,105 @@ func TestRequestIngressHostLocationIPValidation(t *testing.T) {
 	}
 	require.NoError(t, operation_setting.LoadRequestIngressHostLocationIPsJSON(`{}`))
 	assert.Empty(t, operation_setting.RequestIngressHostLocationIP("example.test:8443"))
+}
+
+const requestOriginTopologyFixture = `{"nodes":[{"id":" ingress ","name":" Hubei ","kind":"ingress","hosts":[" Gateway.Example.Test:8079 "],"nodeId":"","locationMode":"manual","location":{"country_code":"CN","country":"中国","region":"湖北","city":"十堰","latitude":32.65,"longitude":110.78},"position":{"x":0,"y":100}},{"id":"home","name":"R730XD","kind":"processor","hosts":[],"nodeId":"ran-110","locationMode":"logical"}],"edges":[{"id":"frp","source":"ingress","target":"home","kind":"forward","label":" FRP "}]}`
+
+func TestRequestOriginTopologyValidationAndAccess(t *testing.T) {
+	admin, _ := setupAccessTokenAudit(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.SystemTask{}))
+	t.Setenv("SATELLITE_ROLE", "")
+	oldTopology, oldOptions := operation_setting.RequestOriginTopologyJSONString(), common.OptionMap
+	common.OptionMap = make(map[string]string)
+	t.Cleanup(func() {
+		common.OptionMap = oldOptions
+		require.NoError(t, operation_setting.LoadRequestOriginTopologyJSON(oldTopology))
+	})
+	canonical, err := operation_setting.NormalizeRequestOriginTopologyJSON(requestOriginTopologyFixture)
+	require.NoError(t, err)
+	require.NoError(t, operation_setting.LoadRequestOriginTopologyJSON(canonical))
+	assert.Contains(t, canonical, `"hosts":["gateway.example.test:8079"]`)
+	assert.Contains(t, canonical, `"id":"ingress"`)
+	for _, invalid := range []string{
+		`null`, `[]`, `{}`, `{"nodes":null,"edges":[]}`, `{"nodes":[],"edges":null}`,
+		strings.Replace(requestOriginTopologyFixture, `"id":"home"`, `"id":"ingress"`, 1),
+		strings.Replace(requestOriginTopologyFixture, `"hosts":[]`, `"hosts":["gateway.example.test:8079"]`, 1),
+		strings.Replace(requestOriginTopologyFixture, `"kind":"forward"`, `"kind":"route"`, 1),
+		strings.Replace(requestOriginTopologyFixture, `"target":"home"`, `"target":"missing"`, 1),
+		strings.Replace(requestOriginTopologyFixture, `"target":"home"`, `"target":"ingress"`, 1),
+		strings.Replace(requestOriginTopologyFixture, `"latitude":32.65`, `"latitude":91`, 1),
+		strings.Replace(requestOriginTopologyFixture, `"latitude":32.65`, `"latitude":32.65,"latitude":91`, 1),
+		strings.Replace(requestOriginTopologyFixture, `"latitude":32.65,`, ``, 1),
+		strings.Replace(requestOriginTopologyFixture, `"x":0`, `"x":10001`, 1),
+		strings.Replace(requestOriginTopologyFixture, `"nodeId":"",`, ``, 1),
+		strings.Replace(requestOriginTopologyFixture, `"label":" FRP "`, `"label":null`, 1),
+		strings.Replace(requestOriginTopologyFixture, `Gateway.Example.Test:8079`, `https://gateway.example.test`, 1),
+		requestOriginTopologyFixture + strings.Repeat(" ", 256*1024),
+	} {
+		require.Error(t, model.UpdateOption(operation_setting.RequestOriginTopologyOptionKey, invalid))
+		require.Error(t, operation_setting.LoadRequestOriginTopologyJSON(invalid))
+		assert.Equal(t, canonical, operation_setting.RequestOriginTopologyJSONString())
+	}
+
+	root := &model.User{Username: "topology-root", Password: "placeholder", Role: common.RoleRootUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, AffCode: "topology-root"}
+	user := &model.User{Username: "topology-user", Password: "placeholder", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, AffCode: "topology-user"}
+	require.NoError(t, model.DB.Create(root).Error)
+	require.NoError(t, model.DB.Create(user).Error)
+	_, rootSession := createAccessTokenTestSession(t, root.Id, "topology-root")
+	_, adminSession := createAccessTokenTestSession(t, admin.Id, "topology-admin")
+	_, userSession := createAccessTokenTestSession(t, user.Id, "topology-user")
+	adminPAT, _ := createScopedAccessToken(t, admin.Id, time.Now().Add(time.Hour).Unix(), "log:read")
+	wrongPAT, _ := createScopedAccessToken(t, admin.Id, time.Now().Add(time.Hour).Unix(), "usage:read")
+	rootWritePAT, _ := createScopedAccessToken(t, root.Id, time.Now().Add(time.Hour).Unix(), "option:write")
+	rootReadPAT, _ := createScopedAccessToken(t, root.Id, time.Now().Add(time.Hour).Unix(), "log:read")
+	router := gin.New()
+	router.GET("/api/data/origins/topology", middleware.DisableCache(), middleware.AdminAuth(), GetRequestOriginTopology)
+	router.PUT("/api/option/", middleware.RootAuth(), UpdateOption)
+	body, err := common.Marshal(map[string]any{"key": operation_setting.RequestOriginTopologyOptionKey, "value": requestOriginTopologyFixture})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, method, path, credential string
+		status                         int
+	}{
+		{"anonymous read", http.MethodGet, "/api/data/origins/topology", "", http.StatusUnauthorized},
+		{"user read", http.MethodGet, "/api/data/origins/topology", userSession, http.StatusForbidden},
+		{"wrong read scope", http.MethodGet, "/api/data/origins/topology", wrongPAT, http.StatusForbidden},
+		{"admin read", http.MethodGet, "/api/data/origins/topology", adminSession, http.StatusOK},
+		{"admin PAT read", http.MethodGet, "/api/data/origins/topology", adminPAT, http.StatusOK},
+		{"root read", http.MethodGet, "/api/data/origins/topology", rootSession, http.StatusOK},
+		{"user write", http.MethodPut, "/api/option/", userSession, http.StatusForbidden},
+		{"admin write", http.MethodPut, "/api/option/", adminSession, http.StatusForbidden},
+		{"wrong write scope", http.MethodPut, "/api/option/", rootReadPAT, http.StatusForbidden},
+		{"root write", http.MethodPut, "/api/option/", rootSession, http.StatusOK},
+		{"root PAT write", http.MethodPut, "/api/option/", rootWritePAT, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			response := accessTokenRequest(router, tc.method, tc.path, tc.credential, "", string(body))
+			require.Equal(t, tc.status, response.Code, response.Body.String())
+			if tc.status != http.StatusOK {
+				assert.NotContains(t, response.Body.String(), "gateway.example.test")
+				assert.NotContains(t, response.Body.String(), "ran-110")
+				return
+			}
+			var result struct {
+				Success bool `json:"success"`
+				Data    struct {
+					Topology common.RawMessage `json:"topology"`
+					Writable bool              `json:"writable"`
+				} `json:"data"`
+			}
+			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+			require.True(t, result.Success, response.Body.String())
+			assert.JSONEq(t, canonical, string(result.Data.Topology))
+			assert.Equal(t, tc.credential == rootSession || tc.credential == rootWritePAT, result.Data.Writable)
+		})
+	}
+	t.Setenv("SATELLITE_ROLE", "satellite")
+	response := accessTokenRequest(router, http.MethodPut, "/api/option/", rootSession, "", string(body))
+	require.Equal(t, http.StatusForbidden, response.Code)
+	assert.Contains(t, response.Body.String(), "Edit request topology on the primary node")
+	response = accessTokenRequest(router, http.MethodGet, "/api/data/origins/topology", rootSession, "", "")
+	require.Equal(t, http.StatusOK, response.Code)
+	assert.Contains(t, response.Body.String(), `"writable":false`)
+	assert.Equal(t, canonical, operation_setting.RequestOriginTopologyJSONString())
 }

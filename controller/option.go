@@ -182,6 +182,10 @@ func UpdateOption(c *gin.Context) {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
 		return
 	}
+	if option.Key == operation_setting.RequestOriginTopologyOptionKey && common.IsSatellite() {
+		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Edit request topology on the primary node"))
+		return
+	}
 	switch option.Value.(type) {
 	case bool:
 		option.Value = common.Interface2String(option.Value.(bool))
@@ -419,6 +423,10 @@ func UpdateOption(c *gin.Context) {
 	recordManageAudit(c, "option.update", map[string]any{
 		"key": option.Key,
 	})
+	if option.Key == operation_setting.RequestOriginTopologyOptionKey {
+		GetRequestOriginTopology(c)
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",

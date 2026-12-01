@@ -1,8 +1,11 @@
 package controller
 
 import (
+	"bytes"
+	"compress/gzip"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -974,4 +977,86 @@ func TestSatelliteSyncRequiresScopedFreshSignedRequests(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSatelliteSyncCompressedQueues(t *testing.T) {
+	setupSecurityEnrollmentTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.SatelliteSyncNonce{}))
+	t.Setenv("SATELLITE_ROLE", "primary")
+	secret := strings.Repeat("test-secret-", 4)
+	peers, err := common.Marshal(map[string]string{"test-us2": secret})
+	require.NoError(t, err)
+	t.Setenv("SATELLITE_SYNC_NODES", string(peers))
+	engine := gin.New()
+	engine.POST(service.SatelliteSyncPath, SatelliteSync)
+	for index, tc := range []struct {
+		name, payload, encoding string
+		status                  int
+	}{
+		{"logs do not export configuration", `{"version":1,"mode":"logs"}`, "gzip", http.StatusOK},
+		{"traces do not export configuration", `{"version":1,"mode":"traces"}`, "gzip", http.StatusOK},
+		{"uncompressed peer", `{"version":1,"mode":"logs"}`, "", http.StatusOK},
+		{"logs cannot mutate accounting", `{"version":1,"mode":"logs","accounting":[{}]}`, "gzip", http.StatusBadRequest},
+		{"configuration cannot import logs", `{"version":1,"mode":"config","events":[{"kind":"log"}]}`, "gzip", http.StatusBadRequest},
+		{"traces cannot import logs", `{"version":1,"mode":"traces","events":[{"kind":"log"}]}`, "gzip", http.StatusBadRequest},
+		{"logs cannot import traces", `{"version":1,"mode":"logs","events":[{"kind":"trace"}]}`, "gzip", http.StatusBadRequest},
+		{"unknown mode", `{"version":1,"mode":"unknown"}`, "gzip", http.StatusBadRequest},
+		{"unsupported encoding", `{"version":1,"mode":"logs"}`, "br", http.StatusBadRequest},
+		{"tampered compressed body", `{"version":1,"mode":"logs"}`, "gzip", http.StatusUnauthorized},
+		{"malformed gzip", `{"version":1,"mode":"logs"}`, "gzip", http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(tc.payload)
+			wire := body
+			if tc.encoding == "gzip" {
+				wire, err = service.EncodeSatelliteSyncBody(body)
+				require.NoError(t, err)
+			}
+			if tc.name == "malformed gzip" {
+				wire = []byte("invalid gzip")
+			}
+			if tc.name == "tampered compressed body" {
+				wire, err = service.EncodeSatelliteSyncBody([]byte(`{"version":1,"mode":"traces"}`))
+				require.NoError(t, err)
+			}
+			node, timestamp, nonce := "test-us2", fmt.Sprint(time.Now().Unix()), fmt.Sprintf("%048x", index+1)
+			request := httptest.NewRequest(http.MethodPost, service.SatelliteSyncPath, bytes.NewReader(wire))
+			request.Header.Set("Content-Encoding", tc.encoding)
+			request.Header.Set("Accept-Encoding", "gzip")
+			request.Header.Set("X-Satellite-Node", node)
+			request.Header.Set("X-Satellite-Time", timestamp)
+			request.Header.Set("X-Satellite-Nonce", nonce)
+			request.Header.Set("X-Satellite-Authorization", service.SatelliteSyncSignature(secret, "admission", node, timestamp, nonce, nil))
+			request.Header.Set("X-Satellite-Signature", service.SatelliteSyncSignature(secret, "request", node, timestamp, nonce, body))
+			response := httptest.NewRecorder()
+			engine.ServeHTTP(response, request)
+			require.Equal(t, tc.status, response.Code)
+			if tc.status != http.StatusOK {
+				assert.NotContains(t, response.Body.String(), secret)
+				return
+			}
+			assert.Equal(t, "gzip", response.Header().Get("Content-Encoding"))
+			decoded, err := service.DecodeSatelliteSyncBody(response.Body.Bytes(), response.Header().Get("Content-Encoding"))
+			require.NoError(t, err)
+			expected := service.SatelliteSyncSignature(secret, "response", node, timestamp, nonce, decoded)
+			assert.True(t, hmac.Equal([]byte(expected), []byte(response.Header().Get("X-Satellite-Signature"))))
+			var result service.SatelliteSyncResponse
+			require.NoError(t, common.Unmarshal(decoded, &result))
+			assert.Nil(t, result.Config, "queue-only delivery does not depend on configuration tables")
+			assert.Empty(t, result.Acknowledged)
+			replay := httptest.NewRequest(http.MethodPost, service.SatelliteSyncPath, bytes.NewReader(wire))
+			replay.Header = request.Header.Clone()
+			response = httptest.NewRecorder()
+			engine.ServeHTTP(response, replay)
+			assert.Equal(t, http.StatusConflict, response.Code, "compressed requests retain durable replay protection")
+		})
+	}
+	// A tiny wire payload must not bypass the expanded request limit.
+	var compressed bytes.Buffer
+	writer := gzip.NewWriter(&compressed)
+	_, err = io.CopyN(writer, strings.NewReader(strings.Repeat("x", int(service.SatelliteSyncBodyLimit)+1)), service.SatelliteSyncBodyLimit+1)
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+	_, err = service.DecodeSatelliteSyncBody(compressed.Bytes(), "gzip")
+	assert.ErrorIs(t, err, service.ErrSatelliteSyncBodyTooLarge)
 }

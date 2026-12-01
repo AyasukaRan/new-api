@@ -25,10 +25,11 @@ type SatelliteConfigTable struct {
 }
 
 type SatelliteConfigSnapshot struct {
-	Version    int                         `json:"version"`
-	Digest     string                      `json:"digest"`
-	Tables     []SatelliteConfigTable      `json:"tables"`
-	Accounting []SatelliteAccountingAnchor `json:"accounting"`
+	NotModified bool                        `json:"not_modified,omitempty"`
+	Version     int                         `json:"version"`
+	Digest      string                      `json:"digest"`
+	Tables      []SatelliteConfigTable      `json:"tables"`
+	Accounting  []SatelliteAccountingAnchor `json:"accounting"`
 }
 
 type SatelliteReplicaState struct {
@@ -57,7 +58,7 @@ func satelliteConfigSpecs() []satelliteConfigSpec {
 	}
 }
 
-func ExportSatelliteConfig(ctx context.Context, nodeID string) (*SatelliteConfigSnapshot, error) {
+func ExportSatelliteConfig(ctx context.Context, nodeID string, knownDigest ...string) (*SatelliteConfigSnapshot, error) {
 	snapshot := &SatelliteConfigSnapshot{Version: 1}
 	isolation := sql.LevelRepeatableRead
 	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
@@ -139,6 +140,10 @@ func ExportSatelliteConfig(ctx context.Context, nodeID string) (*SatelliteConfig
 	}
 	digest := sha256.Sum256(data)
 	snapshot.Digest = hex.EncodeToString(digest[:])
+	if len(knownDigest) > 0 && knownDigest[0] == snapshot.Digest {
+		snapshot.NotModified = true
+		snapshot.Tables = nil
+	}
 	return snapshot, nil
 }
 
@@ -146,18 +151,27 @@ func ApplySatelliteConfig(ctx context.Context, snapshot *SatelliteConfigSnapshot
 	if !common.IsSatellite() || snapshot == nil || snapshot.Version != 1 {
 		return false, errors.New("invalid satellite configuration")
 	}
-	data, err := common.Marshal(snapshot.Tables)
-	if err != nil {
-		return false, err
-	}
-	digest := sha256.Sum256(data)
-	if hex.EncodeToString(digest[:]) != snapshot.Digest {
-		return false, errors.New("satellite configuration digest mismatch")
+	if snapshot.NotModified {
+		if snapshot.Digest == "" || snapshot.Tables != nil {
+			return false, errors.New("invalid unchanged satellite configuration")
+		}
+	} else {
+		data, err := common.Marshal(snapshot.Tables)
+		if err != nil {
+			return false, err
+		}
+		digest := sha256.Sum256(data)
+		if hex.EncodeToString(digest[:]) != snapshot.Digest {
+			return false, errors.New("satellite configuration digest mismatch")
+		}
 	}
 	var state SatelliteReplicaState
-	err = DB.WithContext(ctx).First(&state, "id = ?", "primary").Error
+	err := DB.WithContext(ctx).First(&state, "id = ?", "primary").Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return false, err
+	}
+	if snapshot.NotModified && state.ConfigDigest != snapshot.Digest {
+		return false, errors.New("satellite configuration baseline mismatch")
 	}
 	changed := state.ConfigDigest != snapshot.Digest
 	var previousTokens []Token
@@ -173,118 +187,120 @@ func ApplySatelliteConfig(ctx context.Context, snapshot *SatelliteConfigSnapshot
 		}
 	}
 	err = DB.WithContext(ctx).Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)}).Transaction(func(tx *gorm.DB) error {
-		specs := satelliteConfigSpecs()
-		if len(snapshot.Tables) != len(specs) {
-			return errors.New("incomplete satellite configuration")
-		}
-		for index, spec := range specs {
-			stmt := &gorm.Statement{DB: tx}
-			if err := stmt.Parse(spec.model); err != nil {
-				return err
+		if !snapshot.NotModified {
+			specs := satelliteConfigSpecs()
+			if len(snapshot.Tables) != len(specs) {
+				return errors.New("incomplete satellite configuration")
 			}
-			table := snapshot.Tables[index]
-			if table.Name != stmt.Schema.Table {
-				return errors.New("unknown satellite configuration table")
-			}
-			if !changed {
-				continue
-			}
-			var primaryKeys []clause.Column
-			for _, field := range stmt.Schema.PrimaryFields {
-				primaryKeys = append(primaryKeys, clause.Column{Name: field.DBName})
-			}
-			if len(primaryKeys) == 0 {
-				return fmt.Errorf("unsupported satellite configuration key: %s", table.Name)
-			}
-			preserveAccounting := false
-			switch spec.model.(type) {
-			case *User, *Token, *Channel, *UserSubscription:
-				preserveAccounting = true
-			}
-			if !preserveAccounting {
-				if err := tx.Session(&gorm.Session{AllowGlobalUpdate: true, SkipHooks: true}).Unscoped().Delete(spec.model).Error; err != nil {
+			for index, spec := range specs {
+				stmt := &gorm.Statement{DB: tx}
+				if err := stmt.Parse(spec.model); err != nil {
 					return err
 				}
-			}
-			ids := make([]any, 0, len(table.Rows))
-			for _, row := range table.Rows {
-				value := reflect.New(stmt.Schema.ModelType)
-				var columns []string
-				exactValues := make(map[string]any)
-				for _, field := range stmt.Schema.Fields {
-					if field.DBName == "" || slices.Contains(spec.omit, field.DBName) {
-						continue
-					}
-					raw, ok := row[field.DBName]
-					if !ok {
-						return fmt.Errorf("incomplete satellite configuration field: %s.%s", table.Name, field.DBName)
-					}
-					fieldValue := reflect.New(field.FieldType)
-					if err := common.Unmarshal(raw, fieldValue.Interface()); err != nil {
-						return fmt.Errorf("invalid satellite configuration field: %s.%s", table.Name, field.DBName)
-					}
-					if err := field.Set(ctx, value.Elem(), fieldValue.Elem().Interface()); err != nil {
+				table := snapshot.Tables[index]
+				if table.Name != stmt.Schema.Table {
+					return errors.New("unknown satellite configuration table")
+				}
+				if !changed {
+					continue
+				}
+				var primaryKeys []clause.Column
+				for _, field := range stmt.Schema.PrimaryFields {
+					primaryKeys = append(primaryKeys, clause.Column{Name: field.DBName})
+				}
+				if len(primaryKeys) == 0 {
+					return fmt.Errorf("unsupported satellite configuration key: %s", table.Name)
+				}
+				preserveAccounting := false
+				switch spec.model.(type) {
+				case *User, *Token, *Channel, *UserSubscription:
+					preserveAccounting = true
+				}
+				if !preserveAccounting {
+					if err := tx.Session(&gorm.Session{AllowGlobalUpdate: true, SkipHooks: true}).Unscoped().Delete(spec.model).Error; err != nil {
 						return err
 					}
-					columns = append(columns, field.DBName)
-					exactValues[field.DBName] = fieldValue.Elem().Interface()
 				}
-				id, zero := stmt.Schema.PrimaryFields[0].ValueOf(ctx, value.Elem())
-				if zero {
-					return fmt.Errorf("missing satellite configuration identity: %s", table.Name)
+				ids := make([]any, 0, len(table.Rows))
+				for _, row := range table.Rows {
+					value := reflect.New(stmt.Schema.ModelType)
+					var columns []string
+					exactValues := make(map[string]any)
+					for _, field := range stmt.Schema.Fields {
+						if field.DBName == "" || slices.Contains(spec.omit, field.DBName) {
+							continue
+						}
+						raw, ok := row[field.DBName]
+						if !ok {
+							return fmt.Errorf("incomplete satellite configuration field: %s.%s", table.Name, field.DBName)
+						}
+						fieldValue := reflect.New(field.FieldType)
+						if err := common.Unmarshal(raw, fieldValue.Interface()); err != nil {
+							return fmt.Errorf("invalid satellite configuration field: %s.%s", table.Name, field.DBName)
+						}
+						if err := field.Set(ctx, value.Elem(), fieldValue.Elem().Interface()); err != nil {
+							return err
+						}
+						columns = append(columns, field.DBName)
+						exactValues[field.DBName] = fieldValue.Elem().Interface()
+					}
+					id, zero := stmt.Schema.PrimaryFields[0].ValueOf(ctx, value.Elem())
+					if zero {
+						return fmt.Errorf("missing satellite configuration identity: %s", table.Name)
+					}
+					ids = append(ids, id)
+					// Insert complete typed rows (including required defaults), but never
+					// replace accounting counters on conflict. Hooks must not rewrite timestamps.
+					updates := slices.DeleteFunc(slices.Clone(columns), func(column string) bool { return column == primaryKeys[0].Name })
+					query := tx.Session(&gorm.Session{SkipHooks: true}).Unscoped()
+					if preserveAccounting {
+						query = query.Clauses(clause.OnConflict{Columns: primaryKeys, DoUpdates: clause.AssignmentColumns(updates)})
+					}
+					if err := query.Create(value.Interface()).Error; err != nil {
+						return err
+					}
+					// GORM Create applies struct defaults to zero values. Restore the exact
+					// snapshot values (false, 0 and empty included) before the transaction commits.
+					// Updates assigns map values back into its model. Keep the shared
+					// schema prototype empty for the later missing-identity query.
+					exact := tx.Session(&gorm.Session{SkipHooks: true}).Unscoped().Model(reflect.New(stmt.Schema.ModelType).Interface())
+					for _, key := range primaryKeys {
+						exact = exact.Where(clause.Eq{Column: key, Value: exactValues[key.Name]})
+					}
+					if err := exact.Updates(exactValues).Error; err != nil {
+						return err
+					}
 				}
-				ids = append(ids, id)
-				// Insert complete typed rows (including required defaults), but never
-				// replace accounting counters on conflict. Hooks must not rewrite timestamps.
-				updates := slices.DeleteFunc(slices.Clone(columns), func(column string) bool { return column == primaryKeys[0].Name })
-				query := tx.Session(&gorm.Session{SkipHooks: true}).Unscoped()
-				if preserveAccounting {
-					query = query.Clauses(clause.OnConflict{Columns: primaryKeys, DoUpdates: clause.AssignmentColumns(updates)})
+				// A removed primary identity remains a disabled local tombstone until all
+				// in-flight charges settle; never delete its accounting history on refresh.
+				if !preserveAccounting {
+					continue
 				}
-				if err := query.Create(value.Interface()).Error; err != nil {
+				query := tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Unscoped()
+				if len(ids) > 0 {
+					query = query.Where(clause.Not(clause.IN{Column: primaryKeys[0], Values: ids}))
+				}
+				var status any
+				switch spec.model.(type) {
+				case *User:
+					// A hard-deleted primary identity has no newer version to copy.
+					// Advance it once so an old cache fill cannot restore access.
+					if err := query.Model(spec.model).Where("status <> ?", common.UserStatusDisabled).Updates(map[string]any{
+						"status": common.UserStatusDisabled, "auth_version": gorm.Expr("auth_version + 1"),
+					}).Error; err != nil {
+						return err
+					}
+					continue
+				case *Token:
+					status = common.TokenStatusDisabled
+				case *Channel:
+					status = common.ChannelStatusManuallyDisabled
+				case *UserSubscription:
+					status = "cancelled"
+				}
+				if err := query.Model(spec.model).Update("status", status).Error; err != nil {
 					return err
 				}
-				// GORM Create applies struct defaults to zero values. Restore the exact
-				// snapshot values (false, 0 and empty included) before the transaction commits.
-				// Updates assigns map values back into its model. Keep the shared
-				// schema prototype empty for the later missing-identity query.
-				exact := tx.Session(&gorm.Session{SkipHooks: true}).Unscoped().Model(reflect.New(stmt.Schema.ModelType).Interface())
-				for _, key := range primaryKeys {
-					exact = exact.Where(clause.Eq{Column: key, Value: exactValues[key.Name]})
-				}
-				if err := exact.Updates(exactValues).Error; err != nil {
-					return err
-				}
-			}
-			// A removed primary identity remains a disabled local tombstone until all
-			// in-flight charges settle; never delete its accounting history on refresh.
-			if !preserveAccounting {
-				continue
-			}
-			query := tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Unscoped()
-			if len(ids) > 0 {
-				query = query.Where(clause.Not(clause.IN{Column: primaryKeys[0], Values: ids}))
-			}
-			var status any
-			switch spec.model.(type) {
-			case *User:
-				// A hard-deleted primary identity has no newer version to copy.
-				// Advance it once so an old cache fill cannot restore access.
-				if err := query.Model(spec.model).Where("status <> ?", common.UserStatusDisabled).Updates(map[string]any{
-					"status": common.UserStatusDisabled, "auth_version": gorm.Expr("auth_version + 1"),
-				}).Error; err != nil {
-					return err
-				}
-				continue
-			case *Token:
-				status = common.TokenStatusDisabled
-			case *Channel:
-				status = common.ChannelStatusManuallyDisabled
-			case *UserSubscription:
-				status = "cancelled"
-			}
-			if err := query.Model(spec.model).Update("status", status).Error; err != nil {
-				return err
 			}
 		}
 		if err := ReconcileSatelliteAccountingAnchors(tx, snapshot.Accounting); err != nil {
@@ -318,15 +334,17 @@ func ApplySatelliteConfig(ctx context.Context, snapshot *SatelliteConfigSnapshot
 				return false, err
 			}
 		}
-		// Includes disabled tombstones, so removed bindings cannot survive in
-		// the process cache after a configuration refresh.
-		var channelIDs []int
-		if err := DB.Model(&Channel{}).Pluck("id", &channelIDs).Error; err != nil {
-			return false, err
-		}
-		for _, channelID := range channelIDs {
-			InvalidateSub2APIBindings(channelID)
-			InvalidateChannelBalanceRouting(channelID)
+		if changed {
+			// Includes disabled tombstones, so removed bindings cannot survive in
+			// the process cache after a configuration refresh.
+			var channelIDs []int
+			if err := DB.Model(&Channel{}).Pluck("id", &channelIDs).Error; err != nil {
+				return false, err
+			}
+			for _, channelID := range channelIDs {
+				InvalidateSub2APIBindings(channelID)
+				InvalidateChannelBalanceRouting(channelID)
+			}
 		}
 	}
 	return changed, nil
@@ -335,4 +353,13 @@ func ApplySatelliteConfig(ctx context.Context, snapshot *SatelliteConfigSnapshot
 func SatelliteHasConfiguration(ctx context.Context) bool {
 	var state SatelliteReplicaState
 	return DB.WithContext(ctx).First(&state, "id = ?", "primary").Error == nil && state.ConfigDigest != ""
+}
+
+func SatelliteConfigurationDigest(ctx context.Context) (string, error) {
+	var state SatelliteReplicaState
+	err := DB.WithContext(ctx).First(&state, "id = ?", "primary").Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", nil
+	}
+	return state.ConfigDigest, err
 }

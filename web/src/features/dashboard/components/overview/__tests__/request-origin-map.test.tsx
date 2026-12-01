@@ -32,9 +32,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
-import { useRequestOriginTopologyStore } from '@/stores/request-origin-topology-store'
 
 import { projectRequestOrigin } from '../../../lib/request-origin-layout'
+import type { RequestOriginTopology } from '../../../lib/request-origin-topology'
 import type {
   RequestOriginDestination,
   RequestOriginPoint,
@@ -42,6 +42,7 @@ import type {
 } from '../../../lib/request-origins-api'
 import { RequestOriginMap } from '../request-origin-map'
 
+let sharedTopology: RequestOriginTopology
 let client: QueryClient
 let streams: ReadableStreamDefaultController<Uint8Array>[]
 const encoder = new TextEncoder()
@@ -125,7 +126,7 @@ beforeEach(async () => {
     .auth.setUser({ id: 7, username: 'member', role: 1, quota: 0 })
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   streams = []
-  useRequestOriginTopologyStore.setState({ byUser: {} })
+  sharedTopology = { nodes: [], edges: [] }
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     matches: false,
     media: query,
@@ -149,6 +150,14 @@ afterEach(async () => {
 
 function mockOrigins(data = snapshot) {
   return vi.spyOn(api, 'get').mockImplementation(async (url, config) => {
+    if (url === '/api/data/origins/topology') {
+      return {
+        data: {
+          success: true,
+          data: { topology: sharedTopology, writable: false },
+        },
+      }
+    }
     if (String(url).endsWith('/stream')) {
       return {
         data: new ReadableStream<Uint8Array>({
@@ -387,6 +396,12 @@ it('uses the personal endpoint and omits a forged user filter for an ordinary me
       params: { start_timestamp: 50, end_timestamp: 200 },
     })
   )
+  expect(
+    get.mock.calls.some(([url]) => url === '/api/data/origins/topology')
+  ).toBe(false)
+  expect(
+    screen.queryByRole('button', { name: 'Base topology' })
+  ).not.toBeInTheDocument()
   expect(screen.getByText('Only mine')).toBeInTheDocument()
   expect(screen.getByText('Historical range')).toBeInTheDocument()
   expect(streams).toHaveLength(0)
@@ -658,7 +673,7 @@ it('keeps configured links hidden until a live request and follows its Host forw
   useAuthStore
     .getState()
     .auth.setUser({ id: 1, username: 'admin', role: 10, quota: 0 })
-  useRequestOriginTopologyStore.getState().setTopology(1, {
+  sharedTopology = {
     nodes: [
       {
         id: 'cf',
@@ -746,7 +761,7 @@ it('keeps configured links hidden until a live request and follows its Host forw
         label: '',
       },
     ],
-  })
+  }
   mockOrigins({
     ...snapshot,
     points: [beijing],

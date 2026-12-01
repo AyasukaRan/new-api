@@ -339,6 +339,7 @@ func SetApiRouter(router *gin.Engine) {
 		}
 
 		dataRoute := apiRouter.Group("/data")
+		dataRoute.GET("/origins/topology", middleware.DisableCache(), middleware.AdminAuth(), controller.GetRequestOriginTopology)
 		dataRoute.GET("/origins", middleware.DisableCache(), middleware.AdminAuth(), controller.GetAllRequestOrigins)
 		dataRoute.GET("/origins/self", middleware.DisableCache(), middleware.UserAuth(), controller.GetUserRequestOrigins)
 		dataRoute.GET("/origins/stream", middleware.DisableCache(), middleware.AdminAuth(), controller.StreamAllRequestOrigins)

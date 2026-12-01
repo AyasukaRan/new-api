@@ -24,11 +24,11 @@ const SatelliteLogEventMaxBytes = 64 << 20
 // This queue lives beside its source rows, including when LOG_SQL_DSN is separate.
 // A committed source row must never be left without a durable delivery record.
 type SatelliteLogOutbox struct {
-	ID        int64  `json:"id" gorm:"primaryKey"`
-	Kind      string `json:"kind" gorm:"type:varchar(16)"`
+	ID        int64  `json:"id" gorm:"primaryKey;index:idx_satellite_outbox_kind_id_created_at,priority:2"`
+	Kind      string `json:"kind" gorm:"type:varchar(16);index:idx_satellite_outbox_kind_id_created_at,priority:1"`
 	SourceID  string `json:"source_id" gorm:"type:varchar(64)"`
 	Payload   string `json:"payload" gorm:"type:text"`
-	CreatedAt int64  `json:"created_at" gorm:"type:bigint"`
+	CreatedAt int64  `json:"created_at" gorm:"type:bigint;index:idx_satellite_outbox_kind_id_created_at,priority:3"`
 }
 
 type satelliteLogOutboxMySQL struct {
@@ -167,11 +167,20 @@ func createSatelliteTraceChunks(chunks []RequestTracePayloadChunk) error {
 
 // A byte budget bounds each delivery, while one larger event remains deliverable.
 // Read IDs first so pending large requests do not all enter memory at once.
-func PendingSatelliteLogEvents(ctx context.Context, limit, maxBytes int) ([]SatelliteLogEvent, error) {
+func PendingSatelliteLogEvents(ctx context.Context, limit, maxBytes int, kinds ...string) ([]SatelliteLogEvent, error) {
 	limit = min(max(limit, 1), 128)
 	maxBytes = min(max(maxBytes, 1), SatelliteLogEventMaxBytes)
+	query := satelliteLogStore(LOG_DB).WithContext(ctx).Model(&SatelliteLogOutbox{})
+	for _, kind := range kinds {
+		if kind != "log" && kind != "trace" && kind != "trace_chunk" {
+			return nil, errors.New("unsupported satellite log event kind")
+		}
+	}
+	if len(kinds) > 0 {
+		query = query.Where("kind IN ?", kinds)
+	}
 	var ids []int64
-	if err := satelliteLogStore(LOG_DB).WithContext(ctx).Model(&SatelliteLogOutbox{}).Order("id").Limit(limit).Pluck("id", &ids).Error; err != nil {
+	if err := query.Order("id").Limit(limit).Pluck("id", &ids).Error; err != nil {
 		return nil, err
 	}
 	events := make([]SatelliteLogEvent, 0, len(ids))
@@ -191,6 +200,35 @@ func PendingSatelliteLogEvents(ctx context.Context, limit, maxBytes int) ([]Sate
 		size += len(row.Payload)
 	}
 	return events, nil
+}
+
+func HasPendingSatelliteModelLogs(ctx context.Context) (bool, error) {
+	var ids []int64
+	err := satelliteLogStore(LOG_DB).WithContext(ctx).Model(&SatelliteLogOutbox{}).
+		Where("kind = ?", "log").Limit(1).Pluck("id", &ids).Error
+	return len(ids) > 0, err
+}
+
+type SatelliteLogQueueState struct {
+	Kind            string
+	PendingCount    int64
+	OldestPendingAt int64
+}
+
+var ErrSatelliteLogQueueUnavailable = errors.New("satellite log queue is unavailable")
+
+// Queue telemetry reads aggregate metadata only, never request payloads.
+func SatelliteLogQueueStates(ctx context.Context) ([]SatelliteLogQueueState, error) {
+	// Startup synchronizes configuration before InitLogDB. Telemetry remains
+	// unknown until that database exists; it must not block the first snapshot.
+	if LOG_DB == nil {
+		return nil, ErrSatelliteLogQueueUnavailable
+	}
+	var states []SatelliteLogQueueState
+	err := satelliteLogStore(LOG_DB).WithContext(ctx).Model(&SatelliteLogOutbox{}).
+		Select("kind, COUNT(*) AS pending_count, MIN(created_at) AS oldest_pending_at").
+		Group("kind").Scan(&states).Error
+	return states, err
 }
 
 // Binary payloads are referenced by their object-storage key, not embedded in

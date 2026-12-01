@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 )
 
@@ -181,6 +182,18 @@ func requestOriginsFilter(c *gin.Context, all, live bool) (model.LogFilter, int,
 		filter.Username = c.Query("username")
 	}
 	return filter, userID, true
+}
+
+func GetRequestOriginTopology(c *gin.Context) {
+	if c.GetInt("role") < common.RoleAdminUser {
+		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Unauthorized, insufficient privileges"))
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	common.ApiSuccess(c, gin.H{
+		"topology": common.RawMessage(operation_setting.RequestOriginTopologyJSONString()),
+		"writable": c.GetInt("role") >= common.RoleRootUser && !common.IsSatellite(),
+	})
 }
 
 func GetAllRequestOrigins(c *gin.Context)  { getRequestOrigins(c, true) }

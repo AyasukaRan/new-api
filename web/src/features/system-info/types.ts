@@ -16,6 +16,25 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+export type SatelliteSyncLane = {
+  active: boolean
+  pending_count?: number
+  oldest_pending_at?: number
+  last_success_at: number
+  last_failure_at: number
+  duration_ms: number
+  last_ack_count: number
+  error_code?: string
+  digest?: string
+}
+
+export type SatelliteSyncProgress = {
+  updated_at: number
+  config: SatelliteSyncLane
+  logs: SatelliteSyncLane
+  traces: SatelliteSyncLane
+}
+
 export type SystemInstanceStatus = 'online' | 'stale'
 
 export type SystemInstanceInfo = {
@@ -61,6 +80,7 @@ export type SystemInstanceInfo = {
     }
     [key: string]: unknown
   }
+  satellite_sync?: SatelliteSyncProgress
   /** What this node last loaded, per sync topic. */
   sync?: Record<
     string,

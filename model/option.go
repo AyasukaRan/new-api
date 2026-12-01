@@ -63,6 +63,7 @@ func InitOptionMap() {
 	common.OptionMap[operation_setting.RequestIngressHostNamesOptionKey] = operation_setting.RequestIngressHostNamesJSONString()
 	common.OptionMap[operation_setting.RequestIngressHostLocationIPsOptionKey] = operation_setting.RequestIngressHostLocationIPsJSONString()
 	common.OptionMap[operation_setting.NodeDisplayNamesOptionKey] = operation_setting.NodeDisplayNamesJSONString()
+	common.OptionMap[operation_setting.RequestOriginTopologyOptionKey] = operation_setting.RequestOriginTopologyJSONString()
 	common.OptionMap["RequestTraceEnabled"] = strconv.FormatBool(common.RequestTraceEnabled)
 	common.OptionMap["RequestTraceRetentionDays"] = strconv.Itoa(common.RequestTraceRetentionDays)
 	common.OptionMap["RequestTraceMaxBytes"] = strconv.Itoa(common.RequestTraceMaxBytes)
@@ -262,7 +263,7 @@ func SyncOptions(frequency int) {
 
 func updatesRequestRules(values map[string]string) bool {
 	for key := range values {
-		if key == ratio_setting.UserAllowedGroupsOption || key == operation_setting.RequestSourceRulesOptionKey || key == operation_setting.ErrorRecognitionRulesOptionKey || key == operation_setting.RequestIngressHostNamesOptionKey || key == operation_setting.RequestIngressHostLocationIPsOptionKey || key == operation_setting.NodeDisplayNamesOptionKey || strings.HasPrefix(key, operation_setting.BuiltinRequestSourceOptionPrefix) {
+		if key == ratio_setting.UserAllowedGroupsOption || key == operation_setting.RequestSourceRulesOptionKey || key == operation_setting.ErrorRecognitionRulesOptionKey || key == operation_setting.RequestIngressHostNamesOptionKey || key == operation_setting.RequestIngressHostLocationIPsOptionKey || key == operation_setting.NodeDisplayNamesOptionKey || key == operation_setting.RequestOriginTopologyOptionKey || strings.HasPrefix(key, operation_setting.BuiltinRequestSourceOptionPrefix) {
 			return true
 		}
 	}
@@ -281,6 +282,13 @@ func IsRetiredSelfServiceBillingOption(key string) bool {
 }
 
 func validateOptionValue(key string, value string) error {
+	if key == operation_setting.RequestOriginTopologyOptionKey {
+		if common.IsSatellite() {
+			return common.NewMessage("Edit request topology on the primary node")
+		}
+		_, err := operation_setting.NormalizeRequestOriginTopologyJSON(value)
+		return err
+	}
 	if key == "QuotaForInviter" || key == "QuotaForInvitee" || IsRetiredSelfServiceBillingOption(key) {
 		return common.NewMessage("Invalid parameters")
 	}
@@ -381,7 +389,7 @@ func validateOptionValue(key string, value string) error {
 }
 
 func UpdateOption(key string, value string) error {
-	if key == "ChannelModelPricing" || key == ratio_setting.UserAllowedGroupsOption || key == operation_setting.RequestSourceRulesOptionKey || key == operation_setting.ErrorRecognitionRulesOptionKey || key == operation_setting.RequestIngressHostNamesOptionKey || key == operation_setting.RequestIngressHostLocationIPsOptionKey || key == operation_setting.NodeDisplayNamesOptionKey || strings.HasPrefix(key, operation_setting.BuiltinRequestSourceOptionPrefix) {
+	if key == "ChannelModelPricing" || key == ratio_setting.UserAllowedGroupsOption || key == operation_setting.RequestSourceRulesOptionKey || key == operation_setting.ErrorRecognitionRulesOptionKey || key == operation_setting.RequestIngressHostNamesOptionKey || key == operation_setting.RequestIngressHostLocationIPsOptionKey || key == operation_setting.NodeDisplayNamesOptionKey || key == operation_setting.RequestOriginTopologyOptionKey || strings.HasPrefix(key, operation_setting.BuiltinRequestSourceOptionPrefix) {
 		return UpdateOptionsBulk(map[string]string{key: value})
 	}
 	if IsRequestPolicyOption(key) {
@@ -432,6 +440,14 @@ func UpdateOptionsBulk(values map[string]string) error {
 		if err := validateOptionValue(key, value); err != nil {
 			return err
 		}
+	}
+	if value, exists := values[operation_setting.RequestOriginTopologyOptionKey]; exists {
+		canonical, err := operation_setting.NormalizeRequestOriginTopologyJSON(value)
+		if err != nil {
+			return err
+		}
+		values = maps.Clone(values)
+		values[operation_setting.RequestOriginTopologyOptionKey] = canonical
 	}
 	var policySnapshot *RequestPolicySnapshot
 	for key := range values {
@@ -539,6 +555,13 @@ func updateOptionMap(key string, value string) (err error) {
 			return err
 		}
 		common.OptionMap[key] = operation_setting.RequestIngressHostLocationIPsJSONString()
+		return nil
+	}
+	if key == operation_setting.RequestOriginTopologyOptionKey {
+		if err := operation_setting.LoadRequestOriginTopologyJSON(value); err != nil {
+			return err
+		}
+		common.OptionMap[key] = operation_setting.RequestOriginTopologyJSONString()
 		return nil
 	}
 	if key == operation_setting.NodeDisplayNamesOptionKey {

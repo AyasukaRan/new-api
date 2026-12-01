@@ -58,6 +58,15 @@ func SatelliteSync(c *gin.Context) {
 		c.Status(http.StatusRequestEntityTooLarge)
 		return
 	}
+	body, err = service.DecodeSatelliteSyncBody(body, c.GetHeader("Content-Encoding"))
+	if err != nil {
+		if errors.Is(err, service.ErrSatelliteSyncBodyTooLarge) {
+			c.Status(http.StatusRequestEntityTooLarge)
+		} else {
+			c.Status(http.StatusBadRequest)
+		}
+		return
+	}
 	expected := service.SatelliteSyncSignature(secret, "request", nodeID, timestamp, nonce, body)
 	if !hmac.Equal([]byte(expected), []byte(c.GetHeader("X-Satellite-Signature"))) {
 		c.Status(http.StatusUnauthorized)
@@ -73,6 +82,29 @@ func SatelliteSync(c *gin.Context) {
 		c.Status(http.StatusBadRequest)
 		return
 	}
+	switch request.Mode {
+	case "": // Existing nodes retain the original combined exchange.
+	case "config":
+		if len(request.Events) != 0 {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+	case "logs", "traces":
+		if len(request.Accounting) != 0 || request.ConfigDigest != "" {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+		for _, event := range request.Events {
+			if (request.Mode == "logs" && event.Kind != "log") ||
+				(request.Mode == "traces" && event.Kind != "trace" && event.Kind != "trace_chunk") {
+				c.Status(http.StatusBadRequest)
+				return
+			}
+		}
+	default:
+		c.Status(http.StatusBadRequest)
+		return
+	}
 	if err := service.RecordSatelliteSystemInstance(c.Request.Context(), nodeID, request.Instance, common.GetTimestamp()); err != nil {
 		if errors.Is(err, service.ErrInvalidSatelliteInstance) {
 			c.Status(http.StatusBadRequest)
@@ -81,10 +113,12 @@ func SatelliteSync(c *gin.Context) {
 		// Telemetry must not block durable log and accounting delivery.
 		common.SysError(common.LogText("satellite instance report failed for node %s", nodeID))
 	}
-	if err := model.ApplySatelliteAccountingDeltas(c.Request.Context(), nodeID, request.Accounting); err != nil {
-		common.SysError("satellite accounting import failed for node " + nodeID)
-		c.Status(http.StatusConflict)
-		return
+	if request.Mode == "" || request.Mode == "config" {
+		if err := model.ApplySatelliteAccountingDeltas(c.Request.Context(), nodeID, request.Accounting); err != nil {
+			common.SysError("satellite accounting import failed for node " + nodeID)
+			c.Status(http.StatusConflict)
+			return
+		}
 	}
 	response := service.SatelliteSyncResponse{Version: 1}
 	for _, event := range request.Events {
@@ -95,11 +129,17 @@ func SatelliteSync(c *gin.Context) {
 		}
 		response.Acknowledged = append(response.Acknowledged, event.ID)
 	}
-	response.Config, err = model.ExportSatelliteConfig(c.Request.Context(), nodeID)
-	if err != nil {
-		common.SysError("satellite configuration export failed for node " + nodeID)
-		c.Status(http.StatusInternalServerError)
-		return
+	if request.Mode == "" || request.Mode == "config" {
+		knownDigest := ""
+		if request.Mode == "config" {
+			knownDigest = request.ConfigDigest
+		}
+		response.Config, err = model.ExportSatelliteConfig(c.Request.Context(), nodeID, knownDigest)
+		if err != nil {
+			common.SysError("satellite configuration export failed for node " + nodeID)
+			c.Status(http.StatusInternalServerError)
+			return
+		}
 	}
 	responseBody, err := common.Marshal(response)
 	if err != nil || int64(len(responseBody)) > service.SatelliteSyncBodyLimit {
@@ -107,5 +147,14 @@ func SatelliteSync(c *gin.Context) {
 		return
 	}
 	c.Header("X-Satellite-Signature", service.SatelliteSyncSignature(secret, "response", nodeID, timestamp, nonce, responseBody))
+	if c.GetHeader("Accept-Encoding") == "gzip" {
+		responseBody, err = service.EncodeSatelliteSyncBody(responseBody)
+		if err != nil {
+			c.Status(http.StatusInternalServerError)
+			return
+		}
+		c.Header("Content-Encoding", "gzip")
+		c.Header("Vary", "Accept-Encoding")
+	}
 	c.Data(http.StatusOK, "application/json", responseBody)
 }

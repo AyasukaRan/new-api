@@ -418,6 +418,7 @@ func TestSatelliteInstanceHeartbeatPreservesIdentityAndNewestProcess(t *testing.
 		Resources:     SystemInstanceResources{CPU: SystemInstanceResourceUsage{UsagePercent: 12.5}},
 		Sync:          map[string]NodeSyncTopicState{"private-topic": {Revision: 999, Error: "private-sync-error"}},
 		Extra:         map[string]any{"private-credential": "must-not-copy"},
+		SatelliteSync: &SatelliteSyncProgress{UpdatedAt: now, Config: SatelliteSyncLaneProgress{LastSuccessAt: now - 1, Digest: strings.Repeat("a", 64)}, Logs: SatelliteSyncLaneProgress{LastAckCount: 64, LastFailureAt: now - 2, ErrorCode: "sync_failed"}},
 	}
 	ctx := context.Background()
 	require.NoError(t, RecordSatelliteSystemInstance(ctx, "test-us2", info, now))
@@ -433,6 +434,8 @@ func TestSatelliteInstanceHeartbeatPreservesIdentityAndNewestProcess(t *testing.
 	assert.False(t, received.Role.IsMaster)
 	assert.Empty(t, received.Sync)
 	assert.Empty(t, received.Extra)
+	require.NotNil(t, received.SatelliteSync)
+	assert.Equal(t, 64, received.SatelliteSync.Logs.LastAckCount)
 	assert.Equal(t, "old", received.Runtime.Version)
 	assert.Equal(t, 12.5, received.Resources.CPU.UsagePercent)
 	assert.NotEmpty(t, info.Extra, "receipt sanitization must not mutate the caller's snapshot")
@@ -462,6 +465,9 @@ func TestSatelliteInstanceHeartbeatPreservesIdentityAndNewestProcess(t *testing.
 	} {
 		require.ErrorIs(t, RecordSatelliteSystemInstance(ctx, "test-us2", &invalid, now), ErrInvalidSatelliteInstance)
 	}
+	invalidProgress := *info
+	invalidProgress.SatelliteSync = &SatelliteSyncProgress{UpdatedAt: now, Logs: SatelliteSyncLaneProgress{ErrorCode: "private-credential"}}
+	require.ErrorIs(t, RecordSatelliteSystemInstance(ctx, "test-us2", &invalidProgress, now), ErrInvalidSatelliteInstance)
 	self := *info
 	self.Node.Name = "home"
 	require.ErrorIs(t, RecordSatelliteSystemInstance(ctx, "home", &self, now), ErrInvalidSatelliteInstance)
@@ -496,8 +502,20 @@ func TestSatelliteInstanceHeartbeatPreservesIdentityAndNewestProcess(t *testing.
 
 func TestSatelliteSyncSendsCurrentInstanceHeartbeat(t *testing.T) {
 	database := useNodeSync(t)
-	require.NoError(t, database.AutoMigrate(&model.SatelliteAccountingState{}))
-	t.Cleanup(func() { require.NoError(t, database.Migrator().DropTable(&model.SatelliteAccountingState{})) })
+	require.NoError(t, database.AutoMigrate(&model.SatelliteAccountingState{}, &model.SatelliteReplicaState{}, &model.SatelliteLogOutbox{}))
+	previousLogDB := model.LOG_DB
+	model.LOG_DB = nil // Main performs its initial config exchange before InitLogDB.
+	satelliteProgressMu.Lock()
+	previousProgress := satelliteProgress
+	satelliteProgress = SatelliteSyncProgress{}
+	satelliteProgressMu.Unlock()
+	t.Cleanup(func() {
+		model.LOG_DB = previousLogDB
+		satelliteProgressMu.Lock()
+		satelliteProgress = previousProgress
+		satelliteProgressMu.Unlock()
+		require.NoError(t, database.Migrator().DropTable(&model.SatelliteAccountingState{}, &model.SatelliteReplicaState{}, &model.SatelliteLogOutbox{}))
+	})
 	t.Setenv("SATELLITE_ROLE", "satellite")
 	t.Setenv("SATELLITE_NODE_ID", "test-us2")
 	secret := strings.Repeat("s", 32)
@@ -522,8 +540,12 @@ func TestSatelliteSyncSendsCurrentInstanceHeartbeat(t *testing.T) {
 	defer cancel()
 	require.EqualError(t, SyncSatelliteOnce(ctx, false), "satellite primary returned HTTP 400")
 	wire := <-captured
+	decoded, err := DecodeSatelliteSyncBody(wire.body, wire.header.Get("Content-Encoding"))
+	require.NoError(t, err)
 	var request SatelliteSyncRequest
-	require.NoError(t, common.Unmarshal(wire.body, &request))
+	require.NoError(t, common.Unmarshal(decoded, &request))
+	assert.Equal(t, SatelliteSyncModeConfig, request.Mode)
+	assert.Empty(t, request.Events)
 	require.NotNil(t, request.Instance)
 	assert.Equal(t, "test-us2", request.Instance.Node.Name)
 	assert.Equal(t, "heartbeat-version", request.Instance.Runtime.Version)
@@ -532,5 +554,33 @@ func TestSatelliteSyncSendsCurrentInstanceHeartbeat(t *testing.T) {
 	assert.False(t, request.Instance.Role.IsMaster)
 	assert.Empty(t, request.Instance.Sync)
 	assert.Empty(t, request.Instance.Extra)
-	assert.Equal(t, SatelliteSyncSignature(secret, "request", "test-us2", wire.header.Get("X-Satellite-Time"), wire.header.Get("X-Satellite-Nonce"), wire.body), wire.header.Get("X-Satellite-Signature"))
+	require.NotNil(t, request.Instance.SatelliteSync)
+	assert.Nil(t, request.Instance.SatelliteSync.Logs.PendingCount)
+	assert.Equal(t, "queue_unavailable", request.Instance.SatelliteSync.Logs.ErrorCode)
+	model.LOG_DB = database
+	assert.Equal(t, SatelliteSyncSignature(secret, "request", "test-us2", wire.header.Get("X-Satellite-Time"), wire.header.Get("X-Satellite-Nonce"), decoded), wire.header.Get("X-Satellite-Signature"))
+	for _, mode := range []string{SatelliteSyncModeLogs, SatelliteSyncModeTraces} {
+		kind := "log"
+		if mode == SatelliteSyncModeTraces {
+			kind = "trace"
+		}
+		event := model.SatelliteLogOutbox{Kind: kind, SourceID: "42", CreatedAt: common.GetTimestamp(), Payload: `{"id":42}`}
+		require.NoError(t, database.Create(&event).Error)
+		_, err = syncSatelliteMode(ctx, mode, true)
+		require.EqualError(t, err, "satellite primary returned HTTP 400")
+		wire = <-captured
+		decoded, err = DecodeSatelliteSyncBody(wire.body, wire.header.Get("Content-Encoding"))
+		require.NoError(t, err)
+		request = SatelliteSyncRequest{}
+		require.NoError(t, common.Unmarshal(decoded, &request))
+		assert.Equal(t, mode, request.Mode)
+		require.Len(t, request.Events, 1)
+		assert.Equal(t, kind, request.Events[0].Kind)
+		assert.NotContains(t, string(decoded), `"accounting"`)
+		assert.NotContains(t, string(decoded), `"config_digest"`)
+		assert.Nil(t, request.Instance)
+		var count int64
+		require.NoError(t, database.Model(&model.SatelliteLogOutbox{}).Where("id = ?", event.ID).Count(&count).Error)
+		assert.EqualValues(t, 1, count, "failed delivery cannot remove the durable event")
+	}
 }

@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   act,
   cleanup,
@@ -27,10 +28,11 @@ import {
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
+import type { PropsWithChildren } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
-import { useRequestOriginTopologyStore } from '@/stores/request-origin-topology-store'
 
 import { useRequestOriginTopology } from '../../../hooks/use-request-origin-topology'
 import {
@@ -83,16 +85,39 @@ const topology: RequestOriginTopology = {
   ],
 }
 
+let client: QueryClient
+
+function QueryWrapper(props: PropsWithChildren) {
+  return (
+    <QueryClientProvider client={client}>{props.children}</QueryClientProvider>
+  )
+}
+
+function SharedTopologyEditor() {
+  const state = useRequestOriginTopology()
+  if (!state.query.isSuccess) return null
+  return (
+    <RequestOriginTopologyEditor
+      topology={state.topology}
+      writable={state.writable}
+      onChange={state.setTopology}
+    />
+  )
+}
+
 beforeEach(async () => {
   await i18next.changeLanguage('en')
   localStorage.clear()
-  useRequestOriginTopologyStore.setState({ byUser: {} })
+  client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
   useAuthStore.getState().auth.setUser({ id: 1, username: 'admin', role: 100 })
 })
 afterEach(() => {
   cleanup()
   useAuthStore.getState().auth.setUser(null)
-  useRequestOriginTopologyStore.setState({ byUser: {} })
+  client.clear()
+  vi.restoreAllMocks()
 })
 
 it('rejects ambiguous hosts, invalid locations and dangling links while allowing logical nodes', () => {
@@ -117,39 +142,154 @@ it('rejects ambiguous hosts, invalid locations and dangling links while allowing
   expect(requestOriginTopologySchema.safeParse(dangling).success).toBe(false)
 })
 
-it('keeps preview preferences scoped to the current administrator', () => {
-  const { result } = renderHook(() => useRequestOriginTopology())
-  act(() => result.current.setTopology(topology))
-  expect(result.current.topology.nodes).toHaveLength(2)
+it('loads shared server topology for each administrator without uploading a legacy local preview', async () => {
+  localStorage.setItem(
+    'request-origin-topology-preview-v1',
+    JSON.stringify({
+      state: { byUser: { 1: { nodes: [], edges: [] } } },
+      version: 1,
+    })
+  )
+  const get = vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: { topology, writable: true } },
+  })
+  const put = vi.spyOn(api, 'put')
+  const { result } = renderHook(() => useRequestOriginTopology(), {
+    wrapper: QueryWrapper,
+  })
+  await waitFor(() => expect(result.current.topology.nodes).toHaveLength(2))
+  expect(result.current.writable).toBe(true)
   act(() =>
     useAuthStore
       .getState()
-      .auth.setUser({ id: 2, username: 'another', role: 100 })
+      .auth.setUser({ id: 2, username: 'another', role: 10 })
+  )
+  await waitFor(() => expect(result.current.topology.nodes).toHaveLength(2))
+  expect(result.current.writable).toBe(false)
+  expect(get).toHaveBeenCalledWith(
+    '/api/data/origins/topology',
+    expect.objectContaining({ signal: expect.any(AbortSignal) })
+  )
+  expect(put).not.toHaveBeenCalled()
+  act(() =>
+    useAuthStore.getState().auth.setUser({ id: 2, username: 'member', role: 1 })
   )
   expect(result.current.topology.nodes).toEqual([])
-  act(() =>
-    useAuthStore.getState().auth.setUser({ id: 1, username: 'admin', role: 1 })
-  )
-  expect(result.current.topology.nodes).toEqual([])
-  act(() => result.current.setTopology({ nodes: [], edges: [] }))
-  act(() =>
-    useAuthStore
-      .getState()
-      .auth.setUser({ id: 1, username: 'admin', role: 100 })
-  )
-  expect(result.current.topology.nodes).toHaveLength(2)
+  expect(result.current.writable).toBe(false)
 })
 
-it('applies an edited preview and removes dependent links when a node is deleted', async () => {
+it('does not request shared topology for an ordinary user', () => {
+  useAuthStore.getState().auth.setUser({ id: 3, username: 'member', role: 1 })
+  const get = vi.spyOn(api, 'get')
+  const { result } = renderHook(() => useRequestOriginTopology(), {
+    wrapper: QueryWrapper,
+  })
+  expect(result.current.topology).toEqual({ nodes: [], edges: [] })
+  expect(result.current.writable).toBe(false)
+  expect(get).not.toHaveBeenCalled()
+})
+
+it.each([
+  { role: 10, username: 'admin' },
+  { role: 100, username: 'satellite-root' },
+])(
+  'shows shared topology without edit controls for $username when the server is read-only',
+  async ({ role, username }) => {
+    useAuthStore.getState().auth.setUser({ id: 1, username, role })
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: { success: true, data: { topology, writable: false } },
+    })
+    const put = vi.spyOn(api, 'put')
+    render(<SharedTopologyEditor />, { wrapper: QueryWrapper })
+    const user = userEvent.setup()
+    await user.click(
+      await screen.findByRole('button', { name: 'Base topology' })
+    )
+    expect(
+      screen.getByText('Request topology is read-only.')
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByRole('combobox', { name: 'Connection type' })
+    ).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Details' }))
+    expect(
+      screen.getAllByRole('textbox', { name: 'Node name' })[0]
+    ).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Add node' })).toBeDisabled()
+    expect(
+      screen.queryByRole('button', { name: 'Save changes' })
+    ).not.toBeInTheDocument()
+    expect(put).not.toHaveBeenCalled()
+  }
+)
+
+it('keeps the edited draft after a failed save and closes only after a successful server response', async () => {
+  const shared = structuredClone(topology)
+  vi.spyOn(api, 'get').mockImplementation(async () => ({
+    data: { success: true, data: { topology: shared, writable: true } },
+  }))
+  let completeSave: ((response: unknown) => void) | undefined
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValueOnce({
+      data: { success: false, message: 'Save failed, please retry' },
+    })
+    .mockImplementationOnce(
+      async () =>
+        new Promise((resolve) => {
+          completeSave = resolve
+        })
+    )
+  render(<SharedTopologyEditor />, { wrapper: QueryWrapper })
   const user = userEvent.setup()
-  const onChange = vi.fn()
+  await user.click(await screen.findByRole('button', { name: 'Base topology' }))
+  await user.click(screen.getByRole('button', { name: 'Details' }))
+  const name = screen.getAllByRole('textbox', { name: 'Node name' })[0]
+  await user.clear(name)
+  await user.type(name, 'Shared entry')
+  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Save failed, please retry'
+  )
+  expect(name).toHaveValue('Shared entry')
+  expect(screen.getByRole('dialog')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+  expect(
+    await screen.findByRole('button', { name: 'Saving...' })
+  ).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+  expect(screen.getByRole('dialog')).toBeInTheDocument()
+  shared.nodes[0].name = 'Shared entry'
+  expect(put).toHaveBeenLastCalledWith('/api/option/', {
+    key: 'RequestOriginTopology',
+    value: JSON.stringify(shared),
+  })
+  await act(async () =>
+    completeSave?.({
+      data: { success: true, data: { topology: shared, writable: true } },
+    })
+  )
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  )
+  await user.click(screen.getByRole('button', { name: 'Base topology' }))
+  expect(await screen.findByText('Shared entry')).toBeInTheDocument()
+})
+
+it('saves edited topology and removes dependent links when a node is deleted', async () => {
+  const user = userEvent.setup()
+  const onChange = vi.fn().mockResolvedValue(undefined)
   render(
-    <RequestOriginTopologyEditor topology={topology} onChange={onChange} />
+    <RequestOriginTopologyEditor
+      topology={topology}
+      writable
+      onChange={onChange}
+    />
   )
   await user.click(screen.getByRole('button', { name: 'Base topology' }))
   expect(
     screen.getByText(
-      'Preview settings are saved in this browser only. They do not change request routing.'
+      'Shared map topology. Saving does not change request routing.'
     )
   ).toBeInTheDocument()
   expect(
@@ -168,7 +308,7 @@ it('applies an edited preview and removes dependent links when a node is deleted
   expect(
     screen.queryByRole('combobox', { name: 'Source node' })
   ).not.toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: 'Apply preview' }))
+  await user.click(screen.getByRole('button', { name: 'Save changes' }))
   await waitFor(() => expect(onChange).toHaveBeenCalledOnce())
   const saved = onChange.mock.calls[0][0] as RequestOriginTopology
   expect(saved.nodes.map((node) => node.name)).toEqual(['Hubei 110'])
@@ -182,9 +322,13 @@ it('applies an edited preview and removes dependent links when a node is deleted
 
 it('keeps canvas configuration inside the dialog and discards changes on cancel', async () => {
   const user = userEvent.setup()
-  const onChange = vi.fn()
+  const onChange = vi.fn().mockResolvedValue(undefined)
   render(
-    <RequestOriginTopologyEditor topology={topology} onChange={onChange} />
+    <RequestOriginTopologyEditor
+      topology={topology}
+      writable
+      onChange={onChange}
+    />
   )
   expect(
     document.querySelector('[data-request-route-canvas]')

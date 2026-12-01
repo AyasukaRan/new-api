@@ -16,27 +16,78 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { z } from 'zod'
+
+import { api } from '@/lib/api'
 import { ROLE } from '@/lib/roles'
+import { requireServerSuccess } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
-import { useRequestOriginTopologyStore } from '@/stores/request-origin-topology-store'
 
 import {
   EMPTY_REQUEST_ORIGIN_TOPOLOGY,
+  requestOriginTopologySchema,
   type RequestOriginTopology,
 } from '../lib/request-origin-topology'
 
+const topologyResponseSchema = z.object({
+  topology: requestOriginTopologySchema,
+  writable: z.boolean(),
+})
+
 export function useRequestOriginTopology() {
   const user = useAuthStore((state) => state.auth.user)
-  const topology = useRequestOriginTopologyStore((state) =>
-    user && user.role >= ROLE.ADMIN
-      ? (state.byUser[user.id] ?? EMPTY_REQUEST_ORIGIN_TOPOLOGY)
-      : EMPTY_REQUEST_ORIGIN_TOPOLOGY
+  const isAdmin = Boolean(user && user.role >= ROLE.ADMIN)
+  const queryClient = useQueryClient()
+  const queryKey = ['request-origin-topology', user?.id, user?.role]
+  const query = useQuery({
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const response = await api.get('/api/data/origins/topology', {
+        signal,
+        disableDuplicate: true,
+      })
+      return topologyResponseSchema.parse(
+        requireServerSuccess(response.data).data
+      )
+    },
+    enabled: isAdmin,
+    staleTime: 30_000,
+  })
+  const writable = Boolean(
+    user &&
+    user.role >= ROLE.SUPER_ADMIN &&
+    query.isSuccess &&
+    query.data.writable
   )
-  const update = useRequestOriginTopologyStore((state) => state.setTopology)
+  const mutation = useMutation({
+    mutationFn: async (topology: RequestOriginTopology) => {
+      if (!writable) throw new Error('Request topology is read-only.')
+      const response = await api.put('/api/option/', {
+        key: 'RequestOriginTopology',
+        value: JSON.stringify(requestOriginTopologySchema.parse(topology)),
+      })
+      return topologyResponseSchema.parse(
+        requireServerSuccess(response.data).data
+      )
+    },
+    onSuccess: (data) => {
+      queryClient.setQueryData(queryKey, data)
+      void queryClient.invalidateQueries({
+        queryKey: ['request-origin-topology'],
+      })
+    },
+    // The editor retains the draft and displays the failed save inline.
+    meta: { errorToast: false },
+  })
   return {
-    topology,
-    setTopology: (value: RequestOriginTopology) => {
-      if (user && user.role >= ROLE.ADMIN) update(user.id, value)
+    query,
+    topology: isAdmin
+      ? (query.data?.topology ?? EMPTY_REQUEST_ORIGIN_TOPOLOGY)
+      : EMPTY_REQUEST_ORIGIN_TOPOLOGY,
+    writable,
+    setTopology: async (topology: RequestOriginTopology) => {
+      await mutation.mutateAsync(topology)
     },
   }
 }

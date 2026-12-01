@@ -27,10 +27,12 @@ const SatelliteSyncPath = "/internal/satellite/sync"
 const SatelliteSyncBodyLimit int64 = 80 << 20
 
 type SatelliteSyncRequest struct {
-	Version    int                              `json:"version"`
-	Instance   *SystemInstanceInfo              `json:"instance,omitempty"`
-	Accounting []model.SatelliteAccountingDelta `json:"accounting"`
-	Events     []model.SatelliteLogEvent        `json:"events"`
+	Version      int                              `json:"version"`
+	Mode         string                           `json:"mode,omitempty"`
+	ConfigDigest string                           `json:"config_digest,omitempty"`
+	Instance     *SystemInstanceInfo              `json:"instance,omitempty"`
+	Accounting   []model.SatelliteAccountingDelta `json:"accounting,omitempty"`
+	Events       []model.SatelliteLogEvent        `json:"events,omitempty"`
 }
 
 type SatelliteSyncResponse struct {
@@ -77,57 +79,105 @@ func ValidSatelliteNodeID(id string) bool {
 	return true
 }
 
+const (
+	SatelliteSyncModeConfig = "config"
+	SatelliteSyncModeLogs   = "logs"
+	SatelliteSyncModeTraces = "traces"
+)
+
 var satelliteSyncMu sync.Mutex
+var satelliteLoadedConfigDigest string
 
-// SyncSatelliteOnce is also used before accepting the first relay request.
-// One worker and one response at a time prevent stale anchor reconciliation.
+// Startup and configuration exchanges keep the accounting fence. Queue delivery
+// uses immutable receipt IDs and can retry independently of these anchors.
 func SyncSatelliteOnce(ctx context.Context, includeEvents bool) error {
-	satelliteSyncMu.Lock()
-	defer satelliteSyncMu.Unlock()
-	if err := ValidateSatelliteSyncConfiguration(); err != nil {
-		return err
-	}
-	return model.WithSatelliteSyncLock(ctx, func() error {
-		return syncSatelliteExchange(ctx, includeEvents)
-	})
-}
-
-func syncSatelliteExchange(ctx context.Context, includeEvents bool) error {
-	request := SatelliteSyncRequest{Version: 1}
-	if info, err := currentSystemInstanceInfo(); err == nil && info.Node.Name == common.SatelliteNodeID() {
-		request.Instance = info
-	}
-	var err error
-	request.Accounting, err = model.GetSatelliteAccountingDeltas(ctx)
-	if err != nil {
+	if _, err := syncSatelliteMode(ctx, SatelliteSyncModeConfig, includeEvents); err != nil {
 		return err
 	}
 	if includeEvents {
-		request.Events, err = model.PendingSatelliteLogEvents(ctx, 64, 4<<20)
-		if err != nil {
+		_, err := syncSatelliteMode(ctx, SatelliteSyncModeLogs, true)
+		return err
+	}
+	return nil
+}
+
+func syncSatelliteMode(ctx context.Context, mode string, reload bool) (count int, err error) {
+	started := time.Now()
+	if mode != SatelliteSyncModeConfig {
+		recordSatelliteSyncProgress(mode, true, started, 0, nil)
+	}
+	defer func() { recordSatelliteSyncProgress(mode, false, started, count, err) }()
+	if err = ValidateSatelliteSyncConfiguration(); err != nil {
+		return 0, err
+	}
+	if mode == SatelliteSyncModeConfig {
+		satelliteSyncMu.Lock()
+		defer satelliteSyncMu.Unlock()
+		err = model.WithSatelliteSyncLock(ctx, func() error {
+			count, err = syncSatelliteExchange(ctx, mode, reload)
 			return err
+		})
+		return count, err
+	}
+	return syncSatelliteExchange(ctx, mode, reload)
+}
+
+func syncSatelliteExchange(ctx context.Context, mode string, reload bool) (int, error) {
+	request := SatelliteSyncRequest{Version: 1, Mode: mode}
+	var err error
+	switch mode {
+	case SatelliteSyncModeConfig:
+		if info, infoErr := currentSystemInstanceInfo(); infoErr == nil && info.Node.Name == common.SatelliteNodeID() {
+			request.Instance = info
 		}
+		// Send the previous completed configuration state; marking this poll
+		// active before taking its heartbeat would make the primary show it as
+		// permanently in progress, even between successful exchanges.
+		recordSatelliteSyncProgress(mode, true, time.Now(), 0, nil)
+		request.ConfigDigest, err = model.SatelliteConfigurationDigest(ctx)
+		if err != nil {
+			return 0, err
+		}
+		request.Accounting, err = model.GetSatelliteAccountingDeltas(ctx)
+	case SatelliteSyncModeLogs:
+		request.Events, err = model.PendingSatelliteLogEvents(ctx, 64, 4<<20, "log")
+	case SatelliteSyncModeTraces:
+		request.Events, err = model.PendingSatelliteLogEvents(ctx, 64, 4<<20, "trace", "trace_chunk")
+	default:
+		return 0, errors.New("unsupported satellite synchronization mode")
+	}
+	if err != nil {
+		return 0, err
+	}
+	if mode != SatelliteSyncModeConfig && len(request.Events) == 0 {
+		return 0, nil
 	}
 	body, err := common.Marshal(request)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if int64(len(body)) > SatelliteSyncBodyLimit {
-		return errors.New("satellite sync batch exceeds the transfer limit")
+		return 0, errors.New("satellite sync batch exceeds the transfer limit")
 	}
 	nonceBytes := make([]byte, 24)
 	if _, err := rand.Read(nonceBytes); err != nil {
-		return err
+		return 0, err
 	}
 	nonce := hex.EncodeToString(nonceBytes)
 	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
 	nodeID, secret := common.SatelliteNodeID(), os.Getenv("SATELLITE_SYNC_SECRET")
 	endpoint := strings.TrimSuffix(os.Getenv("SATELLITE_SYNC_URL"), "/") + SatelliteSyncPath
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	encodedBody, err := EncodeSatelliteSyncBody(body)
 	if err != nil {
-		return err
+		return 0, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(encodedBody))
+	if err != nil {
+		return 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Encoding", "gzip")
+	req.Header.Set("Accept-Encoding", "gzip")
 	req.Header.Set("X-Satellite-Node", nodeID)
 	req.Header.Set("X-Satellite-Time", timestamp)
 	req.Header.Set("X-Satellite-Nonce", nonce)
@@ -136,92 +186,138 @@ func syncSatelliteExchange(ctx context.Context, includeEvents bool) error {
 	client := &http.Client{Timeout: 50 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
-		return errors.New("satellite primary connection failed")
+		return 0, errors.New("satellite primary connection failed")
 	}
 	defer resp.Body.Close()
 	responseBody, err := io.ReadAll(io.LimitReader(resp.Body, SatelliteSyncBodyLimit+1))
 	if err != nil {
-		return errors.New("satellite primary response could not be read")
+		return 0, errors.New("satellite primary response could not be read")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("satellite primary returned HTTP %d", resp.StatusCode)
+		return 0, fmt.Errorf("satellite primary returned HTTP %d", resp.StatusCode)
 	}
 	if int64(len(responseBody)) > SatelliteSyncBodyLimit {
-		return errors.New("satellite primary response exceeds limit")
+		return 0, errors.New("satellite primary response exceeds limit")
+	}
+	responseBody, err = DecodeSatelliteSyncBody(responseBody, resp.Header.Get("Content-Encoding"))
+	if err != nil {
+		return 0, err
 	}
 	expected := SatelliteSyncSignature(secret, "response", nodeID, timestamp, nonce, responseBody)
 	if !hmac.Equal([]byte(expected), []byte(resp.Header.Get("X-Satellite-Signature"))) {
-		return errors.New("satellite primary response authentication failed")
+		return 0, errors.New("satellite primary response authentication failed")
 	}
 	var result SatelliteSyncResponse
 	if err := common.Unmarshal(responseBody, &result); err != nil {
-		return errors.New("invalid satellite primary response")
+		return 0, errors.New("invalid satellite primary response")
 	}
-	if result.Version != 1 || result.Config == nil {
-		return errors.New("unsupported satellite primary response")
+	if result.Version != 1 {
+		return 0, errors.New("unsupported satellite primary response")
 	}
-	_, err = model.ApplySatelliteConfig(ctx, result.Config)
-	if err != nil {
-		return errors.New("satellite configuration could not be committed")
-	}
-	if includeEvents {
-		// Only IDs sent by this worker may be acknowledged by the peer.
+	if mode != SatelliteSyncModeConfig {
+		// Only exact IDs sent by this worker may be acknowledged by the peer.
+		// A missing acknowledgement leaves the event in the durable queue.
+		if result.Config != nil {
+			return 0, errors.New("unexpected satellite queue configuration")
+		}
 		sent := make(map[int64]bool, len(request.Events))
 		for _, event := range request.Events {
 			sent[event.ID] = true
 		}
 		for _, id := range result.Acknowledged {
 			if !sent[id] {
-				return errors.New("invalid satellite event acknowledgement")
+				return 0, errors.New("invalid satellite event acknowledgement")
 			}
+			delete(sent, id)
+		}
+		if len(result.Acknowledged) == 0 {
+			return 0, errors.New("satellite events were not acknowledged")
 		}
 		if err := model.AcknowledgeSatelliteLogEvents(ctx, result.Acknowledged); err != nil {
-			return err
+			return 0, err
 		}
+		return len(result.Acknowledged), nil
 	}
-	if includeEvents {
+	if result.Config == nil || len(result.Acknowledged) != 0 {
+		return 0, errors.New("unsupported satellite configuration response")
+	}
+	changed, err := model.ApplySatelliteConfig(ctx, result.Config)
+	if err != nil {
+		return 0, errors.New("satellite configuration could not be committed")
+	}
+	if reload && (changed || satelliteLoadedConfigDigest != result.Config.Digest) {
 		if err := model.LoadOptionsFromDatabase(); err != nil {
-			return err
+			return 0, err
 		}
 		model.InitChannelCache()
 		model.RefreshPricing()
 		if err := model.PurgeSubscriptionPlanCache(); err != nil {
-			return err
+			return 0, err
 		}
 		if err := authz.ReloadPolicy(); err != nil {
-			return err
+			return 0, err
 		}
+		satelliteLoadedConfigDigest = result.Config.Digest
 	}
-	return nil
+	setSatelliteConfigProgressDigest(result.Config.Digest)
+	return 0, nil
 }
 
 func StartSatelliteSync(ctx context.Context) {
 	if !common.IsSatellite() {
 		return
 	}
-	go func() {
-		ticker := time.NewTicker(60 * time.Second)
-		defer ticker.Stop()
-		for {
-			// Continue bounded batches promptly when catching up after an outage.
-			for range 16 {
-				batchCtx, cancel := context.WithTimeout(ctx, 55*time.Second)
-				err := SyncSatelliteOnce(batchCtx, true)
-				cancel()
-				if err != nil {
-					common.SysError("satellite synchronization failed: " + err.Error())
-					break
+	for _, mode := range []string{SatelliteSyncModeConfig, SatelliteSyncModeLogs, SatelliteSyncModeTraces} {
+		go runSatelliteSyncWorker(ctx, mode)
+	}
+}
+
+func runSatelliteSyncWorker(ctx context.Context, mode string) {
+	backoff := time.Second
+	for ctx.Err() == nil {
+		delay := time.Second
+		// Trace payloads are lower priority. Do not start another batch while
+		// completed model requests are still waiting to reach the primary.
+		if mode == SatelliteSyncModeTraces {
+			pending, err := model.HasPendingSatelliteModelLogs(ctx)
+			if err != nil || pending {
+				if !waitSatelliteSync(ctx, time.Second) {
+					return
 				}
-				pending, err := model.PendingSatelliteLogEvents(ctx, 1, 1)
-				if err != nil || len(pending) == 0 {
-					break
-				}
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
+				continue
 			}
 		}
-	}()
+		batchCtx, cancel := context.WithTimeout(ctx, 55*time.Second)
+		count, err := syncSatelliteMode(batchCtx, mode, true)
+		cancel()
+		if err != nil {
+			common.SysError("satellite " + mode + " synchronization failed: " + err.Error())
+			delay = backoff
+			backoff = min(backoff*2, 30*time.Second)
+		} else {
+			backoff = time.Second
+			switch {
+			case mode == SatelliteSyncModeConfig:
+				delay = 10 * time.Second
+			case count > 0 && mode == SatelliteSyncModeLogs:
+				delay = 250 * time.Millisecond
+			case count > 0:
+				delay = 500 * time.Millisecond
+			}
+		}
+		if !waitSatelliteSync(ctx, delay) {
+			return
+		}
+	}
+}
+
+func waitSatelliteSync(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
 }
