@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -358,7 +359,7 @@ func TestSatelliteConfigurationDatabaseMatrix(t *testing.T) {
 			for _, spec := range satelliteConfigSpecs() {
 				tables = append(tables, spec.model)
 			}
-			tables = append(tables, &SatelliteReplicaState{}, &SatelliteAccountingState{})
+			tables = append(tables, &SatelliteReplicaState{}, &SatelliteAccountingState{}, &ChannelBalanceSample{})
 			t.Cleanup(func() {
 				assert.NoError(t, db.Migrator().DropTable(tables...))
 				common.SetDatabaseTypes(oldMain, oldLog)
@@ -493,6 +494,101 @@ func TestSatelliteConfigurationDatabaseMatrix(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, db.First(&tombstone, orphan.Id).Error)
 			assert.EqualValues(t, 6, tombstone.AuthVersion)
+
+			t.Run("balance_routing_without_replicating_monitoring_history", func(t *testing.T) {
+				t.Setenv("SATELLITE_ROLE", "primary")
+				previousMemoryCache := common.MemoryCacheEnabled
+				common.MemoryCacheEnabled = false
+				t.Cleanup(func() { common.MemoryCacheEnabled = previousMemoryCache })
+				debt, funds := -35.18, 20.0
+				routingChannel := Channel{Id: 51, Name: "balance-routing", Type: constant.ChannelTypeDeepSeek,
+					Key: "empty-one\nfunded\nempty-two\nmanual-disabled", Group: "official", Models: "test-model", Status: common.ChannelStatusEnabled,
+					ChannelInfo: ChannelInfo{IsMultiKey: true, MultiKeySize: 4, MultiKeyMode: constant.MultiKeyModeFailover,
+						MultiKeyStatusList: map[int]int{3: common.ChannelStatusManuallyDisabled}}}
+				configuration, err := channelBalanceConfigurationHash(&routingChannel)
+				require.NoError(t, err)
+				// Even a stored management value cannot forge primary routing facts.
+				routingChannel.ChannelInfo.BalanceRouting = &ChannelBalanceRoutingSnapshot{ConfigurationHash: configuration, NegativeKeyIndices: []int{1}}
+				require.NoError(t, db.Create(&routingChannel).Error)
+				assert.True(t, routingChannel.HasRelayKeyBalance(1))
+				var snapshots []*SatelliteConfigSnapshot
+				for index, reading := range []struct {
+					name     string
+					balances []ChannelKeyBalance
+					partial  bool
+				}{
+					{name: "no_observation"},
+					{name: "negative", balances: []ChannelKeyBalance{{Index: 0, Balance: &debt}, {Index: 1, Balance: &funds}, {Index: 2, Balance: &debt}}},
+					{name: "failed_refresh", balances: []ChannelKeyBalance{{Index: 0, Error: "balance_query_failed"}, {Index: 1, Error: "balance_query_failed"}, {Index: 2, Error: "balance_query_failed"}}, partial: true},
+					{name: "recharged", balances: []ChannelKeyBalance{{Index: 0, Balance: &funds}, {Index: 1, Balance: &funds}, {Index: 2, Balance: &funds}}},
+					{name: "negative_again", balances: []ChannelKeyBalance{{Index: 0, Balance: &debt}, {Index: 1, Balance: &funds}, {Index: 2, Balance: &debt}}},
+				} {
+					if reading.balances != nil {
+						require.NoError(t, RecordChannelBalanceSample(&routingChannel, &ChannelBalanceSample{StartedAt: int64(index), CheckedAt: int64(index), Success: !reading.partial, Partial: reading.partial, KeyBalances: reading.balances}))
+					}
+					exported, err := ExportSatelliteConfig(ctx, common.SatelliteNodeID())
+					require.NoError(t, err, reading.name)
+					snapshots = append(snapshots, exported)
+				}
+				assert.Equal(t, snapshots[1].Digest, snapshots[2].Digest, "a failed refresh retains the same last-known routing facts")
+				var originalStored Channel
+				require.NoError(t, db.First(&originalStored, routingChannel.Id).Error)
+				assert.Equal(t, []int{1}, originalStored.ChannelInfo.BalanceRouting.NegativeKeyIndices, "export must not mutate primary configuration")
+				routingChannel.Key = "funded\nempty-one\nempty-two\nmanual-disabled"
+				require.NoError(t, db.Model(&routingChannel).Update("key", routingChannel.Key).Error)
+				reordered, err := ExportSatelliteConfig(ctx, common.SatelliteNodeID())
+				require.NoError(t, err)
+				// An independent ingress has no local balance history at all.
+				require.NoError(t, db.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&ChannelBalanceSample{}).Error)
+				t.Setenv("SATELLITE_ROLE", "satellite")
+				var staleChannel Channel
+				for index, state := range []struct {
+					name      string
+					wantIndex int
+				}{
+					{"no_observation", 0}, {"negative", 1}, {"failed_refresh", 1}, {"recharged", 0}, {"negative_again", 1},
+				} {
+					_, err := ApplySatelliteConfig(ctx, snapshots[index])
+					require.NoError(t, err, state.name)
+					if index == 0 {
+						require.NoError(t, db.First(&staleChannel, routingChannel.Id).Error)
+						assert.Nil(t, staleChannel.ChannelInfo.BalanceRouting, "no sample cannot inherit the forged input")
+					}
+					for _, cold := range []bool{false, true} {
+						if cold {
+							channelBalanceRoutingCache.Delete(routingChannel.Id)
+						}
+						_, selected, apiErr := staleChannel.GetNextRelayKey()
+						require.Nil(t, apiErr, state.name)
+						assert.Equal(t, state.wantIndex, selected, "%s, cold cache=%t", state.name, cold)
+						assert.True(t, staleChannel.HasRelayKeyBalance(1), "the funded credential remains eligible")
+					}
+					changed, err := ApplySatelliteConfig(ctx, snapshots[index])
+					require.NoError(t, err)
+					assert.False(t, changed, "identical synchronization is idempotent")
+				}
+				// Stale status/cursor writers must preserve newly synchronized health.
+				require.NoError(t, staleChannel.SaveChannelInfo())
+				staleChannel.ChannelInfo.BalanceRouting = nil
+				require.NoError(t, staleChannel.saveStatusStateWithDB(db))
+				staleChannel.ChannelInfo.BalanceRouting = nil
+				require.NoError(t, staleChannel.savePollingIndex())
+				require.NoError(t, staleChannel.Update())
+				channelBalanceRoutingCache.Delete(routingChannel.Id)
+				assert.False(t, staleChannel.HasRelayKeyBalance(0))
+				assert.False(t, staleChannel.HasRelayKeyBalance(2))
+				require.NoError(t, db.First(&originalStored, routingChannel.Id).Error)
+				assert.Equal(t, common.ChannelStatusManuallyDisabled, originalStored.ChannelInfo.MultiKeyStatusList[3])
+				_, err = ApplySatelliteConfig(ctx, reordered)
+				require.NoError(t, err)
+				var changedChannel Channel
+				require.NoError(t, db.First(&changedChannel, routingChannel.Id).Error)
+				assert.Nil(t, changedChannel.ChannelInfo.BalanceRouting, "reordered credentials cannot inherit positional balances")
+				assert.True(t, changedChannel.HasRelayKeyBalance(0))
+				var count int64
+				require.NoError(t, db.Model(&ChannelBalanceSample{}).Count(&count).Error)
+				assert.Zero(t, count, "configuration sync must not create fake monitoring history")
+			})
 		})
 	}
 }

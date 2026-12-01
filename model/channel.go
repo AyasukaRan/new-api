@@ -82,18 +82,19 @@ const ErrorCodeChannelGroupUnavailable types.ErrorCode = "channel_no_group_key"
 var ErrChannelDisabled = errors.New("channel is disabled")
 
 type ChannelInfo struct {
-	KeyWeights             map[string]int              `json:"key_weights,omitempty"`
-	KeyOrder               []string                    `json:"key_order,omitempty"`
-	KeyGroupPriorities     map[string]map[string]int64 `json:"key_group_priorities,omitempty"`
-	KeyCostRatios          map[string]float64          `json:"key_cost_ratios,omitempty"`
-	KeyGroups              map[string][]string         `json:"key_groups,omitempty"`
-	IsMultiKey             bool                        `json:"is_multi_key"`                        // 是否多Key模式
-	MultiKeySize           int                         `json:"multi_key_size"`                      // 多Key模式下的Key数量
-	MultiKeyStatusList     map[int]int                 `json:"multi_key_status_list"`               // key状态列表，key index -> status
-	MultiKeyDisabledReason map[int]string              `json:"multi_key_disabled_reason,omitempty"` // key禁用原因列表，key index -> reason
-	MultiKeyDisabledTime   map[int]int64               `json:"multi_key_disabled_time,omitempty"`   // key禁用时间列表，key index -> time
-	MultiKeyPollingIndex   int                         `json:"multi_key_polling_index"`             // 多Key模式下轮询的key索引
-	MultiKeyMode           constant.MultiKeyMode       `json:"multi_key_mode"`
+	BalanceRouting         *ChannelBalanceRoutingSnapshot `json:"balance_routing,omitempty"`
+	KeyWeights             map[string]int                 `json:"key_weights,omitempty"`
+	KeyOrder               []string                       `json:"key_order,omitempty"`
+	KeyGroupPriorities     map[string]map[string]int64    `json:"key_group_priorities,omitempty"`
+	KeyCostRatios          map[string]float64             `json:"key_cost_ratios,omitempty"`
+	KeyGroups              map[string][]string            `json:"key_groups,omitempty"`
+	IsMultiKey             bool                           `json:"is_multi_key"`                        // 是否多Key模式
+	MultiKeySize           int                            `json:"multi_key_size"`                      // 多Key模式下的Key数量
+	MultiKeyStatusList     map[int]int                    `json:"multi_key_status_list"`               // key状态列表，key index -> status
+	MultiKeyDisabledReason map[int]string                 `json:"multi_key_disabled_reason,omitempty"` // key禁用原因列表，key index -> reason
+	MultiKeyDisabledTime   map[int]int64                  `json:"multi_key_disabled_time,omitempty"`   // key禁用时间列表，key index -> time
+	MultiKeyPollingIndex   int                            `json:"multi_key_polling_index"`             // 多Key模式下轮询的key索引
+	MultiKeyMode           constant.MultiKeyMode          `json:"multi_key_mode"`
 }
 
 type ChannelSortOptions struct {
@@ -465,6 +466,7 @@ func (channel *Channel) SaveChannelInfo() error {
 		channel.ChannelInfo.KeyWeights = current.ChannelInfo.KeyWeights
 		channel.ChannelInfo.KeyGroupPriorities = current.ChannelInfo.KeyGroupPriorities
 		channel.ChannelInfo.KeyOrder = current.ChannelInfo.KeyOrder
+		channel.ChannelInfo.BalanceRouting = current.ChannelInfo.BalanceRouting
 		return tx.Model(channel).Update("channel_info", channel.ChannelInfo).Error
 	})
 }
@@ -653,6 +655,7 @@ func (channel *Channel) saveStatusStateWithDB(tx *gorm.DB) error {
 			channel.ChannelInfo.KeyWeights = current.ChannelInfo.KeyWeights
 			channel.ChannelInfo.KeyGroupPriorities = current.ChannelInfo.KeyGroupPriorities
 			channel.ChannelInfo.KeyOrder = current.ChannelInfo.KeyOrder
+			channel.ChannelInfo.BalanceRouting = current.ChannelInfo.BalanceRouting
 			updates["channel_info"] = channel.ChannelInfo
 		}
 		return tx.Model(&Channel{}).Where("id = ?", channel.Id).Updates(updates).Error
@@ -815,6 +818,9 @@ func BatchInsertChannels(channels []Channel, keyConfigs ...[]ChannelKeyConfig) e
 
 	// Keep each chunk backed by channels so generated IDs reach the caller.
 	for chunk := range slices.Chunk(channels, 50) {
+		for index := range chunk {
+			chunk[index].ChannelInfo.BalanceRouting = nil
+		}
 		if err := tx.Create(&chunk).Error; err != nil {
 			tx.Rollback()
 			return err
@@ -930,6 +936,7 @@ func (channel *Channel) GetStatusCodeMapping() string {
 }
 
 func (channel *Channel) Insert() error {
+	channel.ChannelInfo.BalanceRouting = nil
 	var err error
 	err = DB.Create(channel).Error
 	if err != nil {
@@ -974,6 +981,7 @@ func (channel *Channel) UpdateWithKeyConfigs(configuration *ChannelKeyConfigUpda
 		channel.ChannelInfo.KeyWeights = current.ChannelInfo.KeyWeights
 		channel.ChannelInfo.KeyGroupPriorities = current.ChannelInfo.KeyGroupPriorities
 		channel.ChannelInfo.KeyOrder = current.ChannelInfo.KeyOrder
+		channel.ChannelInfo.BalanceRouting = current.ChannelInfo.BalanceRouting
 		if configuration != nil {
 			_, revision, err := current.KeyConfiguration()
 			if err != nil {

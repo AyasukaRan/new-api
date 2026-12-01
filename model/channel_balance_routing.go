@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +26,36 @@ type channelBalanceRoutingEntry struct {
 }
 
 var channelBalanceRoutingCache sync.Map
+
+// ChannelBalanceRoutingSnapshot carries primary-owned routing facts to an
+// independently stored satellite, without replicating balances or history.
+type ChannelBalanceRoutingSnapshot struct {
+	ConfigurationHash  string `json:"configuration_hash"`
+	NegativeKeyIndices []int  `json:"negative_key_indices"`
+}
+
+func channelBalanceRoutingSnapshot(sample ChannelBalanceSample) (*ChannelBalanceRoutingSnapshot, error) {
+	if sample.ID <= 0 {
+		return nil, nil
+	}
+	var balances []ChannelKeyBalance
+	if err := common.UnmarshalJsonStr(sample.KeyBalancesJSON, &balances); err != nil {
+		return nil, err
+	}
+	snapshot := &ChannelBalanceRoutingSnapshot{ConfigurationHash: sample.ConfigurationHash, NegativeKeyIndices: []int{}}
+	for _, balance := range balances {
+		known := balance.LastKnownBalance
+		if balance.Balance != nil && balance.Error == "" {
+			known = balance.Balance
+		}
+		if balance.Index >= 0 && known != nil && !math.IsNaN(*known) && !math.IsInf(*known, 0) && *known < 0 {
+			snapshot.NegativeKeyIndices = append(snapshot.NegativeKeyIndices, balance.Index)
+		}
+	}
+	slices.Sort(snapshot.NegativeKeyIndices)
+	snapshot.NegativeKeyIndices = slices.Compact(snapshot.NegativeKeyIndices)
+	return snapshot, nil
+}
 
 func InvalidateChannelBalanceRouting(channelID int) {
 	if value, ok := channelBalanceRoutingCache.Load(channelID); ok {
@@ -55,24 +86,30 @@ func channelNegativeBalanceKeys(channel *Channel) map[int]bool {
 		entry.database = DB
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		var sample ChannelBalanceSample
-		err := DB.WithContext(ctx).Select("id", "configuration_hash", "key_balances_json").
-			Where("channel_id = ?", channel.Id).Order("id DESC").Limit(1).Find(&sample).Error
+		var snapshot *ChannelBalanceRoutingSnapshot
+		var err error
+		if common.IsSatellite() {
+			// Read committed state, not a caller's channel cached before sync.
+			var current Channel
+			err = DB.WithContext(ctx).Select("id", "channel_info").Where("id = ?", channel.Id).Limit(1).Find(&current).Error
+			snapshot = current.ChannelInfo.BalanceRouting
+		} else {
+			var sample ChannelBalanceSample
+			err = DB.WithContext(ctx).Select("id", "configuration_hash", "key_balances_json").
+				Where("channel_id = ?", channel.Id).Order("id DESC").Limit(1).Find(&sample).Error
+			if err == nil {
+				snapshot, _ = channelBalanceRoutingSnapshot(sample)
+			}
+		}
 		if err == nil {
 			entry.configuration = ""
 			entry.negativeKeys = nil
-			var balances []ChannelKeyBalance
-			if sample.ID > 0 && common.UnmarshalJsonStr(sample.KeyBalancesJSON, &balances) == nil {
-				entry.configuration = sample.ConfigurationHash
+			if snapshot != nil {
+				entry.configuration = snapshot.ConfigurationHash
 				entry.negativeKeys = make(map[int]bool)
-				for _, balance := range balances {
-					known := balance.LastKnownBalance
-					if balance.Balance != nil && balance.Error == "" {
-						known = balance.Balance
-					}
-					if balance.Index >= 0 && known != nil &&
-						!math.IsNaN(*known) && !math.IsInf(*known, 0) && *known < 0 {
-						entry.negativeKeys[balance.Index] = true
+				for _, index := range snapshot.NegativeKeyIndices {
+					if index >= 0 {
+						entry.negativeKeys[index] = true
 					}
 				}
 			}

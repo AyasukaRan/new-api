@@ -64,6 +64,15 @@ func ExportSatelliteConfig(ctx context.Context, nodeID string) (*SatelliteConfig
 		isolation = sql.LevelSerializable
 	}
 	err := DB.WithContext(ctx).Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)}).Transaction(func(tx *gorm.DB) error {
+		var samples []ChannelBalanceSample
+		latest := tx.Model(&ChannelBalanceSample{}).Select("MAX(id)").Group("channel_id")
+		if err := tx.Select("id", "channel_id", "configuration_hash", "key_balances_json").Where("id IN (?)", latest).Find(&samples).Error; err != nil {
+			return err
+		}
+		balanceSamples := make(map[int]ChannelBalanceSample, len(samples))
+		for _, sample := range samples {
+			balanceSamples[sample.ChannelID] = sample
+		}
 		for _, spec := range satelliteConfigSpecs() {
 			stmt := &gorm.Statement{DB: tx}
 			if err := stmt.Parse(spec.model); err != nil {
@@ -79,6 +88,15 @@ func ExportSatelliteConfig(ctx context.Context, nodeID string) (*SatelliteConfig
 			}
 			table := SatelliteConfigTable{Name: stmt.Schema.Table, Rows: make([]map[string]common.RawMessage, 0, rows.Elem().Len())}
 			for i := range rows.Elem().Len() {
+				if channel, ok := rows.Elem().Index(i).Addr().Interface().(*Channel); ok {
+					// Only the export copy carries derived health; management input
+					// and readings for replaced credentials cannot supply it.
+					channel.ChannelInfo.BalanceRouting = nil
+					configuration, err := channelBalanceConfigurationHash(channel)
+					if sample, exists := balanceSamples[channel.Id]; exists && err == nil && sample.ConfigurationHash == configuration {
+						channel.ChannelInfo.BalanceRouting, _ = channelBalanceRoutingSnapshot(sample)
+					}
+				}
 				if option, ok := rows.Elem().Index(i).Interface().(Option); ok {
 					// The ingress needs relay configuration, never credentials for
 					// browser login, payments or mail owned by the primary console.
@@ -308,6 +326,7 @@ func ApplySatelliteConfig(ctx context.Context, snapshot *SatelliteConfigSnapshot
 		}
 		for _, channelID := range channelIDs {
 			InvalidateSub2APIBindings(channelID)
+			InvalidateChannelBalanceRouting(channelID)
 		}
 	}
 	return changed, nil
