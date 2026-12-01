@@ -46,6 +46,7 @@ func (o *SystemOverload) Error() string {
 }
 
 var latestSystemStatus atomic.Value
+var requestBodyDiskPressure atomic.Bool
 
 const (
 	systemMonitorInterval = 5 * time.Second
@@ -62,10 +63,14 @@ func init() {
 
 // StartSystemMonitor 启动系统监控
 func StartSystemMonitor() {
+	// Initialize before serving traffic; request handlers only read the cached flag.
+	ObserveRequestBodyDiskSpace(GetDiskSpaceInfo())
 	go func() {
 		usage := newContainerUsage()
 		var detector overloadDetector
 		for {
+			diskInfo := GetDiskSpaceInfo()
+			ObserveRequestBodyDiskSpace(diskInfo)
 			config := GetPerformanceMonitorConfig()
 			if !config.Enabled {
 				detector = overloadDetector{}
@@ -74,7 +79,7 @@ func StartSystemMonitor() {
 				continue
 			}
 
-			status := collectSystemStatus(usage)
+			status := collectSystemStatus(usage, diskInfo)
 			detector.mark(&status, config)
 			latestSystemStatus.Store(status)
 
@@ -111,7 +116,7 @@ func exceedsThreshold(usage float64, threshold int) bool {
 	return threshold > 0 && int(usage) > threshold
 }
 
-func collectSystemStatus(usage *containerUsage) SystemStatus {
+func collectSystemStatus(usage *containerUsage, diskInfo DiskSpaceInfo) SystemStatus {
 	now := time.Now()
 	status := SystemStatus{SampledAt: now}
 
@@ -128,11 +133,40 @@ func collectSystemStatus(usage *containerUsage) SystemStatus {
 		status.MemoryUsage = memInfo.UsedPercent
 	}
 
-	diskInfo := GetDiskSpaceInfo()
 	if diskInfo.Total > 0 {
 		status.DiskUsage = diskInfo.UsedPercent
 	}
 	return status
+}
+
+// RequestBodyDiskPressure sheds diagnostic bodies, never requests or accounting.
+// It covers the cache filesystem; a separate database volume must be monitored
+// at the deployment level rather than inferred from an unrelated container disk.
+func RequestBodyDiskPressure() bool {
+	return requestBodyDiskPressure.Load()
+}
+
+// ObserveRequestBodyDiskSpace keeps a recovery margin so captures do not oscillate
+// at the low watermark. Invalid samples cannot clear an existing pressure state.
+func ObserveRequestBodyDiskSpace(info DiskSpaceInfo) {
+	if info.Total == 0 || info.Free > info.Total {
+		return
+	}
+	previous := requestBodyDiskPressure.Load()
+	threshold := max(uint64(2<<30), info.Total/100*15)
+	if previous {
+		threshold = max(uint64(3<<30), info.Total/100*20)
+	}
+	pressure := info.Free < threshold
+	if previous == pressure {
+		return
+	}
+	requestBodyDiskPressure.Store(pressure)
+	if pressure {
+		SysError(fmt.Sprintf("diagnostic request bodies limited due to low disk space: free=%d total=%d", info.Free, info.Total))
+	} else {
+		SysLog("diagnostic request body storage resumed after disk space recovery")
+	}
 }
 
 // GetSystemStatus 获取当前系统状态

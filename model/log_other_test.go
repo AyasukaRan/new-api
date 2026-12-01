@@ -1,6 +1,7 @@
 package model
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -263,4 +264,36 @@ func TestAttachRequestBodyTruncatesOversizedPayload(t *testing.T) {
 	adminInfo := other.Snapshot()[logOtherAdminInfoKey].(map[string]any)
 	assert.Len(t, adminInfo["request_body"], maxLoggedRequestBodyBytes)
 	assert.Equal(t, int64(len(payload)), adminInfo["request_body_truncated"])
+}
+
+func TestAttachRequestBodyLimitsDiagnosticsUnderDiskPressure(t *testing.T) {
+	enableRequestBodyLogging(t)
+	previousPressure := common.RequestBodyDiskPressure()
+	common.ObserveRequestBodyDiskSpace(common.DiskSpaceInfo{Total: 20 << 30, Free: 1 << 30})
+	t.Cleanup(func() {
+		free := uint64(10 << 30)
+		if previousPressure {
+			free = 1 << 30
+		}
+		common.ObserveRequestBodyDiskSpace(common.DiskSpaceInfo{Total: 20 << 30, Free: free})
+	})
+	payload := `{"messages":"` + strings.Repeat("x", maxLoggedRequestBodyBytes) + `"}`
+	ctx := newRequestBodyContext(t, "application/json", payload)
+	other := NewLogOther()
+	other.SetPublic("test_accounting_value", 123)
+	attachRequestBody(ctx, other)
+
+	adminInfo := other.Snapshot()[logOtherAdminInfoKey].(map[string]any)
+	assert.Len(t, adminInfo["request_body"], 2<<10)
+	assert.Equal(t, int64(len(payload)), adminInfo["request_body_truncated"])
+	assert.Equal(t, 123, other.Snapshot()["test_accounting_value"])
+	assert.NotContains(t, formatLogOtherJSON(other.JSONString(), logOtherVisibilityUser), "request_body")
+	cached, exists := ctx.Get(common.KeyBodyStorage)
+	require.True(t, exists)
+	reader, err := cached.(common.BodyStorage).NewReader()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reader.Close()) })
+	original, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	assert.Equal(t, payload, string(original), "diagnostic capture must not change the original request")
 }

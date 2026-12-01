@@ -278,3 +278,30 @@ func TestCheckSystemOverload(t *testing.T) {
 		})
 	}
 }
+
+func TestRequestBodyDiskPressureKeepsRecoveryMargin(t *testing.T) {
+	previous := requestBodyDiskPressure.Load()
+	t.Cleanup(func() { requestBodyDiskPressure.Store(previous) })
+	requestBodyDiskPressure.Store(false)
+	const gib = uint64(1 << 30)
+	for _, sample := range []struct {
+		name        string
+		total, free uint64
+		pressure    bool
+	}{
+		{"healthy", 20 * gib, 6 * gib, false},
+		{"relative low watermark", 20 * gib, 3*gib - 1024, true},
+		{"space between thresholds stays limited", 20 * gib, 7 * gib / 2, true},
+		{"failed sample retains protection", 0, 0, true},
+		{"invalid sample retains protection", 20 * gib, 21 * gib, true},
+		{"relative recovery watermark", 20 * gib, 4 * gib, false},
+		{"absolute low watermark", 10 * gib, 2*gib - 1, true},
+		{"absolute recovery margin", 10 * gib, 5 * gib / 2, true},
+		{"absolute recovery watermark", 10 * gib, 3 * gib, false},
+	} {
+		t.Run(sample.name, func(t *testing.T) {
+			ObserveRequestBodyDiskSpace(DiskSpaceInfo{Total: sample.total, Free: sample.free})
+			assert.Equal(t, sample.pressure, RequestBodyDiskPressure())
+		})
+	}
+}

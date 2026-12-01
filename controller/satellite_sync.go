@@ -78,7 +78,7 @@ func SatelliteSync(c *gin.Context) {
 		return
 	}
 	var request service.SatelliteSyncRequest
-	if err := common.Unmarshal(body, &request); err != nil || request.Version != 1 || len(request.Events) > 64 || len(request.Accounting) > 100000 {
+	if err := common.Unmarshal(body, &request); err != nil || request.Version != 1 || len(request.Events) > 128 || (request.Mode != "traces" && len(request.Events) > 64) || len(request.Accounting) > 100000 {
 		c.Status(http.StatusBadRequest)
 		return
 	}
@@ -121,13 +121,24 @@ func SatelliteSync(c *gin.Context) {
 		}
 	}
 	response := service.SatelliteSyncResponse{Version: 1}
-	for _, event := range request.Events {
-		if err := model.ImportSatelliteLogEvent(c.Request.Context(), nodeID, event); err != nil {
-			common.SysError("satellite log import failed for node " + nodeID)
+	if request.Mode == "traces" {
+		if err := model.ImportSatelliteTraceEvents(c.Request.Context(), nodeID, request.Events); err != nil {
+			common.SysError("satellite trace import failed for node " + nodeID)
 			c.Status(http.StatusConflict)
 			return
 		}
-		response.Acknowledged = append(response.Acknowledged, event.ID)
+		for _, event := range request.Events {
+			response.Acknowledged = append(response.Acknowledged, event.ID)
+		}
+	} else {
+		for _, event := range request.Events {
+			if err := model.ImportSatelliteLogEvent(c.Request.Context(), nodeID, event); err != nil {
+				common.SysError("satellite log import failed for node " + nodeID)
+				c.Status(http.StatusConflict)
+				return
+			}
+			response.Acknowledged = append(response.Acknowledged, event.ID)
+		}
 	}
 	if request.Mode == "" || request.Mode == "config" {
 		knownDigest := ""
