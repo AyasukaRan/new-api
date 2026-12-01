@@ -248,9 +248,7 @@ export function PricingSection({ defaultValues }: PricingSectionProps) {
                       />
                     </FormControl>
                     <FormDescription>
-                      {t(
-                        'Real exchange rate between USD and your payment gateway currency'
-                      )}
+                      {t('Exchange rate between USD and the display currency')}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>

@@ -33,7 +33,6 @@ import {
   ServerCog,
   Settings,
   ShieldCheck,
-  Ticket,
   User,
   Users,
   Wallet,
@@ -161,11 +160,6 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             title: t('Users'),
             url: '/users',
             icon: Users,
-          },
-          {
-            title: t('Redemption Codes'),
-            url: '/redemption-codes',
-            icon: Ticket,
           },
           {
             title: t('Subscriptions'),

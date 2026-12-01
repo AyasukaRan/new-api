@@ -530,7 +530,7 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 	if userId <= 0 {
 		return nil, errors.New("invalid user id")
 	}
-	if plan.MaxPurchasePerUser > 0 {
+	if source != "admin" && plan.MaxPurchasePerUser > 0 {
 		var count int64
 		if err := tx.Model(&UserSubscription{}).
 			Where("user_id = ? AND plan_id = ?", userId, plan.Id).
@@ -602,41 +602,6 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 		return nil, err
 	}
 	return sub, nil
-}
-
-// GrantDefaultSubscriptionTx gives a freshly created user the configured
-// default plan inside the caller's transaction, so an account never exists
-// without the subscription it is supposed to start with.
-//
-// A plan that is missing or disabled is a configuration problem rather than a
-// reason to refuse the registration: the user is created without a
-// subscription and an administrator can bind one afterwards. Failures from the
-// insert itself are returned, because they leave the transaction unusable.
-func GrantDefaultSubscriptionTx(tx *gorm.DB, userId int) error {
-	planId := common.DefaultSubscriptionPlanId
-	if planId <= 0 {
-		return nil
-	}
-	var plan SubscriptionPlan
-	if err := tx.Where("id = ?", planId).First(&plan).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			common.SysError(fmt.Sprintf("默认订阅套餐 %d 不存在，用户 %d 未获得订阅", planId, userId))
-			return nil
-		}
-		return err
-	}
-	if !plan.Enabled {
-		common.SysError(fmt.Sprintf("默认订阅套餐 %d 已停用，用户 %d 未获得订阅", planId, userId))
-		return nil
-	}
-	if plan.FreeAllowance {
-		common.SysError(common.LogText("default subscription plan %d is an administrator-only free allowance; skipped for user %d", planId, userId))
-		return nil
-	}
-	if _, err := CreateUserSubscriptionFromPlanTx(tx, userId, &plan, "auto"); err != nil {
-		return err
-	}
-	return nil
 }
 
 func refreshSubscriptionUserGroupCache(userId int, operation string) {
@@ -803,7 +768,7 @@ func AdminBindSubscription(userId int, planId int, sourceNote string) (*common.M
 	}
 	groupChanged := false
 	err = DB.Transaction(func(tx *gorm.DB) error {
-		// 与 CompleteSubscriptionOrder 一致：先锁用户行，再做购买次数检查。
+		// Serialize administrator grants with other subscription changes for this user.
 		var userRow User
 		if err := lockForUpdate(tx).Select("id").Where("id = ?", userId).First(&userRow).Error; err != nil {
 			return err

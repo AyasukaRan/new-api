@@ -16,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -57,18 +58,6 @@ var accessTokenExemptRoutes = []string{
 	// Browser session cookie endpoints.
 	"POST /api/user/auth/refresh",
 	"POST /api/user/auth/logout",
-
-	// Payment callbacks.
-	"POST /api/stripe/webhook",
-	"POST /api/creem/webhook",
-	"POST /api/waffo/webhook",
-	"POST /api/waffo-pancake/webhook/:env",
-	"GET /api/user/epay/notify",
-	"POST /api/user/epay/notify",
-	"GET /api/subscription/epay/notify",
-	"POST /api/subscription/epay/notify",
-	"GET /api/subscription/epay/return",
-	"POST /api/subscription/epay/return",
 
 	// API key authentication (TokenAuthReadOnly).
 	"GET /api/usage/token/",
@@ -296,4 +285,110 @@ func TestAccessTokenVerificationScopesAreAllListed(t *testing.T) {
 		_, listed := service.AccessTokenVerificationScope(scope)
 		assert.True(t, listed, "verification scope %s has no access token rule", scope)
 	}
+}
+
+// Stale clients and payment callbacks cannot grant funds. Administrator grants
+// remain available without payment setup and without legacy purchase limits.
+func TestAdministratorManagedBillingRoutes(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.UserAccessToken{}, &model.AuditLog{}, &model.Log{}, &model.Option{}, &model.TopUp{}, &model.SubscriptionOrder{}, &model.SubscriptionPlan{}, &model.UserSubscription{}))
+	payment := operation_setting.GetPaymentSetting()
+	previousPayment := *payment
+	payment.ComplianceConfirmed = false
+	t.Cleanup(func() { *payment = previousPayment })
+	engine := gin.New()
+	SetApiRouter(engine)
+	member := model.User{Username: "billing-member", AffCode: "billing-member", Role: common.RoleCommonUser, Group: "default", Status: common.UserStatusEnabled, Quota: 1000}
+	admin := model.User{Username: "billing-root", AffCode: "billing-root", Role: common.RoleRootUser, Group: "default", Status: common.UserStatusEnabled}
+	require.NoError(t, model.DB.Create(&member).Error)
+	require.NoError(t, model.DB.Create(&admin).Error)
+	credentials := make(map[int]string)
+	for _, user := range []model.User{member, admin} {
+		suffix, err := common.GenerateRandomCharsKey(43)
+		require.NoError(t, err)
+		raw := model.AccessTokenPrefix + suffix
+		token := model.UserAccessToken{Name: user.Username, TokenHash: model.AccessTokenFingerprint(raw), TokenHint: model.AccessTokenHint(raw)}
+		require.NoError(t, token.SetScopes([]string{"wallet:read", "wallet:write", "billing:write", "user:write"}))
+		require.NoError(t, model.CreateUserAccessToken(user.Id, &token, service.AccessTokenMaxPerUser))
+		credentials[user.Id] = raw
+	}
+	request := func(method, path, body, credential string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if credential != "" {
+			req.Header.Set("Authorization", "Bearer "+credential)
+		}
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, req)
+		return recorder
+	}
+	retired := []string{
+		"POST /api/user/topup", "POST /api/user/pay", "POST /api/user/amount",
+		"POST /api/user/stripe/pay", "POST /api/user/stripe/amount", "POST /api/user/creem/pay",
+		"POST /api/user/waffo/pay", "POST /api/user/waffo/amount", "POST /api/user/waffo-pancake/pay", "POST /api/user/waffo-pancake/amount",
+		"POST /api/user/checkin", "POST /api/user/topup/complete", "POST /api/redemption/",
+		"POST /api/subscription/balance/pay", "POST /api/subscription/epay/pay", "POST /api/subscription/stripe/pay",
+		"POST /api/subscription/creem/pay", "POST /api/subscription/waffo-pancake/pay",
+		"POST /api/stripe/webhook", "POST /api/creem/webhook", "POST /api/waffo/webhook", "POST /api/waffo-pancake/webhook/prod",
+		"GET /api/user/epay/notify", "POST /api/user/epay/notify", "GET /api/subscription/epay/notify", "POST /api/subscription/epay/notify",
+		"GET /api/subscription/epay/return", "POST /api/subscription/epay/return",
+	}
+	for _, route := range retired {
+		method, path, _ := strings.Cut(route, " ")
+		for _, credential := range []string{"", credentials[member.Id], credentials[admin.Id]} {
+			result := request(method, path, `{"amount":100,"plan_id":1,"trade_no":"old-order"}`, credential)
+			assert.Equal(t, http.StatusNotFound, result.Code, route)
+		}
+	}
+	var unchanged model.User
+	require.NoError(t, model.DB.First(&unchanged, member.Id).Error)
+	assert.Equal(t, 1000, unchanged.Quota)
+	var grants int64
+	require.NoError(t, model.DB.Model(&model.UserSubscription{}).Where("user_id = ?", member.Id).Count(&grants).Error)
+	assert.Zero(t, grants)
+
+	plan := model.SubscriptionPlan{Title: "Manual entitlement", Enabled: true, DurationUnit: model.SubscriptionDurationMonth, DurationValue: 1, TotalAmount: 2000, QuotaResetPeriod: model.SubscriptionResetWeekly, MaxPurchasePerUser: 1}
+	require.NoError(t, model.DB.Create(&plan).Error)
+	adminRequests := []struct{ path, body string }{
+		{"/api/user/manage", `{"id":` + strconv.Itoa(member.Id) + `,"action":"add_quota","mode":"add","value":500}`},
+		{"/api/subscription/admin/bind", `{"user_id":` + strconv.Itoa(member.Id) + `,"plan_id":` + strconv.Itoa(plan.Id) + `}`},
+		{"/api/subscription/admin/users/" + strconv.Itoa(member.Id) + "/subscriptions", `{"plan_id":` + strconv.Itoa(plan.Id) + `}`},
+	}
+	for _, change := range adminRequests {
+		for _, credential := range []string{"", credentials[member.Id]} {
+			result := request(http.MethodPost, change.path, change.body, credential)
+			assert.Contains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, result.Code)
+		}
+		result := request(http.MethodPost, change.path, change.body, credentials[admin.Id])
+		require.Equal(t, http.StatusOK, result.Code, result.Body.String())
+		var response struct {
+			Success bool `json:"success"`
+		}
+		require.NoError(t, common.Unmarshal(result.Body.Bytes(), &response))
+		require.True(t, response.Success, result.Body.String())
+	}
+	require.NoError(t, model.DB.First(&unchanged, member.Id).Error)
+	assert.Equal(t, 1500, unchanged.Quota)
+	var subscriptions []model.UserSubscription
+	require.NoError(t, model.DB.Where("user_id = ?", member.Id).Find(&subscriptions).Error)
+	require.Len(t, subscriptions, 2)
+	for _, subscription := range subscriptions {
+		assert.Equal(t, "admin", subscription.Source)
+		assert.Equal(t, "active", subscription.Status)
+		assert.Greater(t, subscription.NextResetTime, int64(0))
+		assert.Zero(t, subscription.AmountUsed)
+	}
+
+	info := request(http.MethodGet, "/api/user/topup/info", "", credentials[member.Id])
+	require.Equal(t, http.StatusOK, info.Code)
+	var capabilities struct {
+		Data map[string]any `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(info.Body.Bytes(), &capabilities))
+	for _, name := range []string{"enable_online_topup", "enable_stripe_topup", "enable_creem_topup", "enable_waffo_topup", "enable_waffo_pancake_topup", "enable_redemption"} {
+		assert.Equal(t, false, capabilities.Data[name], name)
+	}
+	result := request(http.MethodGet, "/api/subscription/plans", "", credentials[member.Id])
+	require.Equal(t, http.StatusOK, result.Code, result.Body.String())
+	assert.Contains(t, result.Body.String(), "Manual entitlement")
 }

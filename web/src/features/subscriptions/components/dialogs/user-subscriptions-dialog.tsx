@@ -266,7 +266,7 @@ export function UserSubscriptionsDialog(props: Props) {
                   value: String(p.plan.id),
                   label: p.plan.free_allowance
                     ? `${p.plan.title} · ${t('Free allowance')}`
-                    : `${p.plan.title} ($${Number(p.plan.price_amount || 0).toFixed(2)})`,
+                    : p.plan.title,
                 }))}
                 value={selectedPlanId}
                 onValueChange={(v) => v !== null && setSelectedPlanId(v)}

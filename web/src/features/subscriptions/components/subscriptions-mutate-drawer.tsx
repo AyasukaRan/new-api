@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { CalendarClock, CreditCard, RefreshCw, Settings2 } from 'lucide-react'
+import { CalendarClock, RefreshCw, Settings2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useForm, type Resolver } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -62,17 +62,10 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
-import { getPaymentErrorTranslation } from '@/features/wallet/lib/payment'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
 import { handleServerError } from '@/lib/handle-server-error'
 
-import {
-  createPlan,
-  updatePlan,
-  getGroups,
-  createWaffoPancakeSubscriptionProduct,
-  listWaffoPancakeSubscriptionProductOptions,
-} from '../api'
+import { createPlan, updatePlan, getGroups } from '../api'
 import { getDurationUnitOptions, getResetPeriodOptions } from '../constants'
 import {
   getPlanFormSchema,
@@ -103,11 +96,6 @@ export function SubscriptionsMutateDrawer({
   const currencyLabel = getCurrencyLabel()
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [groupOptions, setGroupOptions] = useState<string[]>([])
-  const [creatingPancakeProduct, setCreatingPancakeProduct] = useState(false)
-  const [pancakeProducts, setPancakeProducts] = useState<
-    { id: string; name: string; status: string }[]
-  >([])
-
   const schema = getPlanFormSchema(t)
   const form = useForm<PlanFormValues>({
     resolver: zodResolver(schema) as unknown as Resolver<PlanFormValues>,
@@ -130,37 +118,12 @@ export function SubscriptionsMutateDrawer({
           }
         })
         .catch(() => {})
-      // Best-effort — empty list still lets the operator use "+ Create".
-      listWaffoPancakeSubscriptionProductOptions()
-        .then((res) => {
-          if (
-            res.message === 'success' &&
-            typeof res.data === 'object' &&
-            res.data &&
-            Array.isArray((res.data as { products?: unknown }).products)
-          ) {
-            setPancakeProducts(
-              (res.data as { products: typeof pancakeProducts }).products
-            )
-          } else {
-            setPancakeProducts([])
-          }
-        })
-        .catch(() => setPancakeProducts([]))
     }
   }, [open, currentRow, form])
 
   const freeAllowance = form.watch('free_allowance')
   const durationUnit = form.watch('duration_unit')
   const resetPeriod = form.watch('quota_reset_period')
-  // Gate "+ Create on Pancake" on the same checks the mint handler runs.
-  const watchedTitle = form.watch('title')
-  const watchedPrice = form.watch('price_amount')
-  const pancakeCreateReady =
-    typeof watchedTitle === 'string' &&
-    watchedTitle.trim().length > 0 &&
-    Number(watchedPrice ?? 0) > 0
-
   const onSubmit = async (values: PlanFormValues) => {
     setIsSubmitting(true)
     try {
@@ -188,75 +151,6 @@ export function SubscriptionsMutateDrawer({
       handleServerError(error, t('Request failed'))
     } finally {
       setIsSubmitting(false)
-    }
-  }
-
-  // Mints a Pancake OnetimeProduct (not SubscriptionProduct — see
-  // controller) using persisted creds + the form's title/price, then
-  // pins the returned PROD_ ID into the form field.
-  const handleCreatePancakeProduct = async () => {
-    const title = form.getValues('title').trim()
-    const priceAmount = Number(form.getValues('price_amount') || 0)
-    if (!title) {
-      toast.error(t('Plan title is required'))
-      return
-    }
-    if (priceAmount <= 0) {
-      toast.error(t('Plan price must be greater than zero'))
-      return
-    }
-    setCreatingPancakeProduct(true)
-    try {
-      const res = await createWaffoPancakeSubscriptionProduct({
-        name: title,
-        amount: priceAmount.toFixed(2),
-      })
-      if (
-        res.message === 'success' &&
-        typeof res.data === 'object' &&
-        res.data
-      ) {
-        const created = res.data as { product_id: string; product_name: string }
-        form.setValue('waffo_pancake_product_id', created.product_id, {
-          shouldDirty: true,
-        })
-        // Refetch from GraphQL so the dropdown reflects authoritative state.
-        try {
-          const refresh = await listWaffoPancakeSubscriptionProductOptions()
-          if (
-            refresh.message === 'success' &&
-            typeof refresh.data === 'object' &&
-            refresh.data &&
-            Array.isArray((refresh.data as { products?: unknown }).products)
-          ) {
-            setPancakeProducts(
-              (refresh.data as { products: typeof pancakeProducts }).products
-            )
-          }
-        } catch {
-          // Best-effort — form value already points at the new product;
-          // raw-ID fallback covers the missing label.
-        }
-        toast.success(
-          `${t('Waffo Pancake product created')}: ${created.product_id}`
-        )
-      } else {
-        const reason =
-          getPaymentErrorTranslation(res) ??
-          (typeof res.data === 'string' ? res.data : undefined)
-        handleServerError(res.data, undefined, {
-          title: reason
-            ? `${t('Waffo Pancake product creation failed')}: ${reason}`
-            : t('Waffo Pancake product creation failed'),
-        })
-      }
-    } catch (err) {
-      handleServerError(
-        err,
-        `${t('Waffo Pancake product creation failed')}: ${err instanceof Error ? err.message : String(err)}`
-      )
-    } finally {
-      setCreatingPancakeProduct(false)
     }
   }
 
@@ -388,37 +282,7 @@ export function SubscriptionsMutateDrawer({
                 )}
               />
 
-              <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
-                <FormField
-                  control={form.control}
-                  name='price_amount'
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('Plan Price')}</FormLabel>
-                      <FormControl>
-                        <Input
-                          {...field}
-                          type='number'
-                          disabled={freeAllowance}
-                          step='0.01'
-                          min={0}
-                          onChange={(e) =>
-                            field.onChange(
-                              Number.parseFloat(e.target.value) || 0
-                            )
-                          }
-                        />
-                      </FormControl>
-                      <FormDescription>
-                        {t(
-                          'Amount the user pays to purchase this plan; the actual currency depends on the payment gateway.'
-                        )}
-                      </FormDescription>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
+              <div>
                 <FormField
                   control={form.control}
                   name='total_amount'
@@ -502,7 +366,7 @@ export function SubscriptionsMutateDrawer({
                           options={[
                             {
                               value: '__none__',
-                              label: t('Downgrade to pre-purchase group'),
+                              label: t('Restore previous group'),
                             },
                             ...groupOptions.map((g) => ({
                               value: g,
@@ -514,39 +378,13 @@ export function SubscriptionsMutateDrawer({
                           }
                           value={field.value || ''}
                           className='w-full'
-                          placeholder={t('Downgrade to pre-purchase group')}
+                          placeholder={t('Restore previous group')}
                         />
                       </FormControl>
                       <FormDescription>
                         {t(
                           'Downgrade to this group after the subscription expires'
                         )}
-                      </FormDescription>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <FormField
-                  control={form.control}
-                  name='max_purchase_per_user'
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('Purchase Limit')}</FormLabel>
-                      <FormControl>
-                        <Input
-                          {...field}
-                          type='number'
-                          min={0}
-                          onChange={(e) =>
-                            field.onChange(
-                              Number.parseInt(e.target.value, 10) || 0
-                            )
-                          }
-                        />
-                      </FormControl>
-                      <FormDescription>
-                        {t('0 means unlimited')}
                       </FormDescription>
                       <FormMessage />
                     </FormItem>
@@ -587,25 +425,6 @@ export function SubscriptionsMutateDrawer({
                       </FormLabel>
                       <FormControl>
                         <Switch
-                          checked={field.value}
-                          onCheckedChange={field.onChange}
-                        />
-                      </FormControl>
-                    </FormItem>
-                  )}
-                />
-
-                <FormField
-                  control={form.control}
-                  name='allow_balance_pay'
-                  render={({ field }) => (
-                    <FormItem className={sideDrawerSwitchItemClassName()}>
-                      <FormLabel className='!mt-0'>
-                        {t('Allow balance redemption')}
-                      </FormLabel>
-                      <FormControl>
-                        <Switch
-                          disabled={freeAllowance}
                           checked={field.value}
                           onCheckedChange={field.onChange}
                         />
@@ -799,98 +618,6 @@ export function SubscriptionsMutateDrawer({
                 />
               </div>
             </SideDrawerSection>
-
-            {/* Payment Config */}
-            {!freeAllowance && (
-              <SideDrawerSection>
-                <h3 className='flex items-center gap-2 text-sm font-medium'>
-                  <IconBadge tone='warning' size='xs'>
-                    <CreditCard />
-                  </IconBadge>
-                  {t('Third-party Payment Config')}
-                </h3>
-
-                <FormField
-                  control={form.control}
-                  name='stripe_price_id'
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Stripe Price ID</FormLabel>
-                      <FormControl>
-                        <Input {...field} placeholder='price_...' />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <FormField
-                  control={form.control}
-                  name='creem_product_id'
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Creem Product ID</FormLabel>
-                      <FormControl>
-                        <Input {...field} placeholder='prod_...' />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <FormField
-                  control={form.control}
-                  name='waffo_pancake_product_id'
-                  render={({ field }) => {
-                    // Raw-ID fallback for IDs not yet in the catalog.
-                    const items = pancakeProducts.map((p) => ({
-                      value: p.id,
-                      label: `${p.name} (${p.id})`,
-                    }))
-                    if (
-                      field.value &&
-                      !pancakeProducts.some((p) => p.id === field.value)
-                    ) {
-                      items.push({ value: field.value, label: field.value })
-                    }
-                    return (
-                      <FormItem>
-                        <FormLabel>Waffo Pancake Product ID</FormLabel>
-                        <div className='flex gap-2'>
-                          <Combobox
-                            options={items}
-                            value={field.value || ''}
-                            onValueChange={(v) => field.onChange(v)}
-                            disabled={items.length === 0}
-                            className='w-full flex-1'
-                            placeholder={t('Select a product')}
-                          />
-                          <Button
-                            type='button'
-                            variant='outline'
-                            onClick={handleCreatePancakeProduct}
-                            disabled={
-                              creatingPancakeProduct || !pancakeCreateReady
-                            }
-                            className='shrink-0'
-                          >
-                            {creatingPancakeProduct
-                              ? t('Creating...')
-                              : `+ ${t('Create')}`}
-                          </Button>
-                        </div>
-                        <FormDescription>
-                          {t(
-                            'Creates a Pancake product in the saved store using this plan’s title and price. Requires Waffo Pancake to be fully configured in Payment settings first.'
-                          )}
-                        </FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )
-                  }}
-                />
-              </SideDrawerSection>
-            )}
           </form>
         </Form>
         <SheetFooter className={sideDrawerFooterClassName()}>

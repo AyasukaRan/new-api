@@ -294,11 +294,6 @@ func runFreeAllowanceFundingCases(t *testing.T, db *gorm.DB, useRedis bool) {
 				return err
 			}))
 		}
-		previousDefault := common.DefaultSubscriptionPlanId
-		common.DefaultSubscriptionPlanId = plan.Id
-		err := db.Transaction(func(tx *gorm.DB) error { return model.GrantDefaultSubscriptionTx(tx, user.Id) })
-		common.DefaultSubscriptionPlanId = previousDefault
-		require.NoError(t, err)
 		var granted int64
 		require.NoError(t, db.Model(&model.UserSubscription{}).Where("user_id = ?", user.Id).Count(&granted).Error)
 		assert.EqualValues(t, 1, granted)

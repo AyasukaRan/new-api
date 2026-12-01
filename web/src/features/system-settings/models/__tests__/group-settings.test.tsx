@@ -36,7 +36,6 @@ import { GroupRatioForm } from '../group-ratio-form'
 
 const defaults = {
   GroupRatio: '{"default":1,"vip":0.8}',
-  TopupGroupRatio: '{"vip":1.2}',
   UserUsableGroups: '{"default":"Standard access","vip":"Premium access"}',
   GroupGroupRatio: '{}',
   AutoGroups: '["default","vip"]',
@@ -47,7 +46,6 @@ const defaults = {
 
 const schema = z.object({
   GroupRatio: z.string(),
-  TopupGroupRatio: z.string(),
   UserUsableGroups: z.string(),
   GroupGroupRatio: z.string(),
   AutoGroups: z.string(),
@@ -145,7 +143,10 @@ describe('group settings workspace', () => {
       default: 'Standard access',
       vip: 'Premium access',
     })
-    expect(JSON.parse(saved.TopupGroupRatio)).toEqual({ vip: 1.2 })
+    expect(saved).not.toHaveProperty('TopupGroupRatio')
+    expect(
+      screen.queryByRole('spinbutton', { name: 'Top-up ratio' })
+    ).not.toBeInTheDocument()
     expect(saved.AutoGroups).toBe(defaults.AutoGroups)
   })
 
@@ -203,7 +204,9 @@ describe('group settings workspace', () => {
     expect(screen.getByRole('button', { name: 'Move vip up' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Move vip down' })).toBeDisabled()
     await user.click(screen.getByRole('tab', { name: 'Pricing groups' }))
-    await user.click(screen.getByRole('button', { name: 'Save group settings' }))
+    await user.click(
+      screen.getByRole('button', { name: 'Save group settings' })
+    )
     await waitFor(() => expect(onSave).toHaveBeenCalled())
     expect(onSave.mock.calls[0]?.[0]).toEqual(
       expect.objectContaining({
@@ -246,7 +249,9 @@ describe('group settings workspace', () => {
     )
     expect(screen.getByText('Not in pricing table')).toBeVisible()
     await user.click(screen.getByRole('tab', { name: 'Pricing groups' }))
-    await user.click(screen.getByRole('button', { name: 'Save group settings' }))
+    await user.click(
+      screen.getByRole('button', { name: 'Save group settings' })
+    )
     await waitFor(() => expect(onSave).toHaveBeenCalled())
     expect(JSON.parse(onSave.mock.calls[0][0].AutoGroups)).toEqual([
       'vip',
@@ -288,7 +293,9 @@ describe('group settings workspace', () => {
       { target: { value: '0' } }
     )
     await user.click(screen.getByRole('tab', { name: 'Pricing groups' }))
-    await user.click(screen.getByRole('button', { name: 'Save group settings' }))
+    await user.click(
+      screen.getByRole('button', { name: 'Save group settings' })
+    )
     await waitFor(() =>
       expect(
         screen.getByRole('tab', { name: 'Auto group order' })
@@ -310,7 +317,6 @@ describe('group settings workspace', () => {
         isSaving
         initial={{
           GroupRatio: '{}',
-          TopupGroupRatio: '{}',
           UserUsableGroups: '{}',
           AutoGroups: '[]',
         }}

@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { act, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { I18nextProvider, initReactI18next } from 'react-i18next'
 import { beforeEach, expect, it, vi } from 'vitest'
@@ -26,11 +27,13 @@ import en from '@/i18n/locales/en.json'
 import zh from '@/i18n/locales/zh.json'
 import { api } from '@/lib/api'
 
+import { Wallet } from '..'
 import { RechargeFormCard } from '../components/recharge-form-card'
 
 const i18n = createInstance()
 
 beforeEach(async () => {
+  vi.restoreAllMocks()
   await i18n.use(initReactI18next).init({
     lng: 'zh',
     fallbackLng: false,
@@ -38,6 +41,80 @@ beforeEach(async () => {
     resources: { en, zh },
     interpolation: { escapeValue: false },
   })
+})
+
+it('keeps balance, assigned subscriptions, and history without self-service credit actions', async () => {
+  await i18n.changeLanguage('en')
+  const subscription = {
+    id: 12,
+    plan_id: 4,
+    status: 'active',
+    start_time: 1700000000,
+    end_time: 2200000000,
+    amount_total: 1000000,
+    amount_used: 250000,
+    next_reset_time: 2100000000,
+  }
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    let data: unknown
+    if (url === '/api/user/self') {
+      data = { quota: 5000000, used_quota: 250000, request_count: 42 }
+    } else if (url === '/api/subscription/plans') {
+      data = [{ plan: { id: 4, title: 'Assigned plan', price_amount: 20 } }]
+    } else if (url === '/api/subscription/self') {
+      data = {
+        billing_preference: 'subscription_first',
+        subscriptions: [{ subscription }],
+        all_subscriptions: [{ subscription }],
+      }
+    } else if (url.startsWith('/api/user/topup/self?')) {
+      data = {
+        total: 1,
+        items: [
+          {
+            id: 1,
+            trade_no: 'old-order',
+            status: 'pending',
+            amount: 10,
+            money: 10,
+            payment_method: 'stripe',
+            create_time: 1,
+          },
+        ],
+      }
+    } else {
+      throw new Error(`Unexpected wallet request: ${url}`)
+    }
+    return { data: { success: true, data } }
+  })
+  render(
+    <I18nextProvider i18n={i18n}>
+      <Wallet />
+    </I18nextProvider>
+  )
+  expect(
+    await screen.findByText('Assigned plan · Subscription #12')
+  ).toBeVisible()
+  expect(screen.getByText('Current Balance')).toBeVisible()
+  expect(screen.getByText('42')).toBeVisible()
+  expect(screen.getByText(/Next reset/)).toBeVisible()
+  expect(
+    screen.getByText(
+      'Balance and subscriptions are managed by an administrator.'
+    )
+  ).toBeVisible()
+  expect(
+    screen.queryByRole('button', {
+      name: /Subscribe Now|Redeem|Recharge|Check.?in/i,
+    })
+  ).not.toBeInTheDocument()
+  expect(get).not.toHaveBeenCalledWith('/api/user/topup/info')
+
+  await userEvent.click(screen.getByRole('button', { name: 'Billing History' }))
+  expect(await screen.findByText('old-order')).toBeVisible()
+  expect(
+    screen.queryByRole('button', { name: 'Complete Order' })
+  ).not.toBeInTheDocument()
 })
 
 it('translates billing history statuses and updates them when the language changes', async () => {

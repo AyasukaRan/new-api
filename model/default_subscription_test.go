@@ -49,24 +49,16 @@ func activeSubscriptionsOf(t *testing.T, userId int) []UserSubscription {
 	return subs
 }
 
-// Registration must hand the user their starting subscription in the same
-// transaction, so no account can exist without the quota it is entitled to.
-func TestRegistrationGrantsConfiguredDefaultSubscription(t *testing.T) {
+// Legacy default-plan configuration must never grant subscription entitlement.
+func TestRegistrationIgnoresConfiguredDefaultSubscription(t *testing.T) {
 	truncateTables(t)
 	plan := seedDefaultSubscriptionPlan(t, 7301, true)
 	withDefaultSubscriptionPlanId(t, plan.Id)
 
 	user := insertSubscriptionTestUser(t, "sso_default_plan")
 
-	subs := activeSubscriptionsOf(t, user.Id)
-	require.Len(t, subs, 1)
-	assert.Equal(t, plan.Id, subs[0].PlanId)
-	assert.Equal(t, int64(1_000_000_000), subs[0].AmountTotal)
-	assert.Equal(t, int64(0), subs[0].AmountUsed)
-	assert.Equal(t, "active", subs[0].Status)
-	assert.Equal(t, "auto", subs[0].Source)
-	// A weekly plan must carry a reset deadline, otherwise the quota never refills.
-	assert.Greater(t, subs[0].NextResetTime, int64(0))
+	assert.Empty(t, activeSubscriptionsOf(t, user.Id))
+	assert.Zero(t, user.Quota)
 }
 
 // A misconfigured or withdrawn plan is an operator problem; refusing the
@@ -110,9 +102,8 @@ func TestRegistrationSurvivesUnusableDefaultSubscriptionPlan(t *testing.T) {
 	}
 }
 
-// InsertWithTx backs the OAuth registration path, so it has to grant the same
-// subscription as the plain Insert path.
-func TestInsertWithTxGrantsDefaultSubscription(t *testing.T) {
+// OAuth registration must follow the same administrator-only grant policy.
+func TestInsertWithTxIgnoresConfiguredDefaultSubscription(t *testing.T) {
 	truncateTables(t)
 	plan := seedDefaultSubscriptionPlan(t, 7303, true)
 	withDefaultSubscriptionPlanId(t, plan.Id)
@@ -122,7 +113,6 @@ func TestInsertWithTxGrantsDefaultSubscription(t *testing.T) {
 		return user.InsertWithTx(tx)
 	}))
 
-	subs := activeSubscriptionsOf(t, user.Id)
-	require.Len(t, subs, 1)
-	assert.Equal(t, plan.Id, subs[0].PlanId)
+	assert.Empty(t, activeSubscriptionsOf(t, user.Id))
+	assert.Zero(t, user.Quota)
 }

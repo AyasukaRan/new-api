@@ -1181,8 +1181,8 @@ func TestOAuthBindIgnoresLegacyGitHubUsernames(t *testing.T) {
 	}
 }
 
-func TestRegistrationWithoutReferrals(t *testing.T) {
-	db, dialect := openTaskDialectDatabase(t, &model.User{}, &model.Log{}, &model.Option{}, &model.ExternalIdentityClaim{})
+func TestRegistrationRequiresAdministratorGrants(t *testing.T) {
+	db, dialect := openTaskDialectDatabase(t, &model.User{}, &model.Log{}, &model.Option{}, &model.ExternalIdentityClaim{}, &model.SubscriptionPlan{}, &model.UserSubscription{})
 	oldDB, oldLogDB := model.DB, model.LOG_DB
 	oldMain, oldLog := common.MainDatabaseType(), common.LogDatabaseType()
 	oldRedis, oldRegister := common.RedisEnabled, common.RegisterEnabled
@@ -1208,7 +1208,7 @@ func TestRegistrationWithoutReferrals(t *testing.T) {
 	})
 	inviter := model.User{Username: "legacy-inviter", AffCode: "valid-aff", Status: common.UserStatusEnabled, Quota: 20000, AffQuota: 1000, AffHistoryQuota: 3000, AffCount: 7}
 	require.NoError(t, db.Create(&inviter).Error)
-	for _, key := range []string{"QuotaForInviter", "QuotaForInvitee"} {
+	for _, key := range []string{"QuotaForInviter", "QuotaForInvitee", "QuotaForNewUser", "DefaultSubscriptionPlanId", "checkin_setting.enabled", "payment_setting.compliance_confirmed"} {
 		require.NoError(t, db.Create(&model.Option{Key: key, Value: "50000"}).Error)
 		require.Error(t, model.UpdateOption(key, "100000"))
 		require.Error(t, model.UpdateOptionsBulk(map[string]string{key: "100000"}))
@@ -1217,7 +1217,15 @@ func TestRegistrationWithoutReferrals(t *testing.T) {
 	common.OptionMapRWMutex.RLock()
 	assert.NotContains(t, common.OptionMap, "QuotaForInviter")
 	assert.NotContains(t, common.OptionMap, "QuotaForInvitee")
+	assert.NotContains(t, common.OptionMap, "QuotaForNewUser")
+	assert.NotContains(t, common.OptionMap, "DefaultSubscriptionPlanId")
+	assert.NotContains(t, common.OptionMap, "checkin_setting.enabled")
+	assert.NotContains(t, common.OptionMap, "payment_setting.compliance_confirmed")
 	common.OptionMapRWMutex.RUnlock()
+
+	plan := model.SubscriptionPlan{Title: "Retired registration plan", Enabled: true, DurationUnit: model.SubscriptionDurationMonth, DurationValue: 1, TotalAmount: 1000}
+	require.NoError(t, db.Create(&plan).Error)
+	common.DefaultSubscriptionPlanId = plan.Id
 
 	for _, method := range []string{"password", "oauth"} {
 		t.Run(method, func(t *testing.T) {
@@ -1254,8 +1262,11 @@ func TestRegistrationWithoutReferrals(t *testing.T) {
 			assert.Zero(t, stored.AffQuota)
 			assert.Zero(t, stored.AffHistoryQuota)
 			assert.Zero(t, stored.AffCount)
-			assert.Equal(t, 100, stored.Quota, "ordinary sign-up allowance remains unchanged")
+			assert.Zero(t, stored.Quota, "registration cannot grant balance despite a legacy sign-up allowance")
 			assert.Equal(t, common.RoleCommonUser, stored.Role)
+			var subscriptions int64
+			require.NoError(t, db.Model(&model.UserSubscription{}).Where("user_id = ?", stored.Id).Count(&subscriptions).Error)
+			assert.Zero(t, subscriptions, "a configured legacy default plan cannot grant a subscription")
 			if method == "password" {
 				assert.NotEqual(t, "Correct-Horse-Battery-42!", stored.Password)
 			}

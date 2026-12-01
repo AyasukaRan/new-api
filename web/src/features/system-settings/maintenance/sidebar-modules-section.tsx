@@ -126,7 +126,7 @@ export function SidebarModulesSection({
     personal: {
       topup: {
         title: t('Wallet'),
-        description: t('Top up balance and view billing history.'),
+        description: t('View balance and billing history.'),
       },
       personal: {
         title: t('Profile'),
@@ -146,10 +146,6 @@ export function SidebarModulesSection({
         title: t('Models'),
         description: t('Manage catalog visibility and pricing.'),
       },
-      redemption: {
-        title: t('Redeem codes'),
-        description: t('Create and review redemption codes.'),
-      },
       user: {
         title: t('Users'),
         description: t('Administer user accounts and roles.'),
@@ -160,7 +156,7 @@ export function SidebarModulesSection({
       },
       subscription: {
         title: t('Subscription Management'),
-        description: t('Manage subscription plans and pricing.'),
+        description: t('Manage subscription plans and user subscriptions.'),
       },
     },
   }
