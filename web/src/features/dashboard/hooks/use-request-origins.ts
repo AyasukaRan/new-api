@@ -29,11 +29,14 @@ import {
   isRequestOriginPoint,
   isRequestOriginDestination,
   isRequestOriginRoute,
+  isRequestOriginSyncSnapshot,
   streamRequestOrigins,
   type RequestOriginPoint,
   type RequestOriginDestination,
   type RequestOriginsSnapshot,
   type RequestOriginsParams,
+  type RequestOriginSyncKind,
+  type RequestOriginSyncSnapshot,
 } from '../lib/request-origins-api'
 
 export interface RequestOriginPulse extends RequestOriginPoint {
@@ -42,6 +45,16 @@ export interface RequestOriginPulse extends RequestOriginPoint {
   expires_at: number
   lane: number
   destination?: RequestOriginDestination
+}
+
+export interface RequestOriginSyncPulse {
+  pulse_id: string
+  node_id: string
+  kind: RequestOriginSyncKind
+  started_at: number
+  expires_at: number
+  ack_count: number
+  completed_at: number
 }
 
 type ActivityLocation = Pick<
@@ -95,6 +108,13 @@ export function useRequestOrigins(options: {
     destinations: RequestOriginDestination[]
     pendingInternational: ActivityLocation[]
     status: StreamStatus
+  }>()
+  const [syncActivity, setSyncActivity] = useState<{
+    scope: string
+    snapshot: RequestOriginSyncSnapshot
+    received_at: number
+    stale: boolean
+    pulses: RequestOriginSyncPulse[]
   }>()
   const checkpoint = useRef<{
     scope: string
@@ -152,7 +172,7 @@ export function useRequestOrigins(options: {
   const reloadInternational = useEffectEvent(() => {
     if (!query.isFetching) return query.refetch()
   })
-  const ready = query.data?.geoip_available === true
+  const ready = Boolean(query.data && (query.data.geoip_available || isAdmin))
   const destinations = useMemo(() => {
     const byId = new Map(
       (query.data?.destinations ?? []).map((destination) => [
@@ -223,6 +243,32 @@ export function useRequestOrigins(options: {
   }, [activity?.pulses, activity?.scope, scope])
 
   useEffect(() => {
+    if (syncActivity?.scope !== scope || syncActivity.stale) return
+    const expiry = Math.min(
+      syncActivity.received_at + 15_000,
+      ...syncActivity.pulses.map((pulse) => pulse.expires_at)
+    )
+    const timer = setTimeout(
+      () => {
+        const now = Date.now()
+        setSyncActivity((previous) => {
+          if (previous?.scope !== scope) return previous
+          const stale = now >= previous.received_at + 15_000
+          return {
+            ...previous,
+            stale,
+            pulses: stale
+              ? []
+              : previous.pulses.filter((pulse) => pulse.expires_at > now),
+          }
+        })
+      },
+      Math.max(0, expiry - Date.now())
+    )
+    return () => clearTimeout(timer)
+  }, [syncActivity, scope])
+
+  useEffect(() => {
     if (options.paused || !live || !ready || !visible) {
       let status: StreamStatus = 'connecting'
       if (!live) status = 'history'
@@ -235,6 +281,11 @@ export function useRequestOrigins(options: {
         pendingInternational:
           previous?.scope === scope ? previous.pendingInternational : [],
       }))
+      setSyncActivity((previous) =>
+        previous?.scope === scope
+          ? { ...previous, stale: true, pulses: [] }
+          : previous
+      )
       return
     }
     let stopped = false
@@ -270,6 +321,14 @@ export function useRequestOrigins(options: {
       const connection = new AbortController()
       active = connection
       publishStatus('connecting')
+      setSyncActivity((previous) =>
+        previous?.scope === scope
+          ? { ...previous, stale: true, pulses: [] }
+          : previous
+      )
+      // Every connection establishes a baseline; replayed heartbeats after a
+      // pause or reconnect must not masquerade as new synchronization work.
+      let previousSync: RequestOriginSyncSnapshot | undefined
       try {
         // A resumed stream begins at a fresh snapshot, not a cursor saved
         // before a pause, hidden tab, or disconnected connection.
@@ -277,7 +336,7 @@ export function useRequestOrigins(options: {
           const result = await reload()
           if (stopped || connection.signal.aborted || document.hidden) return
           if (result.isError) throw result.error
-          if (!result.data?.geoip_available) {
+          if (!result.data || (!result.data.geoip_available && !isAdmin)) {
             throw new Error('Request origin snapshot unavailable')
           }
           cursor = result.data.cursor
@@ -304,6 +363,100 @@ export function useRequestOrigins(options: {
             if (event.event === 'ready') {
               retryDelay = 1000
               publishStatus('live')
+              return
+            }
+            if (event.event === 'sync') {
+              if (!isAdmin) return
+              let snapshot: unknown
+              try {
+                snapshot = JSON.parse(event.data)
+              } catch {
+                return
+              }
+              if (!isRequestOriginSyncSnapshot(snapshot)) return
+              if (
+                previousSync &&
+                snapshot.emitted_at < previousSync.emitted_at
+              ) {
+                return
+              }
+              const receivedAt = Date.now()
+              const additions: RequestOriginSyncPulse[] = []
+              const samePrimary =
+                previousSync?.primary_node_id === snapshot.primary_node_id
+              const previousNodes = new Map(
+                (samePrimary ? (previousSync?.nodes ?? []) : []).map((node) => [
+                  node.node_id,
+                  node,
+                ])
+              )
+              for (const node of snapshot.nodes) {
+                const previous = previousNodes.get(node.node_id)
+                if (
+                  !previous ||
+                  previous.started_at !== node.started_at ||
+                  snapshot.emitted_at - node.last_seen_at >
+                    node.stale_after_seconds ||
+                  snapshot.emitted_at - node.progress.updated_at >
+                    node.stale_after_seconds
+                ) {
+                  continue
+                }
+                for (const kind of ['config', 'logs', 'traces'] as const) {
+                  const lane = node.progress[kind]
+                  if (
+                    lane.error_code ||
+                    lane.last_failure_at > lane.last_success_at ||
+                    lane.last_success_at <=
+                      previous.progress[kind].last_success_at ||
+                    lane.last_success_at < snapshot.emitted_at - 20 ||
+                    lane.last_success_at > snapshot.emitted_at + 5 ||
+                    (kind !== 'config' && lane.last_ack_count === 0)
+                  ) {
+                    continue
+                  }
+                  additions.push({
+                    pulse_id: `${snapshot.primary_node_id}:${node.node_id}:${node.started_at}:${kind}:${lane.last_success_at}`,
+                    node_id: node.node_id,
+                    kind,
+                    started_at: receivedAt,
+                    expires_at: receivedAt + 3000,
+                    ack_count: lane.last_ack_count,
+                    completed_at: lane.last_success_at,
+                  })
+                }
+              }
+              previousSync = snapshot
+              const confirmed = snapshot
+              setSyncActivity((previous) => ({
+                scope,
+                snapshot: confirmed,
+                received_at: receivedAt,
+                stale: false,
+                pulses: [
+                  ...(samePrimary && previous?.scope === scope
+                    ? previous.pulses.filter((pulse) => {
+                        const node = confirmed.nodes.find(
+                          (entry) => entry.node_id === pulse.node_id
+                        )
+                        return (
+                          pulse.expires_at > receivedAt &&
+                          node &&
+                          previousNodes.get(node.node_id)?.started_at ===
+                            node.started_at &&
+                          confirmed.emitted_at - node.last_seen_at <=
+                            node.stale_after_seconds &&
+                          confirmed.emitted_at - node.progress.updated_at <=
+                            node.stale_after_seconds &&
+                          !node.progress[pulse.kind].error_code &&
+                          node.progress[pulse.kind].last_failure_at <=
+                            node.progress[pulse.kind].last_success_at
+                        )
+                      })
+                    : []),
+                  ...additions,
+                ].slice(-144),
+              }))
               return
             }
             if (event.event !== 'origins') return
@@ -536,11 +689,26 @@ export function useRequestOrigins(options: {
     activity?.scope === scope ? activity.status : 'connecting'
   if (!live) status = 'history'
   if (options.paused || !visible) status = 'paused'
+  const currentSync =
+    isAdmin && syncActivity?.scope === scope ? syncActivity : undefined
+  let syncStatus: 'live' | 'stale' | 'paused' | 'history' | 'connecting' =
+    'connecting'
+  if (currentSync) {
+    syncStatus =
+      currentSync.stale || status === 'reconnecting' ? 'stale' : 'live'
+  }
+  if (status === 'connecting') syncStatus = 'connecting'
+  if (!live) syncStatus = 'history'
+  if (options.paused || !visible) syncStatus = 'paused'
   return {
     query,
     status,
     pulses:
-      ready && live && visible && !options.paused && activity?.scope === scope
+      query.data?.geoip_available &&
+      live &&
+      visible &&
+      !options.paused &&
+      activity?.scope === scope
         ? activity.pulses
         : [],
     params,
@@ -548,5 +716,10 @@ export function useRequestOrigins(options: {
     live,
     hasInternationalActivity,
     destinations,
+    syncNodes: currentSync?.snapshot.nodes ?? [],
+    syncPrimaryNodeId: currentSync?.snapshot.primary_node_id ?? '',
+    syncEmittedAt: currentSync?.snapshot.emitted_at ?? 0,
+    syncStatus,
+    syncPulses: syncStatus === 'live' ? (currentSync?.pulses ?? []) : [],
   }
 }

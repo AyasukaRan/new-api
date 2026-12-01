@@ -88,6 +88,97 @@ export interface RequestOriginsParams {
   username?: string
 }
 
+export type RequestOriginSyncKind = 'config' | 'logs' | 'traces'
+
+export interface RequestOriginSyncLane {
+  active: boolean
+  pending_count?: number
+  oldest_pending_at?: number
+  last_success_at: number
+  last_failure_at: number
+  duration_ms: number
+  last_ack_count: number
+  error_code?: 'sync_failed' | 'queue_unavailable'
+}
+
+export interface RequestOriginSyncNode {
+  node_id: string
+  started_at: number
+  last_seen_at: number
+  stale_after_seconds: number
+  progress: Record<RequestOriginSyncKind, RequestOriginSyncLane> & {
+    updated_at: number
+  }
+}
+
+export interface RequestOriginSyncSnapshot {
+  primary_node_id: string
+  emitted_at: number
+  nodes: RequestOriginSyncNode[]
+}
+
+export function isRequestOriginSyncSnapshot(
+  value: unknown
+): value is RequestOriginSyncSnapshot {
+  if (!value || typeof value !== 'object') return false
+  const snapshot = value as RequestOriginSyncSnapshot
+  if (
+    typeof snapshot.primary_node_id !== 'string' ||
+    !snapshot.primary_node_id ||
+    snapshot.primary_node_id.length > 128 ||
+    !Number.isSafeInteger(snapshot.emitted_at) ||
+    snapshot.emitted_at <= 0 ||
+    !Array.isArray(snapshot.nodes) ||
+    snapshot.nodes.length > 48
+  ) {
+    return false
+  }
+  const nodeIds = new Set<string>()
+  return snapshot.nodes.every((node) => {
+    if (
+      !node ||
+      typeof node.node_id !== 'string' ||
+      !node.node_id ||
+      node.node_id.length > 128 ||
+      node.node_id === snapshot.primary_node_id ||
+      nodeIds.has(node.node_id) ||
+      ![node.started_at, node.last_seen_at, node.stale_after_seconds].every(
+        (number) => Number.isSafeInteger(number) && number >= 0
+      ) ||
+      node.stale_after_seconds <= 0 ||
+      node.stale_after_seconds > 300 ||
+      !node.progress ||
+      !Number.isSafeInteger(node.progress.updated_at) ||
+      node.progress.updated_at < 0
+    ) {
+      return false
+    }
+    nodeIds.add(node.node_id)
+    return (['config', 'logs', 'traces'] as const).every((kind) => {
+      const lane = node.progress[kind]
+      return (
+        lane &&
+        typeof lane.active === 'boolean' &&
+        [
+          lane.last_success_at,
+          lane.last_failure_at,
+          lane.duration_ms,
+          lane.last_ack_count,
+        ].every((number) => Number.isSafeInteger(number) && number >= 0) &&
+        lane.last_ack_count <= 128 &&
+        [lane.pending_count, lane.oldest_pending_at].every(
+          (number) =>
+            number === undefined ||
+            (Number.isSafeInteger(number) && number >= 0)
+        ) &&
+        (lane.error_code === undefined ||
+          lane.error_code === 'sync_failed' ||
+          lane.error_code === 'queue_unavailable')
+      )
+    })
+  })
+}
+
 export function isRequestOriginLocation(
   value: unknown
 ): value is RequestOriginLocation {

@@ -59,6 +59,7 @@ import { useRequestOriginTopology } from '../../hooks/use-request-origin-topolog
 import {
   useRequestOrigins,
   type RequestOriginPulse,
+  type RequestOriginSyncPulse,
 } from '../../hooks/use-request-origins'
 import {
   calculateRequestOriginLayout,
@@ -83,6 +84,10 @@ import type {
 } from '../../lib/request-origins-api'
 import { WORLD_LAND_PATH } from '../../lib/world-land-path'
 import { PanelWrapper } from '../ui/panel-wrapper'
+import {
+  RequestOriginSyncLayer,
+  RequestOriginSyncSummary,
+} from './request-origin-sync-layer'
 import { RequestOriginTopologyEditor } from './request-origin-topology-editor'
 
 import '@/styles/request-origin-map.css'
@@ -119,6 +124,8 @@ function OriginMapCanvas(props: {
   points: RequestOriginPoint[]
   destinations: RequestOriginDestination[]
   pulses: RequestOriginPulse[]
+  syncPulses: RequestOriginSyncPulse[]
+  syncPrimaryNodeId: string
   selected?: string
   onSelect: (id: string) => void
   reducedMotion: boolean
@@ -668,6 +675,13 @@ function OriginMapCanvas(props: {
             </g>
           )
         })}
+        <RequestOriginSyncLayer
+          topology={props.topology}
+          primaryNodeId={props.syncPrimaryNodeId}
+          pulses={props.syncPulses}
+          scale={scale}
+          reducedMotion={props.reducedMotion}
+        />
         <g className='origin-map-labels'>
           {labels.map((placement, index) => {
             const label = labelById.get(placement.id)
@@ -818,6 +832,11 @@ export function RequestOriginMap(props: {
     isAdmin,
     hasInternationalActivity,
     destinations,
+    syncNodes,
+    syncPulses,
+    syncPrimaryNodeId,
+    syncEmittedAt,
+    syncStatus,
   } = useRequestOrigins({
     params: props.params,
     hours: props.hours ?? 24,
@@ -961,7 +980,8 @@ export function RequestOriginMap(props: {
               ? props.params?.username || t('All users')
               : t('Only mine')}
           </span>
-          {data?.geoip_available && (
+          {(data?.geoip_available ||
+            (isAdmin && topology.nodes.length > 0)) && (
             <span
               className='text-muted-foreground inline-flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap'
               role='status'
@@ -1058,12 +1078,23 @@ export function RequestOriginMap(props: {
                     {formatNumber(countries, locale)}
                   </strong>
                 </span>
+                {isAdmin && (
+                  <RequestOriginSyncSummary
+                    topology={mapTopology}
+                    primaryNodeId={syncPrimaryNodeId}
+                    nodes={syncNodes}
+                    emittedAt={syncEmittedAt}
+                    status={syncStatus}
+                  />
+                )}
               </div>
               <div className='relative mx-auto aspect-[2/1] max-h-[680px] w-full'>
                 <OriginMapCanvas
                   points={points}
                   destinations={mapDestinations}
                   pulses={pulses}
+                  syncPulses={syncPulses}
+                  syncPrimaryNodeId={syncPrimaryNodeId}
                   selected={selected?.location_id}
                   onSelect={setSelectedId}
                   reducedMotion={reducedMotion}

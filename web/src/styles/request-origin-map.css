@@ -41,6 +41,27 @@ For commercial licensing, please contact support@quantumnous.com
 .dark .origin-world-map {
   --origin-flow: #45d6b3;
 }
+.origin-map-sync-config {
+  --origin-flow: #7c3aed;
+}
+.origin-map-sync-logs {
+  --origin-flow: #2563eb;
+}
+.origin-map-sync-traces {
+  --origin-flow: #a96108;
+}
+.dark .origin-map-sync-config {
+  --origin-flow: #c4a7ff;
+}
+.dark .origin-map-sync-logs {
+  --origin-flow: #79b5ff;
+}
+.dark .origin-map-sync-traces {
+  --origin-flow: #ffc16c;
+}
+.origin-map-sync-swatch {
+  background: var(--origin-flow);
+}
 .origin-map-grid {
   stroke: var(--border);
   stroke-width: 0.45;

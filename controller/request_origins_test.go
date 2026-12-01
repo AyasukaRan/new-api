@@ -800,3 +800,161 @@ func TestRequestOriginTopologyValidationAndAccess(t *testing.T) {
 	assert.Contains(t, response.Body.String(), `"writable":false`)
 	assert.Equal(t, canonical, operation_setting.RequestOriginTopologyJSONString())
 }
+
+const requestOriginSyncTopologyFixture = `{"nodes":[{"id":"home","name":"Home","kind":"processor","hosts":[],"nodeId":"ran-110","locationMode":"logical"},{"id":"us2","name":"US2","kind":"processor","hosts":[],"nodeId":"ran-us2","locationMode":"logical"},{"id":"wrong","name":"Wrong direction","kind":"processor","hosts":[],"nodeId":"wrong-peer","locationMode":"logical"}],"edges":[{"id":"config","source":"home","target":"us2","kind":"config_sync","label":""},{"id":"usage","source":"us2","target":"home","kind":"usage_sync","label":""},{"id":"wrong-edge","source":"home","target":"wrong","kind":"usage_sync","label":""}]}`
+
+func TestRequestOriginSyncProjectionAndStreamAccess(t *testing.T) {
+	admin, _ := setupAccessTokenAudit(t)
+	previousTopology := operation_setting.RequestOriginTopologyJSONString()
+	previousCache, previousNode := defaultRequestOriginSyncCache, common.NodeName
+	common.NodeName = "ran-110"
+	t.Cleanup(func() {
+		defaultRequestOriginSyncCache, common.NodeName = previousCache, previousNode
+		require.NoError(t, operation_setting.LoadRequestOriginTopologyJSON(previousTopology))
+	})
+	require.NoError(t, operation_setting.LoadRequestOriginTopologyJSON(requestOriginSyncTopologyFixture))
+	info := `{"role":{"is_satellite":true},"host":{"hostname":"private-host"},"resources":{"storage":{"total_bytes":123}},"extra":{"secret":"must-not-leak"},"satellite_sync":{"updated_at":100,"config":{"active":false,"last_success_at":90,"digest":"private-digest"},"logs":{"active":false,"pending_count":0,"last_success_at":95,"last_ack_count":4},"traces":{"active":true,"pending_count":17,"oldest_pending_at":80,"last_success_at":96,"last_ack_count":128,"error_code":"private-error"}}}`
+	rows := []*model.SystemInstance{
+		{NodeName: "ran-us2", StartedAt: 10, LastSeenAt: 100, Info: info},
+		{NodeName: "unconfigured-peer", StartedAt: 10, LastSeenAt: 100, Info: info},
+		{NodeName: "wrong-peer", StartedAt: 10, LastSeenAt: 100, Info: info},
+		{NodeName: "ran-110", StartedAt: 10, LastSeenAt: 100, Info: info},
+	}
+	calls := 0
+	defaultRequestOriginSyncCache = &requestOriginSyncCache{load: func() ([]*model.SystemInstance, error) {
+		calls++
+		return rows, nil
+	}}
+	snapshot, err := projectRequestOriginSync(rows, common.NodeName, 110)
+	require.NoError(t, err)
+	require.Len(t, snapshot.Nodes, 1)
+	assert.Equal(t, "ran-110", snapshot.PrimaryNodeID)
+	assert.EqualValues(t, 110, snapshot.EmittedAt)
+	assert.Equal(t, "ran-us2", snapshot.Nodes[0].NodeID)
+	assert.EqualValues(t, 10, snapshot.Nodes[0].StartedAt)
+	assert.EqualValues(t, 100, snapshot.Nodes[0].LastSeenAt)
+	assert.Equal(t, model.SystemInstanceStaleAfterSeconds, snapshot.Nodes[0].StaleAfterSeconds)
+	assert.Equal(t, 128, snapshot.Nodes[0].Progress.Traces.LastAckCount)
+	assert.Equal(t, "sync_failed", snapshot.Nodes[0].Progress.Traces.ErrorCode, "unknown failures stay failures without disclosing their text")
+	assert.Nil(t, snapshot.Nodes[0].Progress.Config.PendingCount, "unknown queue state is not zero")
+	encoded, err := common.Marshal(snapshot)
+	require.NoError(t, err)
+	for _, hidden := range []string{"private-host", "resources", "must-not-leak", "private-digest", "digest", "private-error", "unconfigured-peer", "wrong-peer"} {
+		assert.NotContains(t, string(encoded), hidden)
+	}
+
+	for _, unavailable := range []string{`{"role":{"is_satellite":false},"satellite_sync":{}}`, `{"role":{"is_satellite":true}}`, `invalid`} {
+		withoutProgress, err := projectRequestOriginSync([]*model.SystemInstance{{NodeName: "ran-us2", Info: unavailable}}, common.NodeName, 110)
+		require.NoError(t, err)
+		assert.Empty(t, withoutProgress.Nodes, "missing or non-satellite reports cannot become synchronization activity")
+	}
+
+	user := &model.User{Username: "sync-map-user", Password: "placeholder", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, AffCode: "sync-map-user"}
+	require.NoError(t, model.DB.Create(user).Error)
+	_, adminSession := createAccessTokenTestSession(t, admin.Id, "sync-map-admin")
+	_, userSession := createAccessTokenTestSession(t, user.Id, "sync-map-user")
+	adminPAT, _ := createScopedAccessToken(t, admin.Id, time.Now().Add(time.Hour).Unix(), "log:read")
+	wrongPAT, _ := createScopedAccessToken(t, admin.Id, time.Now().Add(time.Hour).Unix(), "usage:read")
+	router := gin.New()
+	router.GET("/api/data/origins/stream", middleware.AdminAuth(), StreamAllRequestOrigins)
+	router.GET("/api/data/origins/self/stream", middleware.UserAuth(), StreamUserRequestOrigins)
+	for _, tc := range []struct {
+		name, path, credential string
+		status                 int
+		visible                bool
+	}{
+		{"anonymous", "/api/data/origins/stream", "", http.StatusUnauthorized, false},
+		{"user cannot read all", "/api/data/origins/stream", userSession, http.StatusForbidden, false},
+		{"wrong PAT scope", "/api/data/origins/stream", wrongPAT, http.StatusForbidden, false},
+		{"admin session", "/api/data/origins/stream", adminSession, http.StatusOK, true},
+		{"admin PAT", "/api/data/origins/stream", adminPAT, http.StatusOK, true},
+		{"user self stream", "/api/data/origins/self/stream", userSession, http.StatusOK, false},
+		{"admin self stream", "/api/data/origins/self/stream", adminSession, http.StatusOK, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			response := accessTokenRequest(router, http.MethodGet, tc.path+"?cursor=expired", tc.credential, "", "")
+			require.Equal(t, tc.status, response.Code, response.Body.String())
+			if tc.visible {
+				assert.Contains(t, response.Body.String(), "event: sync\n")
+				assert.Contains(t, response.Body.String(), `"node_id":"ran-us2"`)
+			} else {
+				assert.NotContains(t, response.Body.String(), "event: sync\n")
+				assert.NotContains(t, response.Body.String(), "ran-us2")
+			}
+		})
+	}
+	assert.Equal(t, 1, calls, "admin viewers share one cached instance query; self streams do not query it")
+	require.NoError(t, operation_setting.LoadRequestOriginTopologyJSON(`{"nodes":[],"edges":[]}`))
+	response := accessTokenRequest(router, http.MethodGet, "/api/data/origins/stream?cursor=expired", adminSession, "", "")
+	assert.Contains(t, response.Body.String(), `"nodes":[]`)
+	assert.NotContains(t, response.Body.String(), "ran-us2", "topology edits apply without waiting for the instance cache")
+	assert.Equal(t, 1, calls)
+	defaultRequestOriginSyncCache = &requestOriginSyncCache{load: func() ([]*model.SystemInstance, error) { return nil, errors.New("private database error") }}
+	response = accessTokenRequest(router, http.MethodGet, "/api/data/origins/stream?cursor=expired", adminSession, "", "")
+	assert.Contains(t, response.Body.String(), "event: ready\n")
+	assert.Contains(t, response.Body.String(), "event: reset\n")
+	assert.NotContains(t, response.Body.String(), "event: sync\n", "failed monitoring must not invent fresh empty state")
+	assert.NotContains(t, response.Body.String(), "private database error")
+}
+
+func TestRequestOriginSyncCacheRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		calls := 0
+		cache := requestOriginSyncCache{load: func() ([]*model.SystemInstance, error) {
+			calls++
+			if calls == 2 {
+				return nil, errors.New("temporarily unavailable")
+			}
+			return []*model.SystemInstance{{NodeName: "ran-us2", LastSeenAt: int64(calls)}}, nil
+		}}
+		first, err := cache.get()
+		require.NoError(t, err)
+		again, err := cache.get()
+		require.NoError(t, err)
+		assert.Equal(t, first, again)
+		assert.Equal(t, 1, calls)
+		time.Sleep(5 * time.Second)
+		_, err = cache.get()
+		require.Error(t, err)
+		_, err = cache.get()
+		require.Error(t, err)
+		assert.Equal(t, 2, calls, "failed queries are also shared instead of retried by every viewer")
+		time.Sleep(5 * time.Second)
+		fresh, err := cache.get()
+		require.NoError(t, err)
+		require.Len(t, fresh, 1)
+		assert.EqualValues(t, 3, fresh[0].LastSeenAt)
+	})
+}
+
+func TestRequestOriginSyncStreamRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		previous := defaultRequestOriginSyncCache
+		t.Cleanup(func() { defaultRequestOriginSyncCache = previous })
+		calls := 0
+		defaultRequestOriginSyncCache = &requestOriginSyncCache{load: func() ([]*model.SystemInstance, error) {
+			calls++
+			return nil, nil
+		}}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		response := httptest.NewRecorder()
+		request, _ := gin.CreateTestContext(response)
+		request.Request = httptest.NewRequest(http.MethodGet, "/api/data/origins/stream", nil).WithContext(ctx)
+		request.Set("id", 1)
+		request.Set("role", common.RoleAdminUser)
+		finished := make(chan struct{})
+		go func() {
+			StreamAllRequestOrigins(request)
+			close(finished)
+		}()
+		synctest.Wait()
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		cancel()
+		<-finished
+		assert.Equal(t, 2, calls)
+		assert.Equal(t, 2, strings.Count(response.Body.String(), "event: sync\n"), "one connection receives the initial and periodic synchronization snapshots")
+		assert.Equal(t, 1, strings.Count(response.Body.String(), "event: ready\n"))
+	})
+}

@@ -29,6 +29,7 @@ import type {
   RequestOriginPoint,
   RequestOriginRoute,
   RequestOriginsSnapshot,
+  RequestOriginSyncSnapshot,
 } from '../../lib/request-origins-api'
 import { useRequestOrigins } from '../use-request-origins'
 
@@ -170,6 +171,15 @@ async function liveOrigins(snapshotCursor = 'snapshot-1') {
     baseline: (cursor: string) => {
       snapshot = { ...snapshot, cursor }
     },
+    emitSync: async (data: RequestOriginSyncSnapshot) => {
+      await act(async () => {
+        streams
+          .at(-1)
+          ?.controller.enqueue(
+            encoder.encode(`event: sync\ndata: ${JSON.stringify(data)}\n\n`)
+          )
+      })
+    },
     emit: async (
       cursor: string,
       points: RequestOriginPoint[],
@@ -191,6 +201,130 @@ async function liveOrigins(snapshotCursor = 'snapshot-1') {
     },
   }
 }
+
+function syncSnapshot(seconds: number): RequestOriginSyncSnapshot {
+  const lane = {
+    active: false,
+    last_success_at: seconds,
+    last_failure_at: 0,
+    duration_ms: 200,
+    last_ack_count: 8,
+    pending_count: 10,
+  }
+  return {
+    primary_node_id: 'ran-110',
+    emitted_at: seconds,
+    nodes: [
+      {
+        node_id: 'ran-us2',
+        started_at: now / 1000 - 100,
+        last_seen_at: seconds,
+        stale_after_seconds: 90,
+        progress: {
+          updated_at: seconds,
+          config: { ...lane, last_ack_count: 0 },
+          logs: { ...lane },
+          traces: { ...lane },
+        },
+      },
+    ],
+  }
+}
+
+test('sync baseline stays still and only newly confirmed batches animate once without changing request totals', async () => {
+  const view = await liveOrigins()
+  await view.emitSync(syncSnapshot(now / 1000))
+  expect(view.result.current.syncPulses).toEqual([])
+  vi.setSystemTime(now + 5000)
+  const next = syncSnapshot(now / 1000 + 5)
+  await view.emitSync(next)
+  expect(view.result.current.syncPulses.map((pulse) => pulse.kind)).toEqual([
+    'config',
+    'logs',
+    'traces',
+  ])
+  await view.emitSync(next)
+  expect(view.result.current.syncPulses).toHaveLength(3)
+  expect(view.result.current.pulses).toEqual([])
+  expect(view.result.current.query.data?.total).toBe(10)
+  expect(view.result.current.syncNodes[0].progress.logs.pending_count).toBe(10)
+})
+
+test('failed, stale and empty sync acknowledgements never create transfer pulses', async () => {
+  const view = await liveOrigins()
+  await view.emitSync(syncSnapshot(now / 1000))
+  vi.setSystemTime(now + 5000)
+  const next = syncSnapshot(now / 1000 + 5)
+  next.nodes[0].progress.config.error_code = 'sync_failed'
+  next.nodes[0].progress.logs.last_ack_count = 0
+  next.nodes[0].progress.traces.last_success_at = now / 1000 - 30
+  await view.emitSync(next)
+  expect(view.result.current.syncPulses).toEqual([])
+  const stale = syncSnapshot(now / 1000 + 10)
+  stale.nodes[0].last_seen_at = now / 1000 - 100
+  await view.emitSync(stale)
+  expect(view.result.current.syncPulses).toEqual([])
+  expect(view.result.current.syncNodes[0].last_seen_at).toBe(now / 1000 - 100)
+  const oldReport = syncSnapshot(now / 1000 + 15)
+  oldReport.nodes[0].progress.updated_at = now / 1000 - 100
+  await view.emitSync(oldReport)
+  expect(view.result.current.syncPulses).toEqual([])
+})
+
+test('sync pulses expire, telemetry becomes stale, and pausing suppresses new activity', async () => {
+  const view = await liveOrigins()
+  await view.emitSync(syncSnapshot(now / 1000))
+  vi.useFakeTimers()
+  await act(async () => vi.advanceTimersByTimeAsync(5000))
+  await view.emitSync(syncSnapshot(now / 1000 + 5))
+  expect(view.result.current.syncPulses).toHaveLength(3)
+  await act(async () => vi.advanceTimersByTimeAsync(3001))
+  expect(view.result.current.syncPulses).toEqual([])
+  expect(view.result.current.syncStatus).toBe('live')
+  await act(async () => vi.advanceTimersByTimeAsync(12000))
+  expect(view.result.current.syncStatus).toBe('stale')
+  await act(async () => view.rerender({ paused: true }))
+  expect(view.result.current.syncStatus).toBe('paused')
+  expect(view.result.current.syncPulses).toEqual([])
+})
+
+test('member streams ignore global sync data without interrupting their request updates', async () => {
+  useAuthStore.getState().auth.setUser({ id: 7, username: 'member', role: 1 })
+  const view = await liveOrigins()
+  await view.emitSync(syncSnapshot(now / 1000))
+  expect(view.result.current.syncNodes).toEqual([])
+  await view.emit('member-request', [point('member-origin')])
+  expect(view.result.current.pulses).toHaveLength(1)
+  expect(view.result.current.syncPulses).toEqual([])
+})
+
+test('malformed sync and older envelopes cannot overwrite confirmed telemetry or stop the request stream', async () => {
+  const view = await liveOrigins()
+  await view.emitSync(syncSnapshot(now / 1000))
+  const malformed = syncSnapshot(now / 1000 + 1)
+  malformed.nodes[0].progress.logs.pending_count = -1
+  await view.emitSync(malformed)
+  await view.emitSync(syncSnapshot(now / 1000 - 1))
+  expect(view.result.current.syncEmittedAt).toBe(now / 1000)
+  await view.emit('after-malformed-sync', [point('request-origin')])
+  expect(view.result.current.pulses).toHaveLength(1)
+  expect(view.result.current.status).toBe('live')
+})
+
+test('resuming a paused map establishes a new sync baseline and a restarted node does not replay acknowledgements', async () => {
+  const view = await liveOrigins()
+  await view.emitSync(syncSnapshot(now / 1000))
+  await act(async () => view.rerender({ paused: true }))
+  vi.setSystemTime(now + 5000)
+  await act(async () => view.rerender({ paused: false }))
+  await waitFor(() => expect(view.streams).toHaveLength(2))
+  await view.emitSync(syncSnapshot(now / 1000 + 5))
+  expect(view.result.current.syncPulses).toEqual([])
+  const restarted = syncSnapshot(now / 1000 + 10)
+  restarted.nodes[0].started_at = now / 1000 + 6
+  await view.emitSync(restarted)
+  expect(view.result.current.syncPulses).toEqual([])
+})
 
 test('historical totals stay visible while live pulses expire independently under continuous traffic', async () => {
   const view = await liveOrigins()
@@ -340,7 +474,7 @@ test('disconnect immediately clears pulses and the retry starts at a fresh snaps
   expect(view.streams[1].cursor).toBe('reconnected-snapshot')
 })
 
-test('GeoIP becoming unavailable immediately removes active pulses', async () => {
+test('GeoIP becoming unavailable removes request pulses while administrator sync stays connected', async () => {
   const view = await liveOrigins()
   await view.emit('active', [point('first')])
   await act(async () => {
@@ -353,6 +487,11 @@ test('GeoIP becoming unavailable immediately removes active pulses', async () =>
     expect(view.result.current.query.data?.geoip_available).toBe(false)
   )
   expect(view.result.current.pulses).toEqual([])
+  expect(view.streams[0].signal.aborted).toBe(false)
+  await view.emitSync(syncSnapshot(now / 1000))
+  vi.setSystemTime(now + 5000)
+  await view.emitSync(syncSnapshot(now / 1000 + 5))
+  expect(view.result.current.syncPulses).toHaveLength(3)
 })
 
 test('live animation is bounded to sixty pulses while keeping the latest requests', async () => {
