@@ -100,17 +100,17 @@ var satelliteLoadedConfigDigest string
 // Startup and configuration exchanges keep the accounting fence. Queue delivery
 // uses immutable receipt IDs and can retry independently of these anchors.
 func SyncSatelliteOnce(ctx context.Context, includeEvents bool) error {
-	if _, err := syncSatelliteMode(ctx, SatelliteSyncModeConfig, includeEvents); err != nil {
+	if _, err := syncSatelliteMode(ctx, SatelliteSyncModeConfig, includeEvents, nil); err != nil {
 		return err
 	}
 	if includeEvents {
-		_, err := syncSatelliteMode(ctx, SatelliteSyncModeLogs, true)
+		_, err := syncSatelliteMode(ctx, SatelliteSyncModeLogs, true, nil)
 		return err
 	}
 	return nil
 }
 
-func syncSatelliteMode(ctx context.Context, mode string, reload bool) (count int, err error) {
+func syncSatelliteMode(ctx context.Context, mode string, reload bool, traceBatches *int) (count int, err error) {
 	started := time.Now()
 	if mode != SatelliteSyncModeConfig {
 		recordSatelliteSyncProgress(mode, true, started, 0, nil)
@@ -123,15 +123,22 @@ func syncSatelliteMode(ctx context.Context, mode string, reload bool) (count int
 		satelliteSyncMu.Lock()
 		defer satelliteSyncMu.Unlock()
 		err = model.WithSatelliteSyncLock(ctx, func() error {
-			count, err = syncSatelliteExchange(ctx, mode, reload)
+			count, err = syncSatelliteExchange(ctx, mode, reload, false)
 			return err
 		})
 		return count, err
 	}
-	return syncSatelliteExchange(ctx, mode, reload)
+	// Keep every eighth successful trace batch FIFO. Failed FIFO deliveries
+	// retain their turn, so large normal events cannot be starved by failures.
+	traceFIFO := mode == SatelliteSyncModeTraces && traceBatches != nil && *traceBatches == 7
+	count, err = syncSatelliteExchange(ctx, mode, reload, traceFIFO)
+	if mode == SatelliteSyncModeTraces && traceBatches != nil && err == nil && count > 0 {
+		*traceBatches = (*traceBatches + 1) % 8
+	}
+	return count, err
 }
 
-func syncSatelliteExchange(ctx context.Context, mode string, reload bool) (int, error) {
+func syncSatelliteExchange(ctx context.Context, mode string, reload bool, traceFIFO bool) (int, error) {
 	request := SatelliteSyncRequest{Version: 1, Mode: mode}
 	var err error
 	switch mode {
@@ -151,7 +158,11 @@ func syncSatelliteExchange(ctx context.Context, mode string, reload bool) (int, 
 	case SatelliteSyncModeLogs:
 		request.Events, err = model.PendingSatelliteLogEvents(ctx, 64, 4<<20, "log")
 	case SatelliteSyncModeTraces:
-		request.Events, err = model.PendingSatelliteLogEvents(ctx, 128, 4<<20, "trace", "trace_chunk")
+		if traceFIFO {
+			request.Events, err = model.PendingSatelliteTraceEventsFIFO(ctx, 128, 4<<20)
+		} else {
+			request.Events, err = model.PendingSatelliteLogEvents(ctx, 128, 4<<20, "trace", "trace_chunk")
+		}
 	default:
 		return 0, errors.New("unsupported satellite synchronization mode")
 	}
@@ -283,6 +294,7 @@ func StartSatelliteSync(ctx context.Context) {
 
 func runSatelliteSyncWorker(ctx context.Context, mode string) {
 	backoff := time.Second
+	traceBatches := 0
 	for ctx.Err() == nil {
 		delay := time.Second
 		// Yield while model logs need more than one batch. A small live queue
@@ -297,7 +309,7 @@ func runSatelliteSyncWorker(ctx context.Context, mode string) {
 			}
 		}
 		batchCtx, cancel := context.WithTimeout(ctx, 55*time.Second)
-		count, err := syncSatelliteMode(batchCtx, mode, true)
+		count, err := syncSatelliteMode(batchCtx, mode, true, &traceBatches)
 		cancel()
 		if err != nil {
 			common.SysError("satellite " + mode + " synchronization failed: " + err.Error())

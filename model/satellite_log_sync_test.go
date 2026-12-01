@@ -129,6 +129,7 @@ func TestSatelliteLogDeliveryDatabaseMatrix(t *testing.T) {
 				common.NodeName = previousNodeName
 			})
 			require.NoError(t, db.AutoMigrate(&Log{}, &RequestTrace{}, &RequestTracePayloadChunk{}, &Sub2APIBill{}, &QuotaData{}))
+			prepareSatelliteLogResultFilter(t, db)
 			sub2APIStorageDB.Store(db)
 			legacy := Log{UserId: 7, RequestId: "legacy", Type: LogTypeConsume, CreatedAt: 100, Quota: 123}
 			require.NoError(t, db.Create(&legacy).Error)
@@ -139,12 +140,20 @@ func TestSatelliteLogDeliveryDatabaseMatrix(t *testing.T) {
 			require.NoError(t, db.Migrator().DropIndex(&SatelliteLogOutbox{}, queueIndex))
 			existingEvent := SatelliteLogOutbox{Kind: "trace", SourceID: "migration-existing", CreatedAt: 90, Payload: `{"migration":"preserved"}`}
 			require.NoError(t, db.Create(&existingEvent).Error)
+			for _, index := range []string{"idx_satellite_outbox_kind_priority_id", "idx_satellite_outbox_kind_source"} {
+				require.True(t, db.Migrator().HasIndex(&SatelliteLogOutbox{}, index))
+				require.NoError(t, db.Migrator().DropIndex(&SatelliteLogOutbox{}, index))
+			}
+			require.NoError(t, db.Migrator().DropColumn(&SatelliteLogOutbox{}, "Priority"))
 			for range 2 {
 				require.NoError(t, MigrateSatelliteLogSync())
 				require.True(t, db.Migrator().HasIndex(&SatelliteLogOutbox{}, queueIndex))
 				var retained SatelliteLogOutbox
 				require.NoError(t, db.First(&retained, existingEvent.ID).Error)
 				assert.Equal(t, existingEvent, retained, "adding the index must preserve queued IDs and payloads across restart")
+				for _, index := range []string{"idx_satellite_outbox_kind_priority_id", "idx_satellite_outbox_kind_source"} {
+					require.True(t, db.Migrator().HasIndex(&SatelliteLogOutbox{}, index))
+				}
 			}
 			require.NoError(t, db.Delete(&existingEvent).Error)
 			var preserved Log
@@ -427,6 +436,146 @@ func TestSatelliteLogDeliveryDatabaseMatrix(t *testing.T) {
 				require.NoError(t, common.UnmarshalJsonStr(captured.Other, &metadata))
 				assert.Equal(t, "[2001:db8::1]:8079", metadata.Root.Host)
 			}
+		})
+	}
+}
+
+// The matrix uses prefixed tables. Install the production result expression
+// without unrelated console indexes whose migration targets the live logs table.
+func prepareSatelliteLogResultFilter(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	if !common.UsingLogDatabase(common.DatabaseTypePostgreSQL) {
+		return
+	}
+	require.NoError(t, db.Exec(`CREATE OR REPLACE FUNCTION new_api_log_result_v1(metadata text, log_type bigint)
+RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$
+DECLARE facts jsonb;
+BEGIN
+	facts := NULLIF(metadata, '')::jsonb;
+	RETURN `+logResultCaseSQL("log_type")+`;
+EXCEPTION WHEN data_exception OR program_limit_exceeded THEN
+	RETURN CASE WHEN log_type = 5 THEN 'failure' ELSE 'success' END;
+END; $$`).Error)
+}
+
+func TestSatelliteTracePriorityDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := useSystemTaskMatrixDB(t, dialect)
+			previousLogDB, previousKind := LOG_DB, common.LogDatabaseType()
+			LOG_DB = db
+			common.SetLogDatabaseType(common.DatabaseType(dialect))
+			t.Setenv("SATELLITE_ROLE", "satellite")
+			t.Setenv("SATELLITE_NODE_ID", "priority-us2")
+			t.Cleanup(func() {
+				assert.NoError(t, db.Migrator().DropTable(&SatelliteLogOutbox{}, &SatelliteLogReceipt{}, &Log{}, &RequestTrace{}, &RequestTracePayloadChunk{}))
+				LOG_DB = previousLogDB
+				common.SetLogDatabaseType(previousKind)
+			})
+			require.NoError(t, db.AutoMigrate(&Log{}, &RequestTrace{}, &RequestTracePayloadChunk{}))
+			prepareSatelliteLogResultFilter(t, db)
+			require.NoError(t, MigrateSatelliteLogSync())
+			ctx := t.Context()
+			normal := &RequestTrace{TraceId: "ordinary", RequestId: "ordinary", Seq: 0, Direction: TraceDirectionClientRequest, CreatedAt: 100, Body: "ordinary input"}
+			require.NoError(t, SaveRequestTraces([]*RequestTrace{normal}))
+			sharedBody := strings.Repeat("shared conversation history\n", 1200)
+			shared := &RequestTrace{TraceId: "shared-success", RequestId: "shared-success", Seq: 0, Direction: TraceDirectionClientRequest, CreatedAt: 101}
+			require.NoError(t, StoreRequestTraceBody(shared, sharedBody, 88))
+			require.NoError(t, SaveRequestTraces([]*RequestTrace{shared}))
+			failedInput := &RequestTrace{TraceId: "retry-success", RequestId: "retry-success", Seq: 0, Direction: TraceDirectionClientRequest, CreatedAt: 102}
+			require.NoError(t, StoreRequestTraceBody(failedInput, sharedBody, 88))
+			require.NoError(t, SaveRequestTraces([]*RequestTrace{failedInput}))
+			// No error leg has been persisted yet. A later failure must also
+			// promote an already-classified request and chunks owned by a success.
+			_, err := PendingSatelliteLogEvents(ctx, 128, 4<<20, "trace", "trace_chunk")
+			require.NoError(t, err)
+			failure := &RequestTrace{TraceId: failedInput.TraceId, RequestId: failedInput.RequestId, Seq: 1, Attempt: 1, Direction: TraceDirectionUpstreamResponse, Status: 429, CreatedAt: 103, Body: "limited"}
+			retry := &RequestTrace{TraceId: failedInput.TraceId, RequestId: failedInput.RequestId, Seq: 2, Attempt: 2, Direction: TraceDirectionClientResponse, Status: 200, CreatedAt: 103, Body: "recovered"}
+			require.NoError(t, SaveRequestTraces([]*RequestTrace{failure, retry}))
+			stream := &RequestTrace{TraceId: "stream-failed", RequestId: "stream-failed", Seq: 0, Direction: TraceDirectionClientResponse, Status: 200, CreatedAt: 104, Body: "partial"}
+			require.NoError(t, SaveRequestTraces([]*RequestTrace{stream}))
+			completed := &RequestTrace{TraceId: "stream-completed", RequestId: "stream-completed", Seq: 0, Direction: TraceDirectionClientResponse, Status: 200, CreatedAt: 105, Body: "completed"}
+			require.NoError(t, SaveRequestTraces([]*RequestTrace{completed}))
+			logs := []Log{
+				{RequestId: stream.RequestId, Type: LogTypeConsume, CreatedAt: 104, Other: `{"stream_status":{"response_status":"failed","status":"ok"}}`},
+				{RequestId: completed.RequestId, Type: LogTypeConsume, CreatedAt: 105, Other: `{"stream_status":{"response_status":"completed","end_error":"recoverable diagnostic"}}`},
+			}
+			for i := range logs {
+				require.NoError(t, createSatelliteLog(&logs[i]))
+			}
+			logEvents, err := PendingSatelliteLogEvents(ctx, 64, 4<<20, "log")
+			require.NoError(t, err)
+			require.Len(t, logEvents, 2, "trace scheduling does not consume or hold the separate log lane")
+			for _, event := range logEvents {
+				require.NoError(t, AcknowledgeSatelliteLogEvents(ctx, []int64{event.ID}))
+			}
+			before, err := PendingSatelliteLogEvents(ctx, 128, 4<<20)
+			require.NoError(t, err)
+			payloads := make(map[int64]string, len(before))
+			var normalEventID int64
+			for _, event := range before {
+				payloads[event.ID] = string(event.Payload)
+				if event.Kind == "trace" && event.SourceID == strconv.Itoa(normal.Id) {
+					normalEventID = event.ID
+				}
+			}
+			events, err := PendingSatelliteLogEvents(ctx, 128, 4<<20, "trace", "trace_chunk")
+			require.NoError(t, err)
+			require.Len(t, events, len(before))
+			var high, ordinary []int64
+			for _, event := range events {
+				assert.Equal(t, payloads[event.ID], string(event.Payload), "priority cannot rewrite receipt payload hashes")
+				priority := event.Kind == "trace_chunk" || event.SourceID == strconv.Itoa(failedInput.Id) || event.SourceID == strconv.Itoa(failure.Id) || event.SourceID == strconv.Itoa(retry.Id) || event.SourceID == strconv.Itoa(stream.Id)
+				if priority {
+					assert.Empty(t, ordinary, "all failed-exchange bodies precede ordinary FIFO")
+					high = append(high, event.ID)
+				} else {
+					ordinary = append(ordinary, event.ID)
+				}
+			}
+			require.NotEmpty(t, high)
+			require.Contains(t, ordinary, normalEventID)
+			short, err := PendingSatelliteLogEvents(ctx, 2, 4<<20, "trace", "trace_chunk")
+			require.NoError(t, err)
+			require.Len(t, short, 2)
+			assert.Contains(t, high, short[0].ID)
+			assert.Equal(t, normalEventID, short[1].ID, "a bounded ordinary share still advances")
+			// A high-ID ACK must not delete any lower-ID normal event.
+			require.NoError(t, AcknowledgeSatelliteLogEvents(ctx, []int64{high[len(high)-1]}))
+			require.NoError(t, AcknowledgeSatelliteLogEvents(ctx, []int64{high[len(high)-1]}))
+			var retained SatelliteLogOutbox
+			require.NoError(t, db.First(&retained, normalEventID).Error)
+			assert.Equal(t, payloads[normalEventID], retained.Payload)
+			// Round-trip every body into the receiver after removing the source
+			// rows, including chunks shared by the successful and failed requests.
+			require.NoError(t, db.Where("owner = ?", "u:88").Delete(&RequestTracePayloadChunk{}).Error)
+			require.NoError(t, db.Where("trace_id IN ?", []string{normal.TraceId, shared.TraceId, failedInput.TraceId, stream.TraceId, completed.TraceId}).Delete(&RequestTrace{}).Error)
+			t.Setenv("SATELLITE_ROLE", "primary")
+			require.NoError(t, ImportSatelliteTraceEvents(ctx, "priority-us2", events))
+			require.NoError(t, ImportSatelliteTraceEvents(ctx, "priority-us2", events))
+			for _, id := range []string{failedInput.TraceId, shared.TraceId} {
+				leg, err := GetRequestTraceLegContext(ctx, id, 0)
+				require.NoError(t, err)
+				assert.Equal(t, sharedBody, leg.Body)
+			}
+			for _, event := range events {
+				require.NoError(t, AcknowledgeSatelliteLogEvents(ctx, []int64{event.ID}))
+			}
+			pending, err := PendingSatelliteLogEvents(ctx, 128, 4<<20)
+			require.NoError(t, err)
+			assert.Empty(t, pending)
+			t.Setenv("SATELLITE_ROLE", "satellite")
+			// A damaged historical manifest cannot make optional priority
+			// classification stop all durable trace delivery.
+			corrupt := &RequestTrace{TraceId: "corrupt-manifest", Seq: 0, CreatedAt: 106, Status: 500, BodyEncoding: requestTraceChunksEncoding, Body: "{"}
+			require.NoError(t, SaveRequestTraces([]*RequestTrace{corrupt}))
+			following := &RequestTrace{TraceId: "after-corrupt", Seq: 0, CreatedAt: 107, Body: "ordinary"}
+			require.NoError(t, SaveRequestTraces([]*RequestTrace{following}))
+			fallback, err := PendingSatelliteLogEvents(ctx, 128, 4<<20, "trace", "trace_chunk")
+			require.NoError(t, err)
+			require.Len(t, fallback, 2)
+			assert.Equal(t, strconv.Itoa(corrupt.Id), fallback[0].SourceID)
+			assert.Equal(t, strconv.Itoa(following.Id), fallback[1].SourceID)
 		})
 	}
 }
