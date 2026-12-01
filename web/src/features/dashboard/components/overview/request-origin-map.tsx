@@ -342,7 +342,7 @@ function OriginMapCanvas(props: {
     if (characters.length > 32) name = `${characters.slice(0, 31).join('')}…`
     let text = name
     if (candidate.count !== undefined) {
-      text += ` · ${formatCompactNumber(candidate.count, locale)}`
+      text += ` · ${formatCompactNumber(candidate.count, locale, { notation: 'si' })}`
     }
     const width = [...text].reduce(
       (sum, character) => sum + (character.charCodeAt(0) > 255 ? 12 : 7.5),
@@ -1062,20 +1062,30 @@ export function RequestOriginMap(props: {
               <div className='relative z-10 mb-2 flex flex-wrap gap-x-6 gap-y-2 text-xs'>
                 <span className='text-muted-foreground'>
                   {t('Request records')}{' '}
-                  <strong className='text-foreground ml-1.5 tabular-nums'>
-                    {formatNumber(data?.total ?? 0, locale)}
+                  <strong
+                    className='text-foreground ml-1.5 tabular-nums'
+                    title={formatNumber(data?.total ?? 0, locale)}
+                  >
+                    {formatCompactNumber(data?.total ?? 0, locale, {
+                      notation: 'si',
+                    })}
                   </strong>
                 </span>
                 <span className='text-muted-foreground'>
                   {t('Located')}{' '}
-                  <strong className='text-foreground ml-1.5 tabular-nums'>
-                    {formatNumber(data?.located ?? 0, locale)}
+                  <strong
+                    className='text-foreground ml-1.5 tabular-nums'
+                    title={formatNumber(data?.located ?? 0, locale)}
+                  >
+                    {formatCompactNumber(data?.located ?? 0, locale, {
+                      notation: 'si',
+                    })}
                   </strong>
                 </span>
                 <span className='text-muted-foreground'>
                   {t('Countries / regions')}{' '}
                   <strong className='text-foreground ml-1.5 tabular-nums'>
-                    {formatNumber(countries, locale)}
+                    {formatCompactNumber(countries, locale, { notation: 'si' })}
                   </strong>
                 </span>
                 {isAdmin && (
@@ -1126,9 +1136,15 @@ export function RequestOriginMap(props: {
                   <span className='min-w-0 truncate'>
                     {locationName(selected, countryNames, language)}
                   </span>
-                  <strong className='ml-auto shrink-0 tabular-nums'>
-                    {t('{{count}} request records', {
+                  <strong
+                    className='ml-auto shrink-0 tabular-nums'
+                    title={t('{{count}} request records', {
                       count: selected.count,
+                    })}
+                  >
+                    {t('Request records')}{' '}
+                    {formatCompactNumber(selected.count, locale, {
+                      notation: 'si',
                     })}
                   </strong>
                 </div>
@@ -1153,6 +1169,7 @@ export function RequestOriginMap(props: {
                         title={[
                           locationName(point, countryNames, language),
                           point.city || point.region,
+                          formatNumber(point.count, locale),
                         ]
                           .filter(Boolean)
                           .join(' · ')}
@@ -1171,7 +1188,9 @@ export function RequestOriginMap(props: {
                                 countryName(point, countryNames)}
                             </span>
                             <span className='shrink-0 text-xs tabular-nums'>
-                              {formatCompactNumber(point.count, locale)}
+                              {formatCompactNumber(point.count, locale, {
+                                notation: 'si',
+                              })}
                             </span>
                           </span>
                           <span className='text-muted-foreground mt-0.5 block truncate text-[11px] font-normal'>
@@ -1203,15 +1222,25 @@ export function RequestOriginMap(props: {
                 <div className='text-muted-foreground mt-3 space-y-1.5 border-t pt-3 text-xs'>
                   <div className='flex justify-between gap-2'>
                     <span>{t('Unlocated')}</span>
-                    <span className='tabular-nums'>
-                      {formatNumber(data.unmapped, locale)}
+                    <span
+                      className='tabular-nums'
+                      title={formatNumber(data.unmapped, locale)}
+                    >
+                      {formatCompactNumber(data.unmapped, locale, {
+                        notation: 'si',
+                      })}
                     </span>
                   </div>
                   {data.private > 0 && (
                     <div className='flex justify-between gap-2'>
                       <span>{t('Private addresses')}</span>
-                      <span className='tabular-nums'>
-                        {formatNumber(data.private, locale)}
+                      <span
+                        className='tabular-nums'
+                        title={formatNumber(data.private, locale)}
+                      >
+                        {formatCompactNumber(data.private, locale, {
+                          notation: 'si',
+                        })}
                       </span>
                     </div>
                   )}
