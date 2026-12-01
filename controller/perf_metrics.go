@@ -63,6 +63,21 @@ func GetPerfMetricsSummary(c *gin.Context) {
 }
 
 func GetDashboardPerfMetricsSummary(c *gin.Context) {
+	diagnostics, _ := strconv.ParseBool(c.Query("diagnostics"))
+	if diagnostics && perfmetrics.GlobalMonitoringConfigured() {
+		hours, err := strconv.ParseInt(c.DefaultQuery("hours", "24"), 10, 64)
+		if err != nil || hours < 1 || hours > 7*24 {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
+			return
+		}
+		result, err := perfmetrics.QueryGlobalDashboard(c.Request.Context(), hours*3600, 3600, "")
+		if err != nil {
+			common.ApiErrorStatus(c, http.StatusServiceUnavailable, common.NewMessage("Global monitoring is temporarily unavailable"))
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": result.PerformanceSummary()})
+		return
+	}
 	getPerfMetricsSummary(c, true)
 }
 
@@ -145,8 +160,9 @@ func GetPerfMetrics(c *gin.Context) {
 	})
 }
 
-// GetLiveDashboardMetrics exposes only administrator-visible single-instance
-// measurements. The route also enforces AdminAuth and the log:read PAT scope.
+// GetLiveDashboardMetrics exposes administrator monitoring, using global
+// Prometheus data when configured and local measurements otherwise. The route
+// also enforces AdminAuth and the log:read PAT scope.
 func GetLiveDashboardMetrics(c *gin.Context) {
 	if c.GetInt("role") < common.RoleAdminUser {
 		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Unauthorized, insufficient privileges"))
@@ -158,6 +174,15 @@ func GetLiveDashboardMetrics(c *gin.Context) {
 	if secondsErr != nil || stepErr != nil || !slices.Contains([]int64{900, 3600, 21600, 86400}, seconds) ||
 		!slices.Contains([]int64{60, 300, 3600}, step) || utf8.RuneCountInString(modelName) > 128 {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
+		return
+	}
+	if perfmetrics.GlobalMonitoringConfigured() {
+		result, err := perfmetrics.QueryGlobalDashboard(c.Request.Context(), seconds, step, modelName)
+		if err != nil {
+			common.ApiErrorStatus(c, http.StatusServiceUnavailable, common.NewMessage("Global monitoring is temporarily unavailable"))
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": result})
 		return
 	}
 	result, accepted := perfmetrics.TryQueryLive(seconds, step, modelName)

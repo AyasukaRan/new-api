@@ -22,9 +22,9 @@ export interface PanelSeries {
 export interface PanelData {
   series: PanelSeries[]
   points: Array<{ time: number; [key: string]: number | null }>
-  observedFrom?: number
+  observedFrom?: number | null
   instance?: string
-  active?: number
+  active?: number | null
 }
 
 export function boardTimeRange(
@@ -172,7 +172,9 @@ function liveValue(point: LivePoint, metric: PanelMetric): number | null {
     case 'requests':
       return point.requests
     case 'success_rate':
-      return point.requests > 0
+      return point.requests != null &&
+        point.requests > 0 &&
+        point.success_count != null
         ? (100 * point.success_count) / point.requests
         : null
     case 'latency':
@@ -197,7 +199,11 @@ export function buildLivePanelData(
   const total = panel.dimension === 'total'
   const summaries = total ? [result.total] : result.summary
   const series = [...summaries]
-    .sort((a, b) => b.requests - a.requests || a.model.localeCompare(b.model))
+    .sort(
+      (a, b) =>
+        (b.requests ?? -1) - (a.requests ?? -1) ||
+        a.model.localeCompare(b.model)
+    )
     .map((point, i) => ({
       key: `s${i}`,
       label: total ? '' : point.model,

@@ -31,6 +31,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { getSourceQuotaData, getUserQuotaDates } from '@/features/dashboard/api'
+import { MonitoringScope } from '@/features/performance-metrics/monitoring-scope'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatQuotaWithCurrency } from '@/lib/currency'
 import dayjs from '@/lib/dayjs'
@@ -389,7 +390,13 @@ export function DashboardPanelView(props: {
       <div className='text-muted-foreground flex shrink-0 flex-wrap items-center justify-between gap-x-2 text-[10px]'>
         <span>
           {t(RANGE_LABELS[time.range])} · {GRANULARITY_LABELS[time.granularity]}
-          {data?.instance && (
+          {liveResult?.monitoring && (
+            <>
+              {' '}
+              · <MonitoringScope monitoring={liveResult.monitoring} />
+            </>
+          )}
+          {!liveResult?.monitoring && data?.instance && (
             <span
               title={`${data.instance} · ${dayjs((data.observedFrom ?? 0) * 1000).format('YYYY-MM-DD HH:mm:ss')}\n${t('Excludes client cancellations and invalid requests')}`}
             >
@@ -405,7 +412,10 @@ export function DashboardPanelView(props: {
         </span>
         {metric === 'concurrency' && liveResult && (
           <span>
-            {t('Active requests')}: {formatNumber(liveResult.active, locale)}
+            {t('Active requests')}:{' '}
+            {liveResult.active != null
+              ? formatNumber(liveResult.active, locale)
+              : '—'}
           </span>
         )}
         {series.length > 8 && !['table', 'pie'].includes(panel.chart) && (

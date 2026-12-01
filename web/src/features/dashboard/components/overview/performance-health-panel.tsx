@@ -35,6 +35,7 @@ import {
   formatUptimePct,
   getSuccessRateTextClass,
 } from '@/features/performance-metrics/lib/format'
+import { MonitoringScope } from '@/features/performance-metrics/monitoring-scope'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatCompactNumber, formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -75,9 +76,17 @@ export function GatewayModelHotspotsPanel(props: MonitorPeriod) {
       <PanelWrapper
         title={title}
         description={
-          props.hours === 168
-            ? t('Monitored gateway requests · last 7 days')
-            : t('Monitored gateway requests · last 24 hours')
+          <>
+            {props.hours === 168
+              ? t('Monitored gateway requests · last 7 days')
+              : t('Monitored gateway requests · last 24 hours')}
+            {query.data?.data.monitoring && (
+              <>
+                {' '}
+                · <MonitoringScope monitoring={query.data.data.monitoring} />
+              </>
+            )}
+          </>
         }
         className='h-full rounded-xl shadow-none'
         contentClassName='px-3 py-2 sm:px-4 sm:py-2'
@@ -117,15 +126,23 @@ function GatewayMonitorPanel(
     time: hour.ts,
     ttft: hour.avg_ttft_ms ?? null,
     success: hour.success_count,
-    failed: hour.request_count - hour.success_count,
-    latency: hour.request_count > 0 ? hour.avg_latency_ms : null,
+    failed:
+      hour.request_count != null && hour.success_count != null
+        ? Math.max(0, hour.request_count - hour.success_count)
+        : null,
+    latency:
+      hour.request_count != null && hour.request_count > 0
+        ? hour.avg_latency_ms
+        : null,
     p95: hour.p95_latency_ms ?? null,
     concurrency: hour.peak_concurrency ?? null,
-    throughput: hour.avg_tps > 0 ? hour.avg_tps : null,
+    throughput: hour.avg_tps != null && hour.avg_tps > 0 ? hour.avg_tps : null,
   }))
   const totals = diagnostics?.total
   const successRate =
-    totals && totals.request_count > 0
+    totals?.request_count != null &&
+    totals.request_count > 0 &&
+    totals.success_count != null
       ? (100 * totals.success_count) / totals.request_count
       : Number.NaN
   const config = {
@@ -157,9 +174,10 @@ function GatewayMonitorPanel(
     ? [
         {
           label: t('Requests'),
-          value: totals
-            ? formatNumber(totals.request_count, locale)
-            : unavailable,
+          value:
+            totals?.request_count != null
+              ? formatNumber(totals.request_count, locale)
+              : unavailable,
         },
         {
           label: t('Success rate'),
@@ -168,16 +186,21 @@ function GatewayMonitorPanel(
         },
         {
           label: config.success.label,
-          value: totals
-            ? formatNumber(totals.success_count, locale)
-            : unavailable,
+          value:
+            totals?.success_count != null
+              ? formatNumber(totals.success_count, locale)
+              : unavailable,
           dot: config.success.color,
         },
         {
           label: config.failed.label,
-          value: totals
-            ? formatNumber(totals.request_count - totals.success_count, locale)
-            : unavailable,
+          value:
+            totals?.request_count != null && totals.success_count != null
+              ? formatNumber(
+                  Math.max(0, totals.request_count - totals.success_count),
+                  locale
+                )
+              : unavailable,
           dot: config.failed.color,
         },
       ]
@@ -240,9 +263,17 @@ function GatewayMonitorPanel(
       <PanelWrapper
         title={title}
         description={
-          props.hours === 168
-            ? t('Monitored gateway requests · last 7 days')
-            : t('Monitored gateway requests · last 24 hours')
+          <>
+            {props.hours === 168
+              ? t('Monitored gateway requests · last 7 days')
+              : t('Monitored gateway requests · last 24 hours')}
+            {result?.monitoring && (
+              <>
+                {' '}
+                · <MonitoringScope monitoring={result.monitoring} />
+              </>
+            )}
+          </>
         }
         className='h-full rounded-xl shadow-none'
         contentClassName='space-y-4 px-3 pb-3 sm:px-4 sm:pb-4'
@@ -461,14 +492,14 @@ function GatewayMonitorPanel(
                   totals?.latency_sample_count != null && (
                     <span>
                       {t('P95 samples: {{samples}}', {
-                        samples: formatNumber(
+                        samples: `${result?.monitoring?.approximate ? '≈ ' : ''}${formatNumber(
                           totals.latency_sample_count,
                           locale
-                        ),
+                        )}`,
                       })}
                     </span>
                   )}
-                {diagnostics?.observed_from != null && (
+                {!result?.monitoring && diagnostics?.observed_from != null && (
                   <span>
                     {t('Earliest observation: {{time}}', {
                       time: hoverTime.format(diagnostics.observed_from * 1000),
@@ -477,16 +508,24 @@ function GatewayMonitorPanel(
                 )}
                 {metric === 'latency' && (
                   <span>
-                    {t(
-                      '95% of measured relay requests finished within the P95 time.'
-                    )}
+                    {result?.monitoring?.scope === 'global'
+                      ? t(
+                          'P95 is estimated from the combined latency histogram of all monitored nodes.'
+                        )
+                      : t(
+                          '95% of measured relay requests finished within the P95 time.'
+                        )}
                   </span>
                 )}
                 {metric === 'concurrency' && (
                   <span>
-                    {t(
-                      'Peak concurrency is the highest number of simultaneous requests on a single gateway instance.'
-                    )}
+                    {result?.monitoring?.scope === 'global'
+                      ? t(
+                          'Peak concurrency is the highest sampled total across all monitored nodes.'
+                        )
+                      : t(
+                          'Peak concurrency is the highest number of simultaneous requests on a single gateway instance.'
+                        )}
                   </span>
                 )}
               </div>
