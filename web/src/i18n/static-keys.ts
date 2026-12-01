@@ -19,6 +19,8 @@ For commercial licensing, please contact support@quantumnous.com
 // Static translation keys that don't get picked up by the t('...') regex.
 // These cover dynamic labels (e.g. constants, configs) that are passed into t at runtime.
 export const STATIC_I18N_KEYS = [
+  'Invalid request origin topology',
+  'Edit request topology on the primary node',
   'Enter a valid proxy URL without a path, query, or fragment.',
   'The Sub2API connection timed out.',
   'The Sub2API server address could not be resolved.',

@@ -187,6 +187,12 @@ func GlobalAPIRateLimit() func(c *gin.Context) {
 	return defNext
 }
 
+// Replication has its own bounded budget so catching up cannot consume the
+// console API allowance of the same tunnel address.
+func SatelliteSyncRateLimit() func(c *gin.Context) {
+	return rateLimitFactory(600, 60, "satellite-sync")
+}
+
 func CriticalRateLimit() func(c *gin.Context) {
 	return ScopedCriticalRateLimit("")
 }

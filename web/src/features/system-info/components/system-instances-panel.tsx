@@ -75,6 +75,7 @@ import {
   type NodeSyncState,
 } from '../lib/node-sync'
 import type { NodeSync, SystemInstance, SystemInstanceStatus } from '../types'
+import { SatelliteSyncDialog } from './satellite-sync-dialog'
 
 const INSTANCE_POLL_INTERVAL_MS = 30_000
 const INSTANCE_SKELETON_KEYS = [
@@ -252,24 +253,11 @@ type SyncCellProps = {
 /** Whether a node has loaded the latest settings, channels, plugins and so on. */
 function SyncCell(props: SyncCellProps) {
   const { t } = useTranslation()
+  if (props.instance.info?.role?.is_satellite) {
+    return <SatelliteSyncDialog instance={props.instance} />
+  }
   if (props.instance.status !== 'online') {
     return <span className='text-muted-foreground text-xs'>-</span>
-  }
-  if (props.instance.info?.role?.is_satellite) {
-    return (
-      <TooltipProvider delay={100}>
-        <Tooltip>
-          <TooltipTrigger className='inline-flex shrink-0 rounded-full focus-visible:ring-2 focus-visible:outline-none'>
-            <Badge variant='outline'>{t('Independent database')}</Badge>
-          </TooltipTrigger>
-          <TooltipContent className='max-w-80'>
-            {t(
-              'Satellite nodes use an independent database and synchronize periodically with the primary.'
-            )}
-          </TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
-    )
   }
   const node = props.sync?.nodes.find(
     (item) => item.node_name === props.instance.node_name
@@ -362,7 +350,7 @@ function SystemInstancesList(props: SystemInstancesTableProps) {
               {t('Status')}
             </TableHead>
             <TableHead className='h-9 w-[100px] text-xs'>{t('Role')}</TableHead>
-            <TableHead className='h-9 w-[110px] text-xs'>
+            <TableHead className='h-9 w-[150px] text-xs'>
               {t('Sync status')}
             </TableHead>
             <TableHead className='h-9 w-[96px] text-xs'>{t('CPU')}</TableHead>

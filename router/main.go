@@ -14,7 +14,7 @@ import (
 )
 
 func SetRouter(router *gin.Engine, assets WebAssets) {
-	router.POST("/internal/satellite/sync", middleware.GlobalAPIRateLimit(), controller.SatelliteSync)
+	router.POST("/internal/satellite/sync", middleware.SatelliteSyncRateLimit(), controller.SatelliteSync)
 	SetApiRouter(router)
 	if !common.IsSatellite() {
 		SetDashboardRouter(router)

@@ -1,0 +1,257 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { useTranslation } from 'react-i18next'
+
+import { Dialog } from '@/components/dialog'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Spinner } from '@/components/ui/spinner'
+import { toIntlLocale } from '@/i18n/languages'
+import {
+  formatNumber,
+  formatTimestampRelative,
+  formatTimestampToDate,
+} from '@/lib/format'
+import { cn } from '@/lib/utils'
+
+import type { SatelliteSyncLane, SystemInstance } from '../types'
+
+function SyncLaneDetails(props: {
+  title: string
+  lane?: SatelliteSyncLane
+  configuration?: boolean
+  stale: boolean
+  traces?: boolean
+}) {
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const lane = props.lane
+  let status = t('Not reported')
+  let statusClass = 'text-muted-foreground'
+  if (props.stale) {
+    status = t('Sync report is stale.')
+    statusClass = 'text-amber-600 dark:text-amber-400'
+  } else if (lane?.error_code) {
+    status = t('Sync failed')
+    statusClass = 'text-destructive'
+  } else if (lane?.active) {
+    status = t('Updating')
+  } else if ((lane?.pending_count ?? 0) > 0) {
+    status = t('Pending')
+    statusClass = 'text-amber-600 dark:text-amber-400'
+  } else if (lane && !props.configuration && lane.pending_count === undefined) {
+    status = t('Unknown')
+  } else if (lane?.last_success_at) {
+    status = t('Synced')
+    statusClass = 'text-emerald-600 dark:text-emerald-400'
+  } else if (lane) {
+    status = t('Waiting')
+  }
+  return (
+    <section
+      aria-label={props.title}
+      className='min-w-0 space-y-3 rounded-lg border p-3'
+    >
+      <div className='flex flex-wrap items-center justify-between gap-2'>
+        <h3 className='text-sm font-medium'>{props.title}</h3>
+        <Badge variant='outline' className={cn('gap-1.5', statusClass)}>
+          {lane?.active && !props.stale && (
+            <Spinner className='size-3' aria-hidden='true' />
+          )}
+          {status}
+        </Badge>
+      </div>
+      {props.traces && (
+        <p className='text-muted-foreground text-xs'>
+          {t('Trace records and chunks')}
+        </p>
+      )}
+      <dl className='grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-2 text-xs'>
+        {!props.configuration && (
+          <>
+            <dt className='text-muted-foreground'>{t('Pending records')}</dt>
+            <dd
+              className={cn(
+                'text-right font-mono tabular-nums',
+                (lane?.pending_count ?? 0) > 0 &&
+                  'text-amber-600 dark:text-amber-400'
+              )}
+            >
+              {lane?.pending_count === undefined
+                ? t('Unknown')
+                : formatNumber(lane.pending_count, locale)}
+            </dd>
+            <dt className='text-muted-foreground'>
+              {t('Oldest pending record')}
+            </dt>
+            <dd
+              className='text-right tabular-nums'
+              title={formatTimestampToDate(lane?.oldest_pending_at)}
+            >
+              {lane?.oldest_pending_at
+                ? formatTimestampRelative(
+                    lane.oldest_pending_at,
+                    'seconds',
+                    locale
+                  )
+                : '-'}
+            </dd>
+          </>
+        )}
+        <dt className='text-muted-foreground'>{t('Last successful sync')}</dt>
+        <dd className='text-right tabular-nums'>
+          {formatTimestampToDate(lane?.last_success_at)}
+        </dd>
+        <dt className='text-muted-foreground'>{t('Last failed sync')}</dt>
+        <dd className='text-right tabular-nums'>
+          {formatTimestampToDate(lane?.last_failure_at)}
+        </dd>
+        <dt className='text-muted-foreground'>{t('Duration')}</dt>
+        <dd className='text-right font-mono tabular-nums'>
+          {lane ? `${formatNumber(lane.duration_ms, locale)} ms` : '-'}
+        </dd>
+        {!props.configuration && (
+          <>
+            <dt className='text-muted-foreground'>{t('Last batch records')}</dt>
+            <dd className='text-right font-mono tabular-nums'>
+              {lane ? formatNumber(lane.last_ack_count, locale) : '-'}
+            </dd>
+          </>
+        )}
+        {props.configuration && (
+          <>
+            <dt className='text-muted-foreground'>{t('Version')}</dt>
+            <dd
+              className='max-w-52 truncate text-right font-mono'
+              title={lane?.digest}
+            >
+              {lane?.digest || '-'}
+            </dd>
+          </>
+        )}
+      </dl>
+      {lane?.error_code && (
+        <p role='alert' className='text-destructive text-xs'>
+          {lane.error_code === 'queue_unavailable'
+            ? t('Sync queue unavailable')
+            : t('Sync failed')}
+        </p>
+      )}
+    </section>
+  )
+}
+
+export function SatelliteSyncDialog(props: { instance: SystemInstance }) {
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const progress = props.instance.info?.satellite_sync
+  const reported = Boolean(progress?.updated_at)
+  const stale =
+    reported &&
+    (props.instance.status !== 'online' ||
+      Date.now() / 1000 - (progress?.updated_at ?? 0) >
+        props.instance.stale_after_seconds)
+  const failed = [progress?.config, progress?.logs, progress?.traces].some(
+    (lane) => Boolean(lane?.error_code)
+  )
+  return (
+    <Dialog
+      title={t('Sync progress')}
+      description={props.instance.node_name}
+      trigger={
+        <Button
+          variant='ghost'
+          size='sm'
+          className='h-auto min-h-7 flex-col items-stretch gap-0.5 px-1.5 py-1 text-xs font-normal'
+          aria-label={t('Sync progress')}
+        >
+          {!reported && (
+            <span className='text-muted-foreground'>{t('Not reported')}</span>
+          )}
+          {reported && stale && (
+            <span className='text-amber-600 dark:text-amber-400'>
+              {t('Sync report is stale.')}
+            </span>
+          )}
+          {reported && !stale && (
+            <>
+              <span className='flex justify-between gap-3'>
+                <span>{t('Pending model logs')}</span>
+                <span
+                  className={cn(
+                    'font-mono tabular-nums',
+                    (progress?.logs.pending_count ?? 0) > 0 &&
+                      'text-amber-600 dark:text-amber-400'
+                  )}
+                >
+                  {progress?.logs.pending_count === undefined
+                    ? '-'
+                    : formatNumber(progress.logs.pending_count, locale)}
+                </span>
+              </span>
+              <span className='flex justify-between gap-3'>
+                <span>{t('Pending request traces')}</span>
+                <span
+                  className={cn(
+                    'font-mono tabular-nums',
+                    (progress?.traces.pending_count ?? 0) > 0 &&
+                      'text-amber-600 dark:text-amber-400'
+                  )}
+                >
+                  {progress?.traces.pending_count === undefined
+                    ? '-'
+                    : formatNumber(progress.traces.pending_count, locale)}
+                </span>
+              </span>
+              {failed && (
+                <span className='text-destructive'>{t('Sync failed')}</span>
+              )}
+            </>
+          )}
+        </Button>
+      }
+      contentClassName='sm:max-w-2xl'
+    >
+      <div className='space-y-3'>
+        <p className='text-muted-foreground text-xs'>
+          {reported
+            ? `${t('Last updated')}: ${formatTimestampToDate(progress?.updated_at)}`
+            : t('Not reported')}
+        </p>
+        <SyncLaneDetails
+          title={t('Configuration and billing sync')}
+          lane={progress?.config}
+          configuration
+          stale={stale}
+        />
+        <SyncLaneDetails
+          title={t('Model Logs')}
+          lane={progress?.logs}
+          stale={stale}
+        />
+        <SyncLaneDetails
+          title={t('Request Trace')}
+          lane={progress?.traces}
+          stale={stale}
+          traces
+        />
+      </div>
+    </Dialog>
+  )
+}

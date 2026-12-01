@@ -148,6 +148,7 @@ const nodeTypes = { requestRoute: RequestRouteCard }
 
 export function RequestRouteCanvas(props: {
   topology: RequestOriginTopology
+  readOnly?: boolean
   onTopologyChange: (topology: RequestOriginTopology) => void
 }) {
   const { t, i18n } = useTranslation()
@@ -242,6 +243,7 @@ export function RequestRouteCanvas(props: {
     target: string | null
   }) => {
     if (
+      props.readOnly ||
       props.topology.edges.length >= 96 ||
       !connection.source ||
       !connection.target ||
@@ -325,6 +327,7 @@ export function RequestRouteCanvas(props: {
           <NativeSelect
             size='sm'
             aria-label={t('Connection type')}
+            disabled={props.readOnly}
             value={connectionKind}
             onChange={(event) => {
               const value = event.target.value
@@ -353,7 +356,8 @@ export function RequestRouteCanvas(props: {
         <Canvas
           nodes={nodes.map((node) => ({
             ...node,
-            connectable: Boolean(node.data.topologyId),
+            connectable: !props.readOnly && Boolean(node.data.topologyId),
+            draggable: !props.readOnly,
             style: {
               ...node.style,
               opacity:
@@ -374,6 +378,7 @@ export function RequestRouteCanvas(props: {
           }
           onPaneClick={() => setSelectedId(undefined)}
           onNodeDragStop={(_, node) => {
+            if (props.readOnly) return
             const topologyId = graph.nodes.find((entry) => entry.id === node.id)
               ?.data.topologyId
             if (topologyId) {
@@ -389,7 +394,8 @@ export function RequestRouteCanvas(props: {
           }}
           onConnect={connect}
           isValidConnection={validConnection}
-          nodesConnectable
+          nodesConnectable={!props.readOnly}
+          nodesDraggable={!props.readOnly}
           panOnDrag
           panOnScroll={false}
           selectionOnDrag={false}

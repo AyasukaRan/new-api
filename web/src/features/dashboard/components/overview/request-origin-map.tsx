@@ -803,7 +803,12 @@ export function RequestOriginMap(props: {
   )
   const [paused, setPaused] = useState(false)
   const [selectedId, setSelectedId] = useState<string>()
-  const { topology, setTopology } = useRequestOriginTopology()
+  const {
+    topology,
+    setTopology,
+    writable,
+    query: topologyQuery,
+  } = useRequestOriginTopology()
   const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
   const {
     query,
@@ -900,9 +905,10 @@ export function RequestOriginMap(props: {
       contentClassName='p-0 sm:p-0'
       headerActions={
         <div className='flex flex-wrap items-center gap-2'>
-          {isAdmin && (
+          {isAdmin && topologyQuery.data && (
             <RequestOriginTopologyEditor
               topology={topology}
+              writable={writable}
               onChange={setTopology}
             />
           )}
@@ -1004,7 +1010,10 @@ export function RequestOriginMap(props: {
                   className='size-7'
                   aria-label={t('Refresh')}
                   disabled={query.isFetching}
-                  onClick={() => void query.refetch()}
+                  onClick={() => {
+                    void query.refetch()
+                    if (isAdmin) void topologyQuery.refetch()
+                  }}
                 />
               }
             >

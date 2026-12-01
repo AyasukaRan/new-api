@@ -31,6 +31,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { getServerErrorMessage } from '@/lib/server-error-message'
 
 import {
   requestOriginTopologySchema,
@@ -111,7 +112,8 @@ function topologyDraft(topology: RequestOriginTopology): EditorValues {
 
 export function RequestOriginTopologyEditor(props: {
   topology: RequestOriginTopology
-  onChange: (topology: RequestOriginTopology) => void
+  writable: boolean
+  onChange: (topology: RequestOriginTopology) => Promise<void>
 }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
@@ -132,7 +134,9 @@ export function RequestOriginTopologyEditor(props: {
     keyName: 'formKey',
   })
   const values = useWatch({ control: form.control })
-  const save = (draft: EditorValues) => {
+  const save = async (draft: EditorValues) => {
+    if (!props.writable) return
+    form.clearErrors('root')
     const result = requestOriginTopologySchema.safeParse(
       topologyFromDraft(draft)
     )
@@ -145,24 +149,34 @@ export function RequestOriginTopologyEditor(props: {
       })
       return
     }
-    props.onChange(result.data)
-    setOpen(false)
+    try {
+      await props.onChange(result.data)
+      setOpen(false)
+    } catch (error) {
+      form.setError('root', {
+        message: getServerErrorMessage(error, t('Save failed, please retry')),
+      })
+    }
   }
 
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
+        if (form.formState.isSubmitting) return
         if (next) {
           form.reset(topologyDraft(props.topology))
           setView('canvas')
         }
         setOpen(next)
       }}
-      title={t('Edit base topology')}
-      description={t(
-        'Preview settings are saved in this browser only. They do not change request routing.'
-      )}
+      title={props.writable ? t('Edit base topology') : t('Base topology')}
+      description={
+        props.writable
+          ? t('Shared map topology. Saving does not change request routing.')
+          : t('Request topology is read-only.')
+      }
+      showCloseButton={!form.formState.isSubmitting}
       trigger={
         <Button variant='ghost' size='sm' className='h-7 gap-1.5 text-xs'>
           <Network className='size-3.5' />
@@ -172,12 +186,22 @@ export function RequestOriginTopologyEditor(props: {
       contentClassName='sm:max-w-6xl'
       footer={
         <>
-          <Button variant='outline' onClick={() => setOpen(false)}>
-            {t('Cancel')}
+          <Button
+            variant='outline'
+            disabled={form.formState.isSubmitting}
+            onClick={() => setOpen(false)}
+          >
+            {props.writable ? t('Cancel') : t('Close')}
           </Button>
-          <Button type='submit' form={formId}>
-            {t('Apply preview')}
-          </Button>
+          {props.writable && (
+            <Button
+              type='submit'
+              form={formId}
+              disabled={form.formState.isSubmitting}
+            >
+              {form.formState.isSubmitting ? t('Saving...') : t('Save changes')}
+            </Button>
+          )}
         </>
       }
     >
@@ -201,6 +225,7 @@ export function RequestOriginTopologyEditor(props: {
           <Suspense fallback={<LoadingState />}>
             <RequestRouteCanvas
               topology={topologyFromDraft(form.getValues())}
+              readOnly={!props.writable || form.formState.isSubmitting}
               onTopologyChange={(next) => {
                 form.setValue('edges', next.edges, { shouldDirty: true })
                 const current = form.getValues('nodes')
@@ -219,7 +244,10 @@ export function RequestOriginTopologyEditor(props: {
           </Suspense>
         )}
         {view === 'details' && (
-          <>
+          <fieldset
+            disabled={!props.writable || form.formState.isSubmitting}
+            className='space-y-6'
+          >
             <section className='space-y-3' aria-label={t('Nodes')}>
               <div className='flex items-center justify-between'>
                 <h3 className='text-sm font-semibold'>{t('Nodes')}</h3>
@@ -459,7 +487,7 @@ export function RequestOriginTopologyEditor(props: {
                 </div>
               ))}
             </section>
-          </>
+          </fieldset>
         )}
         {form.formState.errors.root && (
           <p role='alert' className='text-destructive text-sm'>

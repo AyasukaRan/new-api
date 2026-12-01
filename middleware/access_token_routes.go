@@ -246,6 +246,7 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/data/self":                        accessTokenScopeRule("usage:read"),
 	"GET /api/data/sources":                     accessTokenScopeRule("log:read"),
 	"GET /api/data/sources/self":                accessTokenScopeRule("usage:read"),
+	"GET /api/data/origins/topology":            accessTokenScopeRule("log:read"),
 	"GET /api/data/origins":                     accessTokenScopeRule("log:read"),
 	"GET /api/data/origins/stream":              accessTokenScopeRule("log:read"),
 	"GET /api/data/origins/self":                accessTokenScopeRule("usage:read"),

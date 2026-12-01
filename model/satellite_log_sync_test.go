@@ -133,7 +133,20 @@ func TestSatelliteLogDeliveryDatabaseMatrix(t *testing.T) {
 			legacy := Log{UserId: 7, RequestId: "legacy", Type: LogTypeConsume, CreatedAt: 100, Quota: 123}
 			require.NoError(t, db.Create(&legacy).Error)
 			require.NoError(t, MigrateSatelliteLogSync())
-			require.NoError(t, MigrateSatelliteLogSync())
+			const queueIndex = "idx_satellite_outbox_kind_id_created_at"
+			require.True(t, db.Migrator().HasIndex(&SatelliteLogOutbox{}, queueIndex), "fresh queues index priority selection and telemetry metadata")
+			// Recreate the released index-free queue and migrate it in place.
+			require.NoError(t, db.Migrator().DropIndex(&SatelliteLogOutbox{}, queueIndex))
+			existingEvent := SatelliteLogOutbox{Kind: "trace", SourceID: "migration-existing", CreatedAt: 90, Payload: `{"migration":"preserved"}`}
+			require.NoError(t, db.Create(&existingEvent).Error)
+			for range 2 {
+				require.NoError(t, MigrateSatelliteLogSync())
+				require.True(t, db.Migrator().HasIndex(&SatelliteLogOutbox{}, queueIndex))
+				var retained SatelliteLogOutbox
+				require.NoError(t, db.First(&retained, existingEvent.ID).Error)
+				assert.Equal(t, existingEvent, retained, "adding the index must preserve queued IDs and payloads across restart")
+			}
+			require.NoError(t, db.Delete(&existingEvent).Error)
 			var preserved Log
 			require.NoError(t, db.First(&preserved, legacy.Id).Error)
 			assert.Equal(t, legacy.Quota, preserved.Quota)
@@ -247,7 +260,24 @@ func TestSatelliteLogDeliveryDatabaseMatrix(t *testing.T) {
 			body := strings.Repeat("long conversation message\n", 1000)
 			require.NoError(t, StoreRequestTraceBody(trace, body, 7))
 			require.NoError(t, SaveRequestTraces([]*RequestTrace{trace}))
-			traceEvents, err := PendingSatelliteLogEvents(ctx, 128, 4<<20)
+			// An older trace backlog must never hide a later completed request.
+			priorityLog := Log{UserId: 7, Type: LogTypeConsume, CreatedAt: 300, RequestId: "priority-log"}
+			require.NoError(t, createSatelliteLog(&priorityLog))
+			priorityEvents, err := PendingSatelliteLogEvents(ctx, 64, 4<<20, "log")
+			require.NoError(t, err)
+			require.Len(t, priorityEvents, 1)
+			assert.Equal(t, strconv.Itoa(priorityLog.Id), priorityEvents[0].SourceID)
+			hasLogs, err := HasPendingSatelliteModelLogs(ctx)
+			require.NoError(t, err)
+			assert.True(t, hasLogs)
+			queue, err := SatelliteLogQueueStates(ctx)
+			require.NoError(t, err)
+			assert.Contains(t, queue, SatelliteLogQueueState{Kind: "log", PendingCount: 1, OldestPendingAt: 300})
+			require.NoError(t, AcknowledgeSatelliteLogEvents(ctx, []int64{priorityEvents[0].ID}))
+			hasLogs, err = HasPendingSatelliteModelLogs(ctx)
+			require.NoError(t, err)
+			assert.False(t, hasLogs)
+			traceEvents, err := PendingSatelliteLogEvents(ctx, 128, 4<<20, "trace", "trace_chunk")
 			require.NoError(t, err)
 			require.GreaterOrEqual(t, len(traceEvents), 2)
 			require.NoError(t, db.Where("id = ?", trace.Id).Delete(&RequestTrace{}).Error)
@@ -396,6 +426,11 @@ func TestSatelliteConfigurationDatabaseMatrix(t *testing.T) {
 			ctx := context.Background()
 			snapshot, err := ExportSatelliteConfig(ctx, common.SatelliteNodeID())
 			require.NoError(t, err)
+			unchangedExport, err := ExportSatelliteConfig(ctx, common.SatelliteNodeID(), snapshot.Digest)
+			require.NoError(t, err)
+			assert.True(t, unchangedExport.NotModified)
+			assert.Nil(t, unchangedExport.Tables)
+			assert.Equal(t, snapshot.Accounting, unchangedExport.Accounting)
 			encoded, err := common.Marshal(snapshot)
 			require.NoError(t, err)
 			for _, secret := range []string{"private-password-hash", "private-login-token", "private-proxy-auth", "private-inventory", "private-sync-state"} {
@@ -450,9 +485,38 @@ func TestSatelliteConfigurationDatabaseMatrix(t *testing.T) {
 			require.NoError(t, db.First(&gotUser, user.Id).Error)
 			assert.Equal(t, user.Quota-7, gotUser.Quota, "replayed configuration must preserve unsynced local consumption")
 
+			// An unchanged configuration still refreshes external wallet changes,
+			// preserves unacknowledged local usage and invalidates quota caches.
+			useUserCacheMiniRedis(t)
+			require.NoError(t, populateUserCache(gotUser))
+			unchanged := *unchangedExport
+			unchanged.Accounting = append([]SatelliteAccountingAnchor(nil), unchangedExport.Accounting...)
+			for index := range unchanged.Accounting {
+				if unchanged.Accounting[index].Entity == "user" && unchanged.Accounting[index].EntityID == user.Id {
+					unchanged.Accounting[index].Quota += 20
+				}
+			}
+			changed, err = ApplySatelliteConfig(ctx, &unchanged)
+			require.NoError(t, err)
+			assert.False(t, changed)
+			cached, err := GetUserCache(user.Id)
+			require.NoError(t, err)
+			assert.Equal(t, user.Quota-7+20, cached.Quota)
+			badBaseline := unchanged
+			badBaseline.Digest = strings.Repeat("0", 64)
+			_, err = ApplySatelliteConfig(ctx, &badBaseline)
+			require.Error(t, err)
+			badBaseline = unchanged
+			badBaseline.Tables = snapshot.Tables
+			_, err = ApplySatelliteConfig(ctx, &badBaseline)
+			require.Error(t, err)
+			_, err = ApplySatelliteConfig(ctx, unchangedExport)
+			require.NoError(t, err)
+			require.NoError(t, db.First(&gotUser, user.Id).Error)
+			assert.Equal(t, user.Quota-7, gotUser.Quota)
+
 			// Synchronizing a revocation must fence a reader that captured old
 			// metadata before the commit, including hard-deleted identities.
-			useUserCacheMiniRedis(t)
 			require.NoError(t, populateUserCache(gotUser))
 			staleUser := gotUser
 			warmBinding, err := GetSub2APIKeyBinding(channel.Id, strings.Repeat("c", 64))
