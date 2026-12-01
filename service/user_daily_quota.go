@@ -213,9 +213,8 @@ func reserveDailyQuota(info *relaycommon.RelayInfo, amount int, enforce bool) er
 	}
 	action := "observe"
 	if enforce && limit > 0 {
-		if err := flushDailyQuotaOperations(ctx); err != nil {
-			return model.ErrDailyQuotaUnavailable
-		}
+		// Submit only this admission. Historical accounting and other requests'
+		// settlements are drained independently by the background worker.
 		action = "reserve"
 	}
 	amount = max(amount, info.DailyReservedQuota)

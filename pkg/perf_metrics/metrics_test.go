@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"os"
 	"path/filepath"
 	"sync"
@@ -81,6 +83,29 @@ func TestPrometheusExportUsesLiveEventsAndIsolatedCredentials(t *testing.T) {
 			assert.Contains(t, response.Body.String(), `new_api_request_duration_seconds_count{channel="2",model="model-a"} 2`)
 			assert.Contains(t, response.Body.String(), `new_api_ttft_seconds_count{channel="2",model="model-a"} 1`)
 		}
+	}
+	// The real server must release scraper connections so deployment can drain
+	// without stopping monitoring or closing a live model response.
+	server := httptest.NewServer(http.HandlerFunc(ServePrometheus))
+	t.Cleanup(server.Close)
+	client := server.Client()
+	for range 2 {
+		request, err := http.NewRequest(http.MethodGet, server.URL+"/internal/metrics", nil)
+		require.NoError(t, err)
+		request.Header.Set("Authorization", "Bearer "+secret)
+		var reused atomic.Bool
+		request = request.WithContext(httptrace.WithClientTrace(request.Context(), &httptrace.ClientTrace{
+			GotConn: func(info httptrace.GotConnInfo) { reused.Store(info.Reused) },
+		}))
+		response, err := client.Do(request)
+		require.NoError(t, err)
+		_, readErr := io.Copy(io.Discard, response.Body)
+		closeErr := response.Body.Close()
+		require.NoError(t, readErr)
+		require.NoError(t, closeErr)
+		assert.Equal(t, http.StatusOK, response.StatusCode)
+		assert.True(t, response.Close)
+		assert.False(t, reused.Load())
 	}
 	// Cardinality overflow still counts traffic without retaining attacker names.
 	for i := range 129 {
