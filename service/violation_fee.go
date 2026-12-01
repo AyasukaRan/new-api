@@ -8,6 +8,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/model_setting"
@@ -122,9 +123,26 @@ func ChargeViolationFeeIfNeeded(ctx *gin.Context, relayInfo *relaycommon.RelayIn
 		return false
 	}
 
-	if err := PostConsumeQuota(relayInfo, feeQuota, 0, true); err != nil {
-		logger.LogError(ctx, common.LogText("failed to charge violation fee: %s", err.Error()))
+	fundingResult, fundingErr := postConsumeQuotaWithResult(relayInfo, feeQuota, 0, true)
+	if fundingErr != nil {
+		logger.LogError(ctx, common.LogText("failed to charge violation fee: %s", fundingErr.Error()))
+	}
+	if !fundingResult.FundingApplied {
 		return false
+	}
+	if !relayInfo.IsChannelTest {
+		perfmetrics.RecordBilledQuota(relayInfo.OriginModelName, relayInfo.ChannelId, feeQuota)
+	}
+	if dailyQuotaAccounting.Load() {
+		ctx.Set("daily_quota_recorded", false)
+		ctx.Set("daily_quota_operation_id", relayInfo.RequestId+":violation")
+		ctx.Set("daily_quota_started_at", relayInfo.StartTime.Unix())
+		ctx.Set("daily_quota_action", "settle")
+		if err := recordDailyQuota(relayInfo.RequestId+":violation", relayInfo.UserId, relayInfo.StartTime.Unix(), "settle", int64(feeQuota)); err != nil {
+			common.SysError("daily violation fee accounting could not be persisted")
+		} else {
+			ctx.Set("daily_quota_recorded", true)
+		}
 	}
 
 	model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, feeQuota)

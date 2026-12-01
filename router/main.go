@@ -9,15 +9,19 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/middleware"
+	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 
 	"github.com/gin-gonic/gin"
 )
 
 func SetRouter(router *gin.Engine, assets WebAssets) {
+	router.GET("/internal/metrics", gin.WrapF(perfmetrics.ServePrometheus))
 	router.POST("/internal/satellite/sync", middleware.SatelliteSyncRateLimit(), controller.SatelliteSync)
+	router.POST("/internal/satellite/daily-quota", middleware.SatelliteDailyQuotaRateLimit(), controller.SatelliteSync)
 	SetApiRouter(router)
 	if !common.IsSatellite() {
 		SetDashboardRouter(router)
+		router.Any("/grafana/*path", middleware.GrafanaAuth(), controller.ProxyGrafana)
 	}
 	SetRelayRouter(router)
 	SetTaskPluginProtocolRouter(router)

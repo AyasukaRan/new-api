@@ -144,6 +144,12 @@ const LazyUserCharts = lazy(() =>
   }))
 )
 
+const LazyGrafanaDashboard = lazy(() =>
+  import('./components/grafana-dashboard').then((module) => ({
+    default: module.GrafanaDashboard,
+  }))
+)
+
 const LazyFlowCharts = lazy(() =>
   import('./components/flow/flow-charts').then((m) => ({
     default: m.FlowCharts,
@@ -195,13 +201,18 @@ const SECTION_META: Record<DashboardSectionId, { titleKey: string }> = {
 export function Dashboard() {
   const { t, i18n } = useTranslation()
   const [custom, setCustom] = useState(false)
+  const [grafana, setGrafana] = useState(true)
   const navigate = useNavigate()
   const params = route.useParams()
   const userId = useAuthStore((state) => state.auth.user?.id)
   const userRole = useAuthStore((state) => state.auth.user?.role)
   const isAdmin = Boolean(userRole && userRole >= ROLE.ADMIN)
-  const activeSection = (params.section ??
-    DASHBOARD_DEFAULT_SECTION) as DashboardSectionId
+  const activeSection = isAdmin
+    ? ((params.section ?? DASHBOARD_DEFAULT_SECTION) as DashboardSectionId)
+    : 'overview'
+  const showGrafana = isAdmin && activeSection === 'models' && grafana
+  const showModelAnalytics =
+    !isAdmin || (activeSection === 'models' && !showGrafana)
 
   const [metric, setMetric] = useState<ModelDashboardMetric>('requests')
   const [chartPreferences, setChartPreferences] =
@@ -244,7 +255,7 @@ export function Dashboard() {
   })
   const modelQuery = useQuery({
     queryKey: ['dashboard', 'model-analytics', userId, isAdmin, modelParams],
-    enabled: !custom && activeSection === 'models' && userId != null,
+    enabled: !custom && showModelAnalytics && userId != null,
     staleTime: 60_000,
     queryFn: async () => {
       const response = requireServerSuccess(
@@ -307,30 +318,33 @@ export function Dashboard() {
   )
   const handleSectionChange = useCallback(
     (section: string) => {
+      setGrafana(section === 'grafana')
       void navigate({
         to: '/dashboard/$section',
-        params: { section: section as DashboardSectionId },
+        params: {
+          section:
+            section === 'grafana' ? 'models' : (section as DashboardSectionId),
+        },
       })
     },
     [navigate]
   )
   const showSectionTabs =
     activeSection !== 'overview' && visibleSections.length > 1
-  const modelActions =
-    activeSection === 'models' ? (
-      <>
-        <ModelsChartPreferences
-          preferences={chartPreferences}
-          onPreferencesChange={handleChartPreferencesChange}
-        />
-        <ModelsFilter
-          preferences={chartPreferences}
-          currentFilters={modelFilters}
-          onFilterChange={handleFilterChange}
-          onReset={handleResetFilters}
-        />
-      </>
-    ) : null
+  const modelActions = showModelAnalytics ? (
+    <>
+      <ModelsChartPreferences
+        preferences={chartPreferences}
+        onPreferencesChange={handleChartPreferencesChange}
+      />
+      <ModelsFilter
+        preferences={chartPreferences}
+        currentFilters={modelFilters}
+        onFilterChange={handleFilterChange}
+        onReset={handleResetFilters}
+      />
+    </>
+  ) : null
   const flowActions =
     activeSection === 'flow' ? (
       <>
@@ -370,6 +384,120 @@ export function Dashboard() {
     ) : null
   const sectionActions = modelActions ?? flowActions
 
+  const modelContent = (
+    <>
+      <FadeIn>
+        <Suspense fallback={<LogStatCardsFallback />}>
+          <LazyLogStatCards
+            data={modelData}
+            loading={dataLoading}
+            error={modelQuery.isError}
+            timeRangeMinutes={
+              (modelRange.end_timestamp - modelRange.start_timestamp) / 60
+            }
+          />
+        </Suspense>
+      </FadeIn>
+      <div className='flex flex-wrap items-center justify-between gap-x-4 gap-y-2'>
+        <DashboardMetricSelector
+          value={effectiveMetric}
+          onChange={setMetric}
+          options={isAdmin ? MODEL_METRICS : TRAFFIC_METRICS}
+        />
+        <div
+          aria-label={t('Time range')}
+          className='text-muted-foreground text-xs tabular-nums'
+        >
+          {isAdmin && modelFilters.username && (
+            <span className='text-foreground mr-2 font-medium'>
+              {modelFilters.username}
+            </span>
+          )}
+          {rangeFormat.format(modelRange.start_timestamp * 1000)} –{' '}
+          {rangeFormat.format(modelRange.end_timestamp * 1000)}
+        </div>
+      </div>
+      <div className='grid min-w-0 grid-cols-1 items-stretch gap-3 lg:grid-cols-2'>
+        {modelQuery.isError && (
+          <PanelWrapper title={t('Model Call Analytics')}>
+            <ErrorState
+              className='min-h-48'
+              title={t('Failed to fetch usage')}
+              onRetry={() => void modelQuery.refetch()}
+            />
+          </PanelWrapper>
+        )}
+        {!modelQuery.isError && (dataLoading || modelData.length === 0) && (
+          <PanelWrapper
+            title={t('Model Call Analytics')}
+            loading={dataLoading}
+            empty
+          />
+        )}
+        {modelQuery.isSuccess && modelData.length > 0 && (
+          <Suspense fallback={<ModelChartsFallback />}>
+            <LazyModelCharts
+              metric={effectiveMetric}
+              data={modelData}
+              timeDomain={chartTimeDomain}
+              activeTab={analyticsTab}
+              onActiveTabChange={setAnalyticsTab}
+              timeGranularity={timeGranularity}
+            />
+          </Suspense>
+        )}
+        {showRequestShare && !modelQuery.isError && modelData.length > 0 && (
+          <ModelRequestShare data={modelData} metric={shareMetric} />
+        )}
+        <Suspense fallback={<ModelChartsFallback />}>
+          <LazyCallSources
+            metric={effectiveMetric}
+            filters={modelFilters}
+            timeDomain={chartTimeDomain}
+            activeTab={analyticsTab}
+            onActiveTabChange={setAnalyticsTab}
+          />
+        </Suspense>
+        {modelQuery.isSuccess && modelData.length > 0 && (
+          <Suspense fallback={<ModelChartsFallback />}>
+            <LazyConsumptionDistributionChart
+              metric={effectiveMetric}
+              data={modelData}
+              timeDomain={chartTimeDomain}
+              defaultChartType={chartPreferences.consumptionDistributionChart}
+              timeGranularity={timeGranularity}
+            />
+          </Suspense>
+        )}
+        {modelQuery.isSuccess && periodUsage && periodUsage.rows.length > 0 && (
+          <Suspense fallback={<ModelChartsFallback />}>
+            <LazyUsageEfficiency
+              data={periodUsage}
+              granularity={timeGranularity}
+            />
+          </Suspense>
+        )}
+        {isAdmin && (
+          <Suspense fallback={<ModelChartsFallback />}>
+            <LazyFinancialSummary
+              data={modelData}
+              loading={dataLoading}
+              error={modelQuery.isError}
+            />
+          </Suspense>
+        )}
+      </div>
+      <Suspense fallback={<ModelChartsFallback />}>
+        <LazyRequestOriginMap params={modelParams} />
+      </Suspense>
+      {isAdmin && !modelFilters.username?.trim() && (
+        <Suspense fallback={<ModelChartsFallback />}>
+          <LazyGatewayDiagnostics />
+        </Suspense>
+      )}
+    </>
+  )
+
   if (custom && userId != null) {
     return (
       <SectionPageLayout className='dashboard-workbench'>
@@ -387,7 +515,7 @@ export function Dashboard() {
     )
   }
 
-  if (activeSection === 'overview' || (activeSection === 'users' && !isAdmin)) {
+  if (activeSection === 'overview') {
     return (
       <div className='space-y-3'>
         <div className='flex justify-end'>
@@ -395,20 +523,44 @@ export function Dashboard() {
             {t('My dashboards')}
           </Button>
         </div>
-        <OverviewDashboard />
+        <OverviewDashboard
+          analytics={
+            !isAdmin && (
+              <div className='space-y-3 sm:space-y-4'>
+                <div className='flex flex-wrap items-center justify-end gap-1.5 sm:gap-2'>
+                  {modelActions}
+                </div>
+                {modelContent}
+                <PanelWrapper title={t('Flow')}>
+                  <Suspense fallback={<ModelChartsFallback />}>
+                    <LazyFlowCharts filters={modelFilters} />
+                  </Suspense>
+                </PanelWrapper>
+              </div>
+            )
+          }
+        />
       </div>
     )
   }
 
   return (
     <SectionPageLayout className='dashboard-workbench'>
-      <SectionPageLayout.Title>{t(meta.titleKey)}</SectionPageLayout.Title>
+      <SectionPageLayout.Title>
+        {showGrafana ? t('Dashboard') : t(meta.titleKey)}
+      </SectionPageLayout.Title>
       <SectionPageLayout.Content>
         <div className='space-y-3 sm:space-y-4'>
           <div className='flex flex-wrap items-center justify-between gap-1.5 sm:gap-2'>
             {showSectionTabs ? (
-              <Tabs value={activeSection} onValueChange={handleSectionChange}>
+              <Tabs
+                value={showGrafana ? 'grafana' : activeSection}
+                onValueChange={handleSectionChange}
+              >
                 <TabsList className='max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto'>
+                  {isAdmin && (
+                    <TabsTrigger value='grafana'>Grafana</TabsTrigger>
+                  )}
                   {visibleSections.map((section) => (
                     <TabsTrigger key={section} value={section}>
                       {t(SECTION_META[section].titleKey)}
@@ -428,127 +580,12 @@ export function Dashboard() {
               </div>
             )}
           </div>
-          {activeSection === 'models' && (
-            <>
-              <FadeIn>
-                <Suspense fallback={<LogStatCardsFallback />}>
-                  <LazyLogStatCards
-                    data={modelData}
-                    loading={dataLoading}
-                    error={modelQuery.isError}
-                    timeRangeMinutes={
-                      (modelRange.end_timestamp - modelRange.start_timestamp) /
-                      60
-                    }
-                  />
-                </Suspense>
-              </FadeIn>
-              <div className='flex flex-wrap items-center justify-between gap-x-4 gap-y-2'>
-                <DashboardMetricSelector
-                  value={effectiveMetric}
-                  onChange={setMetric}
-                  options={isAdmin ? MODEL_METRICS : TRAFFIC_METRICS}
-                />
-                <div
-                  aria-label={t('Time range')}
-                  className='text-muted-foreground text-xs tabular-nums'
-                >
-                  {isAdmin && modelFilters.username && (
-                    <span className='text-foreground mr-2 font-medium'>
-                      {modelFilters.username}
-                    </span>
-                  )}
-                  {rangeFormat.format(modelRange.start_timestamp * 1000)} –{' '}
-                  {rangeFormat.format(modelRange.end_timestamp * 1000)}
-                </div>
-              </div>
-              <div className='grid min-w-0 grid-cols-1 items-stretch gap-3 lg:grid-cols-2'>
-                {modelQuery.isError && (
-                  <PanelWrapper title={t('Model Call Analytics')}>
-                    <ErrorState
-                      className='min-h-48'
-                      title={t('Failed to fetch usage')}
-                      onRetry={() => void modelQuery.refetch()}
-                    />
-                  </PanelWrapper>
-                )}
-                {!modelQuery.isError &&
-                  (dataLoading || modelData.length === 0) && (
-                    <PanelWrapper
-                      title={t('Model Call Analytics')}
-                      loading={dataLoading}
-                      empty
-                    />
-                  )}
-                {modelQuery.isSuccess && modelData.length > 0 && (
-                  <Suspense fallback={<ModelChartsFallback />}>
-                    <LazyModelCharts
-                      metric={effectiveMetric}
-                      data={modelData}
-                      timeDomain={chartTimeDomain}
-                      activeTab={analyticsTab}
-                      onActiveTabChange={setAnalyticsTab}
-                      timeGranularity={timeGranularity}
-                    />
-                  </Suspense>
-                )}
-                {showRequestShare &&
-                  !modelQuery.isError &&
-                  modelData.length > 0 && (
-                    <ModelRequestShare data={modelData} metric={shareMetric} />
-                  )}
-                <Suspense fallback={<ModelChartsFallback />}>
-                  <LazyCallSources
-                    metric={effectiveMetric}
-                    filters={modelFilters}
-                    timeDomain={chartTimeDomain}
-                    activeTab={analyticsTab}
-                    onActiveTabChange={setAnalyticsTab}
-                  />
-                </Suspense>
-                {modelQuery.isSuccess && modelData.length > 0 && (
-                  <Suspense fallback={<ModelChartsFallback />}>
-                    <LazyConsumptionDistributionChart
-                      metric={effectiveMetric}
-                      data={modelData}
-                      timeDomain={chartTimeDomain}
-                      defaultChartType={
-                        chartPreferences.consumptionDistributionChart
-                      }
-                      timeGranularity={timeGranularity}
-                    />
-                  </Suspense>
-                )}
-                {modelQuery.isSuccess &&
-                  periodUsage &&
-                  periodUsage.rows.length > 0 && (
-                    <Suspense fallback={<ModelChartsFallback />}>
-                      <LazyUsageEfficiency
-                        data={periodUsage}
-                        granularity={timeGranularity}
-                      />
-                    </Suspense>
-                  )}
-                {isAdmin && (
-                  <Suspense fallback={<ModelChartsFallback />}>
-                    <LazyFinancialSummary
-                      data={modelData}
-                      loading={dataLoading}
-                      error={modelQuery.isError}
-                    />
-                  </Suspense>
-                )}
-              </div>
-              <Suspense fallback={<ModelChartsFallback />}>
-                <LazyRequestOriginMap params={modelParams} />
-              </Suspense>
-              {isAdmin && !modelFilters.username?.trim() && (
-                <Suspense fallback={<ModelChartsFallback />}>
-                  <LazyGatewayDiagnostics />
-                </Suspense>
-              )}
-            </>
+          {showGrafana && (
+            <Suspense fallback={<ModelChartsFallback />}>
+              <LazyGrafanaDashboard />
+            </Suspense>
           )}
+          {activeSection === 'models' && !showGrafana && modelContent}
           {activeSection === 'users' && (
             <FadeIn>
               <Suspense fallback={<ModelChartsFallback />}>

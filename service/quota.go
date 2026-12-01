@@ -161,9 +161,24 @@ func PreWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usag
 		return 0, fmt.Errorf("token quota is not enough, token remain quota: %s, need quota: %s", logger.FormatQuota(token.RemainQuota), logger.FormatQuota(quota))
 	}
 
-	err = PostConsumeQuota(relayInfo, quota, 0, false)
-	if err != nil {
-		return 0, err
+	fundingResult, fundingErr := postConsumeQuotaWithResult(relayInfo, quota, 0, false)
+	if !fundingResult.FundingApplied {
+		return 0, fundingErr
+	}
+	if relayInfo.MetricsBilledQuota <= common.MaxWalletQuota-quota {
+		recordRequestBilledQuota(relayInfo, relayInfo.MetricsBilledQuota+quota)
+	}
+	if dailyQuotaAccounting.Load() {
+		if relayInfo.DailyRealtimeQuota > common.MaxWalletQuota-int64(quota) {
+			return quota, model.ErrDailyQuotaUnavailable
+		}
+		relayInfo.DailyRealtimeQuota += int64(quota)
+		if err := recordDailyQuota(relayInfo.RequestId, relayInfo.UserId, relayInfo.StartTime.Unix(), "settle", relayInfo.DailyRealtimeQuota); err != nil {
+			return quota, err
+		}
+	}
+	if fundingErr != nil {
+		return quota, fundingErr
 	}
 	logger.LogInfo(ctx, common.LogText("realtime streaming consume quota success, quota: %d", quota))
 	return quota, nil

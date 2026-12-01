@@ -20,6 +20,12 @@ import (
 // Its dedicated per-node credential grants replication, never console login.
 func SatelliteSync(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
+	endpoint := c.Request.URL.Path
+	if endpoint != service.SatelliteSyncPath && endpoint != service.SatelliteDailyQuotaPath {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	dailyEndpoint := endpoint == service.SatelliteDailyQuotaPath
 	if common.IsSatellite() {
 		c.Status(http.StatusNotFound)
 		return
@@ -47,12 +53,20 @@ func SatelliteSync(c *gin.Context) {
 		c.Status(http.StatusUnauthorized)
 		return
 	}
-	admission := service.SatelliteSyncSignature(secret, "admission", nodeID, timestamp, nonce, nil)
+	admission := service.SatelliteEndpointSignature(secret, "admission", endpoint, nodeID, timestamp, nonce, nil)
 	if !hmac.Equal([]byte(admission), []byte(c.GetHeader("X-Satellite-Authorization"))) {
 		c.Status(http.StatusUnauthorized)
 		return
 	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, service.SatelliteSyncBodyLimit)
+	bodyLimit := int64(service.SatelliteSyncBodyLimit)
+	if dailyEndpoint {
+		bodyLimit = 64 << 10
+		if c.GetHeader("Content-Encoding") != "" {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, bodyLimit)
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
 		c.Status(http.StatusRequestEntityTooLarge)
@@ -67,7 +81,7 @@ func SatelliteSync(c *gin.Context) {
 		}
 		return
 	}
-	expected := service.SatelliteSyncSignature(secret, "request", nodeID, timestamp, nonce, body)
+	expected := service.SatelliteEndpointSignature(secret, "request", endpoint, nodeID, timestamp, nonce, body)
 	if !hmac.Equal([]byte(expected), []byte(c.GetHeader("X-Satellite-Signature"))) {
 		c.Status(http.StatusUnauthorized)
 		return
@@ -78,7 +92,15 @@ func SatelliteSync(c *gin.Context) {
 		return
 	}
 	var request service.SatelliteSyncRequest
-	if err := common.Unmarshal(body, &request); err != nil || request.Version != 1 || len(request.Events) > 128 || (request.Mode != "traces" && len(request.Events) > 64) || len(request.Accounting) > 100000 {
+	if err := common.Unmarshal(body, &request); err != nil || request.Version != 1 || len(request.Events) > 128 || (request.Mode != "traces" && len(request.Events) > 64) || len(request.Accounting) > 100000 || len(request.DailyQuota) > 64 {
+		c.Status(http.StatusBadRequest)
+		return
+	}
+	if dailyEndpoint != (request.Mode == "daily_quota") {
+		c.Status(http.StatusBadRequest)
+		return
+	}
+	if request.Mode != "daily_quota" && (len(request.DailyQuota) > 0 || request.DailyQuotaReadyDay != 0 || request.DailyQuotaVersion != 0) {
 		c.Status(http.StatusBadRequest)
 		return
 	}
@@ -97,6 +119,21 @@ func SatelliteSync(c *gin.Context) {
 		for _, event := range request.Events {
 			if (request.Mode == "logs" && event.Kind != "log") ||
 				(request.Mode == "traces" && event.Kind != "trace" && event.Kind != "trace_chunk") {
+				c.Status(http.StatusBadRequest)
+				return
+			}
+		}
+	case "daily_quota":
+		if request.DailyQuotaVersion < 0 || (request.DailyQuotaVersion != 0 && request.DailyQuotaReadyDay == 0) || (request.DailyQuotaReadyDay != 0 && (len(request.DailyQuota) != 0 || request.DailyQuotaReadyDay != model.DailyQuotaDay(time.Now().Unix()))) {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+		if len(request.Accounting) != 0 || len(request.Events) != 0 || request.ConfigDigest != "" || request.Instance != nil {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+		for _, operation := range request.DailyQuota {
+			if model.ValidateDailyQuotaOperation(operation) != nil {
 				c.Status(http.StatusBadRequest)
 				return
 			}
@@ -121,6 +158,31 @@ func SatelliteSync(c *gin.Context) {
 		}
 	}
 	response := service.SatelliteSyncResponse{Version: 1}
+	if request.Mode == "daily_quota" {
+		response.DailyQuota = make([]model.DailyQuotaResult, 0, len(request.DailyQuota))
+		for _, operation := range request.DailyQuota {
+			result := model.DailyQuotaResult{RequestID: operation.RequestID, Revision: operation.Revision}
+			if err := model.ApplyDailyQuotaOperation(c.Request.Context(), nodeID, operation); err != nil {
+				switch {
+				case errors.Is(err, model.ErrDailyQuotaExceeded):
+					result.Code = "limit_exceeded"
+				case errors.Is(err, model.ErrDailyQuotaInitializing):
+					result.Code = "initializing"
+				case errors.Is(err, model.ErrDailyQuotaUserDeleted):
+					result.Code = "user_deleted"
+				default:
+					result.Code = "unavailable"
+				}
+			}
+			response.DailyQuota = append(response.DailyQuota, result)
+		}
+		if request.DailyQuotaReadyDay != 0 {
+			if len(request.DailyQuota) != 0 || model.MarkDailyQuotaHistoryReady(c.Request.Context(), nodeID, request.DailyQuotaReadyDay, request.DailyQuotaVersion) != nil {
+				c.Status(http.StatusBadRequest)
+				return
+			}
+		}
+	}
 	if request.Mode == "traces" {
 		if err := model.ImportSatelliteTraceEvents(c.Request.Context(), nodeID, request.Events); err != nil {
 			common.SysError("satellite trace import failed for node " + nodeID)
@@ -157,7 +219,7 @@ func SatelliteSync(c *gin.Context) {
 		c.Status(http.StatusInternalServerError)
 		return
 	}
-	c.Header("X-Satellite-Signature", service.SatelliteSyncSignature(secret, "response", nodeID, timestamp, nonce, responseBody))
+	c.Header("X-Satellite-Signature", service.SatelliteEndpointSignature(secret, "response", endpoint, nodeID, timestamp, nonce, responseBody))
 	if c.GetHeader("Accept-Encoding") == "gzip" {
 		responseBody, err = service.EncodeSatelliteSyncBody(responseBody)
 		if err != nil {

@@ -333,8 +333,12 @@ export function FlowCharts(props: FlowChartsProps) {
     ]
   )
   const flowQueryParams = useMemo(
-    () => buildQueryParams(timeRange, props.filters),
-    [props.filters, timeRange]
+    () =>
+      buildQueryParams(timeRange, {
+        ...props.filters,
+        username: isAdmin ? props.filters?.username : undefined,
+      }),
+    [props.filters, timeRange, isAdmin]
   )
 
   const {
@@ -343,7 +347,8 @@ export function FlowCharts(props: FlowChartsProps) {
     isError,
     isLoading,
   } = useQuery({
-    queryKey: ['dashboard', 'flow', flowQueryParams, flowRole],
+    queryKey: ['dashboard', 'flow', user?.id, flowQueryParams, flowRole],
+    enabled: user?.id != null,
     queryFn: async () =>
       requireServerSuccess(await getFlowQuotaDates(flowQueryParams, isAdmin)),
     select: (res) =>

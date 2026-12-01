@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -18,10 +20,121 @@ import (
 	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+func TestGrafanaSessionAndProxyAuthorization(t *testing.T) {
+	previousDB, previousLogDB := model.DB, model.LOG_DB
+	previousMain, previousLog := common.MainDatabaseType(), common.LogDatabaseType()
+	previousRedis, previousMemory, previousSecret, previousSecure := common.RedisEnabled, common.MemoryCacheEnabled, common.SessionSecret, common.SessionCookieSecure
+	common.RedisEnabled, common.MemoryCacheEnabled, common.SessionCookieSecure = false, false, true
+	common.SessionSecret = "grafana-isolated-test-secret"
+	t.Cleanup(func() {
+		model.DB, model.LOG_DB = previousDB, previousLogDB
+		common.SetDatabaseTypes(previousMain, previousLog)
+		common.RedisEnabled, common.MemoryCacheEnabled, common.SessionSecret, common.SessionCookieSecure = previousRedis, previousMemory, previousSecret, previousSecure
+	})
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env)
+			}
+			db, _ := newAuditTestDatabase(t, dialect.kind, os.Getenv(dialect.env))
+			model.DB, model.LOG_DB = db, db
+			common.SetDatabaseTypes(common.DatabaseType(dialect.kind), common.DatabaseType(dialect.kind))
+			require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.AuditLog{}))
+			user := model.User{Username: "grafana-admin", AffCode: "grafana", Password: "unused", Role: common.RoleAdminUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1}
+			require.NoError(t, db.Create(&user).Error)
+			bundle, err := service.CreateLoginSession(user.Id, "password", "127.0.0.1", "fixture")
+			require.NoError(t, err)
+			forwardedHeaders := make(chan http.Header, 1)
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				forwardedHeaders <- r.Header.Clone()
+				w.Header().Set("Set-Cookie", "grafana_session=must-not-escape")
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer upstream.Close()
+			t.Setenv("GRAFANA_UPSTREAM_URL", upstream.URL)
+			router := gin.New()
+			router.POST("/api/dashboard/grafana/session", middleware.AdminAuth(), CreateGrafanaSession)
+			router.Any("/grafana/*path", middleware.GrafanaAuth(), ProxyGrafana)
+			issued := authLogoutTestRequest(router, "/api/dashboard/grafana/session", bundle.AccessToken, "", "")
+			require.Equal(t, http.StatusOK, issued.Code, issued.Body.String())
+			cookies := issued.Result().Cookies()
+			require.Len(t, cookies, 1)
+			cookie := cookies[0]
+			assert.Equal(t, "/grafana/", cookie.Path)
+			assert.True(t, cookie.HttpOnly)
+			assert.True(t, cookie.Secure)
+			assert.Equal(t, http.SameSiteStrictMode, cookie.SameSite)
+			assert.NotContains(t, issued.Body.String(), cookie.Value)
+			_, err = service.ParseAccessToken(cookie.Value)
+			assert.Error(t, err, "Grafana cookie cannot authorize dashboard APIs")
+			var claims jwt.MapClaims
+			_, _, err = jwt.NewParser().ParseUnverified(cookie.Value, &claims)
+			require.NoError(t, err)
+			claims["iat"], claims["nbf"], claims["exp"] = time.Now().Add(-time.Hour).Unix(), time.Now().Add(-time.Hour).Unix(), time.Now().Add(-time.Minute).Unix()
+			mac := hmac.New(sha256.New, []byte(common.SessionSecret))
+			_, err = mac.Write([]byte("new-api/auth/grafana/v1"))
+			require.NoError(t, err)
+			expired, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(mac.Sum(nil))
+			require.NoError(t, err)
+			for _, tc := range []struct {
+				name, method, raw, origin string
+				want                      int
+			}{
+				{"no cookie forged identity", "GET", "", "", 401},
+				{"valid administrator", "GET", cookie.Value, "", 200},
+				{"expired signed cookie", "GET", expired, "", 401},
+				{"API JWT is wrong purpose", "GET", bundle.AccessToken, "", 401},
+				{"cross-origin write", "POST", cookie.Value, "https://evil.test", 403},
+				{"missing origin", "POST", cookie.Value, "", 403},
+				{"same-origin save", "POST", cookie.Value, "https://panel.example.test", 200},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					req := httptest.NewRequestWithContext(t.Context(), tc.method, "https://panel.example.test/grafana/api/dashboards/db", nil)
+					req.Header.Set("X-WEBAUTH-USER", "forged-admin")
+					req.Header.Set("X-WEBAUTH-ROLE", "Admin")
+					req.Header.Set("Authorization", "Bearer secret-must-not-forward")
+					if tc.origin != "" {
+						req.Header.Set("Origin", tc.origin)
+					}
+					if tc.raw != "" {
+						req.AddCookie(&http.Cookie{Name: service.GrafanaCookieName, Value: tc.raw})
+					}
+					req.AddCookie(&http.Cookie{Name: service.RefreshCookieName, Value: "refresh-must-not-forward"})
+					response := httptest.NewRecorder()
+					router.ServeHTTP(response, req)
+					assert.Equal(t, tc.want, response.Code)
+					if tc.want != 200 {
+						assert.Empty(t, forwardedHeaders)
+						return
+					}
+					forwarded := <-forwardedHeaders
+					assert.Equal(t, fmt.Sprintf("new-api-%d", user.Id), forwarded.Get("X-WEBAUTH-USER"))
+					assert.Equal(t, "Editor", forwarded.Get("X-WEBAUTH-ROLE"))
+					assert.Empty(t, forwarded.Get("Cookie"))
+					assert.Empty(t, forwarded.Get("Authorization"))
+					assert.Empty(t, response.Header().Get("Set-Cookie"))
+					assert.Equal(t, "SAMEORIGIN", response.Header().Get("X-Frame-Options"))
+				})
+			}
+			require.NoError(t, db.Model(&model.User{}).Where("id = ?", user.Id).Update("role", common.RoleCommonUser).Error)
+			_, _, err = service.ValidateGrafanaSession(cookie.Value)
+			assert.Error(t, err, "demoted admin loses Grafana access")
+			denied := authLogoutTestRequest(router, "/api/dashboard/grafana/session", bundle.AccessToken, "", "")
+			assert.Equal(t, http.StatusForbidden, denied.Code)
+			require.NoError(t, db.Model(&model.User{}).Where("id = ?", user.Id).Update("role", common.RoleAdminUser).Error)
+			_, err = model.RevokeUserSession(user.Id, bundle.Session.SID, "logout")
+			require.NoError(t, err)
+			_, _, err = service.ValidateGrafanaSession(cookie.Value)
+			assert.Error(t, err, "logout revokes existing iframe cookie")
+		})
+	}
+}
 
 func authLogoutTestRequest(router http.Handler, path, access, refresh, sid string) *httptest.ResponseRecorder {
 	request := httptest.NewRequest(http.MethodPost, "https://panel.example.test"+path, nil)

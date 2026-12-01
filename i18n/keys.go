@@ -39,6 +39,9 @@ const (
 	MsgDistributorInvalidParseModel            = "distributor.invalid_request_parse_model"
 
 	MsgQuotaUserInsufficient             = "quota.user_insufficient"
+	MsgQuotaDailyExceeded                = "quota.daily_exceeded"
+	MsgQuotaDailyUnavailable             = "quota.daily_unavailable"
+	MsgQuotaDailyInitializing            = "quota.daily_initializing"
 	MsgQuotaPreConsumeInsufficient       = "quota.pre_consume_insufficient"
 	MsgQuotaSubscriptionInsufficient     = "quota.subscription_insufficient"
 	MsgRelayModelPriceNotConfigured      = "relay.model_price_not_configured"

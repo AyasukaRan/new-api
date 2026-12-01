@@ -23,6 +23,10 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
+import {
+  DEFAULT_CURRENCY_CONFIG,
+  useSystemConfigStore,
+} from '@/stores/system-config-store'
 
 import type { User } from '../../types'
 import { UsersMutateDrawer } from '../users-mutate-drawer'
@@ -43,7 +47,11 @@ const label = "View other accounts' audit logs"
 const description =
   'View audit records from user and admin roles. Root records are always excluded.'
 
-function renderPermissions(viewerRole: number, allowed?: boolean) {
+function renderPermissions(
+  viewerRole: number,
+  allowed?: boolean,
+  dailyQuotaLimit?: number
+) {
   useAuthStore
     .getState()
     .auth.setUser({ id: 1, username: 'operator', role: viewerRole })
@@ -92,6 +100,7 @@ function renderPermissions(viewerRole: number, allowed?: boolean) {
         success: true,
         data: {
           ...target,
+          daily_quota_limit: dailyQuotaLimit,
           admin_permissions:
             allowed === undefined ? {} : { audit: { read: allowed } },
         },
@@ -119,6 +128,7 @@ afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   useAuthStore.getState().auth.reset()
+  useSystemConfigStore.setState(useSystemConfigStore.getInitialState(), true)
 })
 
 it.each([undefined, true])(
@@ -187,6 +197,7 @@ it('root saving an administrator without changing permissions or password does n
     )
   )
   expect(put.mock.calls[0][1]).not.toHaveProperty('admin_permissions')
+  expect(put.mock.calls[0][1]).not.toHaveProperty('daily_quota_limit')
   expect(get).not.toHaveBeenCalledWith('/api/verify/methods', expect.anything())
 })
 
@@ -194,4 +205,81 @@ it('admin cannot edit the audit permission even when the catalog is available', 
   renderPermissions(10)
   await screen.findByDisplayValue('Managed admin')
   expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument()
+})
+
+it.each([
+  ['CNY', 7, '14', 1_000_000],
+  ['USD', 1, '2', 1_000_000],
+  ['TOKENS', 500_000, '750000', 750_000],
+] as const)(
+  'saves the daily billing limit in quota units from %s display amounts',
+  async (quotaDisplayType, initialAmount, inputAmount, expectedQuota) => {
+    useSystemConfigStore.getState().setConfig({
+      currency: {
+        ...DEFAULT_CURRENCY_CONFIG,
+        quotaDisplayType,
+        quotaPerUnit: 500_000,
+        usdExchangeRate: 7,
+      },
+    })
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    renderPermissions(100, true, 500_000)
+    const input = await screen.findByRole('spinbutton', {
+      name: /Daily billing limit/,
+    })
+    await waitFor(() => expect(input).toHaveValue(initialAmount))
+    await userEvent.clear(input)
+    await userEvent.type(input, inputAmount)
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(
+        '/api/user/',
+        expect.objectContaining({ id: 2, daily_quota_limit: expectedQuota }),
+        {}
+      )
+    )
+    expect(put.mock.calls[0][1]).not.toHaveProperty('quota')
+  }
+)
+
+it('sends an explicit zero to disable a daily limit and describes the billing boundary', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  renderPermissions(100, true, 500_000)
+  const input = await screen.findByRole('spinbutton', {
+    name: /Daily billing limit/,
+  })
+  await waitFor(() => expect(input).not.toHaveValue(0))
+  expect(input).toHaveAccessibleDescription(
+    '0 = unlimited. Includes subscription and free-allowance usage. Resets at 00:00 Beijing time; in-flight requests may settle above the limit.'
+  )
+  await userEvent.clear(input)
+  await userEvent.type(input, '0')
+  await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith(
+      '/api/user/',
+      expect.objectContaining({ daily_quota_limit: 0 }),
+      {}
+    )
+  )
+})
+
+it('hides the daily limit input for a non-administrator and omits it from ordinary edits', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  renderPermissions(1, undefined, 500_000)
+  const name = await screen.findByDisplayValue('Managed admin')
+  expect(
+    screen.queryByRole('spinbutton', { name: /Daily billing limit/ })
+  ).not.toBeInTheDocument()
+  await userEvent.clear(name)
+  await userEvent.type(name, 'Renamed')
+  await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+  await waitFor(() => expect(put).toHaveBeenCalled())
+  expect(put.mock.calls[0][1]).not.toHaveProperty('daily_quota_limit')
 })

@@ -23,7 +23,7 @@ import {
   type AdminPermissionMatrix,
   normalizeAdminPermissions,
 } from '@/lib/admin-permissions'
-import { quotaUnitsToDollars } from '@/lib/format'
+import { parseQuotaFromDollars, quotaUnitsToDollars } from '@/lib/format'
 import { ROLE } from '@/lib/roles'
 
 import { DEFAULT_GROUP } from '../constants'
@@ -39,6 +39,14 @@ export const userFormSchema = z.object({
   password: z.string().optional(),
   role: z.number().optional(),
   quota_dollars: z.number().min(0).optional(),
+  daily_quota_dollars: z
+    .number()
+    .min(0, 'Daily billing limit must be a non-negative quota')
+    .refine((amount) => {
+      const quota = parseQuotaFromDollars(amount)
+      return Number.isSafeInteger(quota) && (amount === 0 || quota > 0)
+    }, 'Daily billing limit must be a non-negative quota')
+    .optional(),
   group: z.string().optional(),
   remark: z.string().optional(),
   admin_permissions: z
@@ -119,6 +127,7 @@ export function transformUserToFormDefaults(user: User): UserFormValues {
     password: '',
     role: user.role,
     quota_dollars: quotaUnitsToDollars(user.quota),
+    daily_quota_dollars: quotaUnitsToDollars(user.daily_quota_limit ?? 0),
     group: user.group || DEFAULT_GROUP,
     remark: user.remark || '',
     admin_permissions: user.admin_permissions ?? {},

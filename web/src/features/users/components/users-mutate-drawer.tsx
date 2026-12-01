@@ -171,6 +171,7 @@ export function UsersMutateDrawer({
   const currentQuotaRaw = form.watch('quota_dollars') || 0
   const selectedRole = form.watch('role')
   const canEditAdminPermissions = currentUser?.role === ROLE.SUPER_ADMIN
+  const canEditDailyLimit = isUpdate && (currentUser?.role ?? 0) >= ROLE.ADMIN
   const targetIsAdmin = (selectedRole ?? currentRow?.role ?? 0) >= ROLE.ADMIN
 
   const onSubmit = async (data: UserFormValues) => {
@@ -191,6 +192,15 @@ export function UsersMutateDrawer({
         currentRow?.id,
         permissionCatalog
       )
+      if (
+        canEditDailyLimit &&
+        form.getFieldState('daily_quota_dollars').isDirty &&
+        data.daily_quota_dollars !== undefined
+      ) {
+        payload.daily_quota_limit = parseQuotaFromDollars(
+          data.daily_quota_dollars
+        )
+      }
       if (
         isUpdate &&
         payload.admin_permissions &&
@@ -500,6 +510,45 @@ export function UsersMutateDrawer({
                       </FormItem>
                     )}
                   />
+
+                  {canEditDailyLimit && (
+                    <FormField
+                      control={form.control}
+                      name='daily_quota_dollars'
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>
+                            {t('Daily billing limit ({{currency}})', {
+                              currency: currencyLabel,
+                            })}
+                          </FormLabel>
+                          <FormControl>
+                            <Input
+                              type='number'
+                              min={0}
+                              step={tokensOnly ? 1 : 0.000001}
+                              placeholder='0'
+                              {...field}
+                              value={field.value ?? ''}
+                              onChange={(event) =>
+                                field.onChange(
+                                  event.target.value === ''
+                                    ? undefined
+                                    : event.target.valueAsNumber
+                                )
+                              }
+                            />
+                          </FormControl>
+                          <FormDescription>
+                            {t(
+                              '0 = unlimited. Includes subscription and free-allowance usage. Resets at 00:00 Beijing time; in-flight requests may settle above the limit.'
+                            )}
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  )}
 
                   <FormField
                     control={form.control}

@@ -144,11 +144,13 @@ async function renderOverview() {
     history: createMemoryHistory({ initialEntries: ['/'] }),
   })
   await router.load()
-  return render(
+  const result = render(
     <QueryClientProvider client={client}>
       <RouterProvider router={router} />
     </QueryClientProvider>
   )
+  await act(() => vi.dynamicImportSettled())
+  return result
 }
 
 describe('overview setup guide', () => {
@@ -172,7 +174,8 @@ describe('overview setup guide', () => {
       vi
         .mocked(api.get)
         .mock.calls.some(
-          ([url]) => url === '/api/data/perf-metrics/summary' || url === '/api/data/'
+          ([url]) =>
+            url === '/api/data/perf-metrics/summary' || url === '/api/data/'
         )
     ).toBe(false)
     const usage = screen.getByRole('group', { name: 'Last 24h usage' })
@@ -187,11 +190,11 @@ describe('overview setup guide', () => {
     for (const name of ['API Keys', 'Channels', 'Usage Logs', 'Pricing']) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
     }
-    const panel = document.getElementById(
-      toggle.getAttribute('aria-controls') ?? ''
-    )
-    expect(panel).toBeInTheDocument()
-    expect(panel).not.toBeVisible()
+    expect(
+      screen.queryByRole('heading', {
+        name: 'Build on your API gateway in minutes',
+      })
+    ).not.toBeInTheDocument()
   })
 
   it('removes the previous model from request examples when the account loses model access', async () => {
@@ -234,10 +237,9 @@ describe('overview setup guide', () => {
           params: expect.objectContaining({ hours: 168, diagnostics: true }),
         })
       )
-      const siteQuery = vi
-        .mocked(api.get)
-        .mock.calls.filter(([url]) => url === '/api/data/')
-        .at(-1)?.[1]?.params
+      const siteQuery = [...vi.mocked(api.get).mock.calls]
+        .reverse()
+        .find(([url]) => url === '/api/data/')?.[1]?.params
       if (
         !siteQuery ||
         typeof siteQuery !== 'object' ||
@@ -272,9 +274,6 @@ describe('overview setup guide', () => {
     expect(toggle).toHaveFocus()
     await user.keyboard('{Enter}')
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    expect(
-      document.getElementById(toggle.getAttribute('aria-controls') ?? '')
-    ).toBeVisible()
     expect(
       screen.getByRole('heading', {
         name: 'Build on your API gateway in minutes',

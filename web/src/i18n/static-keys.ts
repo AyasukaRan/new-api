@@ -19,6 +19,10 @@ For commercial licensing, please contact support@quantumnous.com
 // Static translation keys that don't get picked up by the t('...') regex.
 // These cover dynamic labels (e.g. constants, configs) that are passed into t at runtime.
 export const STATIC_I18N_KEYS = [
+  'Daily billing limit exceeded',
+  'Daily billing limit is unavailable',
+  'Daily billing limit must be a non-negative quota',
+  'Daily usage is initializing; try again shortly',
   'Invalid request origin topology',
   'Edit request topology on the primary node',
   'Enter a valid proxy URL without a path, query, or fragment.',

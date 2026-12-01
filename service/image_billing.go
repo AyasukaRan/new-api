@@ -79,6 +79,9 @@ func PrepareImageBillingForRequest(c *gin.Context, info *relaycommon.RelayInfo, 
 		return PreConsumeBilling(c, quota, info)
 	}
 	if err := info.Billing.Reserve(quota); err != nil {
+		if IsDailyQuotaAdmissionError(err) {
+			return dailyQuotaAdmissionError(c, err)
+		}
 		var apiErr *types.NewAPIError
 		if errors.As(err, &apiErr) {
 			return apiErr

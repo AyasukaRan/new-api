@@ -106,6 +106,66 @@ func newPinRetryContext() *gin.Context {
 	return c
 }
 
+func TestDeterministicRequestErrorsDoNotRetryOrDisableCredentials(t *testing.T) {
+	previousRules := operation_setting.ErrorRecognitionRulesJSONString()
+	previousDisable := common.AutomaticDisableChannelEnabled
+	previousRetry := operation_setting.AutomaticRetryStatusCodeRanges
+	previousDisableRanges := operation_setting.AutomaticDisableStatusCodeRanges
+	t.Cleanup(func() {
+		require.NoError(t, operation_setting.LoadErrorRecognitionRulesJSON(previousRules))
+		common.AutomaticDisableChannelEnabled = previousDisable
+		operation_setting.AutomaticRetryStatusCodeRanges = previousRetry
+		operation_setting.AutomaticDisableStatusCodeRanges = previousDisableRanges
+	})
+	// Display configuration and broad status ranges must not re-enable invalid
+	// bodies, quarantine a healthy key, or move the request to another mirror.
+	require.NoError(t, operation_setting.LoadErrorRecognitionRulesJSON(`[]`))
+	common.AutomaticDisableChannelEnabled = true
+	operation_setting.AutomaticRetryStatusCodeRanges = []operation_setting.StatusCodeRange{{Start: 400, End: 599}}
+	operation_setting.AutomaticDisableStatusCodeRanges = []operation_setting.StatusCodeRange{{Start: 400, End: 599}}
+	for _, tc := range []struct {
+		name, message string
+		status        int
+		stop          bool
+	}{
+		{"reported JSON variant", "Failed to deserialize the JSON body into the target type: messages[3]: unknown variant `reasoning`, expected one of `text`, `image_url`, `file`", 422, true},
+		{"unprocessable body omitted", "bad response status code 422", 422, true},
+		{"oversized request", "request too large", 413, true},
+		{"unsupported media", "unsupported content type", 415, true},
+		{"context wrapped in gateway error", "This model's maximum context length is 1048576 tokens. However, you requested 1770481 tokens", 502, true},
+		{"invalid tool schema", "invalid schema for function search", 500, true},
+		{"missing tool result", "tool_use ids were found without tool_result blocks immediately after", 400, true},
+		{"orphan tool message", "Messages with role 'tool' must be a response to a preceding message with 'tool_calls'", 500, true},
+		{"disabled mandatory thinking", "该模型始终思考，不支持关闭思考；请使用 low、high 或 max。", 500, true},
+		{"invalid content type", "messages.content.type 参数非法，取值范围 ['text']", 500, true},
+		{"invalid base64", ".messages[1].content[0]: Invalid base64 data", 500, true},
+		{"empty tool name", "Invalid 'tools[0].function.name': empty string", 500, true},
+		{"invalid output schema", "response_format json_schema is not supported", 503, true},
+		{"transient overload", "service unavailable", 503, false},
+		{"rate limit", "too many requests", 429, false},
+		{"invalid credential", "invalid_api_key", 401, false},
+		{"upstream balance", "insufficient account balance", 402, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := newPinRetryContext()
+			apiErr := types.NewOpenAIError(errors.New(tc.message), types.ErrorCodeBadResponseStatusCode, tc.status)
+			want := "retry"
+			if tc.stop {
+				want = "stop"
+			}
+			assert.Equal(t, want, service.DecideRelayRetry(ctx, apiErr, 3).Action)
+			assert.Equal(t, want, decideTaskRetry(ctx, &dto.TaskError{StatusCode: tc.status, Message: tc.message}, 3).Action)
+			if tc.stop {
+				assert.Equal(t, "non_retryable_error", service.DecideRelayRetry(ctx, apiErr, 3).Reason)
+				assert.False(t, service.ShouldDisableChannel(apiErr))
+				failed, retry := service.FailChannelEndpoint(ctx, nil, apiErr)
+				assert.False(t, failed)
+				assert.False(t, retry)
+			}
+		})
+	}
+}
+
 func TestRequestPolicyConfigReturnsSettingsWithoutMigration(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(recorder)

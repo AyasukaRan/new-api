@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -279,6 +280,7 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 		logger.LogWarn(ctx, common.LogText("failed to refund the funding source, task %s: %s", task.TaskID, err.Error()))
 		return false
 	}
+	perfmetrics.RecordBilledQuota(taskModelName(task), task.ChannelId, -quota)
 
 	// 2. 退还令牌额度
 	taskAdjustTokenQuota(ctx, task, -quota)
@@ -289,18 +291,21 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 
 	// 4. 记录日志
 	other := taskBillingOther(task)
+	dailyRecorded, dailyOperation := recordTaskDailyQuota(task, 0, quota)
 	other.SetPublic("task_id", task.TaskID)
 	other.SetPublic("reason", reason)
 	model.RecordTaskBillingLog(model.RecordTaskBillingLogParams{
-		ClientIP:  task.PrivateData.ClientIP,
-		UserId:    task.UserId,
-		LogType:   model.LogTypeRefund,
-		ChannelId: task.ChannelId,
-		ModelName: taskModelName(task),
-		Quota:     quota,
-		TokenId:   task.PrivateData.TokenId,
-		Group:     task.Group,
-		Other:     other,
+		DailyQuotaRecorded:  dailyRecorded,
+		DailyQuotaOperation: dailyOperation,
+		ClientIP:            task.PrivateData.ClientIP,
+		UserId:              task.UserId,
+		LogType:             model.LogTypeRefund,
+		ChannelId:           task.ChannelId,
+		ModelName:           taskModelName(task),
+		Quota:               quota,
+		TokenId:             task.PrivateData.TokenId,
+		Group:               task.Group,
+		Other:               other,
 	})
 
 	// 5. 资金退款完成后再清除持久化标记。
@@ -342,6 +347,7 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 		logger.LogError(ctx, common.LogText("failed to adjust funding for the difference, task %s: %s", task.TaskID, err.Error()))
 		return
 	}
+	perfmetrics.RecordBilledQuota(taskModelName(task), task.ChannelId, quotaDelta)
 
 	// 调整令牌额度
 	taskAdjustTokenQuota(ctx, task, quotaDelta)
@@ -368,21 +374,24 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	other.SetPublic("task_id", task.TaskID)
 	other.SetPublic("pre_consumed_quota", preConsumedQuota)
 	other.SetPublic("actual_quota", actualQuota)
+	dailyRecorded, dailyOperation := recordTaskDailyQuota(task, actualQuota, preConsumedQuota)
 	for _, clamp := range clamps {
 		attachQuotaSaturationToOther(other, clamp)
 	}
 	model.RecordTaskBillingLog(model.RecordTaskBillingLogParams{
-		ClientIP:  task.PrivateData.ClientIP,
-		UserId:    task.UserId,
-		LogType:   logType,
-		Content:   []*common.Message{reason},
-		ChannelId: task.ChannelId,
-		ModelName: taskModelName(task),
-		Quota:     logQuota,
-		TokenId:   task.PrivateData.TokenId,
-		Group:     task.Group,
-		Other:     other,
-		NodeName:  task.PrivateData.NodeName,
+		DailyQuotaRecorded:  dailyRecorded,
+		DailyQuotaOperation: dailyOperation,
+		ClientIP:            task.PrivateData.ClientIP,
+		UserId:              task.UserId,
+		LogType:             logType,
+		Content:             []*common.Message{reason},
+		ChannelId:           task.ChannelId,
+		ModelName:           taskModelName(task),
+		Quota:               logQuota,
+		TokenId:             task.PrivateData.TokenId,
+		Group:               task.Group,
+		Other:               other,
+		NodeName:            task.PrivateData.NodeName,
 	})
 }
 

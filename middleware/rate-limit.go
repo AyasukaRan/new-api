@@ -193,6 +193,12 @@ func SatelliteSyncRateLimit() func(c *gin.Context) {
 	return rateLimitFactory(600, 60, "satellite-sync")
 }
 
+// Admission reservations are small signed messages on the request path. Their
+// budget must not starve configuration, billing-log or trace synchronization.
+func SatelliteDailyQuotaRateLimit() func(c *gin.Context) {
+	return rateLimitFactory(6000, 60, "satellite-daily-quota")
+}
+
 func CriticalRateLimit() func(c *gin.Context) {
 	return ScopedCriticalRateLimit("")
 }

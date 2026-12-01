@@ -124,10 +124,18 @@ func (g *gatewayLoadCollector) observeLocked(now time.Time) *gatewayLoadBucket {
 func BeginGatewayRequest(startedAt time.Time) func() {
 	finishLoad := gatewayLoad.begin(startedAt)
 	finishLive := liveMetrics.begin()
-	return func() {
+	p := exportedMetrics
+	if p != nil {
+		p.active.Inc()
+		p.started.Inc()
+	}
+	return sync.OnceFunc(func() {
 		finishLoad()
 		finishLive()
-	}
+		if p != nil {
+			p.active.Dec()
+		}
+	})
 }
 
 func (g *gatewayLoadCollector) pauseLocked() {

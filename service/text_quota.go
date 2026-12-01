@@ -642,5 +642,8 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		Other:            other,
 	})
 	perfmetrics.RecordChannelUsage(relayInfo, int64(summary.PromptTokens), int64(summary.CompletionTokens), int64(summary.Quota))
+	perfmetrics.RecordCacheUsage(relayInfo, summary.CacheTokens, summary.CacheCreationTokens,
+		summary.CacheCreationTokens5m, summary.CacheCreationTokens1h, summary.CacheCreationTokens12h,
+		summary.IsClaudeUsageSemantic || isLegacyClaudeDerivedOpenAIUsage(relayInfo, billingUsage))
 	relayInfo.PerformanceOutputTokens = int64(summary.CompletionTokens)
 }

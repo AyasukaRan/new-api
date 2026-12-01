@@ -168,7 +168,7 @@ func TestSatelliteLogDeliveryDatabaseMatrix(t *testing.T) {
 				AccountID: 1, APIKeyID: 2, KeyIdentity: strings.Repeat("a", 64), RequestID: "supplier-request",
 			}}})
 			require.NoError(t, err)
-			log := Log{UserId: 7, TokenId: 4, ChannelId: 2, RequestId: "satellite-request", Type: LogTypeConsume, CreatedAt: 200, Quota: 456, Other: string(metadata)}
+			log := Log{UserId: 7, TokenId: 4, ChannelId: 2, RequestId: "satellite-request", Type: LogTypeConsume, CreatedAt: 200, Quota: 456, DailyQuotaRecorded: true, DailyQuotaOperationID: "original-operation", DailyQuotaStartedAt: 123, DailyQuotaAction: "settle", Other: string(metadata)}
 			require.NoError(t, createLog(&log))
 			require.NoError(t, db.Model(&Sub2APIBill{}).Count(&count).Error)
 			assert.Zero(t, count, "only the primary reconciles supplier bills")
@@ -197,6 +197,13 @@ func TestSatelliteLogDeliveryDatabaseMatrix(t *testing.T) {
 			require.NoError(t, db.Where("request_id = ?", log.RequestId).First(&imported).Error)
 			assert.NotEqual(t, log.Id, imported.Id)
 			assert.Equal(t, log.Quota, imported.Quota)
+			assert.True(t, imported.DailyQuotaRecorded, "satellite delivery preserves the private accounting marker")
+			assert.Equal(t, log.DailyQuotaOperationID, imported.DailyQuotaOperationID)
+			assert.Equal(t, log.DailyQuotaStartedAt, imported.DailyQuotaStartedAt)
+			assert.Equal(t, log.DailyQuotaAction, imported.DailyQuotaAction)
+			publicLog, err := common.Marshal(imported)
+			require.NoError(t, err)
+			assert.NotContains(t, string(publicLog), "daily_quota_")
 			var origin struct {
 				Root struct {
 					NodeName    string `json:"node_name"`

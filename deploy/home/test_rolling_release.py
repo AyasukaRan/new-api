@@ -16,6 +16,18 @@ import rolling_release as release
 import satellite_release as satellite
 
 
+@contextlib.contextmanager
+def root_owned_files():
+    actual_stat = release.os.fstat
+
+    def root_stat(descriptor):
+        metadata = actual_stat(descriptor)
+        return argparse.Namespace(st_mode=metadata.st_mode, st_uid=0)
+
+    with patch.object(release.os, 'fstat', side_effect=root_stat), patch.object(release.os, 'geteuid', return_value=0):
+        yield
+
+
 def app(image, identity, running=True):
     return {'Id': identity, 'Image': image, 'Config': {'Labels': {}, 'Env': ['A=one', 'B=two=three'],
             'Cmd': ['run', '--serve'], 'Healthcheck': {'Test': ['CMD', 'probe']}},
@@ -507,10 +519,13 @@ class RollingReleaseTests(unittest.TestCase):
 
     def test_candidate_environment_options_preserve_rollback(self):
         key = 'SUB2API_ALLOW_HTTP_MANAGEMENT'
-        for enabled, existing, sync_mode in ((False, None, None), (True, None, None),
-                                             (False, 'true', None), (True, 'false', None),
-                                             (False, None, 'new'), (True, None, 'rotate')):
-            with self.subTest(enabled=enabled, existing=existing, sync_mode=sync_mode), tempfile.TemporaryDirectory() as directory:
+        for enabled, existing, sync_mode, observability_mode in (
+                (False, None, None, None), (True, None, None, None),
+                (False, 'true', None, None), (True, 'false', None, None),
+                (False, None, 'new', None), (True, None, 'rotate', None),
+                (False, None, None, 'new'), (True, None, 'rotate', 'rotate')):
+            with self.subTest(enabled=enabled, existing=existing, sync_mode=sync_mode,
+                              observability_mode=observability_mode), tempfile.TemporaryDirectory() as directory, root_owned_files():
                 root = Path(directory)
                 old = app('old', 'old-container')
                 old['Config']['Env'].append('NODE_NAME=fixture')
@@ -525,6 +540,18 @@ class RollingReleaseTests(unittest.TestCase):
                     sync_path = root / 'satellite.env'
                     sync_path.write_text('SATELLITE_SYNC_NODES=' + sync_value + '\n')
                     sync_path.chmod(0o600)
+                observability_path = None
+                observability_values = {}
+                if observability_mode == 'rotate':
+                    old['Config']['Env'] += ['METRICS_TOKEN=' + 'old-token-' * 4,
+                                            'GRAFANA_UPSTREAM_URL=http://old-grafana:3000']
+                if observability_mode:
+                    observability_path = root / 'observability.env'
+                    observability_values = {'METRICS_TOKEN': 'new-token-' * 4,
+                                            'GRAFANA_UPSTREAM_URL': 'http://new-api-ran-grafana:3000'}
+                    observability_path.write_text(''.join(name + '=' + value + '\n'
+                                                          for name, value in observability_values.items()))
+                    observability_path.chmod(0o600)
                 old_env = release.environment(old['Config']['Env'])
                 original = {'name': 'fixture', 'services': {'new-api': {'environment': old_env, 'image': 'old'}}}
                 compose, env, template = (root / name for name in ('compose', 'env', 'template'))
@@ -533,7 +560,7 @@ class RollingReleaseTests(unittest.TestCase):
                 template.write_bytes(b'fixture')
                 args = argparse.Namespace(state=root / 'state.json', release=root / 'release/release.json', backup=root / 'backup.json',
                                           trusted_https_proxy=None, allow_http_sub2api_management=enabled,
-                                          satellite_sync_env=sync_path)
+                                          satellite_sync_env=sync_path, observability_env=observability_path)
                 raw_index = b'<html>fixture</html>'
                 dist = root / 'candidate/web/dist'
                 dist.mkdir(parents=True)
@@ -548,7 +575,10 @@ class RollingReleaseTests(unittest.TestCase):
                     state = release.initialize(args)
                 self.assertIs(state['allow_http_sub2api_management'], enabled)
                 self.assertEqual(state['satellite_sync_env'], {'path': str(sync_path), 'sha256': release.digest(sync_path)} if sync_path else None)
+                self.assertEqual(state['observability_env'], {'path': str(observability_path),
+                                 'sha256': release.digest(observability_path)} if observability_path else None)
                 self.assertNotIn('new-' * 12, json.dumps(state))
+                self.assertNotIn('new-token-' * 4, json.dumps(state))
                 self.assertEqual(release.read_json(compose), original)
                 self.assertEqual(env.read_bytes(), b'UNCHANGED=fixture\n')
                 flow = release.Rollout(args, state)
@@ -559,6 +589,8 @@ class RollingReleaseTests(unittest.TestCase):
                     self.assertEqual(saved.get(key), 'true' if enabled else existing)
                     self.assertEqual(saved.get('SATELLITE_SYNC_NODES'), sync_value if sync_mode else None)
                     self.assertEqual(saved.get('DASHBOARD_CONFIG_READ_ONLY'), 'true' if container_name == release.BRIDGE else None)
+                    for name, value in observability_values.items():
+                        self.assertEqual(saved[name], value)
                     candidate = copy.deepcopy(old)
                     candidate['Image'] = 'new'
                     candidate['Config']['Env'] = saved
@@ -572,6 +604,96 @@ class RollingReleaseTests(unittest.TestCase):
                     flow.ready(release.APP, old=True)
                 self.assertEqual(release.read_json(flow.private / 'app.before.json'), old)
                 self.assertEqual(release.read_json(flow.private / 'compose.before'), original)
+
+    def test_observability_environment_rejects_unsafe_files_and_values(self):
+        valid = 'METRICS_TOKEN=' + 'test-token-' * 4 + '\n'
+        grafana = 'GRAFANA_UPSTREAM_URL=http://new-api-ran-grafana:3000\n'
+        invalid = ['', grafana, 'METRICS_TOKEN=short\n', valid + valid,
+                   valid + 'SQL_DSN=forbidden\n', valid + grafana + grafana,
+                   valid + 'GRAFANA_UPSTREAM_URL=https://example.com\n',
+                   valid + 'GRAFANA_UPSTREAM_URL=http://new-api-ran-grafana:3000/\n',
+                   valid + '\n', valid.replace('\n', '\r\n'), valid.replace('test', 'te\x00st', 1),
+                   valid.replace('test', 'te\tst', 1), valid.replace('test', 'te\x7fst', 1),
+                   valid.replace('test', 'te\u2028st', 1), valid.replace('test', '${TOKEN}', 1)]
+        with tempfile.TemporaryDirectory() as directory, root_owned_files():
+            path = Path(directory) / 'observability.env'
+            for contents in invalid:
+                with self.subTest(contents=contents):
+                    path.write_text(contents)
+                    path.chmod(0o600)
+                    with self.assertRaises((RuntimeError, ValueError)):
+                        release.observability_environment(path, allow_grafana=True)
+            path.write_text(valid + grafana)
+            with self.assertRaisesRegex(RuntimeError, 'invalid_observability_environment'):
+                release.observability_environment(path)
+            values, binding = release.observability_environment(path, allow_grafana=True)
+            self.assertEqual(values['GRAFANA_UPSTREAM_URL'], 'http://new-api-ran-grafana:3000')
+            self.assertEqual(binding, {'path': str(path), 'sha256': release.digest(path)})
+            path.write_text(valid)
+            for mode in (0o644, 0o400, 0o1600):
+                path.chmod(mode)
+                with self.subTest(mode=mode), self.assertRaisesRegex(RuntimeError, 'unsafe_observability_environment_file'):
+                    release.observability_environment(path)
+            path.chmod(0o600)
+            with patch.object(release.os, 'fstat', return_value=argparse.Namespace(st_mode=path.stat().st_mode, st_uid=1000)):
+                with self.assertRaisesRegex(RuntimeError, 'unsafe_observability_environment_file'):
+                    release.observability_environment(path)
+            link = path.with_suffix('.link')
+            link.symlink_to(path)
+            with self.assertRaises(OSError):
+                release.observability_environment(link)
+            fifo = path.with_suffix('.fifo')
+            release.os.mkfifo(fifo, 0o600)
+            with self.assertRaisesRegex(RuntimeError, 'unsafe_observability_environment_file'):
+                release.observability_environment(fifo)
+            path.write_text('METRICS_TOKEN=' + 'a' * 16384)
+            with self.assertRaisesRegex(RuntimeError, 'observability_environment_too_large'):
+                release.observability_environment(path)
+
+    def test_observability_resume_binds_content_path_and_flag_on_both_nodes(self):
+        with tempfile.TemporaryDirectory() as directory, root_owned_files():
+            path = Path(directory) / 'observability.env'
+            contents = 'METRICS_TOKEN=' + 'test-token-' * 4 + '\n'
+            path.write_text(contents)
+            path.chmod(0o600)
+            _, binding = release.observability_environment(path)
+            duplicate = path.with_name('same-content.env')
+            duplicate.write_text(contents)
+            duplicate.chmod(0o600)
+            for flow_type in (release.Rollout, satellite.SatelliteRollout):
+                flow = object.__new__(flow_type)
+                flow.state = {'trusted_https_proxy': None, 'observability_env': binding}
+                flow.args = argparse.Namespace(trusted_https_proxy=None, allow_http_sub2api_management=False)
+                for selected in (None, duplicate, path):
+                    path.write_text(contents)
+                    if selected == path:
+                        path.write_text(contents.replace('test-token-', 'rotated-token-'))
+                    flow.args.observability_env = selected
+                    with self.subTest(flow=flow_type.__name__, selected=selected), \
+                            self.assertRaisesRegex(RuntimeError, 'observability_environment_changed'):
+                        flow.guard()
+                flow.state['observability_env'] = None
+                with self.assertRaisesRegex(RuntimeError, 'observability_environment_changed'):
+                    flow.guard()
+
+    def test_observability_cli_preflight_does_not_create_files(self):
+        with tempfile.TemporaryDirectory() as directory, root_owned_files():
+            root = Path(directory)
+            path = root / 'observability.env'
+            path.write_text('METRICS_TOKEN=' + 'test-token-' * 4 + '\n')
+            path.chmod(0o600)
+            with patch.object(release, 'preflight', return_value=(None, None, None, {})), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(release.main(['--release', str(root / 'release.json'), '--backup', str(root / 'backup.json'),
+                                              '--state', str(root / 'state.json'), '--observability-env', str(path)]), 0)
+            with patch.object(satellite.os, 'geteuid', return_value=0), \
+                    patch.object(satellite, 'prepare', return_value={'bootstrap': False, 'old': {'version': 'old'},
+                                                                   'new': {'version': 'new'}}) as prepare, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                satellite.main(['--image', 'new', '--commit', 'a' * 40, '--version', 'ran-aaaaaaaaa',
+                                '--state', str(root / 'state.json'), '--observability-env', str(path)])
+                self.assertEqual(prepare.call_args.args[0].observability_env, path)
+            self.assertEqual(list(root.iterdir()), [path])
 
     def test_satellite_environment_rejects_extra_keys_weak_secrets_and_unsafe_files(self):
         secret = 'test-secret-' * 4
@@ -882,6 +1004,54 @@ class SatelliteReleaseTests(unittest.TestCase):
         self.assertEqual(config['HostConfig'], old['HostConfig'])
         self.assertEqual(config['Healthcheck']['Test'][-1], 'http://127.0.0.1:3001/api/status')
         self.assertNotIn('com.docker.compose.project', config['Labels'])
+
+    def test_satellite_observability_candidate_compose_and_rollback_agree(self):
+        for mode in ('preserve', 'new', 'rotate'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory, root_owned_files():
+                root = Path(directory)
+                old = self.runtime()
+                if mode != 'new':
+                    old['Config']['Env'].append('METRICS_TOKEN=' + 'old-token-' * 4)
+                before = release.environment(old['Config']['Env'])
+                original = {'services': {'app': {'environment': before, 'healthcheck': {'test': []},
+                                                 'image': 'old', 'container_name': 'old'}}}
+                (root / 'app.before.json').write_bytes(release.json_bytes(old))
+                (root / 'compose.before.json').write_bytes(release.json_bytes(original))
+                path = None
+                if mode != 'preserve':
+                    path = root / 'observability.env'
+                    path.write_text('METRICS_TOKEN=' + 'new-token-' * 4 + '\n')
+                    path.chmod(0o600)
+                values, binding = release.observability_environment(path)
+                flow = object.__new__(satellite.SatelliteRollout)
+                flow.private, flow.args = root, argparse.Namespace(state=root / 'state.json', observability_env=path)
+                old_target = {'name': 'old', 'id': 'old-id', 'image_id': 'old', 'slot': 'blue', 'version': 'old'}
+                new_target = {'name': 'new', 'id': 'new-id', 'image_id': 'new', 'slot': 'green', 'version': 'new'}
+                flow.state = {'old': old_target, 'new': new_target, 'observability_env': binding}
+                config = satellite.candidate_config(old, 'new', 'green', flow.args.state, flow.observability_values())
+                candidate = copy.deepcopy(old)
+                candidate.update(Id='new-id', Image='new')
+                candidate['Config']['Env'] = config['Env']
+                flow.item = lambda target: candidate if target['id'] == 'new-id' else old
+                expected = dict(before, PORT='3001', SATELLITE_DIRECT_UPSTREAM='true', **values)
+                self.assertEqual(release.environment(config['Env']), expected)
+                with patch.object(satellite.edge_switch, 'status', return_value=True), \
+                        patch.object(satellite, 'APP_COMPOSE', root / 'compose.active.json'), \
+                        patch.object(satellite, 'REGISTRY', root / 'active.json'):
+                    self.assertTrue(flow.ready(new_target))
+                    flow.record_active(new_target)
+                    saved = release.read_json(root / 'compose.active.json')['services']['app']['environment']
+                    self.assertEqual(saved, expected)
+                    candidate['Config']['Env'] = dict(expected, METRICS_TOKEN='wrong-token-' * 4)
+                    with self.assertRaisesRegex(RuntimeError, 'application_configuration_changed'):
+                        flow.ready(new_target)
+                    self.assertTrue(flow.ready(old_target))
+                    flow.record_active(old_target)
+                    restored = release.read_json(root / 'compose.active.json')['services']['app']['environment']
+                    self.assertEqual(restored, before)
+                self.assertEqual(release.read_json(root / 'app.before.json'), old)
+                self.assertEqual(release.read_json(root / 'compose.before.json'), original)
+                self.assertNotIn('new-token-' * 4, json.dumps(flow.state))
 
     def test_satellite_parallel_release_requires_local_postgresql(self):
         for dsn in ('file:main.db', 'root:secret@tcp(localhost)/main', 'postgres://host.example/main'):

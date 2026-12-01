@@ -161,12 +161,13 @@ func TestJSONColumnDatabaseRoundTrip(t *testing.T) {
 			other, err := common.Marshal(map[string]any{"content": "<tag>图片", "id": json.Number("9007199254740993")})
 			require.NoError(t, err)
 			current := row{
-				Name:        "current",
-				Info:        ChannelInfo{IsMultiKey: true, MultiKeySize: 2, MultiKeyStatusList: map[int]int{0: 1, 1: 0}},
-				Properties:  Properties{Input: "<p>图片</p>"},
-				PrivateData: TaskPrivateData{UpstreamTaskID: "upstream-1", PluginState: json.RawMessage(payload)},
-				Payload:     JSONValue(payload),
-				Other:       string(other),
+				Name:       "current",
+				Info:       ChannelInfo{IsMultiKey: true, MultiKeySize: 2, MultiKeyStatusList: map[int]int{0: 1, 1: 0}},
+				Properties: Properties{Input: "<p>图片</p>"},
+				PrivateData: TaskPrivateData{UpstreamTaskID: "upstream-1", PluginState: json.RawMessage(payload),
+					Execution: &TaskExecutionSnapshot{RequestID: "daily-task-request", RequestStartedAt: 1796054399}},
+				Payload: JSONValue(payload),
+				Other:   string(other),
 			}
 			require.NoError(t, table.Create(&current).Error)
 			for _, name := range []string{"legacy", "current"} {
@@ -176,6 +177,11 @@ func TestJSONColumnDatabaseRoundTrip(t *testing.T) {
 					assert.Equal(t, current.Info, got.Info)
 					assert.Equal(t, current.Properties, got.Properties)
 					assert.Equal(t, "upstream-1", got.PrivateData.UpstreamTaskID)
+					if name == "current" {
+						assert.Equal(t, current.PrivateData.Execution, got.PrivateData.Execution)
+					} else {
+						assert.Nil(t, got.PrivateData.Execution, "legacy tasks do not acquire an invented request starting time")
+					}
 					assert.JSONEq(t, payload, string(got.PrivateData.PluginState))
 					assert.Equal(t, logData, got.Other)
 					var decoded struct {

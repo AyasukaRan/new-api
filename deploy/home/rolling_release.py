@@ -115,6 +115,35 @@ def satellite_sync_environment(path):
         'path': str(path), 'sha256': hashlib.sha256(raw).hexdigest()}
 
 
+def observability_environment(path, allow_grafana=False):
+    if path is None:
+        return {}, None
+    path = Path(path).absolute()
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(descriptor, 'rb') as stream:
+        metadata = os.fstat(stream.fileno())
+        check(stat.S_ISREG(metadata.st_mode) and stat.S_IMODE(metadata.st_mode) == 0o600
+              and metadata.st_uid == 0, 'unsafe_observability_environment_file')
+        raw = stream.read(16385)
+    check(len(raw) <= 16384, 'observability_environment_too_large')
+    text = raw.decode('ascii')
+    check(all(char == '\n' or 32 <= ord(char) < 127 for char in text),
+          'invalid_observability_environment')
+    values = {}
+    allowed = {'METRICS_TOKEN', 'GRAFANA_UPSTREAM_URL'} if allow_grafana else {'METRICS_TOKEN'}
+    for line in text.splitlines():
+        key, separator, value = line.partition('=')
+        check(separator and key in allowed and key not in values, 'invalid_observability_environment')
+        values[key] = value
+    # Common random-token encodings also avoid Compose's dollar interpolation.
+    check(re.fullmatch(r'[A-Za-z0-9_+/=-]{32,}', values.get('METRICS_TOKEN', '')),
+          'invalid_metrics_token')
+    if 'GRAFANA_UPSTREAM_URL' in values:
+        check(values['GRAFANA_UPSTREAM_URL'] == 'http://new-api-ran-grafana:3000',
+              'invalid_grafana_upstream')
+    return values, {'path': str(path), 'sha256': hashlib.sha256(raw).hexdigest()}
+
+
 def runtime_fingerprint(info):
     config_keys = ('Env', 'Entrypoint', 'Cmd', 'WorkingDir', 'User', 'ExposedPorts', 'Healthcheck', 'StopSignal')
     host_keys = ('Binds', 'PortBindings', 'RestartPolicy', 'NetworkMode', 'LogConfig', 'NanoCpus',
@@ -383,6 +412,8 @@ class Rollout:
               'http_sub2api_management_changed')
         _, sync_binding = satellite_sync_environment(getattr(self.args, 'satellite_sync_env', None))
         check(self.state.get('satellite_sync_env') == sync_binding, 'satellite_sync_environment_changed')
+        _, observability_binding = observability_environment(getattr(self.args, 'observability_env', None), allow_grafana=True)
+        check(self.state.get('observability_env') == observability_binding, 'observability_environment_changed')
         check(digest(self.args.release) == self.state['release_sha256']
               and digest(self.args.backup) == self.state['backup_sha256'], 'receipt_changed')
         check(digest(self.args.release.parent / 'gates.json') == self.state['gates_sha256']
@@ -420,6 +451,10 @@ class Rollout:
             sync_values, sync_binding = satellite_sync_environment(getattr(self.args, 'satellite_sync_env', None))
             check(self.state.get('satellite_sync_env') == sync_binding, 'satellite_sync_environment_changed')
             values.update(sync_values)
+            observability_values, observability_binding = observability_environment(
+                getattr(self.args, 'observability_env', None), allow_grafana=True)
+            check(self.state.get('observability_env') == observability_binding, 'observability_environment_changed')
+            values.update(observability_values)
             if self.state.get('trusted_https_proxy'):
                 values['SUB2API_TRUSTED_HTTPS_PROXIES'] = self.state['trusted_https_proxy']
             if self.state.get('allow_http_sub2api_management'):
@@ -665,10 +700,13 @@ class Rollout:
 
 def initialize(args):
     sync_values, sync_binding = satellite_sync_environment(getattr(args, 'satellite_sync_env', None))
+    observability_values, observability_binding = observability_environment(
+        getattr(args, 'observability_env', None), allow_grafana=True)
     release, original, app, state = preflight(args.release, args.backup)
     state['trusted_https_proxy'] = args.trusted_https_proxy
     state['allow_http_sub2api_management'] = args.allow_http_sub2api_management
     state['satellite_sync_env'] = sync_binding
+    state['observability_env'] = observability_binding
     private = args.state.with_suffix('.private')
     private.mkdir(mode=0o700)
     for name, content in {'compose.before': original, 'env.before': ENV.read_bytes(), 'app.before.json': json_bytes(app),
@@ -682,6 +720,7 @@ def initialize(args):
     values = environment(service['environment'])
     values['AUTH_CACHE_LEGACY_FENCE_KEYS'] = 'true'
     values.update(sync_values)
+    values.update(observability_values)
     if args.trusted_https_proxy:
         values['SUB2API_TRUSTED_HTTPS_PROXIES'] = args.trusted_https_proxy
     if args.allow_http_sub2api_management:
@@ -724,12 +763,15 @@ def main(argv=None):
                         help='Explicitly allow Sub2API management over HTTP in the new home app and bridge')
     parser.add_argument('--satellite-sync-env', type=Path,
                         help='Owner-only 0600 file containing only SATELLITE_SYNC_NODES for the new app and bridge')
+    parser.add_argument('--observability-env', type=Path,
+                        help='Root-owned 0600 file with METRICS_TOKEN and optional fixed GRAFANA_UPSTREAM_URL')
     args = parser.parse_args(argv)
     args.release, args.backup, args.state = args.release.resolve(), args.backup.resolve(), args.state.resolve()
     os.umask(0o077)
     try:
         check(0 < args.drain_timeout <= 30, 'invalid_drain_timeout')
         satellite_sync_environment(args.satellite_sync_env)
+        observability_environment(args.observability_env, allow_grafana=True)
         if args.trusted_https_proxy is not None:
             edge_ip = inspect(EDGE)['NetworkSettings']['Networks'][NETWORK]['IPAddress']
             check(args.trusted_https_proxy == edge_ip + '/32', 'untrusted_https_proxy')

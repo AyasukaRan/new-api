@@ -1,0 +1,171 @@
+package perfmetrics
+
+import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"math"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/QuantumNous/new-api/common"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+)
+
+// Metrics stay in memory on the relay path. Prometheus pulls them independently
+// of database flushing, the dashboard, and satellite log/trace synchronization.
+type prometheusMetrics struct {
+	registry   *prometheus.Registry
+	handler    http.Handler
+	secret     [32]byte
+	mu         sync.Mutex
+	series     map[[2]string]struct{}
+	active     prometheus.Gauge
+	started    prometheus.Counter
+	requests   *prometheus.CounterVec
+	attempts   *prometheus.CounterVec
+	latency    *prometheus.HistogramVec
+	ttft       *prometheus.HistogramVec
+	generation *prometheus.CounterVec
+	output     *prometheus.CounterVec
+	tokens     *prometheus.CounterVec
+	cache      *prometheus.CounterVec
+	tasks      *prometheus.CounterVec
+	billed     *prometheus.CounterVec
+	refunded   *prometheus.CounterVec
+}
+
+var exportedMetrics *prometheusMetrics
+
+func newPrometheusMetrics(secret string) *prometheusMetrics {
+	labels := []string{"model", "channel"}
+	p := &prometheusMetrics{
+		registry: prometheus.NewRegistry(), secret: sha256.Sum256([]byte(secret)), series: make(map[[2]string]struct{}),
+		active:     prometheus.NewGauge(prometheus.GaugeOpts{Name: "new_api_requests_active", Help: "Logical synchronous requests currently running, including retry time."}),
+		started:    prometheus.NewCounter(prometheus.CounterOpts{Name: "new_api_requests_started_total", Help: "Logical synchronous requests admitted to the relay."}),
+		requests:   prometheus.NewCounterVec(prometheus.CounterOpts{Name: "new_api_requests_total", Help: "Completed logical requests by health outcome; ignored includes client cancellations and business rejections."}, []string{"model", "channel", "outcome"}),
+		attempts:   prometheus.NewCounterVec(prometheus.CounterOpts{Name: "new_api_upstream_attempts_total", Help: "Observed upstream attempts including retries, excluding channel tests."}, []string{"model", "channel", "outcome"}),
+		latency:    prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "new_api_request_duration_seconds", Help: "End-to-end logical request duration for observed health results.", Buckets: []float64{.05, .1, .25, .5, 1, 2, 3, 5, 8, 13, 20, 30, 45, 60, 90, 120, 180, 300, 600, 1200, 3600}}, labels),
+		ttft:       prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "new_api_ttft_seconds", Help: "Measured time to first output on streaming requests; absent when unmeasured.", Buckets: []float64{.05, .1, .2, .35, .5, .75, 1, 1.5, 2, 3, 5, 8, 13, 20, 30, 45, 60, 90, 120, 300}}, labels),
+		generation: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "new_api_generation_seconds_total", Help: "Measured generation time paired with new_api_generated_tokens_total, excluding unmeasured TTFT."}, labels),
+		output:     prometheus.NewCounterVec(prometheus.CounterOpts{Name: "new_api_generated_tokens_total", Help: "Output tokens of successful measured generations, for weighted generation throughput."}, labels),
+		tokens:     prometheus.NewCounterVec(prometheus.CounterOpts{Name: "new_api_tokens_total", Help: "Upstream usage tokens recorded during settlement, including cached input in the input total."}, []string{"model", "channel", "direction"}),
+		cache:      prometheus.NewCounterVec(prometheus.CounterOpts{Name: "new_api_cache_tokens_total", Help: "Cache tokens within input usage; only reported write durations are labelled."}, []string{"model", "channel", "kind", "ttl"}),
+		tasks:      prometheus.NewCounterVec(prometheus.CounterOpts{Name: "new_api_tasks_total", Help: "Asynchronous tasks observed at their terminal transition, separate from synchronous requests."}, []string{"model", "channel", "outcome"}),
+		billed:     prometheus.NewCounterVec(prometheus.CounterOpts{Name: "new_api_billed_quota_total", Help: "User billed quota units observed during settlement, not upstream cost."}, labels),
+		refunded:   prometheus.NewCounterVec(prometheus.CounterOpts{Name: "new_api_refunded_quota_total", Help: "Negative quota adjustments observed during settlement, represented as positive refunded units."}, labels),
+	}
+	p.registry.MustRegister(p.active, p.started, p.requests, p.attempts, p.latency, p.ttft, p.generation, p.output, p.tokens, p.cache, p.tasks, p.billed, p.refunded,
+		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "new_api_quota_per_usd", Help: "Configured quota units per billing USD."}, func() float64 { return common.QuotaPerUnit }))
+	p.handler = promhttp.HandlerFor(p.registry, promhttp.HandlerOpts{MaxRequestsInFlight: 2})
+	return p
+}
+
+// A malicious/model-discovery client must not create unbounded series. Once
+// full, extra model/channel pairs share an explicitly named overflow series.
+func (p *prometheusMetrics) labels(modelName string, channel int) []string {
+	if len(modelName) > 128 {
+		modelName = "other"
+	}
+	key := [2]string{modelName, strconv.Itoa(channel)}
+	p.mu.Lock()
+	if _, exists := p.series[key]; !exists {
+		if len(p.series) >= 128 {
+			key = [2]string{"other", "other"}
+		} else {
+			p.series[key] = struct{}{}
+		}
+	}
+	p.mu.Unlock()
+	return key[:]
+}
+
+func (p *prometheusMetrics) recordResult(sample Sample, outcome Outcome) {
+	labels := p.labels(sample.Model, sample.ChannelID)
+	p.requests.WithLabelValues(labels[0], labels[1], string(outcome)).Inc()
+	if outcome == OutcomeIgnored {
+		return
+	}
+	p.latency.WithLabelValues(labels...).Observe(float64(max(int64(0), sample.LatencyMs)) / 1000)
+	if sample.HasTtft && sample.TtftMs >= 0 && sample.TtftMs <= sample.LatencyMs {
+		p.ttft.WithLabelValues(labels...).Observe(float64(sample.TtftMs) / 1000)
+		if outcome == OutcomeSuccess && sample.OutputTokens > 0 && sample.LatencyMs > sample.TtftMs {
+			p.output.WithLabelValues(labels...).Add(float64(sample.OutputTokens))
+			p.generation.WithLabelValues(labels...).Add(float64(sample.LatencyMs-sample.TtftMs) / 1000)
+		}
+	}
+}
+
+func (p *prometheusMetrics) recordUsage(modelName string, channel int, input, output int64) {
+	labels := p.labels(modelName, channel)
+	p.tokens.WithLabelValues(labels[0], labels[1], "input").Add(float64(max(int64(0), input)))
+	p.tokens.WithLabelValues(labels[0], labels[1], "output").Add(float64(max(int64(0), output)))
+}
+
+// RecordBilledQuota observes a successful financial mutation at its originating
+// node. Settlement retries, satellite imports and history backfills must not
+// call it again. A negative delta represents a refund/settlement correction.
+func RecordBilledQuota(modelName string, channelID int, delta int) {
+	p := exportedMetrics
+	if p == nil {
+		return
+	}
+	labels := p.labels(modelName, channelID)
+	// Initialize both series so a real zero refund is distinct from missing data.
+	billed, refunded := p.billed.WithLabelValues(labels...), p.refunded.WithLabelValues(labels...)
+	if delta >= 0 {
+		billed.Add(float64(delta))
+	} else {
+		refunded.Add(math.Abs(float64(delta)))
+	}
+}
+
+// RecordCacheUsage keeps cache components separate and normalizes Anthropic's
+// exclusive ordinary-input count for monitoring, without changing settlement.
+func RecordCacheUsage(info *relaycommon.RelayInfo, read, write, write5m, write1h, write12h int, exclusiveInput bool) {
+	p := exportedMetrics
+	if p == nil || info == nil || info.IsChannelTest {
+		return
+	}
+	labels := p.labels(info.OriginModelName, info.GetChannelID())
+	readCount := float64(max(0, read))
+	known := float64(max(0, write5m)) + float64(max(0, write1h)) + float64(max(0, write12h))
+	writeCount := max(float64(max(0, write)), known)
+	p.cache.WithLabelValues(labels[0], labels[1], "read", "").Add(readCount)
+	for _, part := range []struct {
+		ttl   string
+		count float64
+	}{{"5m", float64(max(0, write5m))}, {"1h", float64(max(0, write1h))}, {"12h", float64(max(0, write12h))}, {"", writeCount - known}} {
+		if part.count > 0 {
+			p.cache.WithLabelValues(labels[0], labels[1], "write", part.ttl).Add(part.count)
+		}
+	}
+	if exclusiveInput {
+		p.tokens.WithLabelValues(labels[0], labels[1], "input").Add(readCount + writeCount)
+	}
+}
+
+// ServePrometheus never accepts application API keys, browser cookies or query
+// credentials. The dedicated random token is carried only over a local tunnel.
+func ServePrometheus(w http.ResponseWriter, r *http.Request) {
+	p := exportedMetrics
+	if p == nil || len(strings.TrimSpace(os.Getenv("METRICS_TOKEN"))) < 32 {
+		http.NotFound(w, r)
+		return
+	}
+	raw, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	provided := sha256.Sum256([]byte(raw))
+	if !ok || subtle.ConstantTimeCompare(provided[:], p.secret[:]) != 1 {
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	p.handler.ServeHTTP(w, r)
+}

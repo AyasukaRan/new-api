@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"os"
 	"sort"
 	"sync"
 	"time"
@@ -35,6 +36,9 @@ const recentSuccessSampleLimit = 24
 const recentSuccessHistoryHours = 7 * 24
 
 func Init() {
+	if secret := os.Getenv("METRICS_TOKEN"); len(secret) >= 32 {
+		exportedMetrics = newPrometheusMetrics(secret)
+	}
 	gatewayLoad.start()
 	liveMetrics.start()
 	go flushLoop()
@@ -44,6 +48,9 @@ func Init() {
 // boundary and publishes the final availability result after all retries.
 func RecordRelayResult(ctx context.Context, info *relaycommon.RelayInfo, apiErr *types.NewAPIError) {
 	outcome := ClassifyRelayOutcome(ctx, info, apiErr)
+	if exportedMetrics != nil && info != nil && !info.IsChannelTest {
+		exportedMetrics.recordResult(RelaySample(info, outcome == OutcomeSuccess, info.PerformanceOutputTokens), outcome)
+	}
 	if outcome == OutcomeIgnored {
 		return
 	}
@@ -93,6 +100,9 @@ func RecordChannelUsage(info *relaycommon.RelayInfo, inputTokens, outputTokens, 
 	if info == nil || info.IsChannelTest {
 		return
 	}
+	if exportedMetrics != nil {
+		exportedMetrics.recordUsage(info.OriginModelName, info.GetChannelID(), inputTokens, outputTokens)
+	}
 	sample := ChannelAttemptSample(info, info.GetChannelID(), true, time.Now())
 	sample.InputTokens = inputTokens
 	sample.OutputTokens = outputTokens
@@ -103,6 +113,14 @@ func RecordChannelUsage(info *relaycommon.RelayInfo, inputTokens, outputTokens, 
 func RecordChannelAttempt(info *relaycommon.RelayInfo, channelID int, success bool) {
 	if info == nil || info.IsChannelTest {
 		return
+	}
+	if exportedMetrics != nil {
+		labels := exportedMetrics.labels(info.OriginModelName, channelID)
+		outcome := "failure"
+		if success {
+			outcome = "success"
+		}
+		exportedMetrics.attempts.WithLabelValues(labels[0], labels[1], outcome).Inc()
 	}
 	RecordChannelSample(ChannelAttemptSample(info, channelID, success, time.Now()), SourceRequest)
 }
@@ -185,6 +203,14 @@ func RecordTaskResult(task *model.Task, result *relaycommon.TaskInfo) {
 	}
 	Record(sample)
 	if task.PrivateData.TrackTerminalMetric {
+		if exportedMetrics != nil {
+			labels := exportedMetrics.labels(sample.Model, sample.ChannelID)
+			outcome := "failure"
+			if sample.Success {
+				outcome = "success"
+			}
+			exportedMetrics.tasks.WithLabelValues(labels[0], labels[1], outcome).Inc()
+		}
 		RecordChannelSample(sample, sourceTaskResult)
 	}
 }
@@ -230,6 +256,10 @@ func RecordImmediateTaskResult(info *relaycommon.RelayInfo, result *relaycommon.
 		sample.GenerationMs = sample.LatencyMs
 	}
 	Record(sample)
+	if exportedMetrics != nil {
+		labels := exportedMetrics.labels(sample.Model, sample.ChannelID)
+		exportedMetrics.tasks.WithLabelValues(labels[0], labels[1], "success").Inc()
+	}
 	RecordChannelSample(sample, sourceTaskResult)
 }
 

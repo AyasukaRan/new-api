@@ -633,8 +633,12 @@ func GetUserModels(c *gin.Context) {
 }
 
 func UpdateUser(c *gin.Context) {
-	var updatedUser model.User
-	err := common.DecodeJson(c.Request.Body, &updatedUser)
+	var request struct {
+		model.User
+		DailyQuotaLimit *int `json:"daily_quota_limit"`
+	}
+	err := common.DecodeJson(c.Request.Body, &request)
+	updatedUser := request.User
 	if err != nil || updatedUser.Id == 0 {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
@@ -653,6 +657,14 @@ func UpdateUser(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	updatedUser.DailyQuotaLimit = originUser.DailyQuotaLimit
+	if request.DailyQuotaLimit != nil {
+		if *request.DailyQuotaLimit < 0 || *request.DailyQuotaLimit > common.MaxWalletQuota {
+			common.ApiErrorT(c, "Daily billing limit must be a non-negative quota")
+			return
+		}
+		updatedUser.DailyQuotaLimit = *request.DailyQuotaLimit
+	}
 	if updatedUser.Role != common.RoleGuestUser && updatedUser.Role != originUser.Role {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
@@ -668,6 +680,9 @@ func UpdateUser(c *gin.Context) {
 		"username": originUser.Username,
 		"id":       updatedUser.Id,
 	}
+	if request.DailyQuotaLimit != nil {
+		auditParams["daily_quota_limit"] = *request.DailyQuotaLimit
+	}
 	// Resetting a password or rewriting the admin permission matrix changes what
 	// the managed account can do or who can sign in to it.
 	if updatePassword || updatedUser.AdminPermissions != nil {
@@ -681,7 +696,7 @@ func UpdateUser(c *gin.Context) {
 	}
 	authzTouched := false
 	if err := model.DB.Transaction(func(tx *gorm.DB) error {
-		if err := updatedUser.EditWithTx(tx, updatePassword); err != nil {
+		if err := updatedUser.EditWithTx(tx, updatePassword, request.DailyQuotaLimit); err != nil {
 			return err
 		}
 		touched, err := updateAdminPermissionsForUserInTx(c, tx, updatedUser.Id, originUser.Role, updatedUser.AdminPermissions)
