@@ -44,6 +44,7 @@ import { Input } from '@/components/ui/input'
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
@@ -57,6 +58,7 @@ import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
 import {
+  PROMPT_MATCH_LABELS,
   SOURCE_MATCH_LABELS,
   parseRequestSourceRules,
   requestSourceRulesSchema,
@@ -69,6 +71,10 @@ function SourceRuleFields(props: { index: number }) {
   const { t } = useTranslation()
   const form = useFormContext<RequestSourceRulesValues>()
   const conditions = useFieldArray({
+    control: form.control,
+    name: `rules.${props.index}.conditions`,
+  })
+  const conditionValues = useWatch({
     control: form.control,
     name: `rules.${props.index}.conditions`,
   })
@@ -104,105 +110,163 @@ function SourceRuleFields(props: { index: number }) {
           )}
         />
       </div>
-      {conditions.fields.map((condition, index) => (
-        <div
-          key={condition.id}
-          role='group'
-          aria-label={t('Source match condition')}
-          className='bg-muted/20 grid min-w-0 gap-3 rounded-lg border p-3 lg:grid-cols-2'
-        >
-          <FormField
-            control={form.control}
-            name={`rules.${props.index}.conditions.${index}.header`}
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('HTTP header name')}</FormLabel>
-                <FormControl>
-                  <Input {...field} placeholder='User-Agent' />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-          <FormField
-            control={form.control}
-            name={`rules.${props.index}.conditions.${index}.match`}
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Header match mode')}</FormLabel>
-                <Select
-                  value={field.value}
-                  onValueChange={(value) =>
-                    value !== null && field.onChange(value)
-                  }
-                  items={Object.entries(SOURCE_MATCH_LABELS).map(
-                    ([value, label]) => ({
-                      value,
-                      label: t(label),
-                    })
-                  )}
-                >
-                  <FormControl>
-                    <SelectTrigger className='w-full'>
-                      <SelectValue />
-                    </SelectTrigger>
-                  </FormControl>
-                  <SelectContent>
-                    {Object.entries(SOURCE_MATCH_LABELS).map(
-                      ([value, label]) => (
-                        <SelectItem key={value} value={value}>
-                          {t(label)}
-                        </SelectItem>
-                      )
-                    )}
-                  </SelectContent>
-                </Select>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-          <FormField
-            control={form.control}
-            name={`rules.${props.index}.conditions.${index}.value`}
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Header match value')}</FormLabel>
-                <FormControl>
-                  <Input {...field} />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-          <div className='flex items-center justify-between gap-3'>
+      {conditions.fields.map((condition, index) => {
+        const prompt = conditionValues[index]?.source === 'system_prompt'
+        const matchLabels = prompt ? PROMPT_MATCH_LABELS : SOURCE_MATCH_LABELS
+        return (
+          <div
+            key={condition.id}
+            role='group'
+            aria-label={t('Source match condition')}
+            className='bg-muted/20 grid min-w-0 gap-3 rounded-lg border p-3 lg:grid-cols-2'
+          >
             <FormField
               control={form.control}
-              name={`rules.${props.index}.conditions.${index}.case_sensitive`}
+              name={`rules.${props.index}.conditions.${index}.source`}
               render={({ field }) => (
-                <FormItem className='flex items-center gap-2'>
-                  <FormControl>
-                    <Switch
-                      checked={field.value}
-                      onCheckedChange={field.onChange}
-                    />
-                  </FormControl>
-                  <FormLabel>{t('Case-sensitive match')}</FormLabel>
+                <FormItem>
+                  <FormLabel>{t('Match input')}</FormLabel>
+                  <Select
+                    value={field.value || 'header'}
+                    onValueChange={(value) => {
+                      if (value !== 'header' && value !== 'system_prompt') {
+                        return
+                      }
+                      field.onChange(value)
+                      form.setValue(
+                        `rules.${props.index}.conditions.${index}.header`,
+                        value === 'system_prompt' ? undefined : 'User-Agent',
+                        { shouldDirty: true, shouldValidate: true }
+                      )
+                    }}
+                    items={[
+                      { value: 'header', label: t('HTTP header') },
+                      { value: 'system_prompt', label: t('System prompt') },
+                    ]}
+                  >
+                    <FormControl>
+                      <SelectTrigger className='w-full'>
+                        <SelectValue />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      <SelectGroup>
+                        <SelectItem value='header'>
+                          {t('HTTP header')}
+                        </SelectItem>
+                        <SelectItem value='system_prompt'>
+                          {t('System prompt')}
+                        </SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                  <FormMessage />
                 </FormItem>
               )}
             />
-            <Button
-              type='button'
-              variant='ghost'
-              size='icon-sm'
-              disabled={conditions.fields.length <= 1}
-              aria-label={t('Remove condition')}
-              onClick={() => conditions.remove(index)}
-            >
-              <Trash2 aria-hidden />
-            </Button>
+            {!prompt && (
+              <FormField
+                control={form.control}
+                name={`rules.${props.index}.conditions.${index}.header`}
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('HTTP header name')}</FormLabel>
+                    <FormControl>
+                      <Input
+                        {...field}
+                        value={field.value || ''}
+                        placeholder='User-Agent'
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            )}
+            <FormField
+              control={form.control}
+              name={`rules.${props.index}.conditions.${index}.match`}
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>
+                    {prompt ? t('Prompt match mode') : t('Header match mode')}
+                  </FormLabel>
+                  <Select
+                    value={field.value}
+                    onValueChange={(value) =>
+                      value !== null && field.onChange(value)
+                    }
+                    items={Object.entries(matchLabels).map(
+                      ([value, label]) => ({
+                        value,
+                        label: t(label),
+                      })
+                    )}
+                  >
+                    <FormControl>
+                      <SelectTrigger className='w-full'>
+                        <SelectValue />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      <SelectGroup>
+                        {Object.entries(matchLabels).map(([value, label]) => (
+                          <SelectItem key={value} value={value}>
+                            {t(label)}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name={`rules.${props.index}.conditions.${index}.value`}
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>
+                    {prompt ? t('Prompt match value') : t('Header match value')}
+                  </FormLabel>
+                  <FormControl>
+                    <Input {...field} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <div className='flex items-center justify-between gap-3'>
+              <FormField
+                control={form.control}
+                name={`rules.${props.index}.conditions.${index}.case_sensitive`}
+                render={({ field }) => (
+                  <FormItem className='flex items-center gap-2'>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                    <FormLabel>{t('Case-sensitive match')}</FormLabel>
+                  </FormItem>
+                )}
+              />
+              <Button
+                type='button'
+                variant='ghost'
+                size='icon-sm'
+                disabled={conditions.fields.length <= 1}
+                aria-label={t('Remove condition')}
+                onClick={() => conditions.remove(index)}
+              >
+                <Trash2 aria-hidden />
+              </Button>
+            </div>
           </div>
-        </div>
-      ))}
+        )
+      })}
       <Button
         type='button'
         variant='outline'

@@ -982,7 +982,7 @@ func TestSatelliteSyncRequiresScopedFreshSignedRequests(t *testing.T) {
 
 func TestSatelliteSyncCompressedQueues(t *testing.T) {
 	setupSecurityEnrollmentTest(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.SatelliteSyncNonce{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.SatelliteSyncNonce{}, &model.SystemInstance{}))
 	require.NoError(t, model.LOG_DB.AutoMigrate(&model.RequestTrace{}, &model.SatelliteLogReceipt{}))
 	t.Setenv("SATELLITE_ROLE", "primary")
 	secret := strings.Repeat("test-secret-", 4)
@@ -996,6 +996,11 @@ func TestSatelliteSyncCompressedQueues(t *testing.T) {
 		status, acknowledged    int
 	}
 	cases := []syncCase{
+		{"heartbeat does not export configuration", `{"version":1,"mode":"heartbeat","instance":{"schema_version":1,"node":{"name":"test-us2"},"role":{"is_satellite":true},"runtime":{"started_at":1},"satellite_sync":{"updated_at":100,"logs":{"updated_at":90,"last_transfer_at_ms":85001},"traces":{"updated_at":99,"active":true,"last_started_at_ms":99002}}}}`, "gzip", http.StatusOK, 0},
+		{"heartbeat requires identity", `{"version":1,"mode":"heartbeat"}`, "gzip", http.StatusBadRequest, 0},
+		{"heartbeat cannot mutate accounting", `{"version":1,"mode":"heartbeat","instance":{},"accounting":[{}]}`, "gzip", http.StatusBadRequest, 0},
+		{"heartbeat cannot deliver events", `{"version":1,"mode":"heartbeat","instance":{},"events":[{"kind":"log"}]}`, "gzip", http.StatusBadRequest, 0},
+		{"heartbeat cannot change identity", `{"version":1,"mode":"heartbeat","instance":{"schema_version":1,"node":{"name":"other-node"},"role":{"is_satellite":true},"runtime":{"started_at":1}}}`, "gzip", http.StatusBadRequest, 0},
 		{"logs do not export configuration", `{"version":1,"mode":"logs"}`, "gzip", http.StatusOK, 0},
 		{"traces do not export configuration", `{"version":1,"mode":"traces"}`, "gzip", http.StatusOK, 0},
 		{"uncompressed peer", `{"version":1,"mode":"logs"}`, "", http.StatusOK, 0},
@@ -1076,6 +1081,17 @@ func TestSatelliteSyncCompressedQueues(t *testing.T) {
 			require.NoError(t, common.Unmarshal(decoded, &result))
 			assert.Nil(t, result.Config, "queue-only delivery does not depend on configuration tables")
 			require.Len(t, result.Acknowledged, tc.acknowledged)
+			if tc.name == "heartbeat does not export configuration" {
+				var instance model.SystemInstance
+				require.NoError(t, model.DB.Where("node_name = ?", "test-us2").Take(&instance).Error)
+				var info service.SystemInstanceInfo
+				require.NoError(t, common.UnmarshalJsonStr(instance.Info, &info))
+				require.NotNil(t, info.SatelliteSync)
+				assert.EqualValues(t, 90, info.SatelliteSync.Logs.UpdatedAt)
+				assert.EqualValues(t, 85001, info.SatelliteSync.Logs.LastTransferAtMS)
+				assert.EqualValues(t, 99, info.SatelliteSync.Traces.UpdatedAt)
+				assert.True(t, info.SatelliteSync.Traces.Active)
+			}
 			for index, id := range result.Acknowledged {
 				assert.EqualValues(t, index+1, id)
 			}

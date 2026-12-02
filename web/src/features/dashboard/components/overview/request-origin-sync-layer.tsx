@@ -123,6 +123,7 @@ export function RequestOriginSyncLayer(props: {
             style={
               {
                 '--origin-flight-duration': `${pulse.expires_at - pulse.started_at}ms`,
+                '--origin-flight-delay': `${pulse.animation_delay_ms}ms`,
               } as CSSProperties
             }
           >
@@ -182,10 +183,9 @@ export function RequestOriginSyncSummary(props: {
     >
       {props.nodes.map((node) => {
         const peer = names.get(node.node_id) || node.node_id
-        const stale =
+        const nodeStale =
           props.status === 'stale' ||
-          props.emittedAt - node.last_seen_at > node.stale_after_seconds ||
-          props.emittedAt - node.progress.updated_at > node.stale_after_seconds
+          props.emittedAt - node.last_seen_at > node.stale_after_seconds
         return (
           <div
             key={node.node_id}
@@ -199,6 +199,14 @@ export function RequestOriginSyncSummary(props: {
             </span>
             {syncKinds.map((kind) => {
               const lane = node.progress[kind]
+              const stale =
+                nodeStale ||
+                props.emittedAt -
+                  (lane.updated_at ?? node.progress.updated_at) >
+                  node.stale_after_seconds
+              const transferAt =
+                lane.last_transfer_at_ms ??
+                (kind === 'config' ? 0 : lane.last_success_at * 1000)
               const failed = Boolean(lane.error_code)
               let status = t('Waiting')
               let statusClass = 'text-muted-foreground'
@@ -264,12 +272,15 @@ export function RequestOriginSyncSummary(props: {
                     <span className={cn('text-[10px]', statusClass)}>
                       {status}
                     </span>
-                    {lane.last_success_at > 0 && (
+                    {transferAt > 0 && (
                       <span
                         className='text-muted-foreground text-[10px] tabular-nums'
-                        title={formatTimestampToDate(lane.last_success_at)}
+                        title={`${t('Last data transfer')}: ${formatTimestampToDate(transferAt, 'milliseconds')}`}
                       >
-                        {formatTimestampToDate(lane.last_success_at).slice(11)}
+                        {formatTimestampToDate(
+                          transferAt,
+                          'milliseconds'
+                        ).slice(11)}
                       </span>
                     )}
                     {(stale || failed) && (
@@ -310,6 +321,25 @@ export function RequestOriginSyncSummary(props: {
                           <dt>{t('Oldest pending record')}</dt>
                           <dd className='text-right'>
                             {formatTimestampToDate(lane.oldest_pending_at)}
+                          </dd>
+                        </>
+                      )}
+                      {lane.updated_at !== undefined && (
+                        <>
+                          <dt>{t('Last check time')}</dt>
+                          <dd className='text-right'>
+                            {formatTimestampToDate(lane.updated_at)}
+                          </dd>
+                        </>
+                      )}
+                      {lane.last_transfer_at_ms !== undefined && (
+                        <>
+                          <dt>{t('Last data transfer')}</dt>
+                          <dd className='text-right'>
+                            {formatTimestampToDate(
+                              lane.last_transfer_at_ms,
+                              'milliseconds'
+                            )}
                           </dd>
                         </>
                       )}

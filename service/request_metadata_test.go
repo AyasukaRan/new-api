@@ -1138,6 +1138,161 @@ func TestRequestSourceRulesConcurrentSnapshots(t *testing.T) {
 	workers.Wait()
 }
 
+func TestRequestSourceSystemPromptProtocolAndBounds(t *testing.T) {
+	previous := operation_setting.RequestSourceRulesJSONString()
+	t.Cleanup(func() { require.NoError(t, operation_setting.LoadRequestSourceRulesJSON(previous)) })
+	require.NoError(t, operation_setting.LoadRequestSourceRulesJSON("[]"))
+	const claude = "You are Claude Code, Anthropic's official CLI for Claude."
+	const codex = "You are Codex, an agent based on GPT-6."
+	const cline = "You are Cline, a highly skilled software engineer."
+	header := http.Header{"User-Agent": {"Sub2API/DeepSeek"}}
+	for _, tc := range []struct {
+		name, body, want string
+		request          dto.Request
+	}{
+		{"chat system", `{"messages":[{"role":"system","content":"` + claude + `"}]}`, "Claude Code", &dto.GeneralOpenAIRequest{}},
+		{"chat developer", `{"messages":[{"role":"developer","content":[{"type":"text","text":"` + codex + `"}]}]}`, "Codex", &dto.GeneralOpenAIRequest{}},
+		{"claude string", `{"system":"` + claude + `"}`, "Claude Code", &dto.ClaudeRequest{}},
+		{"claude text block", `{"system":[{"type":"text","text":"` + claude + `"}]}`, "Claude Code", &dto.ClaudeRequest{}},
+		{"responses instructions", `{"instructions":"` + codex + `"}`, "Codex", &dto.OpenAIResponsesRequest{}},
+		{"responses developer", `{"input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"` + cline + `"}]}]}`, "Cline", &dto.OpenAIResponsesRequest{}},
+		{"compaction system", `{"input":[{"role":"system","content":"` + codex + `"}]}`, "Codex", &dto.OpenAIResponsesCompactionRequest{}},
+		{"gemini camel", `{"systemInstruction":{"parts":[{"text":"You are OpenCode, a coding agent."}]}}`, "OpenCode", &dto.GeminiChatRequest{}},
+		{"gemini snake", `{"system_instruction":{"parts":[{"text":"` + cline + `"}]}}`, "Cline", &dto.GeminiChatRequest{}},
+		{"user text cannot identify", `{"messages":[{"role":"user","content":"` + claude + `"},{"role":"assistant","content":"` + codex + `"},{"role":"tool","content":"` + cline + `"}]}`, "Sub2-API", &dto.GeneralOpenAIRequest{}},
+		{"claude user ignored", `{"messages":[{"role":"user","content":"` + claude + `"}]}`, "Sub2-API", &dto.ClaudeRequest{}},
+		{"responses user and tool ignored", `{"input":[{"role":"user","content":"` + claude + `"},{"type":"function_call_output","role":"system","content":"` + codex + `"}]}`, "Sub2-API", &dto.OpenAIResponsesRequest{}},
+		{"gemini user ignored", `{"contents":[{"role":"user","parts":[{"text":"` + cline + `"}]}]}`, "Sub2-API", &dto.GeminiChatRequest{}},
+		{"image and tool fields ignored", `{"system":[{"type":"image","text":"` + claude + `","source":{"data":"` + codex + `"}}],"tools":[{"description":"` + cline + `"}]}`, "Sub2-API", &dto.ClaudeRequest{}},
+		{"generic assistant ignored", `{"system":"You are a helpful coding assistant using Claude and Codex."}`, "Sub2-API", &dto.ClaudeRequest{}},
+		{"quoted introduction ignored", `{"system":"Example client introduction:\n` + claude + `"}`, "Sub2-API", &dto.ClaudeRequest{}},
+		{"conflicting products", `{"system":[{"type":"text","text":"` + claude + `"},{"type":"text","text":"` + cline + `"}]}`, "Sub2-API", &dto.ClaudeRequest{}},
+		{"long responses leading developer", `{"input":[{"role":"developer","content":"` + codex + `"},{"role":"user","content":"` + strings.Repeat("x", 2*requestSourcePromptMaxBytes) + `"}]}`, "Codex", &dto.OpenAIResponsesRequest{}},
+		{"truncated system cannot identify", `{"input":[{"role":"system","content":"` + codex + strings.Repeat("x", 2*requestSourcePromptMaxBytes) + `"}]}`, "Sub2-API", &dto.OpenAIResponsesRequest{}},
+		{"oversized decoded system", `{"system":"` + claude + strings.Repeat("x", requestSourcePromptMaxBytes) + `"}`, "Sub2-API", &dto.ClaudeRequest{}},
+		{"messages past scan bound", `{"messages":[` + strings.Repeat(`{"role":"user","content":"x"},`, requestSourcePromptMaxItems) + `{"role":"system","content":"` + claude + `"}]}`, "Sub2-API", &dto.GeneralOpenAIRequest{}},
+		{"responses items past scan bound", `{"input":[` + strings.Repeat(`{"role":"user","content":"x"},`, requestSourcePromptMaxItems) + `{"role":"system","content":"` + codex + `"}]}`, "Sub2-API", &dto.OpenAIResponsesRequest{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, common.UnmarshalJsonStr(tc.body, tc.request))
+			before, err := common.Marshal(tc.request)
+			require.NoError(t, err)
+			identity := classifyRequestClient(header, tc.request)
+			assert.Equal(t, tc.want, identity.name)
+			assert.Equal(t, "Sub2-API", identity.header)
+			if tc.want == "Sub2-API" {
+				assert.Equal(t, "headers", identity.source)
+			} else {
+				assert.Equal(t, "system_prompt", identity.source)
+			}
+			after, err := common.Marshal(tc.request)
+			require.NoError(t, err)
+			assert.Equal(t, before, after, "classification cannot modify relay data")
+		})
+	}
+	request := &dto.ClaudeRequest{System: claude}
+	for _, ua := range []string{"Codex Desktop/1.0", "codex_vscode/1.0", "codex_cli_rs/1.0", "opencode/1.0"} {
+		h := http.Header{"User-Agent": {ua}}
+		assert.Equal(t, requestClientIdentity{IdentifyRequestClient(h), "headers", IdentifyRequestClient(h)}, classifyRequestClient(h, request), "explicit client variants survive conflicting builtin prompt hints")
+	}
+	assert.Equal(t, "Named app", classifyRequestClient(http.Header{"X-Client-Name": {"Named app"}}, request).name)
+}
+
+func TestRequestSourcePromptRulesAndBuiltinSettings(t *testing.T) {
+	previous := operation_setting.RequestSourceRulesJSONString()
+	t.Cleanup(func() { require.NoError(t, operation_setting.LoadRequestSourceRulesJSON(previous)) })
+	const rules = `[
+		{"enabled":true,"name":"Prompt client","conditions":[{"source":"system_prompt","match":"prefix","value":"You are Cline,"},{"header":"User-Agent","match":"contains","value":"codex"}]},
+		{"enabled":true,"name":"Header client","conditions":[{"source":"header","header":"User-Agent","match":"prefix","value":"Codex"}]}
+	]`
+	require.NoError(t, operation_setting.LoadRequestSourceRulesJSON(rules))
+	header := http.Header{"User-Agent": {"Codex Desktop/1.0"}}
+	request := &dto.ClaudeRequest{System: "You are Cline, a highly skilled software engineer."}
+	assert.Equal(t, requestClientIdentity{"Prompt client", "system_prompt", "Header client"}, classifyRequestClient(header, request), "explicit operator prompt rules keep first-match precedence")
+	assert.Equal(t, "Header client", IdentifyRequestClient(header), "header-only history lookup never pretends to match prompts")
+	assert.Equal(t, "Cline", classifyRequestClient(http.Header{"User-Agent": {"Go-http-client/1.1"}}, request).name, "all conditions are required")
+	require.NoError(t, operation_setting.LoadRequestSourceRulesJSON(operation_setting.RequestSourceRulesJSONString()))
+	assert.NotContains(t, operation_setting.RequestSourceRulesJSONString(), `"header":""`)
+	saved := operation_setting.RequestSourceRulesJSONString()
+	for _, invalid := range []string{
+		strings.Replace(rules, `"source":"system_prompt"`, `"source":"user_message"`, 1),
+		strings.Replace(rules, `"source":"system_prompt"`, `"source":false`, 1),
+		strings.Replace(rules, `"source":"system_prompt"`, `"source":"system_prompt","header":"User-Agent"`, 1),
+	} {
+		require.Error(t, operation_setting.LoadRequestSourceRulesJSON(invalid))
+		assert.Equal(t, saved, operation_setting.RequestSourceRulesJSONString())
+	}
+	require.NoError(t, operation_setting.LoadRequestSourceRulesJSON("[]"))
+	key := operation_setting.BuiltinRequestSourceOptionPrefix + "Cline"
+	previousSetting, err := common.Marshal(operation_setting.BuiltinRequestSourceSettingFor("Cline"))
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, operation_setting.LoadBuiltinRequestSourceOption(key, string(previousSetting)))
+	})
+	require.NoError(t, operation_setting.LoadBuiltinRequestSourceOption(key, `{"enabled":false}`))
+	assert.Equal(t, "Normal HTTP", classifyRequestClient(nil, request).name)
+	require.NoError(t, operation_setting.LoadBuiltinRequestSourceOption(key, `{"enabled":true,"display_name":"Named Cline"}`))
+	assert.Equal(t, "Named Cline", classifyRequestClient(nil, request).name)
+	for _, rule := range BuiltinRequestSourceRules() {
+		if rule.Name == "Codex" {
+			assert.NotNil(t, rule.Examples, "prompt-only entries retain the existing JSON array contract")
+			assert.NotEmpty(t, rule.PromptExamples)
+		}
+	}
+}
+
+func TestRequestSourcePromptMetadataRemainsConsistentAndPrivate(t *testing.T) {
+	previous := operation_setting.RequestSourceRulesJSONString()
+	t.Cleanup(func() { require.NoError(t, operation_setting.LoadRequestSourceRulesJSON(previous)) })
+	require.NoError(t, operation_setting.LoadRequestSourceRulesJSON("[]"))
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&model.User{}))
+	require.NoError(t, db.Create(&model.User{Id: 734, Username: "source-owner"}).Error)
+	connection, err := db.DB()
+	require.NoError(t, err)
+	previousDB, previousLogging, previousRedis := model.DB, common.LogConsumeEnabled, common.RedisEnabled
+	model.DB, common.LogConsumeEnabled, common.RedisEnabled = db, true, false
+	t.Cleanup(func() {
+		model.DB, common.LogConsumeEnabled, common.RedisEnabled = previousDB, previousLogging, previousRedis
+		require.NoError(t, connection.Close())
+	})
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	c.Request.Header.Set("User-Agent", "Sub2API/DeepSeek")
+	request := &dto.ClaudeRequest{System: "You are Claude Code, Anthropic's official CLI for Claude.\nPrivate operator instructions."}
+	info := &relaycommon.RelayInfo{UserId: 734, RequestId: "prompt-source", IsStream: true, RelayFormat: types.RelayFormatClaude, Request: request}
+	finish := BeginRequestMetadata(c, info)
+	t.Cleanup(finish)
+	rows, err := model.ActiveLogSnapshot(t.Context(), model.LogFilter{RequestId: info.RequestId}, 0, common.RoleAdminUser)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	var active map[string]any
+	require.NoError(t, common.UnmarshalJsonStr(rows[0].Other, &active))
+	assert.Equal(t, "Claude Code", active["client_tool"])
+	assert.Equal(t, "system_prompt", active["client_tool_source"])
+	assert.Equal(t, "Sub2-API", active["client_tool_header"])
+	// Later adaptor rewrites and rule edits cannot change this request's source.
+	request.System = "You are Cline, a highly skilled software engineer."
+	c.Request.Header.Set("User-Agent", "codex_cli_rs/1.0")
+	require.NoError(t, operation_setting.LoadRequestSourceRulesJSON(`[{"enabled":true,"name":"Later","conditions":[{"header":"User-Agent","match":"prefix","value":"codex"}]}]`))
+	other := model.NewLogOther()
+	AppendRequestMetadata(c, info, other)
+	for _, key := range []string{"client_tool", "client_tool_source", "client_tool_header"} {
+		assert.Equal(t, active[key], other.Snapshot()[key])
+	}
+	collector := &requestTraceCollector{format: string(types.RelayFormatClaude)}
+	leg := collector.clientRequestLeg(c)
+	require.NotNil(t, leg.record.ConversationClient)
+	assert.Equal(t, "Claude Code", *leg.record.ConversationClient)
+	assert.NotContains(t, other.JSONString(), "Private operator instructions")
+	personal := &model.Log{Other: other.JSONString()}
+	model.FormatLogList([]*model.Log{personal}, common.RoleCommonUser, false)
+	for _, key := range []string{"client_tool", "client_tool_source", "client_tool_header"} {
+		assert.NotContains(t, personal.Other, key)
+	}
+}
+
 func TestRequestMetadataReasoningLabelsDoNotChangeRelayParameters(t *testing.T) {
 	adaptiveBudget, zeroBudget, fixedBudget := -1, 0, 8192
 	for _, test := range []struct {

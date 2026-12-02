@@ -52,7 +52,10 @@ import { getLogMetadata, logTokenName } from '../lib/format'
 import { isDisplayableLogType } from '../lib/utils'
 import type { LogOtherData } from '../types'
 import { LogFilterValue, useLogValueFilter } from './log-value-filter'
-import { RequestPurposeTag } from './request-metadata-tags'
+import {
+  RequestPurposeTag,
+  RequestSourceInferenceTag,
+} from './request-metadata-tags'
 import { useUsageLogsContext } from './usage-logs-provider'
 
 export function LogNodeBadge(props: {
@@ -382,6 +385,10 @@ export function LogSourceCell({
               {sensitiveVisible ? client || t('Unidentified source') : '••••'}
             </TruncatedCell>
           </LogFilterValue>
+          <RequestSourceInferenceTag
+            isAdmin={isAdmin && sensitiveVisible}
+            metadata={other}
+          />
           <RequestPurposeTag
             isAdmin={isAdmin && sensitiveVisible}
             metadata={other}

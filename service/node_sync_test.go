@@ -469,6 +469,13 @@ func TestSatelliteInstanceHeartbeatPreservesIdentityAndNewestProcess(t *testing.
 	invalidProgress := *info
 	invalidProgress.SatelliteSync = &SatelliteSyncProgress{UpdatedAt: now, Logs: SatelliteSyncLaneProgress{ErrorCode: "private-credential"}}
 	require.ErrorIs(t, RecordSatelliteSystemInstance(ctx, "test-us2", &invalidProgress, now), ErrInvalidSatelliteInstance)
+	for _, lane := range []SatelliteSyncLaneProgress{
+		{UpdatedAt: now + 91}, {LastStartedAtMS: (now + 91) * 1000},
+		{LastTransferAtMS: (now + 91) * 1000}, {LastTransferAtMS: -1},
+	} {
+		invalidProgress.SatelliteSync = &SatelliteSyncProgress{UpdatedAt: now, Logs: lane}
+		require.ErrorIs(t, RecordSatelliteSystemInstance(ctx, "test-us2", &invalidProgress, now), ErrInvalidSatelliteInstance)
+	}
 	self := *info
 	self.Node.Name = "home"
 	require.ErrorIs(t, RecordSatelliteSystemInstance(ctx, "home", &self, now), ErrInvalidSatelliteInstance)
@@ -539,14 +546,20 @@ func TestSatelliteSyncSendsCurrentInstanceHeartbeat(t *testing.T) {
 	t.Setenv("SATELLITE_SYNC_URL", server.URL)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	require.EqualError(t, SyncSatelliteOnce(ctx, false), "satellite primary returned HTTP 400")
+	// Telemetry must still reach the primary while configuration is locked.
+	satelliteSyncMu.Lock()
+	_, heartbeatErr := syncSatelliteMode(ctx, SatelliteSyncModeHeartbeat, false, nil)
+	satelliteSyncMu.Unlock()
+	require.EqualError(t, heartbeatErr, "satellite primary returned HTTP 400")
 	wire := <-captured
 	decoded, err := DecodeSatelliteSyncBody(wire.body, wire.header.Get("Content-Encoding"))
 	require.NoError(t, err)
 	var request SatelliteSyncRequest
 	require.NoError(t, common.Unmarshal(decoded, &request))
-	assert.Equal(t, SatelliteSyncModeConfig, request.Mode)
+	assert.Equal(t, SatelliteSyncModeHeartbeat, request.Mode)
 	assert.Empty(t, request.Events)
+	assert.Empty(t, request.Accounting)
+	assert.Empty(t, request.ConfigDigest)
 	require.NotNil(t, request.Instance)
 	assert.Equal(t, "test-us2", request.Instance.Node.Name)
 	assert.Equal(t, "heartbeat-version", request.Instance.Runtime.Version)
@@ -560,6 +573,14 @@ func TestSatelliteSyncSendsCurrentInstanceHeartbeat(t *testing.T) {
 	assert.Equal(t, "queue_unavailable", request.Instance.SatelliteSync.Logs.ErrorCode)
 	model.LOG_DB = database
 	assert.Equal(t, SatelliteSyncSignature(secret, "request", "test-us2", wire.header.Get("X-Satellite-Time"), wire.header.Get("X-Satellite-Nonce"), decoded), wire.header.Get("X-Satellite-Signature"))
+	require.EqualError(t, SyncSatelliteOnce(ctx, false), "satellite primary returned HTTP 400")
+	wire = <-captured
+	decoded, err = DecodeSatelliteSyncBody(wire.body, wire.header.Get("Content-Encoding"))
+	require.NoError(t, err)
+	request = SatelliteSyncRequest{}
+	require.NoError(t, common.Unmarshal(decoded, &request))
+	assert.Equal(t, SatelliteSyncModeConfig, request.Mode)
+	assert.Nil(t, request.Instance, "configuration exchanges no longer couple lane telemetry to their completion")
 	for _, mode := range []string{SatelliteSyncModeLogs, SatelliteSyncModeTraces} {
 		kind := "log"
 		if mode == SatelliteSyncModeTraces {
@@ -586,11 +607,46 @@ func TestSatelliteSyncSendsCurrentInstanceHeartbeat(t *testing.T) {
 	}
 }
 
+func TestSatelliteSyncProgressKeepsLaneOutcomesIndependent(t *testing.T) {
+	satelliteProgressMu.Lock()
+	previous := satelliteProgress
+	satelliteProgress = SatelliteSyncProgress{}
+	satelliteProgressMu.Unlock()
+	t.Cleanup(func() {
+		satelliteProgressMu.Lock()
+		satelliteProgress = previous
+		satelliteProgressMu.Unlock()
+	})
+	started := time.Now().Add(-time.Second)
+	recordSatelliteSyncProgress(SatelliteSyncModeLogs, true, started, 0, nil)
+	recordSatelliteSyncProgress(SatelliteSyncModeLogs, false, started, 12, nil)
+	logs := satelliteProgress.Logs
+	assert.Equal(t, started.UnixMilli(), logs.LastStartedAtMS)
+	assert.Positive(t, logs.LastTransferAtMS)
+	assert.Equal(t, 12, logs.LastAckCount)
+	recordSatelliteSyncProgress(SatelliteSyncModeConfig, false, started, 0, nil)
+	assert.Positive(t, satelliteProgress.Config.LastSuccessAt)
+	assert.Zero(t, satelliteProgress.Config.LastTransferAtMS, "an unchanged configuration check is not a transfer")
+	assert.Equal(t, logs, satelliteProgress.Logs, "another worker cannot advance log progress")
+	recordSatelliteSyncProgress(SatelliteSyncModeTraces, false, started, 0, errors.New("unavailable"))
+	assert.Equal(t, "sync_failed", satelliteProgress.Traces.ErrorCode)
+	assert.Zero(t, satelliteProgress.Traces.LastTransferAtMS)
+	assert.Equal(t, logs, satelliteProgress.Logs, "a failing trace worker cannot reset log progress")
+	recordSatelliteSyncProgress(SatelliteSyncModeLogs, false, started, 0, nil)
+	assert.False(t, satelliteProgress.Logs.Active)
+	assert.Equal(t, 12, satelliteProgress.Logs.LastAckCount, "idle polling retains the last acknowledged batch size")
+	assert.Equal(t, logs.LastStartedAtMS, satelliteProgress.Logs.LastStartedAtMS)
+	assert.Equal(t, logs.LastTransferAtMS, satelliteProgress.Logs.LastTransferAtMS, "empty queues cannot replay the last acknowledged batch")
+	recordSatelliteSyncProgress(SatelliteSyncModeConfig, false, started, 1, nil)
+	assert.Positive(t, satelliteProgress.Config.LastTransferAtMS, "only an applied change produces configuration activity")
+}
+
 func TestSatelliteTraceDeliveryAdvancesLargeNormalEvents(t *testing.T) {
 	database := useNodeSync(t)
 	require.NoError(t, model.MigrateSatelliteLogSync())
+	require.NoError(t, database.AutoMigrate(&model.RequestTrace{}))
 	t.Cleanup(func() {
-		require.NoError(t, database.Migrator().DropTable(&model.SatelliteLogOutbox{}, &model.SatelliteLogReceipt{}))
+		require.NoError(t, database.Migrator().DropTable(&model.SatelliteLogOutbox{}, &model.SatelliteLogReceipt{}, &model.RequestTrace{}))
 	})
 	satelliteProgressMu.Lock()
 	previousProgress := satelliteProgress
@@ -607,7 +663,7 @@ func TestSatelliteTraceDeliveryAdvancesLargeNormalEvents(t *testing.T) {
 	t.Setenv("SATELLITE_SYNC_SECRET", secret)
 	// This already-classified event is larger than a whole normal batch, so
 	// sharing a byte reservation with priority traffic cannot deliver it.
-	normal := model.SatelliteLogOutbox{Kind: "trace", SourceID: "normal", CreatedAt: common.GetTimestamp(), Priority: -1, Payload: `{"body":"` + strings.Repeat("x", (4<<20)+1) + `"}`}
+	normal := model.SatelliteLogOutbox{Kind: "trace", SourceID: "1", CreatedAt: common.GetTimestamp(), Priority: -1, Payload: `{"body":"` + strings.Repeat("x", (4<<20)+1) + `"}`}
 	require.NoError(t, database.Create(&normal).Error)
 	captured := make(chan []int64, 1)
 	var normalAttempts atomic.Int32
@@ -649,14 +705,14 @@ func TestSatelliteTraceDeliveryAdvancesLargeNormalEvents(t *testing.T) {
 	t.Setenv("SATELLITE_SYNC_URL", server.URL)
 	traceBatches := 0
 	for i := range 7 {
-		priority := model.SatelliteLogOutbox{Kind: "trace", SourceID: fmt.Sprintf("failed-%d", i), CreatedAt: common.GetTimestamp(), Priority: 1, Payload: `{"status":500}`}
+		priority := model.SatelliteLogOutbox{Kind: "trace", SourceID: fmt.Sprintf("%d", i+2), CreatedAt: common.GetTimestamp(), Priority: 1, Payload: `{"status":500}`}
 		require.NoError(t, database.Create(&priority).Error)
 		count, err := syncSatelliteMode(t.Context(), SatelliteSyncModeTraces, true, &traceBatches)
 		require.NoError(t, err)
 		assert.Equal(t, 1, count)
 		assert.Equal(t, []int64{priority.ID}, <-captured, "failed traces are delivered first")
 	}
-	priority := model.SatelliteLogOutbox{Kind: "trace", SourceID: "failed-next", CreatedAt: common.GetTimestamp(), Priority: 1, Payload: `{"status":500}`}
+	priority := model.SatelliteLogOutbox{Kind: "trace", SourceID: "9", CreatedAt: common.GetTimestamp(), Priority: 1, Payload: `{"status":500}`}
 	require.NoError(t, database.Create(&priority).Error)
 	_, err := syncSatelliteMode(t.Context(), SatelliteSyncModeTraces, true, &traceBatches)
 	require.EqualError(t, err, "satellite primary returned HTTP 503")

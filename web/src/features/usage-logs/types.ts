@@ -456,6 +456,8 @@ export interface LogOtherData {
   }
   reasoning_effort?: string
   client_tool?: string
+  client_tool_source?: 'headers' | 'system_prompt'
+  client_tool_header?: string
   request_purpose?: 'test'
   invoked_tools?: string[]
   invoked_tool_counts?: Record<string, number>

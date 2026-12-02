@@ -11,7 +11,8 @@ import (
 type BuiltinRequestSourceRule struct {
 	Name string `json:"name"`
 	operation_setting.BuiltinRequestSourceSetting
-	Examples []map[string]string `json:"examples"`
+	Examples       []map[string]string `json:"examples"`
+	PromptExamples []string            `json:"prompt_examples,omitempty"`
 }
 
 // BuiltinRequestSourceRules shows synthetic examples only. Resolve them with the
@@ -63,13 +64,20 @@ func BuiltinRequestSourceRules() []BuiltinRequestSourceRule {
 		}
 		byName[name] = append(byName[name], example)
 	}
+	promptsByName := make(map[string][]string)
+	for _, signature := range requestSourcePromptSignatures {
+		promptsByName[signature.name] = append(promptsByName[signature.name], signature.example)
+		if _, exists := byName[signature.name]; !exists {
+			byName[signature.name] = []map[string]string{}
+		}
+	}
 	rules := make([]BuiltinRequestSourceRule, 0, len(byName))
 	for _, name := range slices.Sorted(maps.Keys(byName)) {
 		setting := operation_setting.BuiltinRequestSourceSettingFor(name)
 		if setting.DisplayName == "" {
 			setting.DisplayName = name
 		}
-		rules = append(rules, BuiltinRequestSourceRule{Name: name, Examples: byName[name], BuiltinRequestSourceSetting: setting})
+		rules = append(rules, BuiltinRequestSourceRule{Name: name, Examples: byName[name], PromptExamples: promptsByName[name], BuiltinRequestSourceSetting: setting})
 	}
 	return rules
 }

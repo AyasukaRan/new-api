@@ -89,9 +89,10 @@ func ValidSatelliteNodeID(id string) bool {
 }
 
 const (
-	SatelliteSyncModeConfig = "config"
-	SatelliteSyncModeLogs   = "logs"
-	SatelliteSyncModeTraces = "traces"
+	SatelliteSyncModeConfig    = "config"
+	SatelliteSyncModeLogs      = "logs"
+	SatelliteSyncModeTraces    = "traces"
+	SatelliteSyncModeHeartbeat = "heartbeat"
 )
 
 var satelliteSyncMu sync.Mutex
@@ -112,9 +113,6 @@ func SyncSatelliteOnce(ctx context.Context, includeEvents bool) error {
 
 func syncSatelliteMode(ctx context.Context, mode string, reload bool, traceBatches *int) (count int, err error) {
 	started := time.Now()
-	if mode != SatelliteSyncModeConfig {
-		recordSatelliteSyncProgress(mode, true, started, 0, nil)
-	}
 	defer func() { recordSatelliteSyncProgress(mode, false, started, count, err) }()
 	if err = ValidateSatelliteSyncConfiguration(); err != nil {
 		return 0, err
@@ -142,13 +140,12 @@ func syncSatelliteExchange(ctx context.Context, mode string, reload bool, traceF
 	request := SatelliteSyncRequest{Version: 1, Mode: mode}
 	var err error
 	switch mode {
-	case SatelliteSyncModeConfig:
-		if info, infoErr := currentSystemInstanceInfo(); infoErr == nil && info.Node.Name == common.SatelliteNodeID() {
-			request.Instance = info
+	case SatelliteSyncModeHeartbeat:
+		request.Instance, err = currentSystemInstanceInfo()
+		if err == nil && request.Instance.Node.Name != common.SatelliteNodeID() {
+			return 0, ErrInvalidSatelliteInstance
 		}
-		// Send the previous completed configuration state; marking this poll
-		// active before taking its heartbeat would make the primary show it as
-		// permanently in progress, even between successful exchanges.
+	case SatelliteSyncModeConfig:
 		recordSatelliteSyncProgress(mode, true, time.Now(), 0, nil)
 		request.ConfigDigest, err = model.SatelliteConfigurationDigest(ctx)
 		if err != nil {
@@ -169,8 +166,11 @@ func syncSatelliteExchange(ctx context.Context, mode string, reload bool, traceF
 	if err != nil {
 		return 0, err
 	}
-	if mode != SatelliteSyncModeConfig && len(request.Events) == 0 {
+	if (mode == SatelliteSyncModeLogs || mode == SatelliteSyncModeTraces) && len(request.Events) == 0 {
 		return 0, nil
+	}
+	if len(request.Events) > 0 {
+		recordSatelliteSyncProgress(mode, true, time.Now(), 0, nil)
 	}
 	body, err := common.Marshal(request)
 	if err != nil {
@@ -234,6 +234,12 @@ func syncSatelliteExchange(ctx context.Context, mode string, reload bool, traceF
 	if result.Version != 1 {
 		return 0, errors.New("unsupported satellite primary response")
 	}
+	if mode == SatelliteSyncModeHeartbeat {
+		if result.Config != nil || len(result.Acknowledged) != 0 || len(result.DailyQuota) != 0 {
+			return 0, errors.New("unexpected satellite heartbeat response")
+		}
+		return 0, nil
+	}
 	if mode != SatelliteSyncModeConfig {
 		// Only exact IDs sent by this worker may be acknowledged by the peer.
 		// A missing acknowledgement leaves the event in the durable queue.
@@ -280,6 +286,9 @@ func syncSatelliteExchange(ctx context.Context, mode string, reload bool, traceF
 		satelliteLoadedConfigDigest = result.Config.Digest
 	}
 	setSatelliteConfigProgressDigest(result.Config.Digest)
+	if changed {
+		return 1, nil
+	}
 	return 0, nil
 }
 
@@ -287,8 +296,38 @@ func StartSatelliteSync(ctx context.Context) {
 	if !common.IsSatellite() {
 		return
 	}
-	for _, mode := range []string{SatelliteSyncModeConfig, SatelliteSyncModeLogs, SatelliteSyncModeTraces} {
+	for _, mode := range []string{SatelliteSyncModeConfig, SatelliteSyncModeLogs, SatelliteSyncModeTraces, SatelliteSyncModeHeartbeat} {
 		go runSatelliteSyncWorker(ctx, mode)
+	}
+	go runSatelliteCleanupWorker(ctx)
+}
+
+// Delivery confirmation and local retention have separate workers. A locked
+// cleanup row must not delay request serving or any synchronization lane.
+func runSatelliteCleanupWorker(ctx context.Context) {
+	cursor := ""
+	for ctx.Err() == nil {
+		batchCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		next, _, err := model.CleanupAcknowledgedSatelliteLogs(batchCtx, cursor)
+		cancel()
+		if err != nil {
+			common.SysError("satellite acknowledged log cleanup deferred: " + err.Error())
+		} else {
+			cursor = next
+		}
+		bufferCtx, cancelBuffer := context.WithTimeout(ctx, 2*time.Second)
+		expired, bufferErr := model.CleanupExpiredSatelliteTraceBuffer(bufferCtx)
+		cancelBuffer()
+		if bufferErr != nil {
+			common.SysError("satellite request trace cleanup deferred: " + bufferErr.Error())
+		}
+		delay := 30 * time.Second
+		if err == nil && cursor != "" || bufferErr == nil && expired >= 256 {
+			delay = 5 * time.Second
+		}
+		if !waitSatelliteSync(ctx, delay) {
+			return
+		}
 	}
 }
 
@@ -302,13 +341,18 @@ func runSatelliteSyncWorker(ctx context.Context, mode string) {
 		if mode == SatelliteSyncModeTraces {
 			pending, err := model.HasSatelliteModelLogBacklog(ctx)
 			if err != nil || pending {
+				recordSatelliteSyncProgress(mode, false, time.Now(), 0, err)
 				if !waitSatelliteSync(ctx, time.Second) {
 					return
 				}
 				continue
 			}
 		}
-		batchCtx, cancel := context.WithTimeout(ctx, 55*time.Second)
+		timeout := 55 * time.Second
+		if mode == SatelliteSyncModeHeartbeat {
+			timeout = 5 * time.Second
+		}
+		batchCtx, cancel := context.WithTimeout(ctx, timeout)
 		count, err := syncSatelliteMode(batchCtx, mode, true, &traceBatches)
 		cancel()
 		if err != nil {
@@ -318,6 +362,8 @@ func runSatelliteSyncWorker(ctx context.Context, mode string) {
 		} else {
 			backoff = time.Second
 			switch {
+			case mode == SatelliteSyncModeHeartbeat:
+				delay = 5 * time.Second
 			case mode == SatelliteSyncModeConfig:
 				delay = 10 * time.Second
 			case count > 0:

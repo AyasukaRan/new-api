@@ -48,6 +48,12 @@ export type UserSubscriptionSummary = z.infer<
   typeof userSubscriptionSummarySchema
 >
 
+export const userGroupAccessSchema = z.object({
+  mode: z.enum(['inherit', 'restricted']),
+  groups: z.array(z.string()),
+})
+export type UserGroupAccess = z.infer<typeof userGroupAccessSchema>
+
 export const userSchema = z.object({
   id: z.number(),
   username: z.string(),
@@ -72,6 +78,7 @@ export const userSchema = z.object({
   last_login_at: z.number().optional(),
   DeletedAt: z.any().nullable().optional(),
   remark: z.string().optional(),
+  group_access: userGroupAccessSchema.optional(),
   admin_permissions: z
     .record(z.string(), z.record(z.string(), z.boolean()))
     .optional(),
@@ -139,6 +146,7 @@ export interface UserFormData {
   daily_quota_limit?: number // Admin-only update; 0 disables the daily limit
   group?: string // Only used when updating user
   remark?: string // Only used when updating user
+  group_access?: UserGroupAccess
   admin_permissions?: AdminPermissionMatrix
 }
 

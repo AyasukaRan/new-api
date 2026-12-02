@@ -408,7 +408,41 @@ func AcknowledgeSatelliteLogEvents(ctx context.Context, ids []int64) error {
 			return errors.New("invalid satellite log acknowledgement")
 		}
 	}
-	return satelliteLogStore(LOG_DB).WithContext(ctx).Where("id IN ?", ids).Delete(&SatelliteLogOutbox{}).Error
+	db := satelliteLogStore(LOG_DB).WithContext(ctx)
+	if !common.IsSatellite() {
+		return db.Where("id IN ?", ids).Delete(&SatelliteLogOutbox{}).Error
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		var rows []SatelliteLogOutbox
+		if err := tx.Select("id, kind, source_id").Where("id IN ?", ids).Find(&rows).Error; err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		if err := queueAcknowledgedSatelliteLogCleanup(tx, rows); err != nil {
+			return err
+		}
+		var traceIDs []int
+		for _, row := range rows {
+			if row.Kind != "trace" {
+				continue
+			}
+			id, err := strconv.Atoi(row.SourceID)
+			if err != nil || id <= 0 || strconv.Itoa(id) != row.SourceID {
+				return errors.New("invalid satellite trace acknowledgement identity")
+			}
+			traceIDs = append(traceIDs, id)
+		}
+		if len(traceIDs) > 0 {
+			// Retain failed legs for bounded expiry: later legs still need their
+			// failure classification. Shared chunks and objects have separate retention.
+			if err := tx.Where("id IN ? AND status < ?", traceIDs, 400).Delete(&RequestTrace{}).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Where("id IN ?", ids).Delete(&SatelliteLogOutbox{}).Error
+	})
 }
 
 // ImportSatelliteLogEvent never settles a user's quota. Accounting has its own

@@ -38,6 +38,11 @@ export function SourceRecognitionTabs(props: {
             'Names are fixed display labels, not values extracted from headers. Sensitive headers cannot be used. Regular expressions are validated by the server using RE2.'
           )}
         </p>
+        <p className='text-muted-foreground text-sm'>
+          {t(
+            'System prompt matching uses system, developer, and instructions text only. It is an inference, not proof of client identity.'
+          )}
+        </p>
         {props.children}
       </TabsContent>
       <TabsContent value='lookup'>

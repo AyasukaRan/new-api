@@ -580,6 +580,236 @@ func TestSatelliteTracePriorityDatabaseMatrix(t *testing.T) {
 	}
 }
 
+func TestSatelliteAcknowledgementCleanupDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := useSystemTaskMatrixDB(t, dialect)
+			previousLogDB, previousKind := LOG_DB, common.LogDatabaseType()
+			LOG_DB = db
+			common.SetLogDatabaseType(common.DatabaseType(dialect))
+			t.Setenv("SATELLITE_ROLE", "satellite")
+			t.Setenv("SATELLITE_NODE_ID", "cleanup-us2")
+			t.Cleanup(func() {
+				assert.NoError(t, db.Migrator().DropTable(&SatelliteLogOutbox{}, &SatelliteLogReceipt{}, &Log{}, &RequestTrace{}, &RequestTracePayloadChunk{}))
+				LOG_DB = previousLogDB
+				common.SetLogDatabaseType(previousKind)
+			})
+			require.NoError(t, db.AutoMigrate(&Log{}, &RequestTrace{}, &RequestTracePayloadChunk{}))
+			prepareSatelliteLogResultFilter(t, db)
+			require.NoError(t, MigrateSatelliteLogSync())
+			ctx, now := t.Context(), time.Now().Unix()
+			body := strings.Repeat("shared acknowledged conversation\n", 600)
+			ordinary := &RequestTrace{TraceId: "ordinary", RequestId: "ordinary", CreatedAt: now}
+			pending := &RequestTrace{TraceId: "retry", RequestId: "retry", CreatedAt: now}
+			success := &RequestTrace{TraceId: "retry", RequestId: "retry", Seq: 2, Status: 200, CreatedAt: now, Body: "complete", ObjectKey: "shared-object"}
+			failure := &RequestTrace{TraceId: "retry", RequestId: "retry", Seq: 1, Status: 429, CreatedAt: now, Body: "limited"}
+			for _, trace := range []*RequestTrace{ordinary, pending} {
+				require.NoError(t, StoreRequestTraceBody(trace, body, 88))
+			}
+			require.NoError(t, SaveRequestTraces([]*RequestTrace{ordinary, pending, success, failure}))
+			log := Log{UserId: 88, RequestId: "success-log", Type: LogTypeConsume, CreatedAt: now, DailyQuotaRecorded: true}
+			require.NoError(t, createSatelliteLog(&log))
+			var rows []SatelliteLogOutbox
+			require.NoError(t, db.Select("id, kind, source_id").Order("id").Find(&rows).Error)
+			var acknowledged []int64
+			var ordinaryEventID int64
+			for _, row := range rows {
+				if row.Kind == "log" || row.Kind == "trace_chunk" || row.Kind == "trace" && (row.SourceID == strconv.Itoa(success.Id) || row.SourceID == strconv.Itoa(failure.Id)) {
+					acknowledged = append(acknowledged, row.ID)
+				}
+				if row.Kind == "trace" && row.SourceID == strconv.Itoa(ordinary.Id) {
+					ordinaryEventID = row.ID
+				}
+			}
+			require.NotZero(t, ordinaryEventID)
+			var chunkCount int64
+			require.NoError(t, db.Model(&RequestTracePayloadChunk{}).Count(&chunkCount).Error)
+			require.Positive(t, chunkCount)
+			// Fail after source deletion and receipt insertion: the complete ACK
+			// transaction must roll back, leaving delivery safely retryable.
+			require.NoError(t, db.Callback().Delete().Before("gorm:delete").Register("reject_cleanup_ack", func(tx *gorm.DB) {
+				if tx.Statement.Schema != nil && tx.Statement.Schema.Table == db.NamingStrategy.TableName("satellite_log_outboxes") {
+					tx.AddError(errors.New("ACK unavailable"))
+				}
+			}))
+			require.Error(t, AcknowledgeSatelliteLogEvents(ctx, acknowledged))
+			require.NoError(t, db.Callback().Delete().Remove("reject_cleanup_ack"))
+			var count int64
+			require.NoError(t, db.Model(&RequestTrace{}).Where("id = ?", success.Id).Count(&count).Error)
+			assert.EqualValues(t, 1, count)
+			require.NoError(t, db.Model(&SatelliteLogReceipt{}).Count(&count).Error)
+			assert.Zero(t, count)
+			require.NoError(t, db.Model(&SatelliteLogOutbox{}).Where("id IN ?", acknowledged).Count(&count).Error)
+			assert.EqualValues(t, len(acknowledged), count)
+			require.NoError(t, AcknowledgeSatelliteLogEvents(ctx, acknowledged))
+			require.NoError(t, AcknowledgeSatelliteLogEvents(ctx, acknowledged))
+			require.NoError(t, AcknowledgeSatelliteLogEvents(ctx, []int64{999999999}))
+			var traceIDs []int
+			require.NoError(t, db.Model(&RequestTrace{}).Order("id").Pluck("id", &traceIDs).Error)
+			assert.Equal(t, []int{ordinary.Id, pending.Id, failure.Id}, traceIDs, "only the successful ACKed leg is reclaimed; failed and pending legs remain")
+			require.NoError(t, db.Model(&RequestTracePayloadChunk{}).Count(&count).Error)
+			assert.Equal(t, chunkCount, count, "ACKed chunks may still be referenced by another trace or writer")
+			materialized, err := GetRequestTraceLegContext(ctx, pending.TraceId, 0)
+			require.NoError(t, err)
+			assert.Equal(t, body, materialized.Body)
+			require.NoError(t, db.Model(&Log{}).Where("id = ?", log.Id).Count(&count).Error)
+			assert.EqualValues(t, 1, count, "log deletion is deferred until its financial recovery state is checked")
+			require.NoError(t, db.Model(&SatelliteLogReceipt{}).Where("kind = ?", satelliteLocalLogCleanupKind).Count(&count).Error)
+			assert.EqualValues(t, 1, count)
+			late := &RequestTrace{TraceId: failure.TraceId, RequestId: failure.RequestId, Seq: 3, CreatedAt: now, Body: "late retry leg"}
+			require.NoError(t, SaveRequestTraces([]*RequestTrace{late}))
+			_, err = PendingSatelliteLogEvents(ctx, 128, 4<<20, "trace", "trace_chunk")
+			require.NoError(t, err)
+			var promoted SatelliteLogOutbox
+			require.NoError(t, db.Where("kind = ? AND source_id = ?", "trace", strconv.Itoa(late.Id)).First(&promoted).Error)
+			assert.Equal(t, 1, promoted.Priority, "a retained failed ACKed leg still promotes later retry captures")
+			t.Setenv("SATELLITE_ROLE", "primary")
+			require.NoError(t, AcknowledgeSatelliteLogEvents(ctx, []int64{ordinaryEventID}))
+			require.NoError(t, db.Model(&RequestTrace{}).Where("id = ?", ordinary.Id).Count(&count).Error)
+			assert.EqualValues(t, 1, count, "the primary's archive is never reclaimed by source ACK cleanup")
+			_, deleted, err := CleanupAcknowledgedSatelliteLogs(ctx, "")
+			require.NoError(t, err)
+			assert.Zero(t, deleted)
+			t.Setenv("SATELLITE_ROLE", "satellite")
+			for _, table := range []any{&SatelliteLogOutbox{}, &SatelliteLogReceipt{}, &Log{}} {
+				require.NoError(t, db.Where("1 = 1").Delete(table).Error)
+			}
+
+			logs := []Log{
+				{RequestId: "safe-success", Type: LogTypeConsume, UserId: 88, CreatedAt: now, Quota: 10, DailyQuotaRecorded: true},
+				{RequestId: "daily-pending", Type: LogTypeConsume, UserId: 88, CreatedAt: now, Quota: 10},
+				{RequestId: "daily-zero-pending", Type: LogTypeConsume, UserId: 88, CreatedAt: now - 2*86400, DailyQuotaStartedAt: now - 2*86400},
+				{RequestId: "recent-failure", Type: LogTypeError, CreatedAt: now},
+				{RequestId: "recent-stream-failure", Type: LogTypeConsume, CreatedAt: now, Other: `{"stream_status":{"response_status":"failed","status":"ok"}}`},
+				{RequestId: "old-failure", Type: LogTypeConsume, CreatedAt: now - 2*86400, Other: `{"stream_status":{"response_status":"failed","status":"ok"}}`},
+				{RequestId: "delivery-pending", Type: LogTypeConsume, CreatedAt: now},
+			}
+			for i := range logs {
+				require.NoError(t, createSatelliteLog(&logs[i]))
+			}
+			rows = nil
+			require.NoError(t, db.Select("id, kind, source_id").Find(&rows).Error)
+			acknowledged = nil
+			for _, row := range rows {
+				if row.SourceID == strconv.Itoa(logs[6].Id) {
+					// An old receipt must not override a still-pending delivery.
+					require.NoError(t, db.Transaction(func(tx *gorm.DB) error { return queueAcknowledgedSatelliteLogCleanup(tx, []SatelliteLogOutbox{row}) }))
+					continue
+				}
+				acknowledged = append(acknowledged, row.ID)
+			}
+			require.NoError(t, AcknowledgeSatelliteLogEvents(ctx, acknowledged))
+			backloggedTrace := &RequestTrace{TraceId: "old-failure", RequestId: "old-failure", Status: 200, CreatedAt: now - 2*86400, Body: "partial response"}
+			require.NoError(t, SaveRequestTraces([]*RequestTrace{backloggedTrace}))
+			var backloggedEvent SatelliteLogOutbox
+			require.NoError(t, db.Select("id, kind, source_id").Where("kind = ? AND source_id = ?", "trace", strconv.Itoa(backloggedTrace.Id)).First(&backloggedEvent).Error)
+			require.NoError(t, db.Callback().Delete().Before("gorm:delete").Register("reject_cleanup_receipt", func(tx *gorm.DB) {
+				if tx.Statement.Schema != nil && tx.Statement.Schema.Table == db.NamingStrategy.TableName("satellite_log_receipts") {
+					tx.AddError(errors.New("cleanup receipt unavailable"))
+				}
+			}))
+			_, _, err = CleanupAcknowledgedSatelliteLogs(ctx, "")
+			require.Error(t, err)
+			require.NoError(t, db.Callback().Delete().Remove("reject_cleanup_receipt"))
+			require.NoError(t, db.Model(&Log{}).Count(&count).Error)
+			assert.EqualValues(t, len(logs), count, "receipt failure rolls back source log deletion")
+			next, deleted, err := CleanupAcknowledgedSatelliteLogs(ctx, "")
+			require.NoError(t, err)
+			assert.Empty(t, next)
+			assert.Equal(t, 1, deleted, "safe successes are reclaimed while trace delivery is backlogged")
+			require.NoError(t, db.Model(&Log{}).Where("id = ?", logs[5].Id).Count(&count).Error)
+			assert.EqualValues(t, 1, count, "old HTTP 200 failures still classify pending traces")
+			require.NoError(t, AcknowledgeSatelliteLogEvents(ctx, []int64{backloggedEvent.ID}))
+			_, deleted, err = CleanupAcknowledgedSatelliteLogs(ctx, "")
+			require.NoError(t, err)
+			assert.Equal(t, 1, deleted, "the old failure can expire after trace delivery is acknowledged")
+			var remaining []string
+			require.NoError(t, db.Model(&Log{}).Order("request_id").Pluck("request_id", &remaining).Error)
+			assert.Equal(t, []string{"daily-pending", "daily-zero-pending", "delivery-pending", "recent-failure", "recent-stream-failure"}, remaining)
+			require.NoError(t, db.Model(&SatelliteLogReceipt{}).Count(&count).Error)
+			assert.EqualValues(t, len(remaining), count, "protected logs retain their cleanup receipts for a later pass")
+			_, deleted, err = CleanupAcknowledgedSatelliteLogs(ctx, "")
+			require.NoError(t, err)
+			assert.Zero(t, deleted)
+
+			for _, table := range []any{&SatelliteLogOutbox{}, &SatelliteLogReceipt{}, &Log{}} {
+				require.NoError(t, db.Where("1 = 1").Delete(table).Error)
+			}
+			// Exactly one batch of protected rows must not starve a later success.
+			for range 129 {
+				row := Log{Type: LogTypeConsume, UserId: 88, Quota: 1, CreatedAt: now}
+				require.NoError(t, createSatelliteLog(&row))
+			}
+			rows = nil
+			require.NoError(t, db.Select("id, kind, source_id").Order("source_id").Find(&rows).Error)
+			require.Len(t, rows, 129)
+			lastID, err := strconv.Atoi(rows[128].SourceID)
+			require.NoError(t, err)
+			require.NoError(t, db.Model(&Log{}).Where("id = ?", lastID).Update("daily_quota_recorded", true).Error)
+			acknowledged = nil
+			for _, row := range rows {
+				acknowledged = append(acknowledged, row.ID)
+			}
+			require.NoError(t, AcknowledgeSatelliteLogEvents(ctx, acknowledged[:128]))
+			require.NoError(t, AcknowledgeSatelliteLogEvents(ctx, acknowledged[128:]))
+			next, deleted, err = CleanupAcknowledgedSatelliteLogs(ctx, "")
+			require.NoError(t, err)
+			assert.Equal(t, rows[127].SourceID, next)
+			assert.Zero(t, deleted)
+			next, deleted, err = CleanupAcknowledgedSatelliteLogs(ctx, next)
+			require.NoError(t, err)
+			assert.Empty(t, next)
+			assert.Equal(t, 1, deleted)
+			require.NoError(t, db.Model(&Log{}).Count(&count).Error)
+			assert.EqualValues(t, 128, count)
+
+			for _, table := range []any{&SatelliteLogOutbox{}, &SatelliteLogReceipt{}, &RequestTrace{}, &RequestTracePayloadChunk{}} {
+				require.NoError(t, db.Where("1 = 1").Delete(table).Error)
+			}
+			base := now / 86400 * 86400
+			oldTraces := make([]RequestTrace, 257)
+			oldChunks := make([]RequestTracePayloadChunk, 257)
+			for i := range oldTraces {
+				oldTraces[i] = RequestTrace{TraceId: "old-" + strconv.Itoa(i), CreatedAt: base - 4*86400 + 3600, Status: 500, ObjectKey: "primary-owned-object"}
+				oldChunks[i] = RequestTracePayloadChunk{Owner: "u:88", Bucket: base - 4*86400, Digest: strconv.Itoa(i), Size: 1, Data: "retained"}
+			}
+			require.NoError(t, db.CreateInBatches(&oldTraces, 16).Error)
+			require.NoError(t, db.CreateInBatches(&oldChunks, 128).Error)
+			openDay := RequestTracePayloadChunk{Owner: "u:88", Bucket: base, Digest: "open-day", Size: 1, Data: "shared"}
+			require.NoError(t, db.Create(&openDay).Error)
+			unacknowledged := SatelliteLogOutbox{Kind: "trace", SourceID: strconv.Itoa(oldTraces[256].Id), CreatedAt: oldTraces[256].CreatedAt, Payload: "{}"}
+			require.NoError(t, db.Create(&unacknowledged).Error)
+			t.Setenv("SATELLITE_ROLE", "primary")
+			deleted, err = CleanupExpiredSatelliteTraceBuffer(ctx)
+			require.NoError(t, err)
+			assert.Zero(t, deleted, "local buffer expiry must not shorten the primary archive")
+			t.Setenv("SATELLITE_ROLE", "satellite")
+			deleted, err = CleanupExpiredSatelliteTraceBuffer(ctx)
+			require.NoError(t, err)
+			assert.Zero(t, deleted, "the oldest pending event pins its complete source day")
+			require.NoError(t, AcknowledgeSatelliteLogEvents(ctx, []int64{unacknowledged.ID}))
+			deleted, err = CleanupExpiredSatelliteTraceBuffer(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, 256, deleted)
+			require.NoError(t, db.Model(&RequestTrace{}).Count(&count).Error)
+			assert.EqualValues(t, 1, count, "one pass bounds source row deletion")
+			require.NoError(t, db.Model(&RequestTracePayloadChunk{}).Count(&count).Error)
+			assert.EqualValues(t, 258, count, "a remaining source row protects its shared chunk bucket")
+			deleted, err = CleanupExpiredSatelliteTraceBuffer(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, 257, deleted, "the next pass deletes one remaining source and at most 256 chunks")
+			require.NoError(t, db.Model(&RequestTracePayloadChunk{}).Count(&count).Error)
+			assert.EqualValues(t, 2, count)
+			deleted, err = CleanupExpiredSatelliteTraceBuffer(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, 1, deleted)
+			var remainingChunks []RequestTracePayloadChunk
+			require.NoError(t, db.Find(&remainingChunks).Error)
+			assert.Equal(t, []RequestTracePayloadChunk{openDay}, remainingChunks, "current-day shared chunks remain available to in-flight writers")
+		})
+	}
+}
+
 func TestSatelliteConfigurationDatabaseMatrix(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {

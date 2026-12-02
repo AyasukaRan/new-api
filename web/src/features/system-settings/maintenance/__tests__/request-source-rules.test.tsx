@@ -256,6 +256,73 @@ test('rejects a sensitive header in the editor before saving', async () => {
   expect(api.put).not.toHaveBeenCalled()
 })
 
+test('switches a condition to system prompt matching without sending its old header', async () => {
+  const user = userEvent.setup()
+  renderRules(JSON.stringify([rule('Assistant client')]))
+  await user.click(screen.getByRole('combobox', { name: 'Match input' }))
+  await user.click(screen.getByRole('option', { name: 'System prompt' }))
+  expect(
+    screen.queryByRole('textbox', { name: 'HTTP header name' })
+  ).not.toBeInTheDocument()
+  fireEvent.change(
+    screen.getByRole('textbox', { name: 'Prompt match value' }),
+    {
+      target: { value: 'You are an assistant client' },
+    }
+  )
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1))
+  expect(
+    JSON.parse(
+      String((vi.mocked(api.put).mock.calls[0][1] as UpdateOptionRequest).value)
+    )
+  ).toEqual([
+    {
+      enabled: true,
+      name: 'Assistant client',
+      conditions: [
+        {
+          source: 'system_prompt',
+          match: 'prefix',
+          value: 'You are an assistant client',
+          case_sensitive: false,
+        },
+      ],
+    },
+  ])
+})
+
+test('loads a system prompt condition and restores header validation when switched back', async () => {
+  const user = userEvent.setup()
+  renderRules(
+    JSON.stringify([
+      {
+        enabled: true,
+        name: 'Assistant client',
+        conditions: [
+          {
+            source: 'system_prompt',
+            match: 'contains',
+            value: 'Assistant client',
+            case_sensitive: true,
+          },
+        ],
+      },
+    ])
+  )
+  expect(
+    screen.getByRole('textbox', { name: 'Prompt match value' })
+  ).toHaveValue('Assistant client')
+  await user.click(screen.getByRole('combobox', { name: 'Match input' }))
+  await user.click(screen.getByRole('option', { name: 'HTTP header' }))
+  const header = screen.getByRole('textbox', { name: 'HTTP header name' })
+  expect(header).toHaveValue('User-Agent')
+  fireEvent.change(header, { target: { value: 'Authorization' } })
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() => expect(header).toHaveAttribute('aria-invalid', 'true'))
+  expect(api.put).not.toHaveBeenCalled()
+})
+
 test('lets the server validate RE2 and retains the edited rule when saving fails', async () => {
   const user = userEvent.setup()
   const regex = rule('Alpha')
@@ -294,12 +361,31 @@ test('enforces UTF-8 limits, list bounds, and forbidden headers without compilin
   expect(
     parseRequestSourceRules(JSON.stringify([valid]), translations.t)
   ).toEqual([valid])
+  const emptySource = {
+    ...valid,
+    conditions: [{ ...valid.conditions[0], source: '' }],
+  }
+  expect(
+    parseRequestSourceRules(JSON.stringify([emptySource]), translations.t)
+  ).toEqual([emptySource])
+  const prompt = {
+    source: 'system_prompt',
+    match: 'contains',
+    value: 'You are an assistant',
+    case_sensitive: false,
+  }
+  const mixed = { ...valid, conditions: [...valid.conditions, prompt] }
+  expect(
+    parseRequestSourceRules(JSON.stringify([mixed]), translations.t)
+  ).toEqual([mixed])
   for (const invalid of [
     [{ ...valid, name: '中'.repeat(22) }],
     [{ ...valid, name: 'sk-secret' }],
     [{ ...valid, name: 'Bearer custom' }],
     [{ ...valid, conditions: [] }],
     [{ ...valid, conditions: Array(9).fill(valid.conditions[0]) }],
+    [{ ...valid, conditions: [{ ...prompt, source: 'user_message' }] }],
+    [{ ...valid, conditions: [{ ...prompt, header: 'User-Agent' }] }],
     [
       {
         ...valid,
@@ -455,10 +541,17 @@ test('distinguishes a resolved sample from an empty time window and can retry a 
   )
 })
 
-test('searches built-in recognition by header and displays independent header examples', async () => {
+test('searches built-in recognition by header or prompt signature and labels examples separately', async () => {
   const user = userEvent.setup()
   vi.spyOn(api, 'get').mockResolvedValue(
     ok([
+      {
+        name: 'Codex',
+        enabled: true,
+        display_name: 'Codex',
+        examples: [],
+        prompt_examples: ['You are Codex, a coding agent'],
+      },
       {
         name: 'Codex CLI',
         enabled: true,
@@ -480,7 +573,7 @@ test('searches built-in recognition by header and displays independent header ex
   await user.click(screen.getByRole('tab', { name: 'Built-in recognition' }))
   expect(await screen.findByText('No client-identifying headers')).toBeVisible()
   await user.type(
-    screen.getByRole('searchbox', { name: 'Search sources or headers' }),
+    screen.getByRole('searchbox', { name: 'Search sources or patterns' }),
     'ORIGINATOR'
   )
   expect(screen.getByText('Codex CLI')).toBeVisible()
@@ -490,6 +583,12 @@ test('searches built-in recognition by header and displays independent header ex
   ).not.toBeInTheDocument()
   await user.type(screen.getByRole('searchbox'), 'x')
   expect(screen.getByText('No matches')).toBeVisible()
+  await user.clear(screen.getByRole('searchbox'))
+  await user.type(screen.getByRole('searchbox'), 'coding agent')
+  expect(screen.getByText('Codex')).toBeVisible()
+  expect(screen.getByText('System prompt')).toBeVisible()
+  expect(screen.getByText('You are Codex, a coding agent')).toBeVisible()
+  expect(screen.queryByText('Codex CLI')).not.toBeInTheDocument()
 })
 
 test('edits one built-in source, keeps the dialog on failure and can restore its original name and status', async () => {
@@ -651,6 +750,12 @@ test('looks up a recognized tool request by trace ID independently of the uniden
   await user.keyboard('{Enter}')
   expect(await screen.findByText('/v1/tools/ocr')).toBeVisible()
   expect(screen.getAllByText('Sub2-API').length).toBeGreaterThan(0)
+  expect(screen.getByText('Current header recognition')).toBeVisible()
+  expect(
+    screen.getByText(
+      'Historical lookup rechecks saved headers only; system prompts are not reprocessed.'
+    )
+  ).toBeVisible()
   expect(get).toHaveBeenCalledWith('/api/option/request_source_rules/lookup', {
     params: { id: traceId },
     signal: expect.any(AbortSignal),

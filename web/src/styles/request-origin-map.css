@@ -197,6 +197,11 @@ For commercial licensing, please contact support@quantumnous.com
   stroke-dasharray: 0.07 1;
   animation: origin-request-trail var(--origin-flight-duration) linear both;
 }
+.origin-map-activity .origin-map-flight-route,
+.origin-map-activity .origin-map-flight-head,
+.origin-map-activity .origin-map-flight-trail {
+  animation-delay: var(--origin-flight-delay, 0ms);
+}
 .origin-map-activity-reduced .origin-map-flight-route {
   animation: none;
 }

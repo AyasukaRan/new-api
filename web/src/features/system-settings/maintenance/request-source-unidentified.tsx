@@ -205,7 +205,7 @@ export function UnidentifiedRequestSources(props: DraftAction) {
                     return (
                       <ul className='space-y-1 whitespace-normal'>
                         {row.conditions.map((c) => (
-                          <li key={c.header + c.match + c.value}>
+                          <li key={(c.header || '') + c.match + c.value}>
                             <code className='text-xs break-all'>
                               {c.header}
                             </code>{' '}

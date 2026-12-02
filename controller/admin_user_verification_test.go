@@ -1,18 +1,23 @@
 package controller
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // setupAdminUserTest promotes the enrolled operator to root and creates a
@@ -208,6 +213,191 @@ func TestAdminUserRoutineEditsDoNotRequireProof(t *testing.T) {
 	var count int64
 	require.NoError(t, model.DB.Model(&model.User{}).Where("username = ?", "new-member").Count(&count).Error)
 	assert.EqualValues(t, 1, count)
+}
+
+func TestAdminUserGroupAccess(t *testing.T) {
+	_, identity, target := setupAdminUserTest(t)
+	policy := ratio_setting.GetGroupRatioSetting().UserAllowedGroups
+	previousPolicy, previousRatios := policy.MarshalJSONString(), ratio_setting.GroupRatio2JSONString()
+	previousOptions := common.OptionMap
+	common.OptionMap = make(map[string]string)
+	t.Cleanup(func() {
+		common.OptionMap = previousOptions
+		require.NoError(t, policy.UnmarshalJSON([]byte(previousPolicy)))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(previousRatios))
+	})
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"vip":1,"svip":1}`))
+	require.NoError(t, model.DB.AutoMigrate(&model.SystemTask{}, &model.CasbinRule{}, &model.AuthzRole{}))
+	require.NoError(t, authz.Init(model.DB))
+	require.NoError(t, model.UpdateOption(ratio_setting.UserAllowedGroupsOption, fmt.Sprintf(`{"%d":["vip"],"9999":["svip"]}`, target.Id)))
+	require.NoError(t, model.DB.Model(target).Update("daily_quota_limit", 123).Error)
+	bundle, err := service.CreateLoginSession(target.Id, "password", "127.0.0.1", "managed-session")
+	require.NoError(t, err)
+	targetIdentity, err := service.ParseAccessToken(bundle.AccessToken)
+	require.NoError(t, err)
+	params := gin.Params{{Key: "id", Value: fmt.Sprint(target.Id)}}
+	for _, role := range []int{common.RoleRootUser, common.RoleAdminUser} {
+		response := adminUserRequest(http.MethodGet, "/api/user/2", "", "", identity, role, params, GetUser)
+		var detail struct {
+			Success bool `json:"success"`
+			Data    struct {
+				GroupAccess *model.UserGroupAccess `json:"group_access"`
+			} `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &detail))
+		require.True(t, detail.Success, response.Body.String())
+		if role == common.RoleRootUser {
+			require.NotNil(t, detail.Data.GroupAccess)
+			assert.Equal(t, model.UserGroupAccess{Mode: "restricted", Groups: []string{"vip"}}, *detail.Data.GroupAccess)
+		} else {
+			assert.Nil(t, detail.Data.GroupAccess, "only root receives the editable account policy")
+		}
+	}
+	body := fmt.Sprintf(`{"id":%d,"username":"managed-user","group":"default","group_access":{"mode":"restricted","groups":[" svip ","default","default"]}}`, target.Id)
+	var result securityEnrollmentResponse
+	for _, role := range []int{common.RoleRootUser, common.RoleAdminUser, common.RoleCommonUser} {
+		response := adminUserRequest(http.MethodPut, "/api/user/", body, "", identity, role, nil, UpdateUser)
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+		assert.False(t, result.Success)
+		if role == common.RoleRootUser {
+			assert.Equal(t, http.StatusForbidden, response.Code)
+		}
+		assert.True(t, service.AccountGroupAllowed(target.Id, "vip"))
+	}
+	for _, invalid := range []string{`{}`, `{"mode":"restricted"}`, `{"mode":"restricted","groups":null}`, `{"mode":"inherit","groups":["default"]}`, `{"mode":"restricted","groups":["auto"]}`, `{"mode":"restricted","groups":["unknown-group"]}`, `{"mode":"restricted","groups":[" "]}`} {
+		response := adminUserRequest(http.MethodPut, "/api/user/", fmt.Sprintf(`{"id":%d,"username":"managed-user","group":"default","group_access":%s}`, target.Id, invalid), "", identity, common.RoleRootUser, nil, UpdateUser)
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+		assert.False(t, result.Success, invalid)
+		assert.True(t, service.AccountGroupAllowed(target.Id, "vip"))
+	}
+	operation := service.VerificationOperation{Scope: service.VerificationScopeAdminUserUpdate, Context: []byte(fmt.Sprintf(`{"user_id":%d}`, target.Id))}
+	expired := issueSecurityEnrollmentProof(t, identity, operation, service.VerificationMethodPassword)
+	require.NoError(t, model.DB.Model(&model.AuthFlow{}).Where("purpose = ?", model.AuthFlowPurposeSecurityProof).Update("expires_at", time.Now().Add(-time.Minute)).Error)
+	response := adminUserRequest(http.MethodPut, "/api/user/", body, expired, identity, common.RoleRootUser, nil, UpdateUser)
+	assert.Equal(t, http.StatusForbidden, response.Code)
+	wrongTarget := issueSecurityEnrollmentProof(t, identity, service.VerificationOperation{Scope: service.VerificationScopeAdminUserUpdate, Context: []byte(`{"user_id":9999}`)}, service.VerificationMethodPassword)
+	response = adminUserRequest(http.MethodPut, "/api/user/", body, wrongTarget, identity, common.RoleRootUser, nil, UpdateUser)
+	assert.Equal(t, http.StatusForbidden, response.Code)
+	assert.True(t, service.AccountGroupAllowed(target.Id, "vip"))
+
+	proof := issueSecurityEnrollmentProof(t, identity, operation, service.VerificationMethodPassword)
+	response = adminUserRequest(http.MethodPut, "/api/user/", body, proof, identity, common.RoleRootUser, nil, UpdateUser)
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+	require.True(t, result.Success, response.Body.String())
+	assert.True(t, service.AccountGroupAllowed(target.Id, "default"))
+	assert.False(t, service.AccountGroupAllowed(target.Id, "vip"))
+	assert.True(t, service.AccountGroupAllowed(9999, "svip"))
+	assert.False(t, service.AccountGroupAllowed(9999, "default"))
+	var persisted model.Option
+	require.NoError(t, model.DB.Where(&model.Option{Key: ratio_setting.UserAllowedGroupsOption}).First(&persisted).Error)
+	assert.JSONEq(t, fmt.Sprintf(`{"%d":["default","svip"],"9999":["svip"]}`, target.Id), persisted.Value)
+	stored, err := model.GetUserById(target.Id, false)
+	require.NoError(t, err)
+	assert.Greater(t, stored.AuthVersion, target.AuthVersion)
+	assert.Equal(t, 123, stored.DailyQuotaLimit, "permission edits preserve the separately managed daily limit")
+	_, _, err = service.ValidateLoginSession(targetIdentity)
+	assert.ErrorIs(t, err, service.ErrLoginSessionRevoked)
+	response = adminUserRequest(http.MethodPut, "/api/user/", body, proof, identity, common.RoleRootUser, nil, UpdateUser)
+	assert.Equal(t, http.StatusForbidden, response.Code, "the proof cannot be replayed")
+
+	// No-op and ordinary profile edits must not erase restrictions or revoke again.
+	proof = issueSecurityEnrollmentProof(t, identity, operation, service.VerificationMethodPassword)
+	response = adminUserRequest(http.MethodPut, "/api/user/", body, proof, identity, common.RoleRootUser, nil, UpdateUser)
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+	require.True(t, result.Success, response.Body.String())
+	for _, omitted := range []string{"", `,"group_access":null`} {
+		response = adminUserRequest(http.MethodPut, "/api/user/", fmt.Sprintf(`{"id":%d,"username":"managed-user","group":"default","display_name":"Renamed"%s}`, target.Id, omitted), "", identity, common.RoleRootUser, nil, UpdateUser)
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+		require.True(t, result.Success, response.Body.String())
+	}
+	unchanged, err := model.GetUserById(target.Id, false)
+	require.NoError(t, err)
+	assert.Equal(t, stored.AuthVersion, unchanged.AuthVersion)
+	assert.Equal(t, 123, unchanged.DailyQuotaLimit)
+	assert.False(t, service.AccountGroupAllowed(target.Id, "vip"))
+
+	rollback := errors.New("rollback group access")
+	err = model.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.User{}).Where("id = ?", target.Id).Update("display_name", "rolled-back").Error; err != nil {
+			return err
+		}
+		changed, err := model.UpdateUserGroupAccessWithTx(tx, target.Id, model.UserGroupAccess{Mode: "restricted", Groups: []string{}})
+		if err != nil {
+			return err
+		}
+		assert.True(t, changed)
+		return rollback
+	})
+	require.ErrorIs(t, err, rollback)
+	var afterRollback model.Option
+	require.NoError(t, model.DB.Where(&model.Option{Key: persisted.Key}).First(&afterRollback).Error)
+	assert.Equal(t, persisted.Value, afterRollback.Value)
+	unchanged, err = model.GetUserById(target.Id, false)
+	require.NoError(t, err)
+	assert.Equal(t, "Renamed", unchanged.DisplayName)
+	assert.True(t, service.AccountGroupAllowed(target.Id, "default"))
+
+	for _, mode := range []string{"restricted", "inherit"} {
+		proof = issueSecurityEnrollmentProof(t, identity, operation, service.VerificationMethodPassword)
+		body = fmt.Sprintf(`{"id":%d,"username":"managed-user","group":"default","group_access":{"mode":%q,"groups":[]}}`, target.Id, mode)
+		response = adminUserRequest(http.MethodPut, "/api/user/", body, proof, identity, common.RoleRootUser, nil, UpdateUser)
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+		require.True(t, result.Success, response.Body.String())
+		assert.Equal(t, mode == "inherit", service.AccountGroupAllowed(target.Id, "default"))
+		assert.Equal(t, mode == "restricted", service.HasAccountGroupRestriction(target.Id))
+		assert.True(t, service.AccountGroupAllowed(9999, "svip"))
+	}
+
+	// A failed postcommit publication must not skip session invalidation, and
+	// retrying the already committed policy must repair its local publication.
+	bundle, err = service.CreateLoginSession(target.Id, "password", "127.0.0.1", "before-publication-failure")
+	require.NoError(t, err)
+	targetIdentity, err = service.ParseAccessToken(bundle.AccessToken)
+	require.NoError(t, err)
+	require.NoError(t, model.DB.Callback().Query().Before("gorm:query").Register("test:group-publication-failure", func(tx *gorm.DB) {
+		if tx.Statement.Table == "options" && tx.Statement.ConnPool == model.DB.ConnPool {
+			tx.AddError(errors.New("group publication unavailable"))
+		}
+	}))
+	t.Cleanup(func() { _ = model.DB.Callback().Query().Remove("test:group-publication-failure") })
+	proof = issueSecurityEnrollmentProof(t, identity, operation, service.VerificationMethodPassword)
+	body = fmt.Sprintf(`{"id":%d,"username":"managed-user","group":"default","group_access":{"mode":"restricted","groups":["default"]}}`, target.Id)
+	response = adminUserRequest(http.MethodPut, "/api/user/", body, proof, identity, common.RoleRootUser, nil, UpdateUser)
+	require.NoError(t, model.DB.Callback().Query().Remove("test:group-publication-failure"))
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+	assert.False(t, result.Success)
+	_, _, err = service.ValidateLoginSession(targetIdentity)
+	assert.ErrorIs(t, err, service.ErrLoginSessionRevoked)
+	assert.False(t, service.HasAccountGroupRestriction(target.Id), "the injected publication failure left the previous local snapshot")
+	proof = issueSecurityEnrollmentProof(t, identity, operation, service.VerificationMethodPassword)
+	response = adminUserRequest(http.MethodPut, "/api/user/", body, proof, identity, common.RoleRootUser, nil, UpdateUser)
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+	require.True(t, result.Success, response.Body.String())
+	assert.True(t, service.HasAccountGroupRestriction(target.Id))
+	assert.False(t, service.AccountGroupAllowed(target.Id, "vip"))
+}
+
+func TestAdminUserGroupAccessConcurrentOptionMerge(t *testing.T) {
+	setupSecurityEnrollmentTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.SystemTask{}))
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, userID := range []int{101, 102} {
+		go func() {
+			<-start
+			results <- model.DB.Transaction(func(tx *gorm.DB) error {
+				_, err := model.UpdateUserGroupAccessWithTx(tx, userID, model.UserGroupAccess{Mode: "restricted", Groups: []string{"default"}})
+				return err
+			})
+		}()
+	}
+	close(start)
+	for range 2 {
+		assert.NoError(t, <-results)
+	}
+	var persisted model.Option
+	require.NoError(t, model.DB.Where(&model.Option{Key: ratio_setting.UserAllowedGroupsOption}).First(&persisted).Error)
+	assert.JSONEq(t, `{"101":["default"],"102":["default"]}`, persisted.Value, "concurrent first writes preserve both account policies")
 }
 
 func TestCreateUserRejectsNonStandardRole(t *testing.T) {

@@ -111,6 +111,11 @@ func SatelliteSync(c *gin.Context) {
 			c.Status(http.StatusBadRequest)
 			return
 		}
+	case service.SatelliteSyncModeHeartbeat:
+		if request.Instance == nil || len(body) > 20<<10 || len(request.Events) != 0 || len(request.Accounting) != 0 || request.ConfigDigest != "" {
+			c.Status(http.StatusBadRequest)
+			return
+		}
 	case "logs", "traces":
 		if len(request.Accounting) != 0 || request.ConfigDigest != "" {
 			c.Status(http.StatusBadRequest)
@@ -149,6 +154,10 @@ func SatelliteSync(c *gin.Context) {
 		}
 		// Telemetry must not block durable log and accounting delivery.
 		common.SysError(common.LogText("satellite instance report failed for node %s", nodeID))
+		if request.Mode == service.SatelliteSyncModeHeartbeat {
+			c.Status(http.StatusServiceUnavailable)
+			return
+		}
 	}
 	if request.Mode == "" || request.Mode == "config" {
 		if err := model.ApplySatelliteAccountingDeltas(c.Request.Context(), nodeID, request.Accounting); err != nil {

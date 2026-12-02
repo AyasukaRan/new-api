@@ -27,7 +27,7 @@ import { parseQuotaFromDollars, quotaUnitsToDollars } from '@/lib/format'
 import { ROLE } from '@/lib/roles'
 
 import { DEFAULT_GROUP } from '../constants'
-import type { UserFormData, User } from '../types'
+import { userGroupAccessSchema, type UserFormData, type User } from '../types'
 
 // ============================================================================
 // Form Schema
@@ -49,6 +49,7 @@ export const userFormSchema = z.object({
     .optional(),
   group: z.string().optional(),
   remark: z.string().optional(),
+  group_access: userGroupAccessSchema.optional(),
   admin_permissions: z
     .record(z.string(), z.record(z.string(), z.boolean()))
     .optional(),
@@ -108,6 +109,7 @@ export function transformFormDataToPayload(
   } else {
     // For update: quota is adjusted atomically via /api/user/manage, not sent here
     payload.group = data.group
+    payload.group_access = data.group_access
     payload.remark = data.remark || undefined
     payload.id = userId
   }
@@ -130,6 +132,7 @@ export function transformUserToFormDefaults(user: User): UserFormValues {
     daily_quota_dollars: quotaUnitsToDollars(user.daily_quota_limit ?? 0),
     group: user.group || DEFAULT_GROUP,
     remark: user.remark || '',
+    group_access: user.group_access,
     admin_permissions: user.admin_permissions ?? {},
   }
 }
