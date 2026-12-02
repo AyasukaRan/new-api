@@ -325,17 +325,24 @@ func GetChangedLogs(ctx context.Context, filter LogFilter, ownUserID, role int, 
 
 // Late trace persistence can establish a client-retry relationship after its log was published.
 func NotifyRetryTraceLogs(traces []*RequestTrace) {
+	requests := make(map[int][]string)
 	for _, trace := range traces {
 		if trace.Direction != TraceDirectionClientRequest || trace.RequestId == "" || trace.ConversationUserId <= 0 {
 			continue
 		}
-		var rows []*Log
-		if err := LOG_DB.Model(&Log{}).Select("id, user_id, request_id, created_at").Where("request_id = ? AND user_id = ? AND type IN ?", trace.RequestId, trace.ConversationUserId, []int{LogTypeConsume, LogTypeError}).Find(&rows).Error; err != nil {
-			common.SysError("failed to publish retry log relationship: " + err.Error())
-			continue
-		}
-		for _, row := range rows {
-			usageLiveFeed.committed(row)
+		requests[trace.ConversationUserId] = append(requests[trace.ConversationUserId], trace.RequestId)
+	}
+	for userID, ids := range requests {
+		slices.Sort(ids)
+		for batch := range slices.Chunk(slices.Compact(ids), 300) {
+			var rows []*Log
+			if err := LOG_DB.Model(&Log{}).Select("id, user_id, request_id, created_at").Where("request_id IN ? AND user_id = ? AND type IN ?", batch, userID, []int{LogTypeConsume, LogTypeError}).Find(&rows).Error; err != nil {
+				common.SysError("failed to publish retry log relationship: " + err.Error())
+				continue
+			}
+			for _, row := range rows {
+				usageLiveFeed.committed(row)
+			}
 		}
 	}
 }

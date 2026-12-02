@@ -38,6 +38,45 @@ type satelliteTraceSpoolFile struct {
 	Temporary bool
 }
 
+type satelliteTraceSpoolUsage struct {
+	files map[string]int64
+	bytes int64
+}
+
+// Scan is also the fallback when filesystem notifications cannot be trusted.
+// Count unknown regular files too; temporary files still consume capacity.
+func scanSatelliteTraceSpoolUsage(root *os.Root) (*satelliteTraceSpoolUsage, error) {
+	dir, err := root.Open(".")
+	if err != nil {
+		return nil, errors.New("satellite trace spool directory cannot be read")
+	}
+	defer dir.Close()
+	usage := &satelliteTraceSpoolUsage{files: make(map[string]int64)}
+	for {
+		entries, readErr := dir.ReadDir(256)
+		for _, entry := range entries {
+			if entry.Name() == ".lock" {
+				continue
+			}
+			info, err := entry.Info()
+			if err != nil || !info.Mode().IsRegular() || info.Size() < 0 {
+				return nil, errors.New("satellite trace spool contains an invalid file")
+			}
+			if len(usage.files) >= 65536 || info.Size() > (8<<30)-usage.bytes {
+				return nil, errors.New("satellite trace spool capacity reached")
+			}
+			usage.files[entry.Name()] = info.Size()
+			usage.bytes += info.Size()
+		}
+		if errors.Is(readErr, io.EOF) {
+			return usage, nil
+		}
+		if readErr != nil {
+			return nil, errors.New("satellite trace spool directory cannot be read")
+		}
+	}
+}
+
 func satelliteTraceSpoolEnabled() bool {
 	return common.IsSatellite() && strings.TrimSpace(os.Getenv("SATELLITE_TRACE_SPOOL_DIR")) != "" &&
 		!strings.EqualFold(strings.TrimSpace(os.Getenv("SATELLITE_TRACE_SPOOL_ENABLED")), "false")
@@ -202,31 +241,11 @@ func storeSatelliteTraceSpool(body string, register func(string) error) (string,
 			return errors.New("satellite trace spool directory cannot be read")
 		}
 		defer dir.Close()
-		var usedBytes, usedFiles int64
-		for {
-			entries, readErr := dir.ReadDir(256)
-			for _, entry := range entries {
-				if entry.Name() == ".lock" {
-					continue
-				}
-				info, err := entry.Info()
-				if err != nil || !info.Mode().IsRegular() {
-					return errors.New("satellite trace spool contains an invalid file")
-				}
-				usedBytes += info.Size()
-				usedFiles++
-				if usedFiles >= maxFiles || usedBytes > maxBytes-ref.CompressedSize {
-					return errors.New("satellite trace spool capacity reached")
-				}
-			}
-			if errors.Is(readErr, io.EOF) {
-				break
-			}
-			if readErr != nil {
-				return errors.New("satellite trace spool directory cannot be read")
-			}
+		usage, err := getSatelliteTraceSpoolUsage(root, dir)
+		if err != nil {
+			return err
 		}
-		if ref.CompressedSize > maxBytes-usedBytes {
+		if int64(len(usage.files)) >= maxFiles || ref.CompressedSize > maxBytes-usage.bytes {
 			return errors.New("satellite trace spool capacity reached")
 		}
 		total, available, err := satelliteTraceSpoolDiskSpace(directory)

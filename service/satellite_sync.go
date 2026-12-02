@@ -40,10 +40,11 @@ type SatelliteSyncRequest struct {
 }
 
 type SatelliteSyncResponse struct {
-	Version      int                            `json:"version"`
-	Acknowledged []int64                        `json:"acknowledged"`
-	Config       *model.SatelliteConfigSnapshot `json:"config"`
-	DailyQuota   []model.DailyQuotaResult       `json:"daily_quota,omitempty"`
+	Version       int                            `json:"version"`
+	Acknowledged  []int64                        `json:"acknowledged"`
+	Config        *model.SatelliteConfigSnapshot `json:"config"`
+	DailyQuota    []model.DailyQuotaResult       `json:"daily_quota,omitempty"`
+	TraceEncoding string                         `json:"trace_encoding,omitempty"`
 }
 
 // Signing covers the endpoint, identity, expiry window, nonce and exact bytes.
@@ -214,6 +215,11 @@ func syncSatelliteExchange(ctx context.Context, mode string, reload bool, traceF
 		return 0, errors.New("satellite primary response could not be read")
 	}
 	if resp.StatusCode != http.StatusOK {
+		if mode == SatelliteSyncModeTraces && resp.StatusCode == http.StatusConflict {
+			// The primary may have rolled back or expired a previously confirmed
+			// chunk. Retain the queue and retry with complete inline bodies.
+			model.ResetSatelliteTraceWireCache()
+		}
 		return 0, fmt.Errorf("satellite primary returned HTTP %d", resp.StatusCode)
 	}
 	if int64(len(responseBody)) > SatelliteSyncBodyLimit {
@@ -234,6 +240,7 @@ func syncSatelliteExchange(ctx context.Context, mode string, reload bool, traceF
 	if result.Version != 1 {
 		return 0, errors.New("unsupported satellite primary response")
 	}
+	model.SetSatelliteTraceWireCapability(result.TraceEncoding)
 	if mode == SatelliteSyncModeHeartbeat {
 		if result.Config != nil || len(result.Acknowledged) != 0 || len(result.DailyQuota) != 0 {
 			return 0, errors.New("unexpected satellite heartbeat response")
@@ -259,6 +266,7 @@ func syncSatelliteExchange(ctx context.Context, mode string, reload bool, traceF
 		if len(result.Acknowledged) == 0 {
 			return 0, errors.New("satellite events were not acknowledged")
 		}
+		model.AcknowledgeSatelliteTraceWire(request.Events, result.Acknowledged)
 		if err := model.AcknowledgeSatelliteLogEvents(ctx, result.Acknowledged); err != nil {
 			return 0, err
 		}
@@ -365,6 +373,7 @@ func runSatelliteSyncWorker(ctx context.Context, mode string) {
 			timeout = 5 * time.Second
 		}
 		batchCtx, cancel := context.WithTimeout(ctx, timeout)
+		batchStarted := time.Now()
 		count, err := syncSatelliteMode(batchCtx, mode, true, &traceBatches)
 		cancel()
 		if err != nil {
@@ -379,7 +388,9 @@ func runSatelliteSyncWorker(ctx context.Context, mode string) {
 			case mode == SatelliteSyncModeConfig:
 				delay = 10 * time.Second
 			case count > 0:
-				delay = 250 * time.Millisecond
+				// Bound batch starts rather than adding idle time after a slow
+				// transfer. Each lane still sends at most four batches per second.
+				delay = max(0, 250*time.Millisecond-time.Since(batchStarted))
 			}
 		}
 		if !waitSatelliteSync(ctx, delay) {

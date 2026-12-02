@@ -166,7 +166,7 @@ func SatelliteSync(c *gin.Context) {
 			return
 		}
 	}
-	response := service.SatelliteSyncResponse{Version: 1}
+	response := service.SatelliteSyncResponse{Version: 1, TraceEncoding: model.SatelliteTraceWireEncoding}
 	if request.Mode == "daily_quota" {
 		response.DailyQuota = make([]model.DailyQuotaResult, 0, len(request.DailyQuota))
 		for _, operation := range request.DailyQuota {
