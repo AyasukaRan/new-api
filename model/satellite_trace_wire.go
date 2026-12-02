@@ -19,11 +19,72 @@ import (
 )
 
 // Old primaries reject this body_encoding rather than acknowledging a manifest
-// whose attachments they do not understand. Receipts still hash the exact
-// original inline event, never this optional transport representation.
+// whose attachments they do not understand. New receipts hash the enclosing
+// JSON codec's inline representation; verified old exact hashes remain valid.
 const SatelliteTraceWireEncoding = "chunks_wire_v1"
 
 const satelliteTraceWireCacheLimit = 32768
+
+// Match the codec's RawMessage handling in the enclosing synchronization
+// request, including escaping and whitespace, without rebuilding trace fields.
+func canonicalSatelliteTracePayload(payload []byte) ([]byte, error) {
+	encoded, err := common.Marshal(SatelliteLogEvent{Payload: payload})
+	if err != nil {
+		return nil, err
+	}
+	var event SatelliteLogEvent
+	if err := common.Unmarshal(encoded, &event); err != nil {
+		return nil, err
+	}
+	return event.Payload, nil
+}
+
+// Old wire receipts hashed the original exact JSON. Keep its body-free template
+// when falling back to inline, whose enclosing JSON may normalize those bytes.
+func satelliteTraceInlineTemplate(payload []byte, body string) (string, error) {
+	template, err := sjson.SetBytes(payload, "body", "")
+	if err != nil {
+		return "", err
+	}
+	restored, err := sjson.SetBytes(template, "body", body)
+	if err != nil {
+		return "", err
+	}
+	if !bytes.Equal(restored, payload) {
+		return "", nil // This representation could never have produced a wire receipt.
+	}
+	if len(template) > SatelliteLogEventMaxBytes {
+		return "", errors.New("satellite trace compatibility template exceeds limit")
+	}
+	return base64.StdEncoding.EncodeToString(template), nil
+}
+
+func satelliteTraceLegacyPayloadHash(payload []byte, encodedTemplate string) (string, error) {
+	if len(encodedTemplate) > SatelliteLogEventMaxBytes {
+		return "", errors.New("satellite trace compatibility template exceeds limit")
+	}
+	template, err := base64.StdEncoding.DecodeString(encodedTemplate)
+	if err != nil {
+		return "", errors.New("invalid satellite trace compatibility template")
+	}
+	var record, fields struct {
+		Body         *string `json:"body"`
+		BodyEncoding string  `json:"body_encoding"`
+	}
+	if common.Unmarshal(payload, &record) != nil || record.Body == nil || record.BodyEncoding != "" ||
+		common.Unmarshal(template, &fields) != nil || fields.Body == nil || *fields.Body != "" || fields.BodyEncoding != "" {
+		return "", errors.New("invalid satellite trace compatibility template")
+	}
+	original, err := sjson.SetBytes(template, "body", *record.Body)
+	if err != nil || len(original) > SatelliteLogEventMaxBytes {
+		return "", errors.New("invalid satellite trace compatibility payload")
+	}
+	canonical, err := canonicalSatelliteTracePayload(original)
+	if err != nil || !bytes.Equal(canonical, payload) {
+		return "", errors.New("satellite trace compatibility payload mismatch")
+	}
+	return requestTraceDigest(original), nil
+}
 
 type satelliteTraceWireEnvelope struct {
 	Encoding      string                     `json:"body_encoding"`

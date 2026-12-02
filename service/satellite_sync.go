@@ -48,7 +48,7 @@ type SatelliteSyncResponse struct {
 }
 
 // Signing covers the endpoint, identity, expiry window, nonce and exact bytes.
-// The connection additionally must be TLS or loopback inside the SSH tunnel.
+// The connection additionally must be TLS or loopback inside an encrypted tunnel.
 func SatelliteSyncSignature(secret, purpose, nodeID, timestamp, nonce string, body []byte) string {
 	return SatelliteEndpointSignature(secret, purpose, SatelliteSyncPath, nodeID, timestamp, nonce, body)
 }
@@ -67,12 +67,18 @@ func ValidateSatelliteSyncConfiguration() error {
 	if !ValidSatelliteNodeID(common.SatelliteNodeID()) || len(os.Getenv("SATELLITE_SYNC_SECRET")) < 32 {
 		return errors.New("satellite requires a stable node ID and a dedicated sync secret of at least 32 bytes")
 	}
-	endpoint, err := url.Parse(os.Getenv("SATELLITE_SYNC_URL"))
-	if err != nil || endpoint.Host == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" || (endpoint.Path != "" && endpoint.Path != "/") {
-		return errors.New("invalid satellite sync URL")
-	}
-	if endpoint.Scheme != "https" && !(endpoint.Scheme == "http" && (endpoint.Hostname() == "127.0.0.1" || endpoint.Hostname() == "::1")) {
-		return errors.New("satellite sync requires HTTPS or a loopback tunnel")
+	for _, key := range []string{"SATELLITE_SYNC_URL", "SATELLITE_TRACE_SYNC_URL"} {
+		value := os.Getenv(key)
+		if key == "SATELLITE_TRACE_SYNC_URL" && value == "" {
+			continue
+		}
+		endpoint, err := url.Parse(value)
+		if err != nil || endpoint.Host == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.ForceQuery || endpoint.Fragment != "" || (endpoint.Path != "" && endpoint.Path != "/") {
+			return errors.New("invalid satellite sync URL")
+		}
+		if endpoint.Scheme != "https" && !(endpoint.Scheme == "http" && (endpoint.Hostname() == "127.0.0.1" || endpoint.Hostname() == "::1")) {
+			return errors.New("satellite sync requires HTTPS or a loopback tunnel")
+		}
 	}
 	return nil
 }
@@ -157,9 +163,9 @@ func syncSatelliteExchange(ctx context.Context, mode string, reload bool, traceF
 		request.Events, err = model.PendingSatelliteLogEvents(ctx, 64, 4<<20, "log")
 	case SatelliteSyncModeTraces:
 		if traceFIFO {
-			request.Events, err = model.PendingSatelliteTraceEventsFIFO(ctx, 128, 4<<20)
+			request.Events, err = model.PendingSatelliteTraceEventsFIFO(ctx, 128, 256<<10)
 		} else {
-			request.Events, err = model.PendingSatelliteLogEvents(ctx, 128, 4<<20, "trace", "trace_chunk")
+			request.Events, err = model.PendingSatelliteLogEvents(ctx, 128, 256<<10, "trace", "trace_chunk")
 		}
 	default:
 		return 0, errors.New("unsupported satellite synchronization mode")
@@ -187,7 +193,13 @@ func syncSatelliteExchange(ctx context.Context, mode string, reload bool, traceF
 	nonce := hex.EncodeToString(nonceBytes)
 	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
 	nodeID, secret := common.SatelliteNodeID(), os.Getenv("SATELLITE_SYNC_SECRET")
-	endpoint := strings.TrimSuffix(os.Getenv("SATELLITE_SYNC_URL"), "/") + SatelliteSyncPath
+	baseURL := os.Getenv("SATELLITE_SYNC_URL")
+	if mode == SatelliteSyncModeTraces {
+		if traceURL := os.Getenv("SATELLITE_TRACE_SYNC_URL"); traceURL != "" {
+			baseURL = traceURL
+		}
+	}
+	endpoint := strings.TrimSuffix(baseURL, "/") + SatelliteSyncPath
 	encodedBody, err := EncodeSatelliteSyncBody(body)
 	if err != nil {
 		return 0, err

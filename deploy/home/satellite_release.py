@@ -126,7 +126,32 @@ def trace_spool_environment(mode):
                 SATELLITE_TRACE_SPOOL_MAX_FILES='16384')
 
 
-def candidate_config(old, image, slot, journal, observability=None, trace_spool=None):
+def sync_transport_environment(args):
+    values = {}
+    for attribute, key in (('sync_url', 'SATELLITE_SYNC_URL'),
+                           ('trace_sync_url', 'SATELLITE_TRACE_SYNC_URL')):
+        value = getattr(args, attribute, None)
+        if value is None:
+            continue
+        check(isinstance(value, str) and value and all(32 < ord(c) < 127 for c in value),
+              'invalid_satellite_transport_url')
+        try:
+            endpoint = urllib.parse.urlsplit(value)
+            port = endpoint.port
+            safe = (bool(endpoint.hostname) and endpoint.username is None
+                    and endpoint.password is None and endpoint.path in ('', '/')
+                    and not endpoint.query and not endpoint.fragment and '?' not in value and '#' not in value
+                    and (port is None or 0 < port <= 65535)
+                    and (endpoint.scheme == 'https' or endpoint.scheme == 'http'
+                         and endpoint.hostname in ('127.0.0.1', '::1')))
+        except ValueError:
+            safe = False
+        check(safe, 'invalid_satellite_transport_url')
+        values[key] = value
+    return values
+
+
+def candidate_config(old, image, slot, journal, observability=None, trace_spool=None, sync_transport=None):
     values = validate_runtime(old)
     if trace_spool == 'enable':
         check(old['Image'] == image
@@ -137,6 +162,7 @@ def candidate_config(old, image, slot, journal, observability=None, trace_spool=
     values['PORT'] = str(PORTS[slot])
     values['SATELLITE_DIRECT_UPSTREAM'] = 'true'
     values.update(observability or {})
+    values.update(sync_transport or {})
     config = {key: copy.deepcopy(old['Config'][key]) for key in (
         'User', 'WorkingDir', 'Entrypoint', 'Cmd', 'Volumes', 'StopSignal', 'StopTimeout')
         if key in old['Config']}
@@ -197,6 +223,11 @@ class SatelliteRollout:
         check(self.state.get('trace_spool') == mode, 'trace_spool_release_changed')
         return trace_spool_environment(mode)
 
+    def sync_transport_values(self):
+        values = sync_transport_environment(self.args)
+        check(self.state.get('sync_transport', {}) == values, 'satellite_sync_transport_changed')
+        return values
+
     def guard_trace_spool_rollback(self):
         check(not TRACE_SPOOL_LATCH.is_symlink(), 'unsafe_trace_spool_latch')
         if not TRACE_SPOOL_LATCH.exists():
@@ -219,6 +250,7 @@ class SatelliteRollout:
             values['SATELLITE_DIRECT_UPSTREAM'] = 'true'
             values.update(self.observability_values())
             values.update(self.trace_spool_values())
+            values.update(self.sync_transport_values())
         service['environment'] = values
         service['healthcheck']['test'] = ['CMD', 'wget', '-q', '-T', '3', '-O', '/dev/null',
                                         f'http://127.0.0.1:{PORTS[target["slot"]]}/api/status']
@@ -236,6 +268,7 @@ class SatelliteRollout:
             before['SATELLITE_DIRECT_UPSTREAM'] = 'true'
             before.update(self.observability_values())
             before.update(self.trace_spool_values())
+            before.update(self.sync_transport_values())
         check(values == before and item['HostConfig']['Binds'] == expected['HostConfig']['Binds'],
               'application_configuration_changed')
         edge_switch.status('127.0.0.1', PORTS[target['slot']], target['version'])
@@ -295,7 +328,8 @@ class SatelliteRollout:
             spool_mode = getattr(self.args, 'trace_spool', None)
             check(self.state.get('trace_spool') == spool_mode, 'trace_spool_release_changed')
             config = candidate_config(read_json(self.private / 'app.before.json'), target['image_id'],
-                                      target['slot'], self.args.state, self.observability_values(), spool_mode)
+                                      target['slot'], self.args.state, self.observability_values(), spool_mode,
+                                      self.sync_transport_values())
             response = command('curl', '--fail', '--silent', '--show-error', '--unix-socket', '/var/run/docker.sock',
                                '-H', 'Content-Type: application/json', '--data-binary', '@-',
                                'http://localhost/containers/create?name=' + target['name'], input=json.dumps(config))
@@ -332,6 +366,7 @@ class SatelliteRollout:
     def guard(self):
         self.observability_values()
         self.trace_spool_values()
+        self.sync_transport_values()
         check(self.state['commit'] == self.args.commit and self.state['image'] == self.args.image
               and self.state['new']['version'] == self.args.version, 'release_arguments_changed')
         check(inspect(CADDY)['Id'] == self.state['caddy_id'], 'caddy_container_changed')
@@ -465,6 +500,7 @@ class SatelliteRollout:
 
 def prepare(args):
     _, observability_binding = observability_environment(getattr(args, 'observability_env', None))
+    sync_transport = sync_transport_environment(args)
     check(re.fullmatch(r'[0-9a-f]{40}', args.commit) and re.fullmatch(r'ran-[0-9a-f]{9}', args.version)
           and args.version == 'ran-' + args.commit[:9], 'invalid_release_identity')
     image = inspect(args.image, image=True)
@@ -494,7 +530,8 @@ def prepare(args):
         check(not legacy or not legacy['State']['Running'] or legacy['Id'] == item['Id'],
               'legacy_satellite_worker_still_running')
     # Validate the second phase before writing a journal or creating a slot.
-    candidate_config(item, image['Id'], slot, args.state, trace_spool=getattr(args, 'trace_spool', None))
+    candidate_config(item, image['Id'], slot, args.state, trace_spool=getattr(args, 'trace_spool', None),
+                     sync_transport=sync_transport)
     old_slot = next(key for key, port in PORTS.items() if str(port) == values['PORT'])
     connection = http.client.HTTPConnection('127.0.0.1', PORTS[old_slot], timeout=5)
     try:
@@ -509,6 +546,7 @@ def prepare(args):
     state = {'phase': 'prepared', 'started_at': int(time.time()), 'bootstrap': args.bootstrap,
              'observability_env': observability_binding,
              'trace_spool': getattr(args, 'trace_spool', None),
+             'sync_transport': sync_transport,
              'image': args.image, 'commit': args.commit, 'caddy_id': inspect(CADDY)['Id'], 'old': old,
              'new': {'name': f'new-api-us2-{slot}-{args.commit[:9]}-' + hashlib.sha256(str(args.state).encode()).hexdigest()[:8], 'slot': slot,
                      'image_id': image['Id'], 'version': args.version}}
@@ -537,6 +575,8 @@ def main(argv=None):
                         help='Install the compatible reader first; enable file writes only after the first rollout has drained')
     parser.add_argument('--observability-env', type=Path,
                         help='Root-owned 0600 file containing only METRICS_TOKEN for the new satellite')
+    parser.add_argument('--sync-url', help='Control/log synchronization base URL for the new satellite')
+    parser.add_argument('--trace-sync-url', help='Independent trace synchronization base URL for the new satellite')
     args = parser.parse_args(argv)
     check(os.geteuid() == 0 and args.state.is_absolute(), 'root_and_absolute_journal_required')
     check(not args.rollback or args.apply, 'rollback_requires_apply')
