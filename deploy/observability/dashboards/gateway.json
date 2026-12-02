@@ -583,8 +583,8 @@
     {
       "id": 6,
       "type": "stat",
-      "title": "区间生成速率",
-      "description": "所选时间范围内，成功且测得首响的请求：输出 Token 总量 ÷ 对应生成时长。生成时长为总耗时减首响；不是并行请求的汇总吞吐量。整个区间无有效生成时长时显示 —。",
+      "title": "区间输出吞吐量",
+      "description": "所选时间范围内每秒输出 Token 的平均总量，按实际经过的时间计算，汇总所选节点、模型和渠道的并发请求。Token 在请求结束结算时记录，尚未结算的流式输出不计入；已有采样且区间无输出时为 0，缺少采样时显示 —。",
       "datasource": {
         "type": "prometheus",
         "uid": "new-api-prometheus"
@@ -636,7 +636,7 @@
             "uid": "new-api-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(increase(new_api_generated_tokens_total{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\"}[$__range])) / (sum(increase(new_api_generation_seconds_total{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\"}[$__range])) > 0)",
+          "expr": "sum(rate(new_api_tokens_total{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",direction=\"output\"}[$__range]))",
           "legendFormat": "",
           "range": false,
           "instant": true,
@@ -1453,8 +1453,8 @@
     {
       "id": 17,
       "type": "timeseries",
-      "title": "模型生成速率",
-      "description": "按节点和模型聚合配对的输出 Token 与生成时长。仅成功且测得首响的请求参与，避免把不匹配的样本相除。",
+      "title": "模型输出吞吐量",
+      "description": "按模型汇总所选节点和渠道每秒记录的输出 Token，并发请求的输出相加；先计算各实例的每秒速率，再按模型聚合。Token 在请求结束结算时记录，曲线反映采样窗口内的完成吞吐量，不代表流式生成中的瞬时速度。",
       "datasource": {
         "type": "prometheus",
         "uid": "new-api-prometheus"
@@ -1519,8 +1519,8 @@
             "uid": "new-api-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (node, model)(rate(new_api_generated_tokens_total{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\"}[$__rate_interval])) / (sum by (node, model)(rate(new_api_generation_seconds_total{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\"}[$__rate_interval])) > 0)",
-          "legendFormat": "{{node}} · {{model}}",
+          "expr": "sum by (model)(rate(new_api_tokens_total{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",direction=\"output\"}[$__rate_interval]))",
+          "legendFormat": "{{model}}",
           "range": true,
           "instant": false,
           "refId": "A",
@@ -1546,7 +1546,7 @@
       "id": 18,
       "type": "timeseries",
       "title": "节点 Token 吞吐量",
-      "description": "已结算用量的每秒速率。输入包含缓存读取；输出吞吐量是并行请求总和，与单请求加权生成速率不同。",
+      "description": "按节点汇总已结算 Token 的每秒速率，并发请求相加。输入包含缓存读取；Token 在请求结束结算时记录，尚未结算的流式输出不计入。",
       "datasource": {
         "type": "prometheus",
         "uid": "new-api-prometheus"
