@@ -42,6 +42,32 @@
   "templating": {
     "list": [
       {
+        "name": "billing_cny_legacy_rate",
+        "description": "首次采集人民币汇率时核实的展示汇率，仅供此前结束的历史区间使用。部署时填写实测配置值。",
+        "type": "constant",
+        "query": "NaN",
+        "current": {
+          "text": "NaN",
+          "value": "NaN"
+        },
+        "options": [],
+        "hide": 2,
+        "skipUrlSync": true
+      },
+      {
+        "name": "billing_cny_metrics_since",
+        "description": "人民币汇率首次有效采样的 Unix 秒时间，部署时填写；0 表示未启用历史区间基准。",
+        "type": "constant",
+        "query": "0",
+        "current": {
+          "text": "0",
+          "value": "0"
+        },
+        "options": [],
+        "hide": 2,
+        "skipUrlSync": true
+      },
+      {
         "name": "node",
         "label": "节点",
         "type": "query",
@@ -731,8 +757,8 @@
     {
       "id": 9,
       "type": "stat",
-      "title": "区间计费 USD",
-      "description": "按各实例区间内最后一次 quota_per_usd 分别换算后汇总，包含窗口内已退出的过渡实例。为所选区间的计费增量估算，非上游成本；退款单列，未出现退款样本时留空。账务精确值请查模型日志。",
+      "title": "区间计费 · 人民币",
+      "description": "所选区间的净计费增量估算，含结算调整，非上游成本。各实例按自身额度单位换算后汇总，包含已退出的过渡实例，再按区间结束时主站的展示汇率换算人民币。汇率监控启用前结束的区间使用启用时核实的基准汇率；无有效汇率留空。账务精确值请查模型日志。",
       "datasource": {
         "type": "prometheus",
         "uid": "new-api-prometheus"
@@ -740,13 +766,12 @@
       "gridPos": {
         "x": 12,
         "y": 4,
-        "w": 6,
+        "w": 12,
         "h": 4
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "currencyUSD",
-          "min": 0,
+          "unit": "currency:¥",
           "noValue": "—",
           "color": {
             "mode": "palette-classic"
@@ -772,77 +797,7 @@
             "uid": "new-api-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum((sum by (job, instance, node, slot)(increase(new_api_billed_quota_total{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\"}[$__range])) / on (job, instance, node, slot) (last_over_time(new_api_quota_per_usd{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\"}[$__range]) > 0)))",
-          "legendFormat": "",
-          "range": false,
-          "instant": true,
-          "refId": "A",
-          "interval": "5s"
-        }
-      ],
-      "maxDataPoints": 800,
-      "interval": "$resolution",
-      "options": {
-        "reduceOptions": {
-          "values": false,
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": ""
-        },
-        "orientation": "auto",
-        "textMode": "auto",
-        "wideLayout": true,
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "auto"
-      }
-    },
-    {
-      "id": 10,
-      "type": "stat",
-      "title": "区间退款 USD",
-      "description": "按各实例区间内最后一次 quota_per_usd 分别换算后汇总，包含窗口内已退出的过渡实例。为所选区间的计费增量估算，非上游成本；退款单列，未出现退款样本时留空。账务精确值请查模型日志。",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "new-api-prometheus"
-      },
-      "gridPos": {
-        "x": 18,
-        "y": 4,
-        "w": 6,
-        "h": 4
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "currencyUSD",
-          "min": 0,
-          "noValue": "—",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          },
-          "mappings": [],
-          "decimals": 4
-        },
-        "overrides": []
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "new-api-prometheus"
-          },
-          "editorMode": "code",
-          "expr": "sum((sum by (job, instance, node, slot)(increase(new_api_refunded_quota_total{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\"}[$__range])) / on (job, instance, node, slot) (last_over_time(new_api_quota_per_usd{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\"}[$__range]) > 0)))",
+          "expr": "sum((sum by (job, instance, node, slot)(increase(new_api_billed_quota_total{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\"}[$__range]) - increase(new_api_refunded_quota_total{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\"}[$__range])) / on (job, instance, node, slot) (last_over_time(new_api_quota_per_usd{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\"}[$__range]) > 0))) * scalar(max(new_api_usd_to_cny{job=\"new_api_home\",node=\"ran-110\",slot=\"main\"} @ end() > 0) or max(new_api_usd_to_cny{job=\"new_api_home\",node=\"ran-110\",slot=\"bridge\"} @ end() > 0) or ((vector(${billing_cny_legacy_rate:raw}) > 0) and on() (vector(${__to} / 1000) < ${billing_cny_metrics_since:raw})))",
           "legendFormat": "",
           "range": false,
           "instant": true,
@@ -1647,8 +1602,8 @@
     {
       "id": 19,
       "type": "timeseries",
-      "title": "节点计费与退款速率",
-      "description": "每分钟 USD。各实例先按自身 quota_per_usd 换算再合并；计费与退款独立展示，不把缺失退款样本当成零。",
+      "title": "节点计费速率",
+      "description": "每分钟人民币净计费，含结算调整。各实例先按自身额度单位换算，再合并为节点；整个曲线使用区间结束时主站的展示汇率。汇率监控启用前结束的区间使用启用时核实的基准汇率；无有效汇率留空。",
       "datasource": {
         "type": "prometheus",
         "uid": "new-api-prometheus"
@@ -1661,8 +1616,7 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "suffix: USD/min",
-          "min": 0,
+          "unit": "suffix: 元/min",
           "noValue": "—",
           "color": {
             "mode": "palette-classic"
@@ -1713,24 +1667,11 @@
             "uid": "new-api-prometheus"
           },
           "editorMode": "code",
-          "expr": "(sum by (node)((sum by (job, instance, node, slot)(rate(new_api_billed_quota_total{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\"}[$__rate_interval])) / on (job, instance, node, slot) (new_api_quota_per_usd{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\"} > 0)))) * 60",
+          "expr": "(sum by (node)((sum by (job, instance, node, slot)(rate(new_api_billed_quota_total{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\"}[$__rate_interval]) - rate(new_api_refunded_quota_total{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\"}[$__rate_interval])) / on (job, instance, node, slot) (new_api_quota_per_usd{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\"} > 0)))) * 60 * scalar(max(new_api_usd_to_cny{job=\"new_api_home\",node=\"ran-110\",slot=\"main\"} @ end() > 0) or max(new_api_usd_to_cny{job=\"new_api_home\",node=\"ran-110\",slot=\"bridge\"} @ end() > 0) or ((vector(${billing_cny_legacy_rate:raw}) > 0) and on() (vector(${__to} / 1000) < ${billing_cny_metrics_since:raw})))",
           "legendFormat": "{{node}} · 计费",
           "range": true,
           "instant": false,
           "refId": "A",
-          "interval": "5s"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "new-api-prometheus"
-          },
-          "editorMode": "code",
-          "expr": "(sum by (node)((sum by (job, instance, node, slot)(rate(new_api_refunded_quota_total{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\"}[$__rate_interval])) / on (job, instance, node, slot) (new_api_quota_per_usd{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\"} > 0)))) * 60",
-          "legendFormat": "{{node}} · 退款",
-          "range": true,
-          "instant": false,
-          "refId": "B",
           "interval": "5s"
         }
       ],

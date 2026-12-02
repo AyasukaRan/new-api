@@ -152,6 +152,27 @@ beforeEach(() => {
             data: { subscriptions: [], all_subscriptions: [] },
           },
         }
+      case '/api/user/self/dashboards':
+        return {
+          data: {
+            success: true,
+            data: {
+              revision: 1,
+              config: {
+                version: 1,
+                active: 'operations',
+                boards: [
+                  {
+                    id: 'operations',
+                    name: 'Operations',
+                    time: { range: '24h', granularity: 'hour', refresh: 0 },
+                    panels: [],
+                  },
+                ],
+              },
+            },
+          },
+        }
       case '/api/data/':
       case '/api/data/self':
         return {
@@ -199,6 +220,13 @@ beforeEach(() => {
         }
       case '/api/data/origins/stream':
         return { data: new ReadableStream() }
+      case '/api/data/origins/topology':
+        return {
+          data: {
+            success: true,
+            data: { topology: { nodes: [], edges: [] }, writable: false },
+          },
+        }
       case '/api/data/perf-metrics/summary':
         return {
           data: {
@@ -249,10 +277,16 @@ it('combines personal model, cache and flow analysis in Overview without a separ
   expect(
     await screen.findByRole('heading', { name: 'Flow' })
   ).toBeInTheDocument()
-  await waitFor(() => expect(requests).toContain('/api/data/flow/self'))
-  expect(requests).toContain('/api/data/self')
-  expect(requests).toContain('/api/data/sources/self')
-  expect(requests).toContain('/api/data/origins/self')
+  await waitFor(() =>
+    expect(requests).toEqual(
+      expect.arrayContaining([
+        '/api/data/self',
+        '/api/data/sources/self',
+        '/api/data/flow/self',
+        '/api/data/origins/self',
+      ])
+    )
+  )
   expect(requests).not.toContain('/api/data/')
   expect(requests).not.toContain('/api/data/users')
   expect(api.post).not.toHaveBeenCalled()
@@ -261,6 +295,9 @@ it('combines personal model, cache and flow analysis in Overview without a separ
   )
   expect(navigation.getByText('Overview')).toBeInTheDocument()
   expect(navigation.queryByText('Dashboard')).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'My dashboards' })
+  ).not.toBeInTheDocument()
   expect(
     screen.queryByRole('region', { name: 'Financial summary' })
   ).not.toBeInTheDocument()
@@ -285,8 +322,79 @@ it.each(['models', 'flow', 'users'])(
     expect(requests).not.toContain('/api/data/')
     expect(requests).not.toContain('/api/data/flow')
     expect(requests).not.toContain('/api/data/users')
+    expect(
+      screen.queryByRole('button', { name: 'My dashboards' })
+    ).not.toBeInTheDocument()
   }
 )
+
+it('keeps administrator dashboard actions inside the Overview page layout', async () => {
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 1, username: 'admin', role: ROLE.ADMIN })
+  await renderDashboard('overview')
+  expect(
+    await screen.findByRole('heading', { name: 'Overview' })
+  ).toBeInTheDocument()
+  expect(
+    within(screen.getByRole('main')).getByRole('button', {
+      name: 'My dashboards',
+    })
+  ).toBeInTheDocument()
+})
+
+it('returns from the administrator editor to personal analytics when the session becomes a regular user', async () => {
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 1, username: 'admin', role: ROLE.ADMIN })
+  await renderDashboard('overview')
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'My dashboards' })
+  )
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Edit dashboard' })
+  )
+  expect(
+    await screen.findByRole('button', { name: 'New dashboard' })
+  ).toBeInTheDocument()
+  const requestBoundary = requests.length
+
+  await act(async () => {
+    useAuthStore.getState().auth.setUser({
+      id: 2,
+      username: 'alice',
+      role: ROLE.USER,
+      quota: 1000,
+      used_quota: 100,
+      request_count: 2,
+    })
+  })
+
+  expect(
+    await screen.findByRole('heading', { name: 'Overview' })
+  ).toBeInTheDocument()
+  expect(
+    await screen.findByRole('heading', { name: 'Model Call Analytics' })
+  ).toBeInTheDocument()
+  await waitFor(() =>
+    expect(requests.slice(requestBoundary)).toContain('/api/data/flow/self')
+  )
+  expect(requests.slice(requestBoundary)).toContain('/api/data/self')
+  expect(requests.slice(requestBoundary)).not.toContain('/api/data/')
+  expect(requests.slice(requestBoundary)).not.toContain('/api/dashboard/live')
+  expect(requests.slice(requestBoundary)).not.toContain(
+    '/api/user/self/dashboards'
+  )
+  expect(
+    screen.queryByRole('button', { name: 'My dashboards' })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'New dashboard' })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('region', { name: 'Financial summary' })
+  ).not.toBeInTheDocument()
+})
 
 it('opens Grafana for administrators and keeps the original business analytics available in the same route', async () => {
   useAuthStore
@@ -297,6 +405,9 @@ it('opens Grafana for administrators and keeps the original business analytics a
     screen.getByRole('navigation', { name: 'Console navigation' })
   )
   expect(navigation.getByText('Dashboard')).toBeInTheDocument()
+  expect(
+    screen.getByRole('button', { name: 'My dashboards' })
+  ).toBeInTheDocument()
   expect(router.state.location.pathname).toBe('/dashboard/models')
   expect(await screen.findByTitle('Grafana')).toBeInTheDocument()
   expect(requests).not.toContain('/api/data/')
