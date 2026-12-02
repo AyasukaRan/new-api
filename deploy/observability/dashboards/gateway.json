@@ -328,8 +328,8 @@
     {
       "id": 3,
       "type": "stat",
-      "title": "服务成功率",
-      "description": "成功 ÷（成功 + 服务失败）。排除客户端取消、业务拒绝等 ignored 结果；无有效请求时留空。",
+      "title": "区间服务成功率",
+      "description": "所选时间范围内，成功 ÷（成功 + 服务失败）。排除客户端取消、业务拒绝等 ignored 结果；短暂无请求仍显示区间统计，整个区间无有效样本时显示 —。",
       "datasource": {
         "type": "prometheus",
         "uid": "new-api-prometheus"
@@ -365,7 +365,19 @@
               }
             ]
           },
-          "mappings": [],
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "—",
+                  "color": "#8e8e8e",
+                  "index": 0
+                }
+              }
+            }
+          ],
           "decimals": 2,
           "max": 1
         },
@@ -378,7 +390,7 @@
             "uid": "new-api-prometheus"
           },
           "editorMode": "code",
-          "expr": "((sum(rate(new_api_requests_total{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",outcome=~\"success\"}[$__rate_interval]))) or ((sum(rate(new_api_requests_total{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",outcome=~\"success|failure\"}[$__rate_interval]))) * 0)) / ((sum(rate(new_api_requests_total{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",outcome=~\"success|failure\"}[$__rate_interval]))) > 0)",
+          "expr": "((sum(increase(new_api_requests_total{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",outcome=~\"success\"}[$__range]))) or ((sum(increase(new_api_requests_total{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",outcome=~\"success|failure\"}[$__range]))) * 0)) / ((sum(increase(new_api_requests_total{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",outcome=~\"success|failure\"}[$__range]))) > 0)",
           "legendFormat": "",
           "range": false,
           "instant": true,
@@ -407,8 +419,8 @@
     {
       "id": 4,
       "type": "stat",
-      "title": "P95 总耗时",
-      "description": "先合并选中实例的直方图桶，再计算 P95；包含一次逻辑请求的重试耗时。无观测样本时留空。",
+      "title": "区间 P95 总耗时",
+      "description": "汇总所选时间范围内的观测样本，先合并选中实例的直方图桶，再计算 P95；包含一次逻辑请求的重试耗时。整个区间无观测样本时显示 —。",
       "datasource": {
         "type": "prometheus",
         "uid": "new-api-prometheus"
@@ -436,7 +448,19 @@
               }
             ]
           },
-          "mappings": [],
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "—",
+                  "color": "#8e8e8e",
+                  "index": 0
+                }
+              }
+            }
+          ],
           "decimals": 2
         },
         "overrides": []
@@ -448,7 +472,7 @@
             "uid": "new-api-prometheus"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.95, sum by (le)(rate(new_api_request_duration_seconds_bucket{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\"}[$__rate_interval]))) and on () (sum(rate(new_api_request_duration_seconds_count{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\"}[$__rate_interval])) > 0)",
+          "expr": "histogram_quantile(0.95, sum by (le)(increase(new_api_request_duration_seconds_bucket{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\"}[$__range]))) and on () (sum(increase(new_api_request_duration_seconds_count{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\"}[$__range])) > 0)",
           "legendFormat": "",
           "range": false,
           "instant": true,
@@ -477,8 +501,8 @@
     {
       "id": 5,
       "type": "stat",
-      "title": "P95 首响",
-      "description": "仅纳入实际测得首个输出时间的流式请求，合并直方图后计算 P95。未测得首响的请求不补零。",
+      "title": "区间 P95 首响",
+      "description": "汇总所选时间范围内实际测得首个输出时间的流式请求，合并直方图后计算 P95。未测得首响的请求不补零；整个区间无首响样本时显示 —。",
       "datasource": {
         "type": "prometheus",
         "uid": "new-api-prometheus"
@@ -506,7 +530,19 @@
               }
             ]
           },
-          "mappings": [],
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "—",
+                  "color": "#8e8e8e",
+                  "index": 0
+                }
+              }
+            }
+          ],
           "decimals": 2
         },
         "overrides": []
@@ -518,7 +554,7 @@
             "uid": "new-api-prometheus"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.95, sum by (le)(rate(new_api_ttft_seconds_bucket{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\"}[$__rate_interval]))) and on () (sum(rate(new_api_ttft_seconds_count{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\"}[$__rate_interval])) > 0)",
+          "expr": "histogram_quantile(0.95, sum by (le)(increase(new_api_ttft_seconds_bucket{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\"}[$__range]))) and on () (sum(increase(new_api_ttft_seconds_count{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\"}[$__range])) > 0)",
           "legendFormat": "",
           "range": false,
           "instant": true,
@@ -547,8 +583,8 @@
     {
       "id": 6,
       "type": "stat",
-      "title": "生成速率",
-      "description": "成功且测得首响的请求：输出 Token 总量 ÷ 对应生成时长。生成时长为总耗时减首响；不是并行请求的汇总吞吐量。",
+      "title": "区间生成速率",
+      "description": "所选时间范围内，成功且测得首响的请求：输出 Token 总量 ÷ 对应生成时长。生成时长为总耗时减首响；不是并行请求的汇总吞吐量。整个区间无有效生成时长时显示 —。",
       "datasource": {
         "type": "prometheus",
         "uid": "new-api-prometheus"
@@ -576,7 +612,19 @@
               }
             ]
           },
-          "mappings": [],
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "—",
+                  "color": "#8e8e8e",
+                  "index": 0
+                }
+              }
+            }
+          ],
           "decimals": 1
         },
         "overrides": []
@@ -588,7 +636,7 @@
             "uid": "new-api-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(rate(new_api_generated_tokens_total{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\"}[$__rate_interval])) / (sum(rate(new_api_generation_seconds_total{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\"}[$__rate_interval])) > 0)",
+          "expr": "sum(increase(new_api_generated_tokens_total{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\"}[$__range])) / (sum(increase(new_api_generation_seconds_total{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\"}[$__range])) > 0)",
           "legendFormat": "",
           "range": false,
           "instant": true,
