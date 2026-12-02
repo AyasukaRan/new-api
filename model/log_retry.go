@@ -392,6 +392,13 @@ func logRetryBodyIdentity(trace *RequestTrace) string {
 	if trace == nil || trace.Truncated || trace.Body == "" {
 		return ""
 	}
+	if trace.BodyEncoding == satelliteTraceSpoolEncoding {
+		ref, err := parseSatelliteTraceSpoolRef(trace.Body)
+		if err != nil || ref.Size != trace.BodySize {
+			return ""
+		}
+		return ref.Digest
+	}
 	if trace.BodyEncoding == "chunks_v1" {
 		var manifest requestTraceBodyManifest
 		if common.UnmarshalJsonStr(trace.Body, &manifest) != nil || manifest.Size <= 0 || int64(manifest.Size) != trace.BodySize || manifest.Owner == "" || len(manifest.Chunks) == 0 || len(manifest.Digest) != 64 {

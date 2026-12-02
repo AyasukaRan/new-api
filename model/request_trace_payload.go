@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -73,6 +74,25 @@ var requestTraceCompressors = sync.Pool{New: func() any {
 // A failed insert leaves the caller's fallback body unchanged; orphaned chunks
 // are reclaimed with their day bucket, without cross-node reference counting.
 func StoreRequestTraceBody(trace *RequestTrace, body string, userID int) error {
+	if trace != nil && common.IsSatellite() {
+		trace.TracePayloadUserID = userID
+		if satelliteTraceSpoolEnabled() {
+			if len(body) > requestTraceBodyMaxBytes {
+				return errors.New("request trace body exceeds the storage limit")
+			}
+			if len(body) > requestTraceInlineBytes {
+				return storeSatelliteTraceBody(trace, body)
+			}
+			trace.Body, trace.BodyEncoding = body, ""
+			return nil
+		}
+	}
+	return storeRequestTraceBody(LOG_DB, trace, body, userID)
+}
+
+// Importers pass their transaction so chunks, trace metadata and delivery
+// receipts commit together. The public writer uses the ordinary log database.
+func storeRequestTraceBody(db *gorm.DB, trace *RequestTrace, body string, userID int) error {
 	if trace == nil {
 		return errors.New("request trace is nil")
 	}
@@ -126,7 +146,7 @@ func StoreRequestTraceBody(trace *RequestTrace, body string, userID int) error {
 	for start := 0; start < len(digests); start += requestTraceChunkBatch {
 		batch := digests[start:min(start+requestTraceChunkBatch, len(digests))]
 		var existing []string
-		if err := LOG_DB.Model(&RequestTracePayloadChunk{}).
+		if err := db.Model(&RequestTracePayloadChunk{}).
 			Where("owner = ? AND bucket = ? AND digest IN ?", owner, manifest.Bucket, batch).
 			Pluck("digest", &existing).Error; err != nil {
 			return err
@@ -162,7 +182,7 @@ func StoreRequestTraceBody(trace *RequestTrace, body string, userID int) error {
 				Data: base64.StdEncoding.EncodeToString(compressed.Bytes()),
 			})
 		}
-		query := LOG_DB
+		query := db
 		if !common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 			query = query.Clauses(clause.OnConflict{DoNothing: true})
 		}
@@ -193,6 +213,14 @@ func requestTraceDigest(body []byte) string {
 }
 
 func materializeRequestTraceBody(ctx context.Context, trace *RequestTrace) error {
+	if trace.BodyEncoding == satelliteTraceSpoolEncoding {
+		body, err := readSatelliteTraceSpool(ctx, trace.Body)
+		if err != nil {
+			return err
+		}
+		trace.Body = body
+		return nil
+	}
 	if trace.BodyEncoding == "" {
 		return nil
 	}

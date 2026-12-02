@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/tidwall/sjson"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
@@ -72,6 +73,7 @@ type satelliteUsageLog struct {
 // The node protocol must include them to preserve replay and conversation trees.
 type satelliteTraceRecord struct {
 	RequestTrace
+	PayloadUserID             int     `json:"payload_user_id,omitempty"`
 	BodyEncoding              string  `json:"body_encoding"`
 	ConversationKey           string  `json:"conversation_key"`
 	ConversationParentKey     string  `json:"conversation_parent_key"`
@@ -114,6 +116,16 @@ func queueSatelliteLogEvent(tx *gorm.DB, kind, sourceID string, createdAt int64,
 	if len(payload) > SatelliteLogEventMaxBytes {
 		return errors.New("satellite log event exceeds the delivery limit")
 	}
+	if record, ok := value.(satelliteTraceRecord); ok && record.BodyEncoding == satelliteTraceSpoolEncoding {
+		ref, err := parseSatelliteTraceSpoolRef(record.Body)
+		if err != nil {
+			return err
+		}
+		encodedRef, err := common.Marshal(record.Body)
+		if err != nil || int64(len(payload)-len(encodedRef))+ref.JSONSize > SatelliteLogEventMaxBytes {
+			return errors.New("satellite trace metadata exceeds the delivery limit")
+		}
+	}
 	return tx.Create(&SatelliteLogOutbox{
 		Kind: kind, SourceID: sourceID, Payload: string(payload), CreatedAt: createdAt,
 	}).Error
@@ -138,8 +150,12 @@ func createSatelliteTraces(traces []*RequestTrace) error {
 			return err
 		}
 		for _, trace := range traces {
+			if err := linkSatelliteTraceSpool(tx, trace); err != nil {
+				return err
+			}
 			record := satelliteTraceRecord{
 				RequestTrace: *trace, BodyEncoding: trace.BodyEncoding,
+				PayloadUserID:   trace.TracePayloadUserID,
 				ConversationKey: trace.ConversationKey, ConversationParentKey: trace.ConversationParentKey,
 				ConversationTurnKey: trace.ConversationTurnKey, ConversationParentTurnKey: trace.ConversationParentTurnKey,
 				ConversationAgent: trace.ConversationAgent, ConversationUserId: trace.ConversationUserId,
@@ -239,11 +255,35 @@ func pendingSatelliteLogEvents(ctx context.Context, limit, maxBytes int, priorit
 				}
 				return nil, err
 			}
-			if len(events) > 0 && len(row.Payload) > budget-size {
+			payload := []byte(row.Payload)
+			if row.Kind == "trace" {
+				var record satelliteTraceRecord
+				if err := common.Unmarshal(payload, &record); err != nil {
+					return nil, errors.New("invalid satellite trace delivery record")
+				}
+				if record.BodyEncoding == satelliteTraceSpoolEncoding {
+					body, err := readSatelliteTraceSpool(ctx, record.Body)
+					if err != nil {
+						return nil, err
+					}
+					payload, err = sjson.SetBytes(payload, "body", body)
+					if err != nil {
+						return nil, err
+					}
+					payload, err = sjson.SetBytes(payload, "body_encoding", "")
+					if err != nil {
+						return nil, err
+					}
+				}
+			}
+			if len(payload) > SatelliteLogEventMaxBytes {
+				return nil, errors.New("satellite trace exceeds the delivery limit")
+			}
+			if len(events) > 0 && len(payload) > budget-size {
 				break
 			}
-			events = append(events, SatelliteLogEvent{ID: row.ID, Kind: row.Kind, SourceID: row.SourceID, Payload: json.RawMessage(row.Payload)})
-			size += len(row.Payload)
+			events = append(events, SatelliteLogEvent{ID: row.ID, Kind: row.Kind, SourceID: row.SourceID, Payload: json.RawMessage(payload)})
+			size += len(payload)
 		}
 	}
 	return events, nil
@@ -435,6 +475,9 @@ func AcknowledgeSatelliteLogEvents(ctx context.Context, ids []int64) error {
 			traceIDs = append(traceIDs, id)
 		}
 		if len(traceIDs) > 0 {
+			if err := queueAcknowledgedSatelliteTraceSpoolCleanup(tx, traceIDs); err != nil {
+				return err
+			}
 			// Retain failed legs for bounded expiry: later legs still need their
 			// failure classification. Shared chunks and objects have separate retention.
 			if err := tx.Where("id IN ? AND status < ?", traceIDs, 400).Delete(&RequestTrace{}).Error; err != nil {
@@ -584,7 +627,7 @@ func importSatelliteLogEventTx(tx *gorm.DB, sourceNode string, event SatelliteLo
 		receipt.TargetID, importedLog = row.Id, &row
 	case "trace":
 		var record satelliteTraceRecord
-		if common.Unmarshal(event.Payload, &record) != nil || record.Id <= 0 || strconv.Itoa(record.Id) != event.SourceID || record.TraceId == "" || len(record.TraceId) > 64 || record.Seq < 0 || record.CreatedAt <= 0 || len(record.Body) > requestTraceBodyMaxBytes || record.BodySize < 0 {
+		if common.Unmarshal(event.Payload, &record) != nil || record.Id <= 0 || strconv.Itoa(record.Id) != event.SourceID || record.TraceId == "" || len(record.TraceId) > 64 || record.Seq < 0 || record.CreatedAt <= 0 || len(record.Body) > requestTraceBodyMaxBytes || record.BodySize < 0 || record.PayloadUserID < 0 {
 			return nil, nil, errors.New("invalid satellite trace payload")
 		}
 		row := record.RequestTrace
@@ -596,6 +639,11 @@ func importSatelliteLogEventTx(tx *gorm.DB, sourceNode string, event SatelliteLo
 		row.ConversationTitle, row.ConversationModel = record.ConversationTitle, record.ConversationModel
 		if row.BodyEncoding != "" && row.BodyEncoding != requestTraceChunksEncoding {
 			return nil, nil, errors.New("unsupported satellite trace encoding")
+		}
+		if row.BodyEncoding == "" {
+			if err := storeRequestTraceBody(tx, &row, row.Body, record.PayloadUserID); err != nil {
+				return nil, nil, err
+			}
 		}
 		if err := tx.Create(&row).Error; err != nil {
 			return nil, nil, err

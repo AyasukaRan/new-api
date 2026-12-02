@@ -172,7 +172,9 @@ func attachRequestBody(c *gin.Context, other *LogOther) {
 	}
 	defer reader.Close()
 	limit := int64(maxLoggedRequestBodyBytes)
-	if common.RequestBodyDiskPressure() {
+	// The satellite delivers complete diagnostic bodies independently. Keep its
+	// high-priority billing queue small even while trace delivery is offline.
+	if common.RequestBodyDiskPressure() || satelliteTraceSpoolEnabled() {
 		limit = 2 << 10
 	}
 	body, err := io.ReadAll(io.LimitReader(reader, limit))

@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,6 +23,375 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
+
+func TestSatelliteTraceSpoolDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := useSystemTaskMatrixDB(t, dialect)
+			previousLogDB, previousKind := LOG_DB, common.LogDatabaseType()
+			previousMainKind := common.MainDatabaseType()
+			previousDiskSpace := satelliteTraceSpoolDiskSpace
+			previousDataExport := common.DataExportEnabled
+			LOG_DB = db
+			common.SetLogDatabaseType(common.DatabaseType(dialect))
+			common.SetMainDatabaseType(common.DatabaseType(dialect))
+			common.DataExportEnabled = false
+			satelliteTraceSpoolDiskSpace = func(string) (uint64, uint64, error) { return 32 << 30, 24 << 30, nil }
+			t.Setenv("SATELLITE_ROLE", "satellite")
+			t.Setenv("SATELLITE_NODE_ID", "spool-us2")
+			directory := t.TempDir()
+			t.Setenv("SATELLITE_TRACE_SPOOL_DIR", directory)
+			t.Setenv("SATELLITE_TRACE_SPOOL_ENABLED", "true")
+			t.Setenv("SATELLITE_TRACE_SPOOL_MAX_BYTES", "1048576")
+			t.Setenv("SATELLITE_TRACE_SPOOL_MAX_FILES", "16")
+			t.Cleanup(func() {
+				assert.NoError(t, db.Migrator().DropTable(&SatelliteLogOutbox{}, &SatelliteLogReceipt{}, &Log{}, &RequestTrace{}, &RequestTracePayloadChunk{}))
+				LOG_DB = previousLogDB
+				common.SetLogDatabaseType(previousKind)
+				common.SetMainDatabaseType(previousMainKind)
+				satelliteTraceSpoolDiskSpace = previousDiskSpace
+				common.DataExportEnabled = previousDataExport
+			})
+			require.NoError(t, db.AutoMigrate(&Log{}, &RequestTrace{}, &RequestTracePayloadChunk{}))
+			require.NoError(t, MigrateSatelliteLogSync())
+			ctx, now := t.Context(), time.Now().Unix()
+			short := &RequestTrace{CreatedAt: now, Direction: TraceDirectionClientRequest}
+			require.NoError(t, StoreRequestTraceBody(short, "small body", 88))
+			assert.Equal(t, "small body", short.Body)
+			assert.Empty(t, short.BodyEncoding)
+			body := strings.Repeat("A complete message: \"quoted\", \\escaped, 中文\n", 1200)
+			encodedBody, err := common.Marshal(body)
+			require.NoError(t, err)
+			traces := []*RequestTrace{
+				{TraceId: "spool-success", RequestId: "spool-success", Seq: 1, Direction: TraceDirectionClientRequest, CreatedAt: now},
+				{TraceId: "spool-success", RequestId: "spool-success", Seq: 2, Direction: TraceDirectionUpstreamRequest, CreatedAt: now},
+				{TraceId: "spool-failure", RequestId: "spool-failure", Seq: 1, Direction: TraceDirectionClientResponse, Status: 429, CreatedAt: now},
+				{TraceId: "spool-pending", RequestId: "spool-pending", Seq: 1, Direction: TraceDirectionUpstreamResponse, Status: 200, CreatedAt: now},
+			}
+			refs := make([]satelliteTraceSpoolRef, len(traces))
+			for i, trace := range traces {
+				trace.BodySize = int64(len(body))
+				require.NoError(t, StoreRequestTraceBody(trace, body, 88))
+				assert.Equal(t, satelliteTraceSpoolEncoding, trace.BodyEncoding)
+				var err error
+				refs[i], err = parseSatelliteTraceSpoolRef(trace.Body)
+				require.NoError(t, err)
+				assert.EqualValues(t, len(encodedBody), refs[i].JSONSize, "expanded delivery budget includes JSON escaping")
+				require.FileExists(t, filepath.Join(directory, refs[i].ID+".gz"))
+				var staged SatelliteLogReceipt
+				require.NoError(t, db.Where("source_node = ? AND kind = ? AND source_id = ?", "spool-us2", satelliteLocalSpoolKind, refs[i].ID).First(&staged).Error)
+				assert.Zero(t, staged.TargetID, "files are registered before their source row is published")
+			}
+			require.NoError(t, SaveRequestTraces(traces))
+			var chunkCount int64
+			require.NoError(t, db.Model(&RequestTracePayloadChunk{}).Count(&chunkCount).Error)
+			assert.Zero(t, chunkCount, "satellites do not duplicate large bodies into SQL chunks")
+			for i, trace := range traces {
+				var stored RequestTrace
+				require.NoError(t, db.First(&stored, trace.Id).Error)
+				assert.Less(t, len(stored.Body), 1024)
+				assert.NotContains(t, stored.Body, "A complete message")
+				var staged SatelliteLogReceipt
+				require.NoError(t, db.Where("source_node = ? AND kind = ? AND source_id = ?", "spool-us2", satelliteLocalSpoolKind, refs[i].ID).First(&staged).Error)
+				assert.Equal(t, trace.Id, staged.TargetID)
+			}
+			var queued []SatelliteLogOutbox
+			require.NoError(t, db.Order("id").Find(&queued).Error)
+			require.Len(t, queued, 4)
+			for _, row := range queued {
+				assert.Equal(t, "trace", row.Kind)
+				assert.Less(t, len(row.Payload), 4096)
+				assert.NotContains(t, row.Payload, "A complete message")
+			}
+
+			// A disabled writer or a fresh read must still deliver existing files.
+			t.Setenv("SATELLITE_TRACE_SPOOL_ENABLED", "false")
+			events, err := PendingSatelliteTraceEventsFIFO(ctx, 128, 4<<20)
+			require.NoError(t, err)
+			require.Len(t, events, 4)
+			replayed, err := PendingSatelliteTraceEventsFIFO(ctx, 128, 4<<20)
+			require.NoError(t, err)
+			assert.Equal(t, events, replayed, "receipt hashes must survive retries without reserialization drift")
+			for i, event := range events {
+				var record satelliteTraceRecord
+				require.NoError(t, common.Unmarshal(event.Payload, &record))
+				assert.Equal(t, body, record.Body)
+				assert.Empty(t, record.BodyEncoding)
+				assert.Equal(t, 88, record.PayloadUserID)
+				var reloaded RequestTrace
+				require.NoError(t, db.First(&reloaded, traces[i].Id).Error)
+				require.NoError(t, materializeRequestTraceBody(ctx, &reloaded))
+				assert.Equal(t, body, reloaded.Body)
+			}
+			bounded, err := PendingSatelliteTraceEventsFIFO(ctx, 128, len(events[0].Payload))
+			require.NoError(t, err)
+			assert.Len(t, bounded, 1, "delivery limits count expanded wire bytes, not tiny SQL references")
+			t.Setenv("SATELLITE_TRACE_SPOOL_ENABLED", "true")
+
+			// The primary imports the complete inline wire and deduplicates it in
+			// its own transaction. The fixture keeps source and target IDs separate.
+			t.Setenv("SATELLITE_ROLE", "primary")
+			require.NoError(t, ImportSatelliteTraceEvents(ctx, "spool-us2", events[:1]))
+			require.NoError(t, db.Model(&RequestTracePayloadChunk{}).Count(&chunkCount).Error)
+			require.Positive(t, chunkCount)
+			require.NoError(t, ImportSatelliteTraceEvents(ctx, "spool-us2", events[1:3]))
+			var deduplicatedCount int64
+			require.NoError(t, db.Model(&RequestTracePayloadChunk{}).Count(&deduplicatedCount).Error)
+			assert.Equal(t, chunkCount, deduplicatedCount, "all legs retain the same user-scoped deduplication owner")
+			require.NoError(t, ImportSatelliteTraceEvents(ctx, "spool-us2", events[:3]))
+			for _, event := range events[:3] {
+				var receipt SatelliteLogReceipt
+				require.NoError(t, db.Where("source_node = ? AND kind = ? AND source_id = ?", "spool-us2", "trace", event.SourceID).First(&receipt).Error)
+				assert.NotEqual(t, event.SourceID, strconv.Itoa(receipt.TargetID))
+				var imported RequestTrace
+				require.NoError(t, db.First(&imported, receipt.TargetID).Error)
+				assert.Equal(t, requestTraceChunksEncoding, imported.BodyEncoding)
+				require.NoError(t, materializeRequestTraceBody(ctx, &imported))
+				assert.Equal(t, body, imported.Body)
+				assert.EqualValues(t, len(body), imported.BodySize)
+			}
+			var traceCount, receiptCount int64
+			require.NoError(t, db.Model(&RequestTrace{}).Count(&traceCount).Error)
+			assert.EqualValues(t, 7, traceCount, "replayed deliveries do not create duplicate traces")
+			require.NoError(t, db.Model(&SatelliteLogReceipt{}).Count(&receiptCount).Error)
+			rollback := make([]SatelliteLogEvent, 2)
+			for i := range rollback {
+				var record satelliteTraceRecord
+				require.NoError(t, common.Unmarshal(events[0].Payload, &record))
+				record.Id = 900001 + i
+				record.TraceId = "rollback-" + strconv.Itoa(i)
+				record.Body = strings.Repeat("new body that must roll back\n", 2000)
+				if i == 1 {
+					record.BodyEncoding = "unsupported"
+				}
+				payload, err := common.Marshal(record)
+				require.NoError(t, err)
+				rollback[i] = SatelliteLogEvent{ID: int64(900001 + i), Kind: "trace", SourceID: strconv.Itoa(record.Id), Payload: payload}
+			}
+			require.Error(t, ImportSatelliteTraceEvents(ctx, "spool-us2", rollback))
+			for _, check := range []struct {
+				model    any
+				expected int64
+			}{
+				{&RequestTrace{}, traceCount}, {&SatelliteLogReceipt{}, receiptCount}, {&RequestTracePayloadChunk{}, chunkCount},
+			} {
+				var count int64
+				require.NoError(t, db.Model(check.model).Count(&count).Error)
+				assert.Equal(t, check.expected, count, "failed imports roll back bodies, traces and receipts together")
+			}
+			_, deleted, err := CleanupSatelliteTraceSpool(ctx, "")
+			require.NoError(t, err)
+			assert.Zero(t, deleted, "primary retention never owns satellite files")
+
+			t.Setenv("SATELLITE_ROLE", "satellite")
+			old := time.Unix(now-7200, 0)
+			require.NoError(t, os.Chtimes(filepath.Join(directory, refs[3].ID+".gz"), old, old))
+			require.NoError(t, db.Model(&SatelliteLogReceipt{}).Where("source_node = ? AND kind = ?", "spool-us2", satelliteLocalSpoolKind).Update("created_at", old.Unix()).Error)
+			_, deleted, err = CleanupSatelliteTraceSpool(ctx, "")
+			require.NoError(t, err)
+			assert.Zero(t, deleted, "age alone cannot reclaim an unacknowledged linked body")
+			ack := []int64{events[0].ID, events[1].ID, events[2].ID}
+			require.NoError(t, AcknowledgeSatelliteLogEvents(ctx, ack))
+			require.NoError(t, AcknowledgeSatelliteLogEvents(ctx, ack))
+			for _, trace := range traces[:2] {
+				var count int64
+				require.NoError(t, db.Model(&RequestTrace{}).Where("id = ?", trace.Id).Count(&count).Error)
+				assert.Zero(t, count)
+			}
+			var failed RequestTrace
+			require.NoError(t, db.First(&failed, traces[2].Id).Error)
+			assert.Equal(t, 429, failed.Status)
+			assert.Empty(t, failed.Body)
+			assert.Empty(t, failed.BodyEncoding)
+			assert.True(t, failed.Truncated)
+			require.FileExists(t, filepath.Join(directory, refs[0].ID+".gz"), "ACK commits cleanup metadata before deleting files")
+			_, deleted, err = CleanupSatelliteTraceSpool(ctx, "")
+			require.NoError(t, err)
+			assert.Equal(t, 3, deleted)
+			for _, ref := range refs[:3] {
+				assert.NoFileExists(t, filepath.Join(directory, ref.ID+".gz"))
+			}
+			require.FileExists(t, filepath.Join(directory, refs[3].ID+".gz"))
+			remaining, err := PendingSatelliteTraceEventsFIFO(ctx, 128, 4<<20)
+			require.NoError(t, err)
+			require.Len(t, remaining, 1)
+			assert.Equal(t, events[3], remaining[0])
+
+			// Corrupt or unsafe references leave their queued event unacknowledged.
+			pendingPath := filepath.Join(directory, refs[3].ID+".gz")
+			compressed, err := os.ReadFile(pendingPath)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(pendingPath, make([]byte, len(compressed)), 0600))
+			_, err = PendingSatelliteTraceEventsFIFO(ctx, 128, 4<<20)
+			require.Error(t, err)
+			require.NoError(t, os.WriteFile(pendingPath, compressed, 0600))
+			for _, invalid := range []string{`{"id":"../outside"}`, `not-json`} {
+				var record satelliteTraceRecord
+				require.NoError(t, common.UnmarshalJsonStr(queued[3].Payload, &record))
+				record.Body = invalid
+				payload, err := common.Marshal(record)
+				require.NoError(t, err)
+				require.NoError(t, db.Model(&SatelliteLogOutbox{}).Where("id = ?", queued[3].ID).Update("payload", string(payload)).Error)
+				_, err = PendingSatelliteTraceEventsFIFO(ctx, 128, 4<<20)
+				require.Error(t, err)
+			}
+			require.NoError(t, db.Model(&SatelliteLogOutbox{}).Where("id = ?", queued[3].ID).Update("payload", queued[3].Payload).Error)
+			remaining, err = PendingSatelliteTraceEventsFIFO(ctx, 128, 4<<20)
+			require.NoError(t, err)
+			assert.Equal(t, events[3:], remaining)
+
+			// Quotas reject only new diagnostic files. Billing logs keep their
+			// existing amounts and retain a bounded admin-only request preview.
+			for _, limits := range []struct{ bytes, files string }{
+				{"1048576", "1"}, {strconv.Itoa(len(compressed)), "16"},
+			} {
+				t.Setenv("SATELLITE_TRACE_SPOOL_MAX_BYTES", limits.bytes)
+				t.Setenv("SATELLITE_TRACE_SPOOL_MAX_FILES", limits.files)
+				refused := &RequestTrace{Body: "fallback", CreatedAt: now}
+				require.Error(t, StoreRequestTraceBody(refused, body, 88))
+				assert.Equal(t, "fallback", refused.Body)
+				remaining, err = PendingSatelliteTraceEventsFIFO(ctx, 128, 4<<20)
+				require.NoError(t, err)
+				assert.Equal(t, events[3:], remaining)
+			}
+			enableRequestBodyLogging(t)
+			other := NewLogOther()
+			attachRequestBody(newRequestBodyContext(t, "application/json", body), other)
+			admin := other.Snapshot()[logOtherAdminInfoKey].(map[string]any)
+			assert.Len(t, admin["request_body"].(string), 2<<10)
+			assert.EqualValues(t, len(body), admin["request_body_truncated"])
+			log := Log{UserId: 88, RequestId: "spool-full-consume", Type: LogTypeConsume, CreatedAt: now, Quota: 456, DailyQuotaRecorded: true, Other: other.JSONString()}
+			require.NoError(t, createSatelliteLog(&log))
+			logs, err := PendingSatelliteLogEvents(ctx, 64, 4<<20, "log")
+			require.NoError(t, err)
+			require.Len(t, logs, 1)
+			var delivered satelliteUsageLog
+			require.NoError(t, common.Unmarshal(logs[0].Payload, &delivered))
+			assert.Equal(t, log.Quota, delivered.Quota)
+			assert.True(t, delivered.DailyQuotaRecorded)
+			assert.Less(t, len(logs[0].Payload), 8<<10)
+			t.Setenv("SATELLITE_ROLE", "primary")
+			require.NoError(t, ImportSatelliteLogEvent(ctx, "spool-us2", logs[0]))
+			var logReceipt SatelliteLogReceipt
+			require.NoError(t, db.Where("source_node = ? AND kind = ? AND source_id = ?", "spool-us2", "log", logs[0].SourceID).First(&logReceipt).Error)
+			var importedLog Log
+			require.NoError(t, db.First(&importedLog, logReceipt.TargetID).Error)
+			assert.Equal(t, log.Quota, importedLog.Quota)
+			assert.True(t, importedLog.DailyQuotaRecorded)
+			t.Setenv("SATELLITE_ROLE", "satellite")
+
+			// Retain the disk reserve as well as the independent spool quota.
+			t.Setenv("SATELLITE_TRACE_SPOOL_MAX_BYTES", "1048576")
+			t.Setenv("SATELLITE_TRACE_SPOOL_MAX_FILES", "16")
+			satelliteTraceSpoolDiskSpace = func(string) (uint64, uint64, error) { return 32 << 30, 2 << 30, nil }
+			require.Error(t, StoreRequestTraceBody(&RequestTrace{CreatedAt: now}, body, 88))
+			satelliteTraceSpoolDiskSpace = func(string) (uint64, uint64, error) { return 32 << 30, 24 << 30, nil }
+
+			// An abandoned publication can expire; a failed DB cleanup cannot
+			// remove its file before the transaction is safely committed.
+			abandoned := &RequestTrace{TraceId: "abandoned", RequestId: "abandoned", CreatedAt: now}
+			require.NoError(t, StoreRequestTraceBody(abandoned, body, 88))
+			abandonedRef, err := parseSatelliteTraceSpoolRef(abandoned.Body)
+			require.NoError(t, err)
+			abandonedPath := filepath.Join(directory, abandonedRef.ID+".gz")
+			require.NoError(t, os.Chtimes(abandonedPath, old, old))
+			require.NoError(t, db.Model(&SatelliteLogReceipt{}).Where("source_node = ? AND kind = ? AND source_id = ?", "spool-us2", satelliteLocalSpoolKind, abandonedRef.ID).Update("created_at", old.Unix()).Error)
+			require.NoError(t, db.Callback().Delete().Before("gorm:delete").Register("reject_spool_orphan_cleanup", func(tx *gorm.DB) {
+				if tx.Statement.Schema != nil && tx.Statement.Schema.Table == db.NamingStrategy.TableName("satellite_log_receipts") {
+					tx.AddError(errors.New("cleanup unavailable"))
+				}
+			}))
+			_, _, cleanupErr := CleanupSatelliteTraceSpool(ctx, "")
+			require.NoError(t, db.Callback().Delete().Remove("reject_spool_orphan_cleanup"))
+			require.Error(t, cleanupErr)
+			require.FileExists(t, abandonedPath)
+			_, deleted, err = CleanupSatelliteTraceSpool(ctx, "")
+			require.NoError(t, err)
+			assert.Equal(t, 1, deleted)
+			assert.NoFileExists(t, abandonedPath)
+			require.Error(t, SaveRequestTraces([]*RequestTrace{abandoned}), "late publication must not queue a body already reclaimed")
+			var abandonedCount int64
+			require.NoError(t, db.Model(&RequestTrace{}).Where("trace_id = ?", abandoned.TraceId).Count(&abandonedCount).Error)
+			assert.Zero(t, abandonedCount)
+			remaining, err = PendingSatelliteTraceEventsFIFO(ctx, 128, 4<<20)
+			require.NoError(t, err)
+			assert.Equal(t, events[3:], remaining, "an old but linked pending body remains intact")
+			missing := &RequestTrace{TraceId: "missing-stage", CreatedAt: now}
+			require.NoError(t, StoreRequestTraceBody(missing, body, 88))
+			missingRef, err := parseSatelliteTraceSpoolRef(missing.Body)
+			require.NoError(t, err)
+			require.NoError(t, os.Remove(filepath.Join(directory, missingRef.ID+".gz")))
+			require.NoError(t, db.Model(&SatelliteLogReceipt{}).Where("source_node = ? AND kind = ? AND source_id = ?", "spool-us2", satelliteLocalSpoolKind, missingRef.ID).Update("created_at", old.Unix()).Error)
+			_, deleted, err = CleanupSatelliteTraceSpool(ctx, "")
+			require.NoError(t, err)
+			assert.Equal(t, 1, deleted, "missing staged files cannot strand their registration forever")
+			var missingCount int64
+			require.NoError(t, db.Model(&SatelliteLogReceipt{}).Where("source_node = ? AND kind = ? AND source_id = ?", "spool-us2", satelliteLocalSpoolKind, missingRef.ID).Count(&missingCount).Error)
+			assert.Zero(t, missingCount)
+			_, deleted, err = CleanupSatelliteTraceSpool(ctx, "")
+			require.NoError(t, err)
+			assert.Zero(t, deleted, "repeated cleanup preserves the outstanding linked body")
+
+			// A mixed main/log database can skip the SQL row lock. Simulate a
+			// writer claiming the registration after GC reads it but before DELETE.
+			late := &RequestTrace{TraceId: "late-publication", CreatedAt: now}
+			require.NoError(t, StoreRequestTraceBody(late, body, 88))
+			lateRef, err := parseSatelliteTraceSpoolRef(late.Body)
+			require.NoError(t, err)
+			latePath := filepath.Join(directory, lateRef.ID+".gz")
+			require.NoError(t, os.Chtimes(latePath, old, old))
+			require.NoError(t, db.Model(&SatelliteLogReceipt{}).Where("source_node = ? AND kind = ? AND source_id = ?", "spool-us2", satelliteLocalSpoolKind, lateRef.ID).Update("created_at", old.Unix()).Error)
+			require.NoError(t, db.Callback().Delete().Before("gorm:delete").Register("claim_spool_before_cleanup", func(tx *gorm.DB) {
+				if tx.Statement.Schema != nil && tx.Statement.Schema.Table == db.NamingStrategy.TableName("satellite_log_receipts") {
+					result := tx.Session(&gorm.Session{NewDB: true}).Model(&SatelliteLogReceipt{}).
+						Where("source_node = ? AND kind = ? AND source_id = ? AND target_id = ?", "spool-us2", satelliteLocalSpoolKind, lateRef.ID, 0).
+						Update("target_id", 777)
+					if result.Error != nil {
+						tx.AddError(result.Error)
+					}
+				}
+			}))
+			common.SetMainDatabaseType(common.DatabaseTypeSQLite)
+			_, deleted, cleanupErr = CleanupSatelliteTraceSpool(ctx, "")
+			common.SetMainDatabaseType(common.DatabaseType(dialect))
+			require.NoError(t, db.Callback().Delete().Remove("claim_spool_before_cleanup"))
+			require.NoError(t, cleanupErr)
+			assert.Zero(t, deleted, "a lost delete CAS must not unlink the newly claimed file")
+			require.FileExists(t, latePath)
+			var linked SatelliteLogReceipt
+			require.NoError(t, db.Where("source_node = ? AND kind = ? AND source_id = ?", "spool-us2", satelliteLocalSpoolKind, lateRef.ID).First(&linked).Error)
+			assert.Equal(t, 777, linked.TargetID)
+
+			// Separate writers share the directory cap rather than per-process
+			// counters. No model request path participates in this contention.
+			t.Setenv("SATELLITE_TRACE_SPOOL_DIR", t.TempDir())
+			t.Setenv("SATELLITE_TRACE_SPOOL_MAX_BYTES", "1048576")
+			t.Setenv("SATELLITE_TRACE_SPOOL_MAX_FILES", "1")
+			start := make(chan struct{})
+			results := make(chan error, 2)
+			var writers sync.WaitGroup
+			for range 2 {
+				writers.Go(func() {
+					<-start
+					results <- StoreRequestTraceBody(&RequestTrace{CreatedAt: now}, body, 88)
+				})
+			}
+			close(start)
+			writers.Wait()
+			close(results)
+			successful, rejected := 0, 0
+			for err := range results {
+				if err == nil {
+					successful++
+				} else {
+					rejected++
+				}
+			}
+			assert.Equal(t, 1, successful)
+			assert.Equal(t, 1, rejected)
+		})
+	}
+}
 
 func TestSatelliteSyncLockDatabaseMatrix(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
