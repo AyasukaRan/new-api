@@ -1,0 +1,233 @@
+package model
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+const (
+	satelliteLocalSpoolKind        = "local_spool"
+	satelliteLocalSpoolCleanupKind = "local_spool_gc"
+)
+
+func storeSatelliteTraceBody(trace *RequestTrace, body string) error {
+	// Include current headers and routing metadata, with room for the bounded
+	// conversation labels added by the writer after storing the body.
+	encoded, err := common.Marshal(body)
+	metadata := *trace
+	metadata.Body = ""
+	meta, metaErr := common.Marshal(satelliteTraceRecord{RequestTrace: metadata, PayloadUserID: trace.TracePayloadUserID})
+	if err != nil || metaErr != nil || len(encoded)+len(meta) > SatelliteLogEventMaxBytes-(16<<10) {
+		return errors.New("satellite trace body exceeds the delivery limit")
+	}
+	node := common.SatelliteNodeID()
+	if !validSatelliteNodeID(node) {
+		return errors.New("invalid satellite trace spool node")
+	}
+	ref, err := storeSatelliteTraceSpool(body, func(value string) error {
+		ref, err := parseSatelliteTraceSpoolRef(value)
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		return satelliteLogStore(LOG_DB).WithContext(ctx).Create(&SatelliteLogReceipt{
+			SourceNode: node, Kind: satelliteLocalSpoolKind, SourceID: ref.ID,
+			PayloadHash: ref.Digest, CreatedAt: time.Now().Unix(),
+		}).Error
+	})
+	if err != nil {
+		return err
+	}
+	trace.Body, trace.BodyEncoding = ref, satelliteTraceSpoolEncoding
+	return nil
+}
+
+// Publication claims the staged file in the same transaction as its trace and
+// outbox. GC locks this same receipt before reclaiming an abandoned publication.
+func linkSatelliteTraceSpool(tx *gorm.DB, trace *RequestTrace) error {
+	if trace.BodyEncoding != satelliteTraceSpoolEncoding {
+		return nil
+	}
+	ref, err := parseSatelliteTraceSpoolRef(trace.Body)
+	if err != nil {
+		return err
+	}
+	var receipt SatelliteLogReceipt
+	node := common.SatelliteNodeID()
+	if err := lockForUpdate(tx).Where("source_node = ? AND kind = ? AND source_id = ?", node, satelliteLocalSpoolKind, ref.ID).First(&receipt).Error; err != nil {
+		return err
+	}
+	if receipt.PayloadHash != ref.Digest || receipt.TargetID != 0 {
+		return errors.New("satellite trace spool publication conflicts with its receipt")
+	}
+	result := tx.Model(&SatelliteLogReceipt{}).
+		Where("source_node = ? AND kind = ? AND source_id = ? AND target_id = ? AND payload_hash = ?", node, satelliteLocalSpoolKind, ref.ID, 0, ref.Digest).
+		Update("target_id", trace.Id)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return errors.New("satellite trace spool publication lost its registration")
+	}
+	return nil
+}
+
+func queueAcknowledgedSatelliteTraceSpoolCleanup(tx *gorm.DB, ids []int) error {
+	var traces []RequestTrace
+	if err := tx.Select("id, body, body_encoding, status").Where("id IN ? AND body_encoding = ?", ids, satelliteTraceSpoolEncoding).Find(&traces).Error; err != nil {
+		return err
+	}
+	for _, trace := range traces {
+		ref, err := parseSatelliteTraceSpoolRef(trace.Body)
+		if err != nil {
+			return err
+		}
+		receipt := SatelliteLogReceipt{SourceNode: common.SatelliteNodeID(), Kind: satelliteLocalSpoolCleanupKind,
+			SourceID: ref.ID, TargetID: trace.Id, PayloadHash: ref.Digest, CreatedAt: time.Now().Unix()}
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&receipt).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("source_node = ? AND kind = ? AND source_id = ? AND target_id = ?", receipt.SourceNode, satelliteLocalSpoolKind, ref.ID, trace.Id).
+			Delete(&SatelliteLogReceipt{}).Error; err != nil {
+			return err
+		}
+		// Failed legs retain their status for delayed error classification, never
+		// a dangling local body reference after the primary owns the complete body.
+		if trace.Status >= 400 {
+			if err := tx.Model(&RequestTrace{}).Where("id = ?", trace.Id).
+				Updates(map[string]any{"body": "", "body_encoding": "", "truncated": true}).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// CleanupSatelliteTraceSpool only owns satellite diagnostic files. Accounting,
+// usage records and unacknowledged deliveries never depend on its success.
+func CleanupSatelliteTraceSpool(ctx context.Context, afterID string) (string, int, error) {
+	if !common.IsSatellite() || strings.TrimSpace(os.Getenv("SATELLITE_TRACE_SPOOL_DIR")) == "" {
+		return "", 0, nil
+	}
+	node := common.SatelliteNodeID()
+	if LOG_DB == nil || !validSatelliteNodeID(node) {
+		return afterID, 0, errors.New("satellite trace spool cleanup unavailable")
+	}
+	db := satelliteLogStore(LOG_DB).WithContext(ctx)
+	var receipts []SatelliteLogReceipt
+	if err := db.Where("source_node = ? AND kind = ?", node, satelliteLocalSpoolCleanupKind).
+		Order("source_id").Limit(64).Find(&receipts).Error; err != nil {
+		return afterID, 0, err
+	}
+	deleted := 0
+	for _, receipt := range receipts {
+		if err := ctx.Err(); err != nil {
+			return afterID, deleted, err
+		}
+		err := withSatelliteTraceSpoolLock(func() error {
+			if err := removeSatelliteTraceSpoolIDLocked(receipt.SourceID); err != nil {
+				return err
+			}
+			return db.Where("source_node = ? AND kind = ? AND source_id = ?", node, satelliteLocalSpoolCleanupKind, receipt.SourceID).Delete(&SatelliteLogReceipt{}).Error
+		})
+		if err != nil {
+			return afterID, deleted, err
+		}
+		deleted++
+	}
+	var staged []SatelliteLogReceipt
+	if err := db.Where("source_node = ? AND kind = ? AND target_id = ? AND created_at < ?", node, satelliteLocalSpoolKind, 0, time.Now().Unix()-3600).
+		Order("source_id").Limit(64).Find(&staged).Error; err != nil {
+		return afterID, deleted, err
+	}
+	for _, receipt := range staged {
+		err := withSatelliteTraceSpoolLock(func() error {
+			reclaimed, err := reclaimSatelliteTraceSpoolOrphan(db, node, receipt.SourceID)
+			if reclaimed {
+				deleted++
+			}
+			return err
+		})
+		if err != nil {
+			return afterID, deleted, err
+		}
+	}
+	// A crash between file publication and trace commit can leave a staged
+	// receipt or an unregistered file. The directory lock excludes live writers;
+	// the row lock excludes a concurrent late publication of an older file.
+	next := ""
+	err := withSatelliteTraceSpoolLock(func() error {
+		files, err := listSatelliteTraceSpoolFilesLocked(afterID, 64)
+		if err != nil {
+			return err
+		}
+		if len(files) == 64 {
+			next = files[len(files)-1].ID
+		}
+		for _, file := range files {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if file.ModTime > time.Now().Unix()-3600 {
+				continue
+			}
+			reclaimed, err := reclaimSatelliteTraceSpoolOrphan(db, node, file.ID)
+			if reclaimed {
+				deleted++
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return next, deleted, err
+}
+
+// The caller holds the directory lock. Commit removal of publication rights
+// before unlink: a rolled-back transaction must never expose a missing body.
+func reclaimSatelliteTraceSpoolOrphan(db *gorm.DB, node, id string) (bool, error) {
+	reclaim := false
+	err := db.Transaction(func(tx *gorm.DB) error {
+		var receipt SatelliteLogReceipt
+		err := lockForUpdate(tx).Where("source_node = ? AND kind = ? AND source_id = ?", node, satelliteLocalSpoolKind, id).First(&receipt).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		registered := err == nil
+		if err == nil && (receipt.TargetID != 0 || receipt.CreatedAt > time.Now().Unix()-3600) {
+			return nil
+		}
+		var acknowledged int64
+		if err := tx.Model(&SatelliteLogReceipt{}).Where("source_node = ? AND kind = ? AND source_id = ?", node, satelliteLocalSpoolCleanupKind, id).Count(&acknowledged).Error; err != nil {
+			return err
+		}
+		if acknowledged != 0 {
+			return nil
+		}
+		result := tx.Where("source_node = ? AND kind = ? AND source_id = ? AND target_id = ?", node, satelliteLocalSpoolKind, id, 0).Delete(&SatelliteLogReceipt{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if registered && result.RowsAffected != 1 {
+			return nil
+		}
+		reclaim = true
+		return nil
+	})
+	if err != nil || !reclaim {
+		return false, err
+	}
+	if err := removeSatelliteTraceSpoolIDLocked(id); err != nil {
+		return false, err
+	}
+	return true, nil
+}

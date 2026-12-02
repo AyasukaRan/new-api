@@ -1,0 +1,408 @@
+package model
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+)
+
+const satelliteTraceSpoolEncoding = "spool_v1"
+
+var satelliteTraceSpoolDiskSpace = getSatelliteTraceSpoolDiskSpace
+
+type satelliteTraceSpoolRef struct {
+	ID             string `json:"id"`
+	Digest         string `json:"digest"`
+	Size           int64  `json:"size"`
+	CompressedSize int64  `json:"compressed_size"`
+	JSONSize       int64  `json:"json_size"`
+}
+
+type satelliteTraceSpoolFile struct {
+	ID        string
+	Size      int64
+	ModTime   int64
+	Temporary bool
+}
+
+func satelliteTraceSpoolEnabled() bool {
+	return common.IsSatellite() && strings.TrimSpace(os.Getenv("SATELLITE_TRACE_SPOOL_DIR")) != "" &&
+		!strings.EqualFold(strings.TrimSpace(os.Getenv("SATELLITE_TRACE_SPOOL_ENABLED")), "false")
+}
+
+func satelliteTraceSpoolDirectory() (string, error) {
+	directory := strings.TrimSpace(os.Getenv("SATELLITE_TRACE_SPOOL_DIR"))
+	if directory == "" || !filepath.IsAbs(directory) {
+		return "", errors.New("satellite trace spool requires an absolute directory")
+	}
+	directory = filepath.Clean(directory)
+	if filepath.Dir(directory) == directory {
+		return "", errors.New("satellite trace spool requires a dedicated directory")
+	}
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		return "", errors.New("satellite trace spool directory is unavailable")
+	}
+	info, err := os.Lstat(directory)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return "", errors.New("satellite trace spool directory is invalid")
+	}
+	if err := os.Chmod(directory, 0700); err != nil {
+		return "", errors.New("satellite trace spool directory permissions failed")
+	}
+	return directory, nil
+}
+
+func parseSatelliteTraceSpoolRef(value string) (satelliteTraceSpoolRef, error) {
+	var ref satelliteTraceSpoolRef
+	if len(value) > 1024 || common.UnmarshalJsonStr(value, &ref) != nil ||
+		!satelliteTraceSpoolValidID(ref.ID) || !satelliteTraceSpoolValidID(ref.Digest) ||
+		ref.Size < 0 || ref.Size > requestTraceBodyMaxBytes || ref.CompressedSize < 18 ||
+		ref.JSONSize < ref.Size+2 || ref.JSONSize > ref.Size*6+2 ||
+		ref.CompressedSize > requestTraceBodyMaxBytes+(64<<10) {
+		return satelliteTraceSpoolRef{}, errors.New("satellite trace spool reference is invalid")
+	}
+	return ref, nil
+}
+
+func satelliteTraceSpoolValidID(id string) bool {
+	if len(id) != 64 {
+		return false
+	}
+	for _, character := range id {
+		if (character < '0' || character > '9') && (character < 'a' || character > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// All writers and collectors take this process-shared lock before database
+// registration or deletion. Busy storage fails promptly instead of blocking a
+// trace writer indefinitely. Reads keep an open descriptor and need no lock.
+func withSatelliteTraceSpoolLock(fn func() error) error {
+	directory, err := satelliteTraceSpoolDirectory()
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return errors.New("satellite trace spool directory cannot be opened")
+	}
+	defer root.Close()
+	if info, err := root.Lstat(".lock"); err == nil && !info.Mode().IsRegular() {
+		return errors.New("satellite trace spool lock is invalid")
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return errors.New("satellite trace spool lock is unavailable")
+	}
+	file, err := root.OpenFile(".lock", os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return errors.New("satellite trace spool lock cannot be opened")
+	}
+	defer file.Close()
+	if err := file.Chmod(0600); err != nil {
+		return errors.New("satellite trace spool lock permissions failed")
+	}
+	deadline := time.Now().Add(250 * time.Millisecond)
+	for {
+		locked, err := tryLockSatelliteTraceSpool(file)
+		if err != nil {
+			return errors.New("satellite trace spool lock failed")
+		}
+		if locked {
+			defer unlockSatelliteTraceSpool(file)
+			return fn()
+		}
+		if time.Now().After(deadline) {
+			return errors.New("satellite trace spool is busy")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// The caller registers its durable database reference before releasing the
+// directory lock. A collector therefore cannot mistake an in-flight write for
+// an orphan. This function is only for the background trace writer.
+func storeSatelliteTraceSpool(body string, register func(string) error) (string, error) {
+	if !satelliteTraceSpoolEnabled() {
+		return "", errors.New("satellite trace spool is disabled")
+	}
+	if register == nil || len(body) > requestTraceBodyMaxBytes {
+		return "", errors.New("satellite trace spool write is invalid")
+	}
+	maxBytes, maxFiles := int64(2<<30), int64(16384)
+	for _, limit := range []struct {
+		name    string
+		maximum int64
+		value   *int64
+	}{
+		{"SATELLITE_TRACE_SPOOL_MAX_BYTES", 8 << 30, &maxBytes},
+		{"SATELLITE_TRACE_SPOOL_MAX_FILES", 65536, &maxFiles},
+	} {
+		if value := strings.TrimSpace(os.Getenv(limit.name)); value != "" {
+			parsed, err := strconv.ParseInt(value, 10, 64)
+			if err != nil || parsed <= 0 || parsed > limit.maximum {
+				return "", errors.New("satellite trace spool limit is invalid")
+			}
+			*limit.value = parsed
+		}
+	}
+
+	var compressed bytes.Buffer
+	writer, _ := gzip.NewWriterLevel(&compressed, gzip.BestSpeed)
+	digest := sha256.New()
+	if _, err := io.Copy(writer, io.TeeReader(strings.NewReader(body), digest)); err != nil {
+		return "", errors.New("satellite trace spool compression failed")
+	}
+	if err := writer.Close(); err != nil {
+		return "", errors.New("satellite trace spool compression failed")
+	}
+	var randomID [32]byte
+	if _, err := rand.Read(randomID[:]); err != nil {
+		return "", errors.New("satellite trace spool ID generation failed")
+	}
+	ref := satelliteTraceSpoolRef{
+		ID: hex.EncodeToString(randomID[:]), Digest: hex.EncodeToString(digest.Sum(nil)),
+		Size: int64(len(body)), CompressedSize: int64(compressed.Len()),
+	}
+	jsonBody, err := common.Marshal(body)
+	if err != nil {
+		return "", errors.New("satellite trace spool body encoding failed")
+	}
+	ref.JSONSize = int64(len(jsonBody))
+	encoded, err := common.Marshal(ref)
+	if err != nil {
+		return "", errors.New("satellite trace spool reference encoding failed")
+	}
+	value := string(encoded)
+	err = withSatelliteTraceSpoolLock(func() error {
+		directory, err := satelliteTraceSpoolDirectory()
+		if err != nil {
+			return err
+		}
+		root, err := os.OpenRoot(directory)
+		if err != nil {
+			return errors.New("satellite trace spool directory cannot be opened")
+		}
+		defer root.Close()
+		dir, err := root.Open(".")
+		if err != nil {
+			return errors.New("satellite trace spool directory cannot be read")
+		}
+		defer dir.Close()
+		var usedBytes, usedFiles int64
+		for {
+			entries, readErr := dir.ReadDir(256)
+			for _, entry := range entries {
+				if entry.Name() == ".lock" {
+					continue
+				}
+				info, err := entry.Info()
+				if err != nil || !info.Mode().IsRegular() {
+					return errors.New("satellite trace spool contains an invalid file")
+				}
+				usedBytes += info.Size()
+				usedFiles++
+				if usedFiles >= maxFiles || usedBytes > maxBytes-ref.CompressedSize {
+					return errors.New("satellite trace spool capacity reached")
+				}
+			}
+			if errors.Is(readErr, io.EOF) {
+				break
+			}
+			if readErr != nil {
+				return errors.New("satellite trace spool directory cannot be read")
+			}
+		}
+		if ref.CompressedSize > maxBytes-usedBytes {
+			return errors.New("satellite trace spool capacity reached")
+		}
+		total, available, err := satelliteTraceSpoolDiskSpace(directory)
+		if err != nil || total == 0 || available > total {
+			return errors.New("satellite trace spool disk space is unavailable")
+		}
+		reserve := max(uint64(2<<30), total/100*15+(total%100*15+99)/100)
+		if available <= reserve || uint64(ref.CompressedSize) > available-reserve {
+			return errors.New("satellite trace spool disk reserve reached")
+		}
+		temporary := ref.ID + ".tmp"
+		file, err := root.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			return errors.New("satellite trace spool file cannot be created")
+		}
+		defer root.Remove(temporary)
+		_, writeErr := io.Copy(file, bytes.NewReader(compressed.Bytes()))
+		syncErr := file.Sync()
+		closeErr := file.Close()
+		if writeErr != nil || syncErr != nil || closeErr != nil {
+			return errors.New("satellite trace spool file write failed")
+		}
+		if err := root.Rename(temporary, ref.ID+".gz"); err != nil {
+			return errors.New("satellite trace spool file publication failed")
+		}
+		if err := dir.Sync(); err != nil {
+			_ = root.Remove(ref.ID + ".gz")
+			return errors.New("satellite trace spool directory synchronization failed")
+		}
+		if err := register(value); err != nil {
+			_ = root.Remove(ref.ID + ".gz")
+			_ = dir.Sync()
+			return errors.New("satellite trace spool registration failed")
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return value, nil
+}
+
+func readSatelliteTraceSpool(ctx context.Context, value string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	ref, err := parseSatelliteTraceSpoolRef(value)
+	if err != nil {
+		return "", err
+	}
+	directory, err := satelliteTraceSpoolDirectory()
+	if err != nil {
+		return "", err
+	}
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return "", errors.New("satellite trace spool directory cannot be opened")
+	}
+	defer root.Close()
+	info, err := root.Lstat(ref.ID + ".gz")
+	if err != nil || !info.Mode().IsRegular() || info.Size() != ref.CompressedSize {
+		return "", errors.New("satellite trace spool file is missing or invalid")
+	}
+	file, err := root.Open(ref.ID + ".gz")
+	if err != nil {
+		return "", errors.New("satellite trace spool file cannot be opened")
+	}
+	defer file.Close()
+	reader, err := gzip.NewReader(io.LimitReader(file, ref.CompressedSize+1))
+	if err != nil {
+		return "", errors.New("satellite trace spool compressed body is invalid")
+	}
+	defer reader.Close()
+	var body strings.Builder
+	body.Grow(int(ref.Size))
+	digest := sha256.New()
+	buffer := make([]byte, 32<<10)
+	limited := io.LimitReader(reader, ref.Size+1)
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		count, readErr := limited.Read(buffer)
+		if count > 0 {
+			_, _ = body.Write(buffer[:count])
+			_, _ = digest.Write(buffer[:count])
+		}
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
+		if readErr != nil {
+			return "", errors.New("satellite trace spool decompression failed")
+		}
+	}
+	if int64(body.Len()) != ref.Size || hex.EncodeToString(digest.Sum(nil)) != ref.Digest {
+		return "", errors.New("satellite trace spool body integrity check failed")
+	}
+	return body.String(), nil
+}
+
+// The caller must hold withSatelliteTraceSpoolLock; do not acquire it again.
+// Removing an absent file is safe when retrying an already committed cleanup.
+func removeSatelliteTraceSpoolIDLocked(id string) error {
+	if !satelliteTraceSpoolValidID(id) {
+		return errors.New("satellite trace spool ID is invalid")
+	}
+	directory, err := satelliteTraceSpoolDirectory()
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return errors.New("satellite trace spool directory cannot be opened")
+	}
+	defer root.Close()
+	for _, suffix := range []string{".gz", ".tmp"} {
+		if err := root.Remove(id + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return errors.New("satellite trace spool file removal failed")
+		}
+	}
+	dir, err := root.Open(".")
+	if err != nil {
+		return errors.New("satellite trace spool directory cannot be opened")
+	}
+	defer dir.Close()
+	if err := dir.Sync(); err != nil {
+		return errors.New("satellite trace spool directory synchronization failed")
+	}
+	return nil
+}
+
+// Return a bounded metadata page in ID order without reading any body. Both
+// published and interrupted temporary files count toward storage capacity.
+// The caller must hold withSatelliteTraceSpoolLock across its registry checks.
+func listSatelliteTraceSpoolFilesLocked(afterID string, limit int) ([]satelliteTraceSpoolFile, error) {
+	if (afterID != "" && !satelliteTraceSpoolValidID(afterID)) || limit <= 0 || limit > 1024 {
+		return nil, errors.New("satellite trace spool listing is invalid")
+	}
+	directory, err := satelliteTraceSpoolDirectory()
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.Open(directory)
+	if err != nil {
+		return nil, errors.New("satellite trace spool directory cannot be opened")
+	}
+	defer dir.Close()
+	files := make([]satelliteTraceSpoolFile, 0, limit+1)
+	for {
+		entries, readErr := dir.ReadDir(256)
+		for _, entry := range entries {
+			if !strings.HasSuffix(entry.Name(), ".gz") && !strings.HasSuffix(entry.Name(), ".tmp") {
+				continue
+			}
+			id, temporary := strings.TrimSuffix(entry.Name(), ".gz"), false
+			if strings.HasSuffix(entry.Name(), ".tmp") {
+				id, temporary = strings.TrimSuffix(entry.Name(), ".tmp"), true
+			}
+			if !satelliteTraceSpoolValidID(id) || id <= afterID {
+				continue
+			}
+			info, err := entry.Info()
+			if err != nil || !info.Mode().IsRegular() {
+				return nil, errors.New("satellite trace spool file metadata is invalid")
+			}
+			files = append(files, satelliteTraceSpoolFile{ID: id, Size: info.Size(), ModTime: info.ModTime().Unix(), Temporary: temporary})
+			slices.SortFunc(files, func(a, b satelliteTraceSpoolFile) int { return strings.Compare(a.ID, b.ID) })
+			if len(files) > limit {
+				files = files[:limit]
+			}
+		}
+		if errors.Is(readErr, io.EOF) {
+			return files, nil
+		}
+		if readErr != nil {
+			return nil, errors.New("satellite trace spool directory cannot be read")
+		}
+	}
+}

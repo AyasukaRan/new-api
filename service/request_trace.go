@@ -612,6 +612,9 @@ func (job *traceWriteJob) persist() {
 					}
 					if err := model.StoreRequestTraceBody(leg.record, body, job.userID); err != nil {
 						common.SysError("failed to store complete request trace payload: " + err.Error())
+						if common.IsSatellite() {
+							b.degradeToEmergencyPreview()
+						}
 						complete = false
 					}
 				}

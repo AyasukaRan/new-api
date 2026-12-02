@@ -1017,6 +1017,90 @@ class SatelliteReleaseTests(unittest.TestCase):
         self.assertEqual(config['Healthcheck']['Test'][-1], 'http://127.0.0.1:3001/api/status')
         self.assertNotIn('com.docker.compose.project', config['Labels'])
 
+    def test_satellite_trace_spool_requires_compatible_drained_release(self):
+        old = self.runtime()
+        with self.assertRaisesRegex(RuntimeError, 'trace_spool_compatible_release_required'):
+            satellite.candidate_config(old, 'new', 'green', Path('/private/journal.json'), trace_spool='enable')
+        prepared = satellite.candidate_config(old, 'new', 'green', Path('/private/journal.json'), trace_spool='prepare')
+        values = release.environment(prepared['Env'])
+        self.assertEqual(values['SATELLITE_TRACE_SPOOL_ENABLED'], 'false')
+        self.assertEqual(values['SATELLITE_TRACE_SPOOL_DIR'], '/data/request-trace-spool')
+        compatible = copy.deepcopy(old)
+        compatible['Config']['Env'], compatible['Image'] = prepared['Env'], 'new'
+        enabled = satellite.candidate_config(compatible, 'new', 'blue', Path('/private/enable.json'), trace_spool='enable')
+        values = release.environment(enabled['Env'])
+        self.assertEqual(values['SATELLITE_TRACE_SPOOL_ENABLED'], 'true')
+        self.assertEqual(int(values['SATELLITE_TRACE_SPOOL_MAX_BYTES']), 2 << 30)
+        self.assertEqual(values['SATELLITE_TRACE_SPOOL_MAX_FILES'], '16384')
+        self.assertEqual(enabled['HostConfig'], old['HostConfig'])
+        with self.assertRaisesRegex(RuntimeError, 'trace_spool_compatible_release_required'):
+            satellite.candidate_config(compatible, 'different', 'blue', Path('/private/enable.json'), trace_spool='enable')
+
+    def test_satellite_trace_spool_latch_blocks_older_journal_after_compatible_rollback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            latch, registry = root / 'trace-spool.json', root / 'active.json'
+            flow = object.__new__(satellite.SatelliteRollout)
+            flow.private = root
+            legacy = self.runtime()
+            (root / 'app.before.json').write_text(json.dumps(legacy))
+            flow.state = {'phase': 'complete', 'bootstrap': False,
+                          'old': {'id': 'legacy'}, 'new': {'id': 'prepared'}}
+            flow.guard = lambda: satellite.check(release.read_json(registry)['id'] in
+                                                (flow.state['old']['id'], flow.state['new']['id']),
+                                                'superseded_release_journal')
+            with patch.object(satellite, 'TRACE_SPOOL_LATCH', latch), \
+                    patch.object(satellite, 'command') as command, patch.object(satellite, 'route') as route:
+                # Prior to enabling, the prepare release can still roll back.
+                flow.guard_trace_spool_rollback()
+                satellite.private_write(latch, release.json_bytes({'encoding': 'spool_v1', 'image_id': 'compatible'}))
+                prepared = copy.deepcopy(legacy)
+                prepared['Config']['Env'] += ['SATELLITE_TRACE_SPOOL_DIR=/data/request-trace-spool',
+                                             'SATELLITE_TRACE_SPOOL_ENABLED=false']
+                (root / 'app.before.json').write_text(json.dumps(prepared))
+                flow.guard_trace_spool_rollback()
+                # Enable's rollback restores this ID, so the old identity guard
+                # alone now passes the earlier prepare journal again.
+                registry.write_text(json.dumps({'id': 'prepared'}))
+                (root / 'app.before.json').write_text(json.dumps(legacy))
+                with self.assertRaisesRegex(RuntimeError, 'trace_spool_incompatible_rollback'):
+                    flow.rollback()
+                command.assert_not_called()
+                route.assert_not_called()
+                self.assertTrue(latch.exists())
+
+    def test_satellite_trace_spool_latch_is_durable_before_candidate_start(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            latch = root / 'trace-spool.json'
+            candidate = self.runtime()
+            candidate.update(Id='candidate-id', Image='compatible')
+            candidate['State']['Running'] = False
+            candidate['Config']['Env'] += ['SATELLITE_TRACE_SPOOL_DIR=/data/request-trace-spool',
+                                          'SATELLITE_TRACE_SPOOL_ENABLED=true']
+            candidate['Config']['Labels']['io.new-api.satellite-rollout'] = str(root / 'enable.json')
+            flow = object.__new__(satellite.SatelliteRollout)
+            flow.args = argparse.Namespace(state=root / 'enable.json', ready_timeout=1)
+            flow.state = {'new': {'id': 'candidate-id', 'name': 'candidate', 'image_id': 'compatible', 'slot': 'green'}}
+            flow.item, flow.ready, flow.save = lambda _: candidate, lambda _: True, lambda: None
+
+            def start(*args):
+                self.assertEqual(args, ('docker', 'start', 'candidate'))
+                self.assertEqual(release.read_json(latch)['encoding'], 'spool_v1')
+                self.assertEqual(latch.stat().st_mode & 0o777, 0o600)
+
+            with patch.object(satellite, 'TRACE_SPOOL_LATCH', latch), \
+                    patch.object(satellite, 'inspect', return_value=candidate), \
+                    patch.object(satellite, 'command', side_effect=start) as command:
+                flow.create()
+                command.assert_called_once()
+                latch.unlink()
+                command.reset_mock()
+                with patch.object(satellite, 'private_write', side_effect=OSError('disk unavailable')):
+                    with self.assertRaises(OSError):
+                        flow.create()
+                command.assert_not_called()
+
     def test_satellite_observability_candidate_compose_and_rollback_agree(self):
         for mode in ('preserve', 'new', 'rotate'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory, root_owned_files():
@@ -1176,6 +1260,7 @@ class SatelliteReleaseTests(unittest.TestCase):
         flow = object.__new__(satellite.SatelliteRollout)
         flow.state = {'phase': 'complete', 'bootstrap': True, 'old': {'id': 'legacy'}, 'new': {'id': 'blue'}}
         flow.guard = lambda: None
+        flow.guard_trace_spool_rollback = lambda: None
         with patch.object(satellite, 'command', return_value='unexpected-green') as command, \
                 patch.object(satellite, 'inspect', return_value={'Id': 'unexpected-green'}), \
                 patch.object(satellite, 'load_caddy') as load:

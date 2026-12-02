@@ -47,8 +47,9 @@ type RequestTrace struct {
 	Headers string `json:"headers" gorm:"type:text"`
 	Body    string `json:"body" gorm:"type:text"`
 	// Empty for historical inline bodies; chunk manifests are materialized on read.
-	BodyEncoding string `json:"-" gorm:"type:varchar(24)"`
-	HasBody      bool   `json:"-" gorm:"->;-:migration"`
+	BodyEncoding       string `json:"-" gorm:"type:varchar(24)"`
+	TracePayloadUserID int    `json:"-" gorm:"-"`
+	HasBody            bool   `json:"-" gorm:"->;-:migration"`
 	// BodySize is the payload's size before truncation, so the reader can say
 	// how much was dropped.
 	BodySize  int64 `json:"body_size"`

@@ -306,6 +306,7 @@ func StartSatelliteSync(ctx context.Context) {
 // cleanup row must not delay request serving or any synchronization lane.
 func runSatelliteCleanupWorker(ctx context.Context) {
 	cursor := ""
+	spoolCursor := ""
 	for ctx.Err() == nil {
 		batchCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		next, _, err := model.CleanupAcknowledgedSatelliteLogs(batchCtx, cursor)
@@ -321,9 +322,20 @@ func runSatelliteCleanupWorker(ctx context.Context) {
 		if bufferErr != nil {
 			common.SysError("satellite request trace cleanup deferred: " + bufferErr.Error())
 		}
+		spoolCtx, cancelSpool := context.WithTimeout(ctx, 2*time.Second)
+		nextSpool, reclaimed, spoolErr := model.CleanupSatelliteTraceSpool(spoolCtx, spoolCursor)
+		cancelSpool()
+		if spoolErr != nil {
+			common.SysError("satellite trace spool cleanup deferred: " + spoolErr.Error())
+		} else {
+			spoolCursor = nextSpool
+		}
 		delay := 30 * time.Second
-		if err == nil && cursor != "" || bufferErr == nil && expired >= 256 {
+		if err == nil && cursor != "" || bufferErr == nil && expired >= 256 || spoolErr == nil && (spoolCursor != "" || reclaimed >= 64) {
 			delay = 5 * time.Second
+		}
+		if spoolErr == nil && reclaimed >= 64 {
+			delay = time.Second
 		}
 		if !waitSatelliteSync(ctx, delay) {
 			return

@@ -27,6 +27,7 @@ APP_COMPOSE = PROJECT / 'compose.app.yaml'
 ROLLOUT = PROJECT / 'caddy/config/rollout'
 ACTIVE = ROLLOUT / 'active-blue'
 REGISTRY = PROJECT / 'rollout/active.json'
+TRACE_SPOOL_LATCH = PROJECT / 'rollout/trace-spool.json'
 WRITE_FAILURES = ('pending quota updates did not finish', 'request trace writes did not finish',
                   'failed to persist performance metrics during shutdown',
                   'server forced to shutdown', '服务未能正常关闭，已强制退出')
@@ -115,8 +116,24 @@ def validate_runtime(item):
     return values
 
 
-def candidate_config(old, image, slot, journal, observability=None):
+def trace_spool_environment(mode):
+    check(mode in (None, 'prepare', 'enable'), 'invalid_trace_spool_mode')
+    if mode is None:
+        return {}
+    return dict(SATELLITE_TRACE_SPOOL_DIR='/data/request-trace-spool',
+                SATELLITE_TRACE_SPOOL_ENABLED='true' if mode == 'enable' else 'false',
+                SATELLITE_TRACE_SPOOL_MAX_BYTES=str(2 << 30),
+                SATELLITE_TRACE_SPOOL_MAX_FILES='16384')
+
+
+def candidate_config(old, image, slot, journal, observability=None, trace_spool=None):
     values = validate_runtime(old)
+    if trace_spool == 'enable':
+        check(old['Image'] == image
+              and values.get('SATELLITE_TRACE_SPOOL_DIR') == '/data/request-trace-spool'
+              and values.get('SATELLITE_TRACE_SPOOL_ENABLED') == 'false',
+              'trace_spool_compatible_release_required')
+    values.update(trace_spool_environment(trace_spool))
     values['PORT'] = str(PORTS[slot])
     values['SATELLITE_DIRECT_UPSTREAM'] = 'true'
     values.update(observability or {})
@@ -175,6 +192,22 @@ class SatelliteRollout:
         check(self.state.get('observability_env') == binding, 'observability_environment_changed')
         return values
 
+    def trace_spool_values(self):
+        mode = getattr(self.args, 'trace_spool', None)
+        check(self.state.get('trace_spool') == mode, 'trace_spool_release_changed')
+        return trace_spool_environment(mode)
+
+    def guard_trace_spool_rollback(self):
+        check(not TRACE_SPOOL_LATCH.is_symlink(), 'unsafe_trace_spool_latch')
+        if not TRACE_SPOOL_LATCH.exists():
+            return
+        check(read_json(TRACE_SPOOL_LATCH).get('encoding') == 'spool_v1', 'invalid_trace_spool_latch')
+        before = environment(read_json(self.private / 'app.before.json')['Config']['Env'])
+        # Rolling enable back to the prepared reader is safe, but that must not
+        # make the earlier prepare journal eligible to revive a pre-spool binary.
+        check(before.get('SATELLITE_TRACE_SPOOL_DIR') == '/data/request-trace-spool',
+              'trace_spool_incompatible_rollback')
+
     def record_active(self, target):
         original = (self.private / 'compose.before.json').read_bytes()
         compose = json.loads(original)
@@ -185,6 +218,7 @@ class SatelliteRollout:
         if target['id'] == self.state['new'].get('id'):
             values['SATELLITE_DIRECT_UPSTREAM'] = 'true'
             values.update(self.observability_values())
+            values.update(self.trace_spool_values())
         service['environment'] = values
         service['healthcheck']['test'] = ['CMD', 'wget', '-q', '-T', '3', '-O', '/dev/null',
                                         f'http://127.0.0.1:{PORTS[target["slot"]]}/api/status']
@@ -201,6 +235,7 @@ class SatelliteRollout:
         if target['id'] == self.state['new'].get('id'):
             before['SATELLITE_DIRECT_UPSTREAM'] = 'true'
             before.update(self.observability_values())
+            before.update(self.trace_spool_values())
         check(values == before and item['HostConfig']['Binds'] == expected['HostConfig']['Binds'],
               'application_configuration_changed')
         edge_switch.status('127.0.0.1', PORTS[target['slot']], target['version'])
@@ -257,8 +292,10 @@ class SatelliteRollout:
             with socket.socket() as probe:
                 probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 probe.bind(('127.0.0.1', PORTS[target['slot']]))
+            spool_mode = getattr(self.args, 'trace_spool', None)
+            check(self.state.get('trace_spool') == spool_mode, 'trace_spool_release_changed')
             config = candidate_config(read_json(self.private / 'app.before.json'), target['image_id'],
-                                      target['slot'], self.args.state, self.observability_values())
+                                      target['slot'], self.args.state, self.observability_values(), spool_mode)
             response = command('curl', '--fail', '--silent', '--show-error', '--unix-socket', '/var/run/docker.sock',
                                '-H', 'Content-Type: application/json', '--data-binary', '@-',
                                'http://localhost/containers/create?name=' + target['name'], input=json.dumps(config))
@@ -270,7 +307,18 @@ class SatelliteRollout:
             check(target.get('id') in (None, existing['Id']), 'candidate_identity_changed')
             target['id'] = existing['Id']
             self.save()
-        if not self.item(target)['State']['Running']:
+        item = self.item(target)
+        values = environment(item['Config']['Env'])
+        if values.get('SATELLITE_TRACE_SPOOL_DIR') and values.get('SATELLITE_TRACE_SPOOL_ENABLED', '').strip().lower() != 'false':
+            check(values['SATELLITE_TRACE_SPOOL_DIR'] == '/data/request-trace-spool', 'unsupported_trace_spool_directory')
+            check(not TRACE_SPOOL_LATCH.is_symlink(), 'unsafe_trace_spool_latch')
+            if TRACE_SPOOL_LATCH.exists():
+                check(read_json(TRACE_SPOOL_LATCH).get('encoding') == 'spool_v1', 'invalid_trace_spool_latch')
+            else:
+                # This independent, durable latch survives every later rollback.
+                # It must commit before starting a process that can publish files.
+                private_write(TRACE_SPOOL_LATCH, json_bytes({'encoding': 'spool_v1', 'image_id': target['image_id']}))
+        if not item['State']['Running']:
             command('docker', 'start', target['name'])
         deadline = time.monotonic() + self.args.ready_timeout
         while True:
@@ -283,6 +331,7 @@ class SatelliteRollout:
 
     def guard(self):
         self.observability_values()
+        self.trace_spool_values()
         check(self.state['commit'] == self.args.commit and self.state['image'] == self.args.image
               and self.state['new']['version'] == self.args.version, 'release_arguments_changed')
         check(inspect(CADDY)['Id'] == self.state['caddy_id'], 'caddy_container_changed')
@@ -359,6 +408,7 @@ class SatelliteRollout:
 
     def rollback(self):
         self.guard()
+        self.guard_trace_spool_rollback()
         old, new = self.state['old'], self.state['new']
         if self.state['phase'] == 'rolled_back':
             return True
@@ -437,6 +487,14 @@ def prepare(args):
         check(CONFIG.read_bytes() == caddy_config(), 'caddy_configuration_changed')
         slot = 'green' if old['slot'] == 'blue' else 'blue'
     values = validate_runtime(item)
+    if getattr(args, 'trace_spool', None) == 'enable':
+        for identity in command('docker', 'ps', '--filter', 'label=io.new-api.satellite-rollout', '--format', '{{.ID}}').splitlines():
+            check(inspect(identity)['Id'] == item['Id'], 'previous_satellite_release_not_drained')
+        legacy = inspect(LEGACY, optional=True)
+        check(not legacy or not legacy['State']['Running'] or legacy['Id'] == item['Id'],
+              'legacy_satellite_worker_still_running')
+    # Validate the second phase before writing a journal or creating a slot.
+    candidate_config(item, image['Id'], slot, args.state, trace_spool=getattr(args, 'trace_spool', None))
     old_slot = next(key for key, port in PORTS.items() if str(port) == values['PORT'])
     connection = http.client.HTTPConnection('127.0.0.1', PORTS[old_slot], timeout=5)
     try:
@@ -450,6 +508,7 @@ def prepare(args):
            'slot': old_slot, 'version': payload['data']['version']}
     state = {'phase': 'prepared', 'started_at': int(time.time()), 'bootstrap': args.bootstrap,
              'observability_env': observability_binding,
+             'trace_spool': getattr(args, 'trace_spool', None),
              'image': args.image, 'commit': args.commit, 'caddy_id': inspect(CADDY)['Id'], 'old': old,
              'new': {'name': f'new-api-us2-{slot}-{args.commit[:9]}-' + hashlib.sha256(str(args.state).encode()).hexdigest()[:8], 'slot': slot,
                      'image_id': image['Id'], 'version': args.version}}
@@ -474,6 +533,8 @@ def main(argv=None):
     parser.add_argument('--rollback', action='store_true')
     parser.add_argument('--timeout', type=int, default=30)
     parser.add_argument('--ready-timeout', type=int, default=120)
+    parser.add_argument('--trace-spool', choices=('prepare', 'enable'),
+                        help='Install the compatible reader first; enable file writes only after the first rollout has drained')
     parser.add_argument('--observability-env', type=Path,
                         help='Root-owned 0600 file containing only METRICS_TOKEN for the new satellite')
     args = parser.parse_args(argv)
