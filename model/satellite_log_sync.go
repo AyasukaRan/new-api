@@ -55,10 +55,11 @@ type SatelliteLogReceipt struct {
 }
 
 type SatelliteLogEvent struct {
-	ID       int64           `json:"id"`
-	Kind     string          `json:"kind"`
-	SourceID string          `json:"source_id"`
-	Payload  json.RawMessage `json:"payload"`
+	ID                   int64           `json:"id"`
+	Kind                 string          `json:"kind"`
+	SourceID             string          `json:"source_id"`
+	Payload              json.RawMessage `json:"payload"`
+	TracePayloadTemplate string          `json:"trace_payload_template,omitempty"`
 }
 
 type satelliteUsageLog struct {
@@ -260,6 +261,8 @@ func pendingSatelliteLogEvents(ctx context.Context, limit, maxBytes int, priorit
 			}
 			payload := []byte(row.Payload)
 			canonicalSize := len(payload)
+			deliverySize := len(payload)
+			traceTemplate := ""
 			if row.Kind == "trace" {
 				var record satelliteTraceRecord
 				if err := common.Unmarshal(payload, &record); err != nil {
@@ -294,7 +297,12 @@ func pendingSatelliteLogEvents(ctx context.Context, limit, maxBytes int, priorit
 					}
 					record.Body, record.BodyEncoding = body, ""
 				}
-				canonicalSize = len(payload)
+				canonical, err := canonicalSatelliteTracePayload(payload)
+				if err != nil {
+					return nil, err
+				}
+				canonicalSize = len(canonical)
+				inlinePayload := payload
 				if len(events) > 0 && canonicalSize > SatelliteLogEventMaxBytes-canonicalBytes {
 					break
 				}
@@ -308,18 +316,31 @@ func pendingSatelliteLogEvents(ctx context.Context, limit, maxBytes int, priorit
 						break
 					}
 				}
+				deliverySize = len(payload)
+				if bytes.Equal(payload, inlinePayload) {
+					deliverySize = canonicalSize
+					if record.BodyEncoding == "" && len(record.Body) > requestTraceResponseInlineBytes {
+						var err error
+						traceTemplate, err = satelliteTraceInlineTemplate(payload, record.Body)
+						if err != nil {
+							return nil, err
+						}
+					}
+				}
 			} else {
 				if len(events) > 0 && len(payload) > SatelliteLogEventMaxBytes-canonicalBytes {
 					break
 				}
 			}
-			if len(payload) > SatelliteLogEventMaxBytes {
+			eventBytes := deliverySize + len(traceTemplate)
+			if eventBytes > SatelliteLogEventMaxBytes {
 				return nil, errors.New("satellite trace exceeds the delivery limit")
 			}
-			if len(events) > 0 && len(payload) > budget-size {
+			if len(events) > 0 && eventBytes > budget-size {
 				break
 			}
-			events = append(events, SatelliteLogEvent{ID: row.ID, Kind: row.Kind, SourceID: row.SourceID, Payload: json.RawMessage(payload)})
+			events = append(events, SatelliteLogEvent{ID: row.ID, Kind: row.Kind, SourceID: row.SourceID,
+				Payload: json.RawMessage(payload), TracePayloadTemplate: traceTemplate})
 			canonicalBytes += canonicalSize
 			if wireEnabled && row.Kind == "trace" {
 				var envelope satelliteTraceWireEnvelope
@@ -329,7 +350,7 @@ func pendingSatelliteLogEvents(ctx context.Context, limit, maxBytes int, priorit
 					}
 				}
 			}
-			size += len(payload)
+			size += eventBytes
 		}
 	}
 	return events, nil
@@ -582,6 +603,10 @@ func validateSatelliteLogEvent(sourceNode string, event SatelliteLogEvent) error
 	if event.Kind != "log" && event.Kind != "trace" && event.Kind != "trace_chunk" {
 		return errors.New("unsupported satellite log event kind")
 	}
+	if len(event.TracePayloadTemplate) > SatelliteLogEventMaxBytes-len(event.Payload) ||
+		event.TracePayloadTemplate != "" && event.Kind != "trace" {
+		return errors.New("invalid satellite trace compatibility template")
+	}
 	return nil
 }
 
@@ -632,12 +657,31 @@ func importSatelliteLogEventTx(tx *gorm.DB, sourceNode string, event SatelliteLo
 
 func importSatelliteLogEventWithWireTx(tx *gorm.DB, sourceNode string, event SatelliteLogEvent, wire *satelliteTraceWireImport) (*Log, *RequestTrace, error) {
 	var wireManifest *requestTraceBodyManifest
+	legacyPayloadHash := ""
 	if event.Kind == "trace" {
 		payload, manifest, err := wire.normalize(tx, event.Payload)
 		if err != nil {
 			return nil, nil, err
 		}
-		event.Payload, wireManifest = payload, manifest
+		legacyPayloadHash = requestTraceDigest(payload)
+		canonical, err := canonicalSatelliteTracePayload(payload)
+		if err != nil {
+			return nil, nil, err
+		}
+		if event.TracePayloadTemplate != "" {
+			if manifest != nil {
+				return nil, nil, errors.New("unexpected satellite trace compatibility template")
+			}
+			legacyPayloadHash, err = satelliteTraceLegacyPayloadHash(canonical, event.TracePayloadTemplate)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+		wire.payloadBytes += len(canonical) - len(payload)
+		if wire.payloadBytes > SatelliteLogEventMaxBytes {
+			return nil, nil, errors.New("satellite trace expanded batch exceeds limit")
+		}
+		event.Payload, wireManifest = canonical, manifest
 	} else {
 		wire.payloadBytes += len(event.Payload)
 		if wire.payloadBytes > SatelliteLogEventMaxBytes {
@@ -658,7 +702,7 @@ func importSatelliteLogEventWithWireTx(tx *gorm.DB, sourceNode string, event Sat
 		if err := tx.Where("source_node = ? AND kind = ? AND source_id = ?", sourceNode, event.Kind, event.SourceID).First(&previous).Error; err != nil {
 			return nil, nil, err
 		}
-		if previous.PayloadHash != receipt.PayloadHash {
+		if previous.PayloadHash != receipt.PayloadHash && (event.Kind != "trace" || previous.PayloadHash != legacyPayloadHash) {
 			return nil, nil, errors.New("satellite log event conflicts with a stored receipt")
 		}
 		if event.Kind == "log" {

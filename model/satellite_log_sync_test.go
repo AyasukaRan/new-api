@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -75,7 +76,9 @@ func TestSatelliteTraceWireDatabaseMatrix(t *testing.T) {
 			require.NoError(t, ImportSatelliteTraceEvents(t.Context(), "wire-node", []SatelliteLogEvent{firstWire}))
 			var receipt SatelliteLogReceipt
 			require.NoError(t, db.Where("source_node = ? AND kind = ? AND source_id = ?", "wire-node", "trace", first.SourceID).First(&receipt).Error)
-			assert.Equal(t, requestTraceDigest(first.Payload), receipt.PayloadHash)
+			firstCanonical, err := canonicalSatelliteTracePayload(first.Payload)
+			require.NoError(t, err)
+			assert.Equal(t, requestTraceDigest(firstCanonical), receipt.PayloadHash)
 			second, secondRecord := makeEvent(7102, 78)
 			secondInline := second.Payload
 			secondWire, err := encodeSatelliteTraceWire(second.Payload, secondRecord, nil)
@@ -110,7 +113,9 @@ func TestSatelliteTraceWireDatabaseMatrix(t *testing.T) {
 			// directions because receipt identity uses the reconstructed raw JSON.
 			receipt = SatelliteLogReceipt{}
 			require.NoError(t, db.Where("source_node = ? AND kind = ? AND source_id = ?", "wire-node", "trace", third.SourceID).First(&receipt).Error)
-			assert.Equal(t, requestTraceDigest(third.Payload), receipt.PayloadHash)
+			thirdCanonical, err := canonicalSatelliteTracePayload(third.Payload)
+			require.NoError(t, err)
+			assert.Equal(t, requestTraceDigest(thirdCanonical), receipt.PayloadHash)
 			for _, corruption := range []string{"missing", "gzip", "owner", "digest", "budget"} {
 				t.Run(corruption, func(t *testing.T) {
 					event, r := makeEvent(7200, 900)
@@ -181,6 +186,117 @@ func TestSatelliteTraceWireDatabaseMatrix(t *testing.T) {
 			require.NoError(t, ImportSatelliteTraceEvents(t.Context(), "wire-node", batch))
 			require.NoError(t, ImportSatelliteTraceEvents(t.Context(), "wire-node", batch), "duplicate earlier receipts still supply later batch references")
 			t.Logf("wire evidence: inline_bytes=%d cold_wire_bytes=%d acknowledged_wire_bytes=%d cold_batch_events=%d", len(first.Payload), len(wire), len(cached), len(batch))
+			for i, tc := range []struct {
+				name      string
+				wireFirst bool
+				legacy    bool
+			}{
+				{name: "inline_then_wire"},
+				{name: "wire_then_inline", wireFirst: true},
+				{name: "legacy_receipt_inline_then_wire", legacy: true},
+				{name: "legacy_receipt_wire_then_inline", wireFirst: true, legacy: true},
+			} {
+				t.Run("request_json_"+tc.name, func(t *testing.T) {
+					// Exercise RawMessage inside the real request shape, not only
+					// direct imports: retries must keep one receipt across encodings.
+					type syncRequest struct {
+						Version int                 `json:"version"`
+						Mode    string              `json:"mode,omitempty"`
+						Events  []SatelliteLogEvent `json:"events,omitempty"`
+					}
+					event, record := makeEvent(7400+i, 950+i)
+					record.Body = strings.Repeat("<script>\"quoted\" & </script>\u2028\u2029 中文 \\u4fdd\n\t", 1600)
+					record.BodySize = int64(len(record.Body))
+					var err error
+					event.Payload, err = sjson.SetBytes(event.Payload, "body", record.Body)
+					require.NoError(t, err)
+					event.Payload, err = sjson.SetBytes(event.Payload, "body_size", record.BodySize)
+					require.NoError(t, err)
+					event.TracePayloadTemplate, err = satelliteTraceInlineTemplate(event.Payload, record.Body)
+					require.NoError(t, err)
+					require.NotEmpty(t, event.TracePayloadTemplate)
+					packed := event
+					packed.TracePayloadTemplate = ""
+					packed.Payload, err = encodeSatelliteTraceWire(event.Payload, record, nil)
+					require.NoError(t, err)
+					var envelope satelliteTraceWireEnvelope
+					require.NoError(t, common.Unmarshal(packed.Payload, &envelope))
+					require.Equal(t, SatelliteTraceWireEncoding, envelope.Encoding)
+					deliveries := []SatelliteLogEvent{event, packed}
+					if tc.wireFirst {
+						deliveries[0], deliveries[1] = deliveries[1], deliveries[0]
+					}
+					if tc.legacy {
+						legacy := record.RequestTrace
+						legacy.Id = 0
+						require.NoError(t, storeRequestTraceBody(db, &legacy, record.Body, record.PayloadUserID))
+						require.NoError(t, db.Create(&legacy).Error)
+						require.NoError(t, db.Create(&SatelliteLogReceipt{SourceNode: "wire-request-json", Kind: "trace",
+							SourceID: event.SourceID, TargetID: legacy.Id, PayloadHash: requestTraceDigest(event.Payload),
+							CreatedAt: common.GetTimestamp()}).Error)
+					}
+					var firstHash string
+					for attempt, delivery := range deliveries {
+						encoded, err := common.Marshal(syncRequest{Version: 1, Mode: "traces", Events: []SatelliteLogEvent{delivery}})
+						require.NoError(t, err)
+						var received syncRequest
+						require.NoError(t, common.Unmarshal(encoded, &received))
+						require.Equal(t, 1, received.Version)
+						require.Equal(t, "traces", received.Mode)
+						require.Len(t, received.Events, 1)
+						assert.Equal(t, delivery.SourceID, received.Events[0].SourceID)
+						t.Logf("request JSON evidence: attempt=%d before_digest=%s after_digest=%s", attempt,
+							requestTraceDigest(delivery.Payload), requestTraceDigest(received.Events[0].Payload))
+						require.NoError(t, ImportSatelliteTraceEvents(t.Context(), "wire-request-json", received.Events), "attempt %d", attempt)
+						var receipt SatelliteLogReceipt
+						require.NoError(t, db.Where("source_node = ? AND kind = ? AND source_id = ?", "wire-request-json", "trace", event.SourceID).First(&receipt).Error)
+						if attempt == 0 {
+							firstHash = receipt.PayloadHash
+						} else {
+							assert.Equal(t, firstHash, receipt.PayloadHash)
+						}
+						if tc.legacy {
+							assert.Equal(t, requestTraceDigest(event.Payload), receipt.PayloadHash, "old receipts remain unchanged")
+						}
+					}
+					var receipts int64
+					require.NoError(t, db.Model(&SatelliteLogReceipt{}).Where("source_node = ? AND kind = ? AND source_id = ?", "wire-request-json", "trace", event.SourceID).Count(&receipts).Error)
+					assert.EqualValues(t, 1, receipts)
+					stored, err := GetRequestTraceLegContext(t.Context(), record.TraceId, 1)
+					require.NoError(t, err)
+					assert.Equal(t, record.Body, stored.Body)
+					for _, corruption := range []string{"template_body", "template_metadata", "payload_metadata", "payload_body"} {
+						t.Run(corruption, func(t *testing.T) {
+							changed := event
+							var err error
+							if strings.HasPrefix(corruption, "template_") {
+								template, decodeErr := base64.StdEncoding.DecodeString(event.TracePayloadTemplate)
+								require.NoError(t, decodeErr)
+								if corruption == "template_body" {
+									template, err = sjson.SetBytes(template, "body", "must be empty")
+								} else {
+									template, err = sjson.SetBytes(template, "future.z", 3)
+								}
+								require.NoError(t, err)
+								changed.TracePayloadTemplate = base64.StdEncoding.EncodeToString(template)
+							} else if corruption == "payload_metadata" {
+								changed.Payload, err = sjson.SetBytes(changed.Payload, "future.z", 3)
+							} else {
+								changed.Payload, err = sjson.SetBytes(changed.Payload, "body", record.Body+"changed")
+							}
+							require.NoError(t, err)
+							encoded, err := common.Marshal(syncRequest{Version: 1, Mode: "traces", Events: []SatelliteLogEvent{changed}})
+							require.NoError(t, err)
+							var received syncRequest
+							require.NoError(t, common.Unmarshal(encoded, &received))
+							require.Error(t, ImportSatelliteTraceEvents(t.Context(), "wire-request-json", received.Events))
+							var unchanged SatelliteLogReceipt
+							require.NoError(t, db.Where("source_node = ? AND kind = ? AND source_id = ?", "wire-request-json", "trace", event.SourceID).First(&unchanged).Error)
+							assert.Equal(t, firstHash, unchanged.PayloadHash)
+						})
+					}
+				})
+			}
 		})
 	}
 }

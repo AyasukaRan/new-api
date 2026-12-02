@@ -535,15 +535,27 @@ func TestSatelliteSyncSendsCurrentInstanceHeartbeat(t *testing.T) {
 	type capture struct {
 		body   []byte
 		header http.Header
+		host   string
+		path   string
 	}
 	captured := make(chan capture, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		captured <- capture{body: body, header: r.Header.Clone()}
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		decoded, err := DecodeSatelliteSyncBody(body, r.Header.Get("Content-Encoding"))
+		assert.NoError(t, err)
+		assert.Equal(t, http.MethodPost, r.Method)
+		assert.Equal(t, SatelliteEndpointSignature(secret, "admission", r.URL.Path, "test-us2", r.Header.Get("X-Satellite-Time"), r.Header.Get("X-Satellite-Nonce"), nil), r.Header.Get("X-Satellite-Authorization"))
+		assert.Equal(t, SatelliteEndpointSignature(secret, "request", r.URL.Path, "test-us2", r.Header.Get("X-Satellite-Time"), r.Header.Get("X-Satellite-Nonce"), decoded), r.Header.Get("X-Satellite-Signature"))
+		captured <- capture{body: body, header: r.Header.Clone(), host: r.Host, path: r.URL.Path}
 		w.WriteHeader(http.StatusBadRequest) // Stop before applying any configuration.
-	}))
+	})
+	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
+	traceServer := httptest.NewServer(handler)
+	t.Cleanup(traceServer.Close)
 	t.Setenv("SATELLITE_SYNC_URL", server.URL)
+	t.Setenv("SATELLITE_TRACE_SYNC_URL", traceServer.URL+"/")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	// Telemetry must still reach the primary while configuration is locked.
@@ -552,6 +564,8 @@ func TestSatelliteSyncSendsCurrentInstanceHeartbeat(t *testing.T) {
 	satelliteSyncMu.Unlock()
 	require.EqualError(t, heartbeatErr, "satellite primary returned HTTP 400")
 	wire := <-captured
+	assert.Equal(t, server.URL, "http://"+wire.host)
+	assert.Equal(t, SatelliteSyncPath, wire.path)
 	decoded, err := DecodeSatelliteSyncBody(wire.body, wire.header.Get("Content-Encoding"))
 	require.NoError(t, err)
 	var request SatelliteSyncRequest
@@ -575,12 +589,15 @@ func TestSatelliteSyncSendsCurrentInstanceHeartbeat(t *testing.T) {
 	assert.Equal(t, SatelliteSyncSignature(secret, "request", "test-us2", wire.header.Get("X-Satellite-Time"), wire.header.Get("X-Satellite-Nonce"), decoded), wire.header.Get("X-Satellite-Signature"))
 	require.EqualError(t, SyncSatelliteOnce(ctx, false), "satellite primary returned HTTP 400")
 	wire = <-captured
+	assert.Equal(t, server.URL, "http://"+wire.host)
+	assert.Equal(t, SatelliteSyncPath, wire.path)
 	decoded, err = DecodeSatelliteSyncBody(wire.body, wire.header.Get("Content-Encoding"))
 	require.NoError(t, err)
 	request = SatelliteSyncRequest{}
 	require.NoError(t, common.Unmarshal(decoded, &request))
 	assert.Equal(t, SatelliteSyncModeConfig, request.Mode)
 	assert.Nil(t, request.Instance, "configuration exchanges no longer couple lane telemetry to their completion")
+	var traceEventID int64
 	for _, mode := range []string{SatelliteSyncModeLogs, SatelliteSyncModeTraces} {
 		kind := "log"
 		if mode == SatelliteSyncModeTraces {
@@ -588,9 +605,18 @@ func TestSatelliteSyncSendsCurrentInstanceHeartbeat(t *testing.T) {
 		}
 		event := model.SatelliteLogOutbox{Kind: kind, SourceID: "42", CreatedAt: common.GetTimestamp(), Payload: `{"id":42}`, Priority: -1}
 		require.NoError(t, database.Create(&event).Error)
+		if mode == SatelliteSyncModeTraces {
+			traceEventID = event.ID
+		}
 		_, err = syncSatelliteMode(ctx, mode, true, nil)
 		require.EqualError(t, err, "satellite primary returned HTTP 400")
 		wire = <-captured
+		expectedURL := server.URL
+		if mode == SatelliteSyncModeTraces {
+			expectedURL = traceServer.URL
+		}
+		assert.Equal(t, expectedURL, "http://"+wire.host)
+		assert.Equal(t, SatelliteSyncPath, wire.path)
 		decoded, err = DecodeSatelliteSyncBody(wire.body, wire.header.Get("Content-Encoding"))
 		require.NoError(t, err)
 		request = SatelliteSyncRequest{}
@@ -605,6 +631,79 @@ func TestSatelliteSyncSendsCurrentInstanceHeartbeat(t *testing.T) {
 		require.NoError(t, database.Model(&model.SatelliteLogOutbox{}).Where("id = ?", event.ID).Count(&count).Error)
 		assert.EqualValues(t, 1, count, "failed delivery cannot remove the durable event")
 	}
+	_, err = exchangeDailyQuota(ctx, nil, 0)
+	require.ErrorIs(t, err, model.ErrDailyQuotaUnavailable)
+	wire = <-captured
+	assert.Equal(t, server.URL, "http://"+wire.host, "daily accounting keeps the primary transport")
+	assert.Equal(t, SatelliteDailyQuotaPath, wire.path)
+
+	t.Setenv("SATELLITE_TRACE_SYNC_URL", "")
+	_, err = syncSatelliteMode(ctx, SatelliteSyncModeTraces, true, nil)
+	require.EqualError(t, err, "satellite primary returned HTTP 400")
+	wire = <-captured
+	assert.Equal(t, server.URL, "http://"+wire.host, "an unset trace URL preserves the existing destination")
+
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", server.URL+SatelliteSyncPath)
+		w.WriteHeader(http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(redirect.Close)
+	t.Setenv("SATELLITE_TRACE_SYNC_URL", redirect.URL)
+	_, err = syncSatelliteMode(ctx, SatelliteSyncModeTraces, true, nil)
+	require.EqualError(t, err, "satellite primary returned HTTP 307")
+	assert.Empty(t, captured, "signed requests cannot follow a redirect to another destination")
+
+	unsigned := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		response, marshalErr := common.Marshal(SatelliteSyncResponse{Version: 1, Acknowledged: []int64{traceEventID}})
+		assert.NoError(t, marshalErr)
+		_, _ = w.Write(response)
+	}))
+	t.Cleanup(unsigned.Close)
+	t.Setenv("SATELLITE_TRACE_SYNC_URL", unsigned.URL)
+	_, err = syncSatelliteMode(ctx, SatelliteSyncModeTraces, true, nil)
+	require.EqualError(t, err, "satellite primary response authentication failed")
+	var remaining int64
+	require.NoError(t, database.Model(&model.SatelliteLogOutbox{}).Where("id = ?", traceEventID).Count(&remaining).Error)
+	assert.EqualValues(t, 1, remaining, "a redirect or unauthenticated ACK cannot remove queued traces")
+}
+
+func TestSatelliteTraceSyncURLValidation(t *testing.T) {
+	t.Setenv("SATELLITE_ROLE", "satellite")
+	t.Setenv("SATELLITE_NODE_ID", "test-us2")
+	t.Setenv("SATELLITE_SYNC_SECRET", strings.Repeat("s", 32))
+	t.Setenv("SATELLITE_SYNC_URL", "http://127.0.0.1:18079")
+	for _, tc := range []struct {
+		name  string
+		url   string
+		valid bool
+	}{
+		{"unset", "", true},
+		{"TLS", "https://primary.example:443/", true},
+		{"IPv4 tunnel", "http://127.0.0.1:18080", true},
+		{"IPv6 tunnel", "http://[::1]:18080/", true},
+		{"HTTP public", "http://primary.example", false},
+		{"HTTP private", "http://192.168.1.1", false},
+		{"loopback hostname", "http://localhost:18080", false},
+		{"userinfo", "https://user:secret@primary.example", false},
+		{"query", "https://primary.example/?secret=value", false},
+		{"empty query", "https://primary.example/?", false},
+		{"fragment", "https://primary.example/#fragment", false},
+		{"path", "https://primary.example/internal", false},
+		{"relative", "/internal/satellite/sync", false},
+		{"other scheme", "ftp://127.0.0.1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("SATELLITE_TRACE_SYNC_URL", tc.url)
+			if tc.valid {
+				require.NoError(t, ValidateSatelliteSyncConfiguration())
+			} else {
+				require.Error(t, ValidateSatelliteSyncConfiguration())
+			}
+		})
+	}
+	t.Setenv("SATELLITE_SYNC_URL", "http://primary.example")
+	t.Setenv("SATELLITE_TRACE_SYNC_URL", "https://primary.example")
+	require.Error(t, ValidateSatelliteSyncConfiguration(), "a valid trace URL cannot bypass validation of the primary transport")
 }
 
 func TestSatelliteSyncProgressKeepsLaneOutcomesIndependent(t *testing.T) {
@@ -661,6 +760,7 @@ func TestSatelliteTraceDeliveryAdvancesLargeNormalEvents(t *testing.T) {
 	t.Setenv("SATELLITE_NODE_ID", "test-us2")
 	secret := strings.Repeat("s", 32)
 	t.Setenv("SATELLITE_SYNC_SECRET", secret)
+	t.Setenv("SATELLITE_TRACE_SYNC_URL", "")
 	// This already-classified event is larger than a whole normal batch, so
 	// sharing a byte reservation with priority traffic cannot deliver it.
 	normal := model.SatelliteLogOutbox{Kind: "trace", SourceID: "1", CreatedAt: common.GetTimestamp(), Priority: -1, Payload: `{"body":"` + strings.Repeat("x", (4<<20)+1) + `"}`}
@@ -730,4 +830,21 @@ func TestSatelliteTraceDeliveryAdvancesLargeNormalEvents(t *testing.T) {
 	assert.Equal(t, []int64{priority.ID}, <-captured)
 	require.NoError(t, database.Model(&model.SatelliteLogOutbox{}).Count(&remaining).Error)
 	assert.Zero(t, remaining)
+	for _, fifo := range []bool{false, true} {
+		events := []model.SatelliteLogOutbox{
+			{Kind: "trace", SourceID: "10", CreatedAt: common.GetTimestamp(), Priority: -1, Payload: `{"body":"` + strings.Repeat("a", 160<<10) + `"}`},
+			{Kind: "trace", SourceID: "11", CreatedAt: common.GetTimestamp(), Priority: -1, Payload: `{"body":"` + strings.Repeat("b", 160<<10) + `"}`},
+		}
+		require.NoError(t, database.Create(&events).Error)
+		for _, event := range events {
+			traceBatches = 0
+			if fifo {
+				traceBatches = 7
+			}
+			count, err = syncSatelliteMode(t.Context(), SatelliteSyncModeTraces, true, &traceBatches)
+			require.NoError(t, err)
+			assert.Equal(t, 1, count, "both trace schedulers bound ordinary batches to the smaller transfer target")
+			assert.Equal(t, []int64{event.ID}, <-captured)
+		}
+	}
 }

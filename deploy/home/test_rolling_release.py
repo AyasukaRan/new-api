@@ -1149,6 +1149,51 @@ class SatelliteReleaseTests(unittest.TestCase):
                 self.assertEqual(release.read_json(root / 'compose.before.json'), original)
                 self.assertNotIn('new-token-' * 4, json.dumps(flow.state))
 
+    def test_satellite_sync_transport_is_pinned_and_rollback_preserves_old_urls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            old = self.runtime()
+            old['Config']['Env'].append('SATELLITE_SYNC_URL=http://127.0.0.1:18079')
+            before = release.environment(old['Config']['Env'])
+            original = {'services': {'app': {'environment': before, 'healthcheck': {'test': []}}}}
+            (root / 'app.before.json').write_bytes(release.json_bytes(old))
+            (root / 'compose.before.json').write_bytes(release.json_bytes(original))
+            flow = object.__new__(satellite.SatelliteRollout)
+            flow.private, flow.args = root, argparse.Namespace(
+                state=root / 'state.json', sync_url='http://127.0.0.1:18080',
+                trace_sync_url='http://127.0.0.1:18081')
+            values = satellite.sync_transport_environment(flow.args)
+            old_target = {'name': 'old', 'id': 'old-id', 'image_id': 'old', 'slot': 'blue', 'version': 'old'}
+            new_target = {'name': 'new', 'id': 'new-id', 'image_id': 'new', 'slot': 'green', 'version': 'new'}
+            flow.state = {'old': old_target, 'new': new_target, 'sync_transport': values}
+            config = satellite.candidate_config(old, 'new', 'green', flow.args.state,
+                                                sync_transport=flow.sync_transport_values())
+            candidate = copy.deepcopy(old)
+            candidate.update(Id='new-id', Image='new')
+            candidate['Config']['Env'] = config['Env']
+            flow.item = lambda target: candidate if target['id'] == 'new-id' else old
+            expected = dict(before, PORT='3001', SATELLITE_DIRECT_UPSTREAM='true', **values)
+            self.assertEqual(release.environment(config['Env']), expected)
+            with patch.object(satellite.edge_switch, 'status', return_value=True), \
+                    patch.object(satellite, 'APP_COMPOSE', root / 'compose.active.json'), \
+                    patch.object(satellite, 'REGISTRY', root / 'active.json'):
+                self.assertTrue(flow.ready(new_target))
+                flow.record_active(new_target)
+                self.assertEqual(release.read_json(root / 'compose.active.json')['services']['app']['environment'], expected)
+                flow.args.trace_sync_url = 'http://127.0.0.1:18082'
+                with self.assertRaisesRegex(RuntimeError, 'satellite_sync_transport_changed'):
+                    flow.sync_transport_values()
+                flow.args.trace_sync_url = values['SATELLITE_TRACE_SYNC_URL']
+                self.assertTrue(flow.ready(old_target))
+                flow.record_active(old_target)
+                self.assertEqual(release.read_json(root / 'compose.active.json')['services']['app']['environment'], before)
+            self.assertEqual(satellite.sync_transport_environment(argparse.Namespace()), {})
+        for value in ('http://example.com', 'http://localhost:18080', 'https://user:pass@example.com',
+                      'https://example.com/path', 'https://example.com?x=1', 'https://example.com#fragment',
+                      'http://127.0.0.1:70000', 'http://127.0.0.1:0', 'http://127.0.0.1\n', ''):
+            with self.subTest(value=value), self.assertRaisesRegex(RuntimeError, 'invalid_satellite_transport_url'):
+                satellite.sync_transport_environment(argparse.Namespace(trace_sync_url=value))
+
     def test_satellite_parallel_release_requires_local_postgresql(self):
         for dsn in ('file:main.db', 'root:secret@tcp(localhost)/main', 'postgres://host.example/main'):
             with self.subTest(dsn=dsn):
