@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
@@ -21,6 +22,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/prometheus/client_golang/prometheus"
 	promdto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/assert"
@@ -296,6 +298,29 @@ func TestPrometheusExportUsesLiveEventsAndIsolatedCredentials(t *testing.T) {
 	p := newPrometheusMetrics(secret)
 	exportedMetrics = p
 	t.Cleanup(func() { exportedMetrics = old })
+	oldExchangeRate := operation_setting.USDExchangeRate
+	t.Cleanup(func() { operation_setting.USDExchangeRate = oldExchangeRate })
+	for _, rate := range []float64{8.125, 6.75, 0, -1, math.NaN(), math.Inf(1)} {
+		operation_setting.USDExchangeRate = rate
+		families, err := p.registry.Gather()
+		require.NoError(t, err)
+		found := false
+		for _, family := range families {
+			if family.GetName() != "new_api_usd_to_cny" {
+				continue
+			}
+			found = true
+			require.Len(t, family.Metric, 1)
+			got := family.Metric[0].GetGauge().GetValue()
+			if rate <= 0 || math.IsNaN(rate) || math.IsInf(rate, 0) {
+				assert.True(t, math.IsNaN(got), "invalid conversion must not be presented as CNY")
+			} else {
+				assert.Equal(t, rate, got, "currency display must follow the current configuration without restarting metrics")
+			}
+		}
+		require.True(t, found)
+	}
+	operation_setting.USDExchangeRate = oldExchangeRate
 	finish := BeginGatewayRequest(time.Now())
 	assert.Equal(t, 1.0, metricValue(p.active))
 	finish()

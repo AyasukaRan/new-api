@@ -12,6 +12,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -62,7 +63,14 @@ func newPrometheusMetrics(secret string) *prometheusMetrics {
 	}
 	p.registry.MustRegister(p.active, p.started, p.requests, p.attempts, p.latency, p.ttft, p.generation, p.output, p.tokens, p.cache, p.tasks, p.billed, p.refunded,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
-		prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "new_api_quota_per_usd", Help: "Configured quota units per billing USD."}, func() float64 { return common.QuotaPerUnit }))
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "new_api_quota_per_usd", Help: "Configured quota units per billing USD."}, func() float64 { return common.QuotaPerUnit }),
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "new_api_usd_to_cny", Help: "Configured CNY display value per billing USD; not a market or historical exchange rate."}, func() float64 {
+			rate := operation_setting.USDExchangeRate
+			if rate <= 0 || math.IsNaN(rate) || math.IsInf(rate, 0) {
+				return math.NaN()
+			}
+			return rate
+		}))
 	p.handler = promhttp.HandlerFor(p.registry, promhttp.HandlerOpts{MaxRequestsInFlight: 2})
 	return p
 }

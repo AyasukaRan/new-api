@@ -207,6 +207,7 @@ export function Dashboard() {
   const userId = useAuthStore((state) => state.auth.user?.id)
   const userRole = useAuthStore((state) => state.auth.user?.role)
   const isAdmin = Boolean(userRole && userRole >= ROLE.ADMIN)
+  const showCustomDashboard = isAdmin && custom
   const activeSection = isAdmin
     ? ((params.section ?? DASHBOARD_DEFAULT_SECTION) as DashboardSectionId)
     : 'overview'
@@ -255,7 +256,7 @@ export function Dashboard() {
   })
   const modelQuery = useQuery({
     queryKey: ['dashboard', 'model-analytics', userId, isAdmin, modelParams],
-    enabled: !custom && showModelAnalytics && userId != null,
+    enabled: !showCustomDashboard && showModelAnalytics && userId != null,
     staleTime: 60_000,
     queryFn: async () => {
       const response = requireServerSuccess(
@@ -498,7 +499,7 @@ export function Dashboard() {
     </>
   )
 
-  if (custom && userId != null) {
+  if (showCustomDashboard && userId != null) {
     return (
       <SectionPageLayout className='dashboard-workbench'>
         <SectionPageLayout.Title>{t('My dashboards')}</SectionPageLayout.Title>
@@ -517,30 +518,30 @@ export function Dashboard() {
 
   if (activeSection === 'overview') {
     return (
-      <div className='space-y-3'>
-        <div className='flex justify-end'>
-          <Button variant='outline' size='sm' onClick={() => setCustom(true)}>
-            {t('My dashboards')}
-          </Button>
-        </div>
-        <OverviewDashboard
-          analytics={
-            !isAdmin && (
-              <div className='space-y-3 sm:space-y-4'>
-                <div className='flex flex-wrap items-center justify-end gap-1.5 sm:gap-2'>
-                  {modelActions}
-                </div>
-                {modelContent}
-                <PanelWrapper title={t('Flow')}>
-                  <Suspense fallback={<ModelChartsFallback />}>
-                    <LazyFlowCharts filters={modelFilters} />
-                  </Suspense>
-                </PanelWrapper>
+      <OverviewDashboard
+        actions={
+          isAdmin && (
+            <Button variant='outline' size='sm' onClick={() => setCustom(true)}>
+              {t('My dashboards')}
+            </Button>
+          )
+        }
+        analytics={
+          !isAdmin && (
+            <div className='space-y-3 sm:space-y-4'>
+              <div className='flex flex-wrap items-center justify-end gap-1.5 sm:gap-2'>
+                {modelActions}
               </div>
-            )
-          }
-        />
-      </div>
+              {modelContent}
+              <PanelWrapper title={t('Flow')}>
+                <Suspense fallback={<ModelChartsFallback />}>
+                  <LazyFlowCharts filters={modelFilters} />
+                </Suspense>
+              </PanelWrapper>
+            </div>
+          )
+        }
+      />
     )
   }
 

@@ -482,7 +482,10 @@ function CompactQuickAction(props: { action: QuickAction }) {
   )
 }
 
-export function OverviewDashboard(props: { analytics?: ReactNode }) {
+export function OverviewDashboard(props: {
+  analytics?: ReactNode
+  actions?: ReactNode
+}) {
   const { t } = useTranslation()
   const setupGuideId = useId()
   const setupGuideToggleRef = useRef<HTMLButtonElement>(null)
@@ -657,6 +660,7 @@ export function OverviewDashboard(props: { analytics?: ReactNode }) {
     <SectionPageLayout className='dashboard-workbench'>
       <SectionPageLayout.Title>{t('Overview')}</SectionPageLayout.Title>
       <SectionPageLayout.Actions>
+        {props.actions}
         {setupStatusReady && setupComplete && (
           <Button
             ref={setupGuideToggleRef}
