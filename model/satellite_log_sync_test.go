@@ -19,10 +19,171 @@ import (
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/sjson"
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
+
+func TestSatelliteTraceWireDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := useSystemTaskMatrixDB(t, dialect)
+			oldLogDB, oldKind := LOG_DB, common.LogDatabaseType()
+			LOG_DB = db
+			common.SetLogDatabaseType(common.DatabaseType(dialect))
+			t.Setenv("SATELLITE_ROLE", "")
+			SetSatelliteTraceWireCapability("")
+			satelliteTraceWireBatchEnabled()
+			t.Cleanup(func() {
+				SetSatelliteTraceWireCapability("")
+				satelliteTraceWireBatchEnabled()
+				assert.NoError(t, db.Migrator().DropTable(&SatelliteLogOutbox{}, &SatelliteLogReceipt{}, &RequestTrace{}, &RequestTracePayloadChunk{}))
+				LOG_DB = oldLogDB
+				common.SetLogDatabaseType(oldKind)
+			})
+			require.NoError(t, db.AutoMigrate(&RequestTrace{}, &RequestTracePayloadChunk{}))
+			require.NoError(t, MigrateSatelliteLogSync())
+			body := strings.Repeat("A shared prefix: \"quoted\", \\escaped, 中文\n", 2400)
+			makeEvent := func(id int, owner int) (SatelliteLogEvent, satelliteTraceRecord) {
+				record := satelliteTraceRecord{RequestTrace: RequestTrace{Id: id, TraceId: "wire-" + strconv.Itoa(id),
+					RequestId: "wire-" + strconv.Itoa(id), Seq: 1, CreatedAt: time.Now().Unix(), Direction: TraceDirectionClientRequest,
+					Body: body, BodySize: int64(len(body))}, PayloadUserID: owner}
+				payload, err := common.Marshal(record)
+				require.NoError(t, err)
+				payload = append([]byte("{\"future\": { \"z\":2,\"a\":\"\\u4fdd留\" }, "), payload[1:]...)
+				payload, err = sjson.SetBytes(payload, "body", body)
+				require.NoError(t, err)
+				return SatelliteLogEvent{ID: int64(id), Kind: "trace", SourceID: strconv.Itoa(id), Payload: payload}, record
+			}
+			first, record := makeEvent(7101, 77)
+			wire, err := encodeSatelliteTraceWire(first.Payload, record, nil)
+			require.NoError(t, err)
+			var firstEnvelope satelliteTraceWireEnvelope
+			require.NoError(t, common.Unmarshal(wire, &firstEnvelope))
+			require.Equal(t, SatelliteTraceWireEncoding, firstEnvelope.Encoding)
+			require.NotEmpty(t, firstEnvelope.Chunks)
+			firstWire := first
+			firstWire.Payload = wire
+			SetSatelliteTraceWireCapability(SatelliteTraceWireEncoding)
+			// Merely preparing a batch must not teach the sender any chunk keys.
+			again, err := encodeSatelliteTraceWire(first.Payload, record, nil)
+			require.NoError(t, err)
+			assert.Equal(t, wire, again)
+			// An inline delivery whose ACK was lost can safely retry as wire.
+			require.NoError(t, ImportSatelliteTraceEvents(t.Context(), "wire-node", []SatelliteLogEvent{first}))
+			require.NoError(t, ImportSatelliteTraceEvents(t.Context(), "wire-node", []SatelliteLogEvent{firstWire}))
+			var receipt SatelliteLogReceipt
+			require.NoError(t, db.Where("source_node = ? AND kind = ? AND source_id = ?", "wire-node", "trace", first.SourceID).First(&receipt).Error)
+			assert.Equal(t, requestTraceDigest(first.Payload), receipt.PayloadHash)
+			second, secondRecord := makeEvent(7102, 78)
+			secondInline := second.Payload
+			secondWire, err := encodeSatelliteTraceWire(second.Payload, secondRecord, nil)
+			require.NoError(t, err)
+			second.Payload = secondWire
+			AcknowledgeSatelliteTraceWire([]SatelliteLogEvent{firstWire, second}, []int64{first.ID})
+			cached, err := encodeSatelliteTraceWire(first.Payload, record, nil)
+			require.NoError(t, err)
+			var cachedEnvelope satelliteTraceWireEnvelope
+			require.NoError(t, common.Unmarshal(cached, &cachedEnvelope))
+			assert.Empty(t, cachedEnvelope.Chunks)
+			assert.Less(t, len(cached), len(first.Payload)/4, "ACKed prefixes travel as small manifests")
+			unacked, err := encodeSatelliteTraceWire(secondInline, secondRecord, nil)
+			require.NoError(t, err)
+			var unackedEnvelope satelliteTraceWireEnvelope
+			require.NoError(t, common.Unmarshal(unacked, &unackedEnvelope))
+			assert.NotEmpty(t, unackedEnvelope.Chunks, "partial ACK cannot confirm another owner")
+			third, thirdRecord := makeEvent(7103, 77)
+			thirdWire, err := encodeSatelliteTraceWire(third.Payload, thirdRecord, nil)
+			require.NoError(t, err)
+			thirdPacked := third
+			thirdPacked.Payload = thirdWire
+			require.NoError(t, ImportSatelliteTraceEvents(t.Context(), "wire-node", []SatelliteLogEvent{thirdPacked}))
+			ResetSatelliteTraceWireCache()
+			assert.False(t, satelliteTraceWireBatchEnabled(), "409 forces the next trace batch inline")
+			assert.True(t, satelliteTraceWireBatchEnabled())
+			require.NoError(t, ImportSatelliteTraceEvents(t.Context(), "wire-node", []SatelliteLogEvent{third}))
+			stored, err := GetRequestTraceLegContext(t.Context(), thirdRecord.TraceId, 1)
+			require.NoError(t, err)
+			assert.Equal(t, body, stored.Body)
+			// Unknown metadata, whitespace and non-ASCII escaping survive both
+			// directions because receipt identity uses the reconstructed raw JSON.
+			receipt = SatelliteLogReceipt{}
+			require.NoError(t, db.Where("source_node = ? AND kind = ? AND source_id = ?", "wire-node", "trace", third.SourceID).First(&receipt).Error)
+			assert.Equal(t, requestTraceDigest(third.Payload), receipt.PayloadHash)
+			for _, corruption := range []string{"missing", "gzip", "owner", "digest", "budget"} {
+				t.Run(corruption, func(t *testing.T) {
+					event, r := makeEvent(7200, 900)
+					packed, err := encodeSatelliteTraceWire(event.Payload, r, nil)
+					require.NoError(t, err)
+					var envelope satelliteTraceWireEnvelope
+					require.NoError(t, common.Unmarshal(packed, &envelope))
+					switch corruption {
+					case "missing":
+						envelope.Chunks = nil
+					case "gzip":
+						envelope.Chunks[0].Data = "eA=="
+					case "owner":
+						envelope.Manifest.Owner = "u:901"
+					case "digest":
+						envelope.PayloadDigest = strings.Repeat("0", 64)
+					case "budget":
+						envelope.PayloadSize = SatelliteLogEventMaxBytes + 1
+					}
+					event.Payload, err = common.Marshal(envelope)
+					require.NoError(t, err)
+					require.Error(t, ImportSatelliteTraceEvents(t.Context(), "wire-node", []SatelliteLogEvent{event}))
+					var count int64
+					require.NoError(t, db.Model(&SatelliteLogReceipt{}).Where("source_node = ? AND kind = ? AND source_id = ?", "wire-node", "trace", event.SourceID).Count(&count).Error)
+					assert.Zero(t, count)
+					require.NoError(t, db.Model(&RequestTracePayloadChunk{}).Where("owner = ?", "u:900").Count(&count).Error)
+					assert.Zero(t, count, "failed events roll their attachments back")
+				})
+			}
+			// ACK must cover the persisted body, even if an existing same-key
+			// chunk was damaged before this valid attachment arrived.
+			repairEvent, repairRecord := makeEvent(7250, 902)
+			repairEvent.Payload, err = encodeSatelliteTraceWire(repairEvent.Payload, repairRecord, nil)
+			require.NoError(t, err)
+			var repairEnvelope satelliteTraceWireEnvelope
+			require.NoError(t, common.Unmarshal(repairEvent.Payload, &repairEnvelope))
+			require.NotEmpty(t, repairEnvelope.Chunks)
+			damaged := repairEnvelope.Chunks[0]
+			damaged.Size, damaged.Data = 1, "eA=="
+			require.NoError(t, db.Create(&damaged).Error)
+			require.NoError(t, ImportSatelliteTraceEvents(t.Context(), "wire-node", []SatelliteLogEvent{repairEvent}))
+			repaired, err := GetRequestTraceLegContext(t.Context(), repairRecord.TraceId, 1)
+			require.NoError(t, err)
+			assert.Equal(t, body, repaired.Body)
+			// The 4MiB sender budget now applies to wire bytes, not repeatedly
+			// expanded prefixes. A cold batch sends its attachments only once.
+			for id := 7300; id < 7308; id++ {
+				event, _ := makeEvent(id, 901)
+				require.NoError(t, db.Create(&SatelliteLogOutbox{ID: event.ID, Kind: "trace", SourceID: event.SourceID, Payload: string(event.Payload)}).Error)
+			}
+			SetSatelliteTraceWireCapability("")
+			inline, err := PendingSatelliteTraceEventsFIFO(t.Context(), 128, len(body)+4096)
+			require.NoError(t, err)
+			require.Len(t, inline, 1)
+			SetSatelliteTraceWireCapability(SatelliteTraceWireEncoding)
+			batch, err := PendingSatelliteTraceEventsFIFO(t.Context(), 128, len(body)+4096)
+			require.NoError(t, err)
+			require.Len(t, batch, 8)
+			for i, event := range batch {
+				var envelope satelliteTraceWireEnvelope
+				require.NoError(t, common.Unmarshal(event.Payload, &envelope))
+				if i == 0 {
+					require.NotEmpty(t, envelope.Chunks)
+				} else {
+					assert.Empty(t, envelope.Chunks)
+				}
+			}
+			require.NoError(t, ImportSatelliteTraceEvents(t.Context(), "wire-node", batch))
+			require.NoError(t, ImportSatelliteTraceEvents(t.Context(), "wire-node", batch), "duplicate earlier receipts still supply later batch references")
+			t.Logf("wire evidence: inline_bytes=%d cold_wire_bytes=%d acknowledged_wire_bytes=%d cold_batch_events=%d", len(first.Payload), len(wire), len(cached), len(batch))
+		})
+	}
+}
 
 func TestSatelliteTraceSpoolDatabaseMatrix(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
@@ -362,6 +523,77 @@ func TestSatelliteTraceSpoolDatabaseMatrix(t *testing.T) {
 			require.NoError(t, db.Where("source_node = ? AND kind = ? AND source_id = ?", "spool-us2", satelliteLocalSpoolKind, lateRef.ID).First(&linked).Error)
 			assert.Equal(t, 777, linked.TargetID)
 
+			t.Run("capacity follows other writers", func(t *testing.T) {
+				capacityDirectory := t.TempDir()
+				t.Setenv("SATELLITE_TRACE_SPOOL_DIR", capacityDirectory)
+				t.Setenv("SATELLITE_TRACE_SPOOL_MAX_FILES", "16")
+				t.Setenv("SATELLITE_TRACE_SPOOL_MAX_BYTES", "1048576")
+				warm, err := storeSatelliteTraceSpool(body, func(string) error { return nil })
+				require.NoError(t, err)
+				warmRef, err := parseSatelliteTraceSpoolRef(warm)
+				require.NoError(t, err)
+				legacyPath := filepath.Join(capacityDirectory, "legacy.gz")
+				require.NoError(t, withSatelliteTraceSpoolLock(func() error {
+					if err := os.Remove(filepath.Join(capacityDirectory, warmRef.ID+".gz")); err != nil {
+						return err
+					}
+					if err := os.WriteFile(filepath.Join(capacityDirectory, "legacy.tmp"), make([]byte, 64), 0600); err != nil {
+						return err
+					}
+					return os.Rename(filepath.Join(capacityDirectory, "legacy.tmp"), legacyPath)
+				}))
+				t.Setenv("SATELLITE_TRACE_SPOOL_MAX_FILES", "1")
+				_, err = storeSatelliteTraceSpool(body, func(string) error { return nil })
+				require.ErrorContains(t, err, "capacity reached", "old writers need no cache protocol, and unknown regular files still count")
+				t.Setenv("SATELLITE_TRACE_SPOOL_MAX_FILES", "16")
+				t.Setenv("SATELLITE_TRACE_SPOOL_MAX_BYTES", strconv.FormatInt(warmRef.CompressedSize+63, 10))
+				_, err = storeSatelliteTraceSpool(body, func(string) error { return nil })
+				require.ErrorContains(t, err, "capacity reached")
+				require.NoError(t, withSatelliteTraceSpoolLock(func() error { return os.Truncate(legacyPath, 32) }))
+				fits, err := storeSatelliteTraceSpool(body, func(string) error { return nil })
+				require.NoError(t, err, "in-place shrink must free capacity")
+				fitsRef, err := parseSatelliteTraceSpoolRef(fits)
+				require.NoError(t, err)
+				require.NoError(t, withSatelliteTraceSpoolLock(func() error {
+					if err := os.Remove(filepath.Join(capacityDirectory, fitsRef.ID+".gz")); err != nil {
+						return err
+					}
+					if err := os.Truncate(legacyPath, 64); err != nil {
+						return err
+					}
+					return os.Rename(legacyPath, filepath.Join(capacityDirectory, "renamed.gz"))
+				}))
+				_, err = storeSatelliteTraceSpool(body, func(string) error { return nil })
+				require.ErrorContains(t, err, "capacity reached", "in-place growth and rename must not lose its bytes")
+				require.NoError(t, withSatelliteTraceSpoolLock(func() error {
+					return os.Remove(filepath.Join(capacityDirectory, "renamed.gz"))
+				}))
+				_, err = storeSatelliteTraceSpool(body, func(string) error { return nil })
+				require.NoError(t, err, "another writer's deletion must free capacity")
+
+				// A reused path is a different directory, not the previous watch.
+				retired := filepath.Join(t.TempDir(), "retired")
+				require.NoError(t, os.Rename(capacityDirectory, retired))
+				require.NoError(t, os.Mkdir(capacityDirectory, 0700))
+				require.NoError(t, os.WriteFile(filepath.Join(capacityDirectory, "replacement.gz"), make([]byte, 64), 0600))
+				_, err = storeSatelliteTraceSpool(body, func(string) error { return nil })
+				require.ErrorContains(t, err, "capacity reached", "directory replacement must rebuild usage from its new inode")
+				require.NoError(t, os.Remove(filepath.Join(capacityDirectory, "replacement.gz")))
+				for _, invalid := range []string{"directory", "symlink"} {
+					path := filepath.Join(capacityDirectory, "invalid")
+					if invalid == "directory" {
+						require.NoError(t, os.Mkdir(path, 0700))
+					} else {
+						require.NoError(t, os.Symlink(filepath.Join(retired, warmRef.ID+".gz"), path))
+					}
+					_, err = storeSatelliteTraceSpool(body, func(string) error { return nil })
+					require.ErrorContains(t, err, "invalid file")
+					require.NoError(t, os.Remove(path))
+				}
+				_, err = storeSatelliteTraceSpool(body, func(string) error { return nil })
+				require.NoError(t, err, "removing invalid entries must allow a safe rescan")
+			})
+
 			// Separate writers share the directory cap rather than per-process
 			// counters. No model request path participates in this contention.
 			t.Setenv("SATELLITE_TRACE_SPOOL_DIR", t.TempDir())
@@ -389,6 +621,52 @@ func TestSatelliteTraceSpoolDatabaseMatrix(t *testing.T) {
 			}
 			assert.Equal(t, 1, successful)
 			assert.Equal(t, 1, rejected)
+		})
+	}
+}
+
+func TestSatelliteTraceNotificationsDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := useSystemTaskMatrixDB(t, dialect)
+			previousLogDB, previousKind := LOG_DB, common.LogDatabaseType()
+			LOG_DB = db
+			common.SetLogDatabaseType(common.DatabaseType(dialect))
+			usageLiveFeed.mu.Lock()
+			previousPending, previousOverflow := usageLiveFeed.pending, usageLiveFeed.overflow
+			usageLiveFeed.pending, usageLiveFeed.overflow = nil, false
+			usageLiveFeed.mu.Unlock()
+			t.Cleanup(func() {
+				assert.NoError(t, db.Migrator().DropTable(&Log{}))
+				LOG_DB = previousLogDB
+				common.SetLogDatabaseType(previousKind)
+				usageLiveFeed.mu.Lock()
+				usageLiveFeed.pending, usageLiveFeed.overflow = previousPending, previousOverflow
+				usageLiveFeed.mu.Unlock()
+			})
+			require.NoError(t, db.AutoMigrate(&Log{}))
+			rows := []*Log{
+				{UserId: 101, RequestId: "shared", Type: LogTypeConsume},
+				{UserId: 101, RequestId: "shared", Type: LogTypeError},
+				{UserId: 202, RequestId: "shared", Type: LogTypeConsume},
+				{UserId: 101, RequestId: "upstream-only", Type: LogTypeConsume},
+				{UserId: 101, RequestId: "shared", Type: LogTypeSystem},
+				{UserId: 202, RequestId: "second", Type: LogTypeConsume},
+			}
+			require.NoError(t, db.Create(&rows).Error)
+			NotifyRetryTraceLogs([]*RequestTrace{
+				{ConversationUserId: 101, RequestId: "shared", Direction: TraceDirectionClientRequest},
+				{ConversationUserId: 101, RequestId: "shared", Direction: TraceDirectionClientRequest},
+				{ConversationUserId: 202, RequestId: "second", Direction: TraceDirectionClientRequest},
+				{ConversationUserId: 101, RequestId: "upstream-only", Direction: TraceDirectionUpstreamRequest},
+				{ConversationUserId: 0, RequestId: "shared", Direction: TraceDirectionClientRequest},
+			})
+			usageLiveFeed.mu.Lock()
+			refs := append([]LiveLogRef(nil), usageLiveFeed.pending...)
+			usageLiveFeed.mu.Unlock()
+			assert.ElementsMatch(t, []LiveLogRef{
+				{ID: rows[0].Id, UserID: 101}, {ID: rows[1].Id, UserID: 101}, {ID: rows[5].Id, UserID: 202},
+			}, refs, "batch notifications preserve user ownership, request kind and duplicate suppression")
 		})
 	}
 }
