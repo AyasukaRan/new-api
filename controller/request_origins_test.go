@@ -837,11 +837,22 @@ func TestRequestOriginSyncProjectionAndStreamAccess(t *testing.T) {
 	assert.Equal(t, 128, snapshot.Nodes[0].Progress.Traces.LastAckCount)
 	assert.Equal(t, "sync_failed", snapshot.Nodes[0].Progress.Traces.ErrorCode, "unknown failures stay failures without disclosing their text")
 	assert.Nil(t, snapshot.Nodes[0].Progress.Config.PendingCount, "unknown queue state is not zero")
+	assert.Nil(t, snapshot.Nodes[0].Progress.Logs.LastTransferAtMS, "legacy snapshots must not invent transfer timing")
 	encoded, err := common.Marshal(snapshot)
 	require.NoError(t, err)
 	for _, hidden := range []string{"private-host", "resources", "must-not-leak", "private-digest", "digest", "private-error", "unconfigured-peer", "wrong-peer"} {
 		assert.NotContains(t, string(encoded), hidden)
 	}
+	independent := strings.Replace(info, `"last_success_at":95`, `"last_success_at":95,"updated_at":97,"last_transfer_at_ms":95001`, 1)
+	independent = strings.Replace(independent, `"last_success_at":96`, `"last_success_at":96,"updated_at":99,"last_started_at_ms":99002,"last_transfer_at_ms":0`, 1)
+	projected, err := projectRequestOriginSync([]*model.SystemInstance{{NodeName: "ran-us2", Info: independent}}, common.NodeName, 110)
+	require.NoError(t, err)
+	require.Len(t, projected.Nodes, 1)
+	assert.EqualValues(t, 95001, *projected.Nodes[0].Progress.Logs.LastTransferAtMS)
+	assert.EqualValues(t, 97, *projected.Nodes[0].Progress.Logs.UpdatedAt)
+	assert.EqualValues(t, 99002, *projected.Nodes[0].Progress.Traces.LastStartedAtMS)
+	require.NotNil(t, projected.Nodes[0].Progress.Traces.LastTransferAtMS)
+	assert.Zero(t, *projected.Nodes[0].Progress.Traces.LastTransferAtMS, "zero means no transfer, not a legacy missing field")
 
 	for _, unavailable := range []string{`{"role":{"is_satellite":false},"satellite_sync":{}}`, `{"role":{"is_satellite":true}}`, `invalid`} {
 		withoutProgress, err := projectRequestOriginSync([]*model.SystemInstance{{NodeName: "ran-us2", Info: unavailable}}, common.NodeName, 110)

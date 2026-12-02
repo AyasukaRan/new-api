@@ -28,7 +28,7 @@ import {
   useSystemConfigStore,
 } from '@/stores/system-config-store'
 
-import type { User } from '../../types'
+import type { User, UserGroupAccess } from '../../types'
 import { UsersMutateDrawer } from '../users-mutate-drawer'
 import { UsersProvider } from '../users-provider'
 
@@ -50,7 +50,8 @@ const description =
 function renderPermissions(
   viewerRole: number,
   allowed?: boolean,
-  dailyQuotaLimit?: number
+  dailyQuotaLimit?: number,
+  groupAccess?: UserGroupAccess
 ) {
   useAuthStore
     .getState()
@@ -80,7 +81,7 @@ function renderPermissions(
       }
     }
     if (url === '/api/group/') {
-      return { data: { success: true, data: ['default'] } }
+      return { data: { success: true, data: ['default', 'vip', 'auto'] } }
     }
     if (url === '/api/verify/methods') {
       return {
@@ -101,6 +102,7 @@ function renderPermissions(
         data: {
           ...target,
           daily_quota_limit: dailyQuotaLimit,
+          group_access: groupAccess,
           admin_permissions:
             allowed === undefined ? {} : { audit: { read: allowed } },
         },
@@ -129,6 +131,101 @@ afterEach(() => {
   vi.restoreAllMocks()
   useAuthStore.getState().auth.reset()
   useSystemConfigStore.setState(useSystemConfigStore.getInitialState(), true)
+})
+
+it('waits for the current account detail before enabling edits to group access', async () => {
+  renderPermissions(100, true, undefined, { mode: 'inherit', groups: [] })
+  expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled()
+  expect(
+    screen.queryByRole('combobox', { name: 'Group access' })
+  ).not.toBeInTheDocument()
+  await screen.findByRole('combobox', { name: 'Group access' })
+  expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled()
+})
+
+it.each(['inherit', 'restricted', 'empty'] as const)(
+  'root can save %s group access after verification without changing other permissions',
+  async (nextMode) => {
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    vi.spyOn(api, 'post').mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          proof_token: 'group-proof',
+          expires_at: Math.floor(Date.now() / 1000) + 60,
+          method: '2fa',
+          scope: 'admin.user.update',
+        },
+      },
+    })
+    renderPermissions(100, true, undefined, {
+      mode: 'restricted',
+      groups: ['vip'],
+    })
+    const mode = await screen.findByRole('combobox', { name: 'Group access' })
+    expect(screen.getByLabelText('Allowed groups')).toBeVisible()
+    if (nextMode === 'inherit') {
+      await userEvent.click(mode)
+      await userEvent.click(
+        await screen.findByRole('option', { name: 'Follow group settings' })
+      )
+      expect(screen.queryByLabelText('Allowed groups')).not.toBeInTheDocument()
+    } else {
+      await userEvent.click(screen.getByLabelText('Allowed groups'))
+      expect(
+        screen.queryByRole('option', { name: 'auto' })
+      ).not.toBeInTheDocument()
+      await userEvent.click(
+        await screen.findByRole('option', {
+          name: nextMode === 'empty' ? 'vip' : 'default',
+        })
+      )
+      await userEvent.keyboard('{Escape}')
+    }
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(put).not.toHaveBeenCalled()
+    await userEvent.type(
+      await screen.findByLabelText('Authenticator code or backup code'),
+      '123456'
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Verify' }))
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(
+        '/api/user/',
+        expect.objectContaining({
+          id: 2,
+          group_access: {
+            mode: nextMode === 'inherit' ? 'inherit' : 'restricted',
+            groups: nextMode === 'restricted' ? ['default', 'vip'] : [],
+          },
+        }),
+        expect.objectContaining({
+          headers: { 'X-Security-Proof': 'group-proof' },
+          singleUseAuthorization: true,
+        })
+      )
+    )
+    expect(put.mock.calls[0][1]).not.toHaveProperty('admin_permissions')
+  }
+)
+
+it('ordinary administrators cannot edit account group restrictions', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  renderPermissions(10, undefined, undefined, {
+    mode: 'restricted',
+    groups: ['vip'],
+  })
+  await screen.findByDisplayValue('Managed admin')
+  expect(
+    screen.queryByRole('combobox', { name: 'Group access' })
+  ).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+  await waitFor(() => expect(put).toHaveBeenCalled())
+  expect(put.mock.calls[0][1]).not.toHaveProperty('group_access')
 })
 
 it.each([undefined, true])(
@@ -184,7 +281,10 @@ it('root saving an administrator without changing permissions or password does n
   const put = vi
     .spyOn(api, 'put')
     .mockResolvedValue({ data: { success: true } })
-  const get = renderPermissions(100, true)
+  const get = renderPermissions(100, true, undefined, {
+    mode: 'restricted',
+    groups: ['vip'],
+  })
   const displayName = await screen.findByDisplayValue('Managed admin')
   await userEvent.clear(displayName)
   await userEvent.type(displayName, 'Renamed admin')
@@ -198,6 +298,7 @@ it('root saving an administrator without changing permissions or password does n
   )
   expect(put.mock.calls[0][1]).not.toHaveProperty('admin_permissions')
   expect(put.mock.calls[0][1]).not.toHaveProperty('daily_quota_limit')
+  expect(put.mock.calls[0][1]).not.toHaveProperty('group_access')
   expect(get).not.toHaveBeenCalledWith('/api/verify/methods', expect.anything())
 })
 
@@ -282,4 +383,5 @@ it('hides the daily limit input for a non-administrator and omits it from ordina
   await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
   await waitFor(() => expect(put).toHaveBeenCalled())
   expect(put.mock.calls[0][1]).not.toHaveProperty('daily_quota_limit')
+  expect(put.mock.calls[0][1]).not.toHaveProperty('group_access')
 })

@@ -26,6 +26,7 @@ import { validSourceName } from './request-source-rules'
 export type BuiltinSource = {
   name: string
   examples: Record<string, string>[]
+  prompt_examples?: string[]
   enabled: boolean
   display_name: string
 }

@@ -16,7 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Brain, FlaskConical, Terminal, Unlink, Wrench } from 'lucide-react'
+import {
+  Brain,
+  FlaskConical,
+  ScanText,
+  Terminal,
+  Unlink,
+  Wrench,
+} from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -138,6 +145,40 @@ export function RequestPurposeTag(props: {
         <FlaskConical aria-hidden className='size-3.5' />
       </TooltipTrigger>
       <TooltipContent role='tooltip'>{t('Test request')}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+export function RequestSourceInferenceTag(props: {
+  isAdmin: boolean
+  metadata?: LogOtherData | null
+}) {
+  const { t } = useTranslation()
+  if (
+    !props.isAdmin ||
+    props.metadata?.client_tool_source !== 'system_prompt'
+  ) {
+    return null
+  }
+  const headerClient =
+    typeof props.metadata.client_tool_header === 'string'
+      ? props.metadata.client_tool_header.trim()
+      : ''
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={<span role='img' tabIndex={0} />}
+        aria-label={t('Inferred from system prompt')}
+        className='text-muted-foreground focus-visible:ring-ring inline-flex size-5 shrink-0 cursor-help items-center justify-center rounded-sm focus-visible:ring-2 focus-visible:outline-none'
+      >
+        <ScanText aria-hidden className='size-3.5' />
+      </TooltipTrigger>
+      <TooltipContent role='tooltip' className='max-w-xs flex-col items-start'>
+        <span>{t('Inferred from system prompt')}</span>
+        <span>
+          {t('Header-based client')}: {headerClient || t('Unidentified source')}
+        </span>
+      </TooltipContent>
     </Tooltip>
   )
 }
@@ -312,6 +353,12 @@ export function RequestMetadataTags(props: {
           variant='blue'
           icon={Terminal}
           copyable={false}
+        />
+      )}
+      {client && (
+        <RequestSourceInferenceTag
+          isAdmin={props.isAdmin}
+          metadata={metadata}
         />
       )}
       {testRequest && (

@@ -233,6 +233,9 @@ function syncTopology(): RequestOriginTopology {
 function syncSnapshot(lastSuccess: number): RequestOriginSyncSnapshot {
   const lane = {
     active: false,
+    updated_at: initialTimestamp,
+    last_started_at_ms: lastSuccess * 1000 - 30,
+    last_transfer_at_ms: lastSuccess * 1000,
     last_success_at: lastSuccess,
     last_failure_at: 0,
     last_ack_count: 0,
@@ -394,7 +397,9 @@ it.each([false, true])(
     ).toBeInTheDocument()
     expect(container.querySelector('[data-sync-kind="logs"]')).toBeNull()
     const stale = syncSnapshot(initialTimestamp + 1)
-    stale.nodes[0].progress.updated_at = initialTimestamp - 61
+    for (const kind of ['config', 'logs', 'traces'] as const) {
+      stale.nodes[0].progress[kind].updated_at = initialTimestamp - 61
+    }
     await act(async () => {
       streams[0].enqueue(
         encoder.encode(`event: sync\ndata: ${JSON.stringify(stale)}\n\n`)
@@ -411,6 +416,47 @@ it.each([false, true])(
     )
   }
 )
+
+it('renders independent transfer ages from one heartbeat without restarting their animation phases', async () => {
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 1, username: 'admin', role: 10, quota: 0 })
+  sharedTopology = syncTopology()
+  mockOrigins()
+  const { container } = renderMap()
+  await screen.findByText('Live')
+  await act(async () => {
+    streams[0].enqueue(
+      encoder.encode(
+        `event: sync\ndata: ${JSON.stringify(syncSnapshot(initialTimestamp - 30))}\n\n`
+      )
+    )
+  })
+  const frame = syncSnapshot(initialTimestamp + 1)
+  frame.nodes[0].progress.config.last_transfer_at_ms = 0
+  frame.nodes[0].progress.logs.last_transfer_at_ms =
+    frame.emitted_at * 1000 - 1200
+  frame.nodes[0].progress.traces.last_transfer_at_ms =
+    frame.emitted_at * 1000 - 2700
+  await act(async () => {
+    streams[0].enqueue(
+      encoder.encode(`event: sync\ndata: ${JSON.stringify(frame)}\n\n`)
+    )
+  })
+  expect(container.querySelector('[data-sync-kind="config"]')).toBeNull()
+  expect(container.querySelector('[data-sync-kind="logs"]')).toHaveStyle({
+    '--origin-flight-delay': '-1200ms',
+  })
+  expect(container.querySelector('[data-sync-kind="traces"]')).toHaveStyle({
+    '--origin-flight-delay': '-2700ms',
+  })
+  await act(async () => {
+    streams[0].enqueue(
+      encoder.encode(`event: sync\ndata: ${JSON.stringify(frame)}\n\n`)
+    )
+  })
+  expect(container.querySelectorAll('[data-origin-sync-pulse]')).toHaveLength(2)
+})
 
 it.each(['missing edge', 'logical location', 'unknown node'] as const)(
   'keeps sync progress visible without inventing a map path for %s',
@@ -678,10 +724,15 @@ it('shows each sync lane status and its own completion time with compact backlog
   renderMap()
   await screen.findByText('Live')
   const frame = syncSnapshot(initialTimestamp - 10)
-  frame.nodes[0].progress.config.last_success_at = initialTimestamp - 40
-  frame.nodes[0].progress.logs.last_success_at = initialTimestamp - 30
+  frame.nodes[0].progress.config.last_success_at = initialTimestamp - 5
+  frame.nodes[0].progress.config.last_transfer_at_ms =
+    (initialTimestamp - 40) * 1000
+  frame.nodes[0].progress.logs.last_transfer_at_ms =
+    (initialTimestamp - 30) * 1000
   frame.nodes[0].progress.logs.active = true
-  frame.nodes[0].progress.traces.last_success_at = initialTimestamp - 20
+  frame.nodes[0].progress.traces.last_transfer_at_ms =
+    (initialTimestamp - 20) * 1000
+  frame.nodes[0].progress.traces.updated_at = initialTimestamp - 61
   await act(async () => {
     streams[0].enqueue(
       encoder.encode(`event: sync\ndata: ${JSON.stringify(frame)}\n\n`)
@@ -701,7 +752,7 @@ it('shows each sync lane status and its own completion time with compact backlog
   expect(logs).toHaveTextContent(
     formatTimestampToDate(initialTimestamp - 30).slice(11)
   )
-  expect(traces).toHaveTextContent('Pending')
+  expect(traces).toHaveTextContent('Sync report is stale.')
   expect(traces).toHaveTextContent(
     formatTimestampToDate(initialTimestamp - 20).slice(11)
   )
@@ -712,6 +763,11 @@ it('shows each sync lane status and its own completion time with compact backlog
   )
   expect(tooltip).toHaveTextContent('4,096')
   expect(tooltip).not.toHaveTextContent('Last updated')
+  expect(tooltip).toHaveTextContent('Last check time')
+  expect(tooltip).toHaveTextContent(
+    formatTimestampToDate(initialTimestamp - 61)
+  )
+  expect(tooltip).toHaveTextContent('Last data transfer')
 })
 
 it('shows Chinese city labels without changing source identity and preserves original names on hover', async () => {

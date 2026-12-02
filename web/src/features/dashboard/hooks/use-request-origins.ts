@@ -55,6 +55,7 @@ export interface RequestOriginSyncPulse {
   expires_at: number
   ack_count: number
   completed_at: number
+  animation_delay_ms: number
 }
 
 type ActivityLocation = Pick<
@@ -398,33 +399,47 @@ export function useRequestOrigins(options: {
                   !previous ||
                   previous.started_at !== node.started_at ||
                   snapshot.emitted_at - node.last_seen_at >
-                    node.stale_after_seconds ||
-                  snapshot.emitted_at - node.progress.updated_at >
                     node.stale_after_seconds
                 ) {
                   continue
                 }
                 for (const kind of ['config', 'logs', 'traces'] as const) {
                   const lane = node.progress[kind]
+                  const previousLane = previous.progress[kind]
+                  // Legacy nodes only prove nonempty log/trace batches. A
+                  // successful config poll does not prove configuration changed.
+                  let transferredAt = lane.last_transfer_at_ms
+                  let previousTransferAt = previousLane.last_transfer_at_ms
+                  if (transferredAt === undefined) {
+                    if (kind === 'config' || lane.last_ack_count === 0) continue
+                    transferredAt = lane.last_success_at * 1000
+                    previousTransferAt = previousLane.last_success_at * 1000
+                  }
+                  const age = Math.max(
+                    0,
+                    snapshot.emitted_at * 1000 - transferredAt
+                  )
                   if (
                     lane.error_code ||
-                    lane.last_failure_at > lane.last_success_at ||
-                    lane.last_success_at <=
-                      previous.progress[kind].last_success_at ||
-                    lane.last_success_at < snapshot.emitted_at - 20 ||
-                    lane.last_success_at > snapshot.emitted_at + 5 ||
-                    (kind !== 'config' && lane.last_ack_count === 0)
+                    lane.last_failure_at * 1000 > transferredAt ||
+                    snapshot.emitted_at -
+                      (lane.updated_at ?? node.progress.updated_at) >
+                      node.stale_after_seconds ||
+                    transferredAt <= (previousTransferAt ?? 0) ||
+                    transferredAt > (snapshot.emitted_at + 1) * 1000 ||
+                    age >= 15_000
                   ) {
                     continue
                   }
                   additions.push({
-                    pulse_id: `${snapshot.primary_node_id}:${node.node_id}:${node.started_at}:${kind}:${lane.last_success_at}`,
+                    pulse_id: `${snapshot.primary_node_id}:${node.node_id}:${node.started_at}:${kind}:${transferredAt}`,
                     node_id: node.node_id,
                     kind,
-                    started_at: receivedAt,
-                    expires_at: receivedAt + 3000,
+                    started_at: receivedAt - age,
+                    expires_at: receivedAt - age + 15_000,
+                    animation_delay_ms: -age,
                     ack_count: lane.last_ack_count,
-                    completed_at: lane.last_success_at,
+                    completed_at: transferredAt / 1000,
                   })
                 }
               }
@@ -448,11 +463,13 @@ export function useRequestOrigins(options: {
                             node.started_at &&
                           confirmed.emitted_at - node.last_seen_at <=
                             node.stale_after_seconds &&
-                          confirmed.emitted_at - node.progress.updated_at <=
+                          confirmed.emitted_at -
+                            (node.progress[pulse.kind].updated_at ??
+                              node.progress.updated_at) <=
                             node.stale_after_seconds &&
                           !node.progress[pulse.kind].error_code &&
                           node.progress[pulse.kind].last_failure_at <=
-                            node.progress[pulse.kind].last_success_at
+                            pulse.completed_at
                         )
                       })
                     : []),

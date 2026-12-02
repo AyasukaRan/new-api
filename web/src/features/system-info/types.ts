@@ -18,6 +18,9 @@ For commercial licensing, please contact support@quantumnous.com
 */
 export type SatelliteSyncLane = {
   active: boolean
+  updated_at?: number
+  last_started_at_ms?: number
+  last_transfer_at_ms?: number
   pending_count?: number
   oldest_pending_at?: number
   last_success_at: number

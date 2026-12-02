@@ -49,6 +49,9 @@ export function BuiltinRequestSources() {
     (row) =>
       row.name.toLowerCase().includes(needle) ||
       row.display_name.toLowerCase().includes(needle) ||
+      row.prompt_examples?.some((example) =>
+        example.toLowerCase().includes(needle)
+      ) ||
       row.examples.some((example) =>
         Object.entries(example).some(
           ([key, value]) =>
@@ -68,8 +71,8 @@ export function BuiltinRequestSources() {
         type='search'
         value={search}
         onChange={(event) => setSearch(event.target.value)}
-        aria-label={t('Search sources or headers')}
-        placeholder={t('Search sources or headers')}
+        aria-label={t('Search sources or patterns')}
+        placeholder={t('Search sources or patterns')}
         className='w-full sm:max-w-xs'
       />
       <StaticDataTable
@@ -93,7 +96,7 @@ export function BuiltinRequestSources() {
           },
           {
             id: 'examples',
-            header: t('Example request headers'),
+            header: t('Recognition examples'),
             cell: (row) => (
               <ul className='space-y-1.5 whitespace-normal'>
                 {row.examples.map((example) => (
@@ -105,6 +108,14 @@ export function BuiltinRequestSources() {
                           </code>
                         ))
                       : t('No client-identifying headers')}
+                  </li>
+                ))}
+                {row.prompt_examples?.map((example) => (
+                  <li key={`prompt:${example}`}>
+                    <span className='text-muted-foreground text-xs'>
+                      {t('System prompt')}
+                    </span>
+                    <code className='block text-xs break-all'>{example}</code>
                   </li>
                 ))}
               </ul>

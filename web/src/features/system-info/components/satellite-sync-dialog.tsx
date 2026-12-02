@@ -37,14 +37,19 @@ function SyncLaneDetails(props: {
   lane?: SatelliteSyncLane
   configuration?: boolean
   stale: boolean
+  staleAfterSeconds: number
   traces?: boolean
 }) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const lane = props.lane
+  const stale =
+    props.stale ||
+    (lane?.updated_at !== undefined &&
+      Date.now() / 1000 - lane.updated_at > props.staleAfterSeconds)
   let status = t('Not reported')
   let statusClass = 'text-muted-foreground'
-  if (props.stale) {
+  if (stale) {
     status = t('Sync report is stale.')
     statusClass = 'text-amber-600 dark:text-amber-400'
   } else if (lane?.error_code) {
@@ -71,7 +76,7 @@ function SyncLaneDetails(props: {
       <div className='flex flex-wrap items-center justify-between gap-2'>
         <h3 className='text-sm font-medium'>{props.title}</h3>
         <Badge variant='outline' className={cn('gap-1.5', statusClass)}>
-          {lane?.active && !props.stale && (
+          {lane?.active && !stale && (
             <Spinner className='size-3' aria-hidden='true' />
           )}
           {status}
@@ -111,6 +116,22 @@ function SyncLaneDetails(props: {
                     locale
                   )
                 : '-'}
+            </dd>
+          </>
+        )}
+        {lane?.updated_at !== undefined && (
+          <>
+            <dt className='text-muted-foreground'>{t('Last check time')}</dt>
+            <dd className='text-right tabular-nums'>
+              {formatTimestampToDate(lane.updated_at)}
+            </dd>
+          </>
+        )}
+        {lane?.last_transfer_at_ms !== undefined && (
+          <>
+            <dt className='text-muted-foreground'>{t('Last data transfer')}</dt>
+            <dd className='text-right tabular-nums'>
+              {formatTimestampToDate(lane.last_transfer_at_ms, 'milliseconds')}
             </dd>
           </>
         )}
@@ -229,26 +250,27 @@ export function SatelliteSyncDialog(props: { instance: SystemInstance }) {
       contentClassName='sm:max-w-2xl'
     >
       <div className='space-y-3'>
-        <p className='text-muted-foreground text-xs'>
-          {reported
-            ? `${t('Last updated')}: ${formatTimestampToDate(progress?.updated_at)}`
-            : t('Not reported')}
-        </p>
+        {!reported && (
+          <p className='text-muted-foreground text-xs'>{t('Not reported')}</p>
+        )}
         <SyncLaneDetails
           title={t('Configuration and billing sync')}
           lane={progress?.config}
           configuration
           stale={stale}
+          staleAfterSeconds={props.instance.stale_after_seconds}
         />
         <SyncLaneDetails
           title={t('Model Logs')}
           lane={progress?.logs}
           stale={stale}
+          staleAfterSeconds={props.instance.stale_after_seconds}
         />
         <SyncLaneDetails
           title={t('Request Trace')}
           lane={progress?.traces}
           stale={stale}
+          staleAfterSeconds={props.instance.stale_after_seconds}
           traces
         />
       </div>

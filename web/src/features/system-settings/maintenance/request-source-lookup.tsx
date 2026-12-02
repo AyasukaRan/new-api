@@ -102,9 +102,14 @@ export function RequestSourceLookup() {
             )}
             <dt>{t('Recorded source')}</dt>
             <dd>{result.recorded_source || t('Unidentified source')}</dd>
-            <dt>{t('Current recognition')}</dt>
+            <dt>{t('Current header recognition')}</dt>
             <dd>{result.current_source || '—'}</dd>
           </dl>
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              'Historical lookup rechecks saved headers only; system prompts are not reprocessed.'
+            )}
+          </p>
           {result.trace_id && (
             <RequestTraceSection
               key={result.trace_id}

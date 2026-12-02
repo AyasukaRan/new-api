@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/QuantumNous/new-api/constant"
 
@@ -434,11 +436,19 @@ func GetUser(c *gin.Context) {
 		return
 	}
 	user.AdminPermissions = authz.Capabilities(user.Id, user.Role)
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "",
-		"data":    user,
-	})
+	var access *model.UserGroupAccess
+	if myRole == common.RoleRootUser {
+		access = &model.UserGroupAccess{Mode: "inherit", Groups: []string{}}
+		if groups, restricted := ratio_setting.GetGroupRatioSetting().UserAllowedGroups.Get(user.Id); restricted {
+			access.Mode = "restricted"
+			access.Groups = append(access.Groups, groups...)
+			slices.Sort(access.Groups)
+		}
+	}
+	common.ApiSuccess(c, struct {
+		*model.User
+		GroupAccess *model.UserGroupAccess `json:"group_access,omitempty"`
+	}{user, access})
 	return
 }
 
@@ -635,7 +645,8 @@ func GetUserModels(c *gin.Context) {
 func UpdateUser(c *gin.Context) {
 	var request struct {
 		model.User
-		DailyQuotaLimit *int `json:"daily_quota_limit"`
+		DailyQuotaLimit *int                   `json:"daily_quota_limit"`
+		GroupAccess     *model.UserGroupAccess `json:"group_access"`
 	}
 	err := common.DecodeJson(c.Request.Body, &request)
 	updatedUser := request.User
@@ -675,6 +686,27 @@ func UpdateUser(c *gin.Context) {
 		common.ApiErrorT(c, "No permission to update users of same or higher permission level")
 		return
 	}
+	if access := request.GroupAccess; access != nil {
+		if myRole != common.RoleRootUser {
+			common.ApiErrorT(c, "No permission to update users of same or higher permission level")
+			return
+		}
+		if (access.Mode != "inherit" && access.Mode != "restricted") || access.Groups == nil ||
+			(access.Mode == "inherit" && len(access.Groups) != 0) {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
+		for i, group := range access.Groups {
+			group = strings.TrimSpace(group)
+			if group == "" || group == "auto" || !ratio_setting.ContainsGroupRatio(group) {
+				common.ApiErrorT(c, "Invalid parameters")
+				return
+			}
+			access.Groups[i] = group
+		}
+		slices.Sort(access.Groups)
+		access.Groups = slices.Compact(access.Groups)
+	}
 	updatePassword := updatedUser.Password != ""
 	auditParams := map[string]any{
 		"username": originUser.Username,
@@ -683,9 +715,8 @@ func UpdateUser(c *gin.Context) {
 	if request.DailyQuotaLimit != nil {
 		auditParams["daily_quota_limit"] = *request.DailyQuotaLimit
 	}
-	// Resetting a password or rewriting the admin permission matrix changes what
-	// the managed account can do or who can sign in to it.
-	if updatePassword || updatedUser.AdminPermissions != nil {
+	// Credential and permission edits require the same target-bound proof.
+	if updatePassword || updatedUser.AdminPermissions != nil || request.GroupAccess != nil {
 		authorization := requireAdminUserProof(c, service.VerificationScopeAdminUserUpdate, service.AdminUserContext{UserID: updatedUser.Id})
 		if authorization == nil {
 			return
@@ -695,32 +726,43 @@ func UpdateUser(c *gin.Context) {
 		auditParams["admin_permissions_updated"] = updatedUser.AdminPermissions != nil
 	}
 	authzTouched := false
+	groupAccessChanged := false
 	if err := model.DB.Transaction(func(tx *gorm.DB) error {
 		if err := updatedUser.EditWithTx(tx, updatePassword, request.DailyQuotaLimit); err != nil {
 			return err
 		}
 		touched, err := updateAdminPermissionsForUserInTx(c, tx, updatedUser.Id, originUser.Role, updatedUser.AdminPermissions)
 		authzTouched = touched
+		if err != nil || request.GroupAccess == nil {
+			return err
+		}
+		groupAccessChanged, err = model.UpdateUserGroupAccessWithTx(tx, updatedUser.Id, *request.GroupAccess)
+		if err != nil || !groupAccessChanged {
+			return err
+		}
+		updatedUser.AuthVersion, err = model.IncrementUserAuthVersionWithTx(tx, updatedUser.Id)
 		return err
 	}); err != nil {
 		common.ApiError(c, err)
 		return
 	}
+	var postCommitErr error
+	if request.GroupAccess != nil {
+		// Also republish an unchanged retry after an earlier publication failure.
+		postCommitErr = model.PublishUserGroupAccess()
+	}
+	auditParams["group_access_updated"] = groupAccessChanged
 	if authzTouched {
 		model.BumpSyncTopic(model.SyncTopicAuthz)
-		if err := authz.ReloadPolicy(); err != nil {
-			common.ApiError(c, err)
-			return
-		}
+		postCommitErr = errors.Join(postCommitErr, authz.ReloadPolicy())
 	}
 	if updatedUser.AuthVersion > originUser.AuthVersion {
-		if _, err := model.RevokeAllUserSessions(updatedUser.Id, "admin_user_update"); err != nil {
-			common.ApiError(c, err)
-			return
-		}
+		_, err := model.RevokeAllUserSessions(updatedUser.Id, "admin_user_update")
+		postCommitErr = errors.Join(postCommitErr, err)
 	}
-	if err := model.PublishUserAuthCache(updatedUser.Id); err != nil {
-		common.ApiError(c, err)
+	postCommitErr = errors.Join(postCommitErr, model.PublishUserAuthCache(updatedUser.Id))
+	if postCommitErr != nil {
+		common.ApiError(c, postCommitErr)
 		return
 	}
 	recordManageAuditFor(c, updatedUser.Id, "user.update", auditParams)

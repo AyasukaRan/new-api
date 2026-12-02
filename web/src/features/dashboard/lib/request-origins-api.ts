@@ -92,6 +92,9 @@ export type RequestOriginSyncKind = 'config' | 'logs' | 'traces'
 
 export interface RequestOriginSyncLane {
   active: boolean
+  updated_at?: number
+  last_started_at_ms?: number
+  last_transfer_at_ms?: number
   pending_count?: number
   oldest_pending_at?: number
   last_success_at: number
@@ -166,7 +169,13 @@ export function isRequestOriginSyncSnapshot(
           lane.last_ack_count,
         ].every((number) => Number.isSafeInteger(number) && number >= 0) &&
         lane.last_ack_count <= 128 &&
-        [lane.pending_count, lane.oldest_pending_at].every(
+        [
+          lane.pending_count,
+          lane.oldest_pending_at,
+          lane.updated_at,
+          lane.last_started_at_ms,
+          lane.last_transfer_at_ms,
+        ].every(
           (number) =>
             number === undefined ||
             (Number.isSafeInteger(number) && number >= 0)

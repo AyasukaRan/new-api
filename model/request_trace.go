@@ -3,6 +3,8 @@ package model
 import (
 	"context"
 	"errors"
+	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 )
@@ -230,4 +232,58 @@ func DeleteRequestTracesBefore(cutoff int64) error {
 	}
 	// A whole UTC bucket expires only after every trace that could reference it.
 	return LOG_DB.Where("bucket < ?", cutoff-requestTraceBucketSeconds).Delete(&RequestTracePayloadChunk{}).Error
+}
+
+// CleanupExpiredSatelliteTraceBuffer reclaims closed delivery buffers in small
+// batches. Current-day shared chunks and any unacknowledged event pin retention;
+// the satellite never owns deletion of objects shared with the primary.
+func CleanupExpiredSatelliteTraceBuffer(ctx context.Context) (int, error) {
+	if !common.IsSatellite() {
+		return 0, nil
+	}
+	if LOG_DB == nil || common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		return 0, errors.New("satellite trace cleanup storage unavailable")
+	}
+	cutoff, err := SatelliteTraceCleanupCutoff(ctx, time.Now().Unix()-86400)
+	if err != nil {
+		return 0, err
+	}
+	db := satelliteLogStore(LOG_DB).WithContext(ctx)
+	var ids []int
+	if err := db.Model(&RequestTrace{}).Where("created_at < ?", cutoff).Limit(256).Pluck("id", &ids).Error; err != nil {
+		return 0, err
+	}
+	deleted := 0
+	if len(ids) > 0 {
+		result := db.Where("id IN ? AND created_at < ?", ids, cutoff).Delete(&RequestTrace{})
+		if result.Error != nil {
+			return 0, result.Error
+		}
+		deleted = int(result.RowsAffected)
+	}
+	var oldest struct{ CreatedAt *int64 }
+	if err := db.Model(&RequestTrace{}).Select("MIN(created_at) AS created_at").Scan(&oldest).Error; err != nil {
+		return deleted, err
+	}
+	if oldest.CreatedAt != nil {
+		// A bounded pass may leave older source rows for the next pass. Keep
+		// their shared buckets until those rows have also expired.
+		cutoff = min(cutoff, *oldest.CreatedAt)
+	}
+	var chunks []RequestTracePayloadChunk
+	if err := db.Select("owner", "bucket", "digest").Where("bucket < ?", cutoff-requestTraceBucketSeconds).
+		Limit(256).Find(&chunks).Error; err != nil {
+		return deleted, err
+	}
+	if len(chunks) == 0 {
+		return deleted, nil
+	}
+	conditions := make([]string, 0, len(chunks))
+	args := make([]any, 0, len(chunks)*3)
+	for _, chunk := range chunks {
+		conditions = append(conditions, "(owner = ? AND bucket = ? AND digest = ?)")
+		args = append(args, chunk.Owner, chunk.Bucket, chunk.Digest)
+	}
+	result := db.Where(strings.Join(conditions, " OR "), args...).Delete(&RequestTracePayloadChunk{})
+	return deleted + int(result.RowsAffected), result.Error
 }

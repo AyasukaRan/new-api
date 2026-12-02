@@ -37,7 +37,10 @@ import { getLogTypeConfig, isTimingLogType } from '../lib/utils'
 import type { LogOtherData } from '../types'
 import { LogOverviewCard } from './dialogs/log-detail-layout'
 import { LogGroupLabel } from './log-identity-cells'
-import { RequestMetadataTags } from './request-metadata-tags'
+import {
+  RequestMetadataTags,
+  RequestSourceInferenceTag,
+} from './request-metadata-tags'
 import { StreamModeCell } from './timing-metrics-cell'
 
 interface InfoField {
@@ -276,7 +279,15 @@ export function LogRequestInfoCards(props: {
         title={t('Client and upstream')}
         fields={[
           { label: t('IP Address'), value: timing && log.ip, mono: true },
-          { label: t('Client'), value: isAdmin && other?.client_tool },
+          {
+            label: t('Client'),
+            value: isAdmin && other?.client_tool && (
+              <span className='inline-flex items-center gap-1'>
+                {other.client_tool}
+                <RequestSourceInferenceTag isAdmin={isAdmin} metadata={other} />
+              </span>
+            ),
+          },
           {
             label: t('Request ingress'),
             value: admin?.ingress_host && admin.ingress_name,

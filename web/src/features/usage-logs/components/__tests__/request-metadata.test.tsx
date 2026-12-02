@@ -102,7 +102,12 @@ function IPSourceFixture() {
       <LogSourceCell
         log={{
           ...log,
-          other: JSON.stringify({ ...metadata, ip_location: ipLocation }),
+          other: JSON.stringify({
+            ...metadata,
+            ip_location: ipLocation,
+            client_tool_source: 'system_prompt',
+            client_tool_header: 'Sub2-API',
+          }),
         }}
         isAdmin
         visibility={{ ip: visibleIP }}
@@ -211,11 +216,17 @@ test('shows the IP region without changing IP filtering and hides it with sensit
     screen.getByRole('button', { name: `Filter · IP Address: ${log.ip}` })
   )
   expect(filter).toHaveBeenCalledWith('ip', log.ip)
+  expect(
+    screen.getByRole('img', { name: 'Inferred from system prompt' })
+  ).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Mask source' }))
   expect(
     screen.queryByRole('note', { name: 'IP location' })
   ).not.toBeInTheDocument()
   expect(screen.queryByText(log.ip)).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('img', { name: 'Inferred from system prompt' })
+  ).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Mask source' }))
   expect(await screen.findByRole('note', { name: 'IP location' })).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Hide IP column' }))
@@ -360,6 +371,80 @@ test.each(['source', 'details'] as const)(
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Test request')
   }
 )
+
+test.each(['source', 'tags', 'overview'] as const)(
+  'explains prompt-based client inference and preserves the header-based client (%s)',
+  async (surface) => {
+    const user = userEvent.setup()
+    const inferred: LogOtherData = {
+      client_tool: 'Claude Code',
+      client_tool_source: 'system_prompt',
+      client_tool_header: 'Sub2-API',
+    }
+    let content: ReactNode
+    if (surface === 'source') {
+      content = (
+        <LogSourceCell
+          log={{ ...log, other: JSON.stringify(inferred) }}
+          isAdmin
+          visibility={{ user_agent: false, ip: false }}
+        />
+      )
+    } else if (surface === 'tags') {
+      content = <RequestMetadataTags isAdmin metadata={inferred} expanded />
+    } else {
+      content = <LogRequestInfoCards log={log} other={inferred} isAdmin />
+    }
+    render(<UsageLogsProvider>{content}</UsageLogsProvider>)
+    expect(screen.getByText('Claude Code')).toBeVisible()
+    expect(screen.queryByText('Sub2-API')).not.toBeInTheDocument()
+    const marker = screen.getByRole('img', {
+      name: 'Inferred from system prompt',
+    })
+    marker.focus()
+    await user.keyboard('{Shift}')
+    const explanation = await screen.findByRole('tooltip')
+    expect(explanation).toHaveTextContent('Inferred from system prompt')
+    expect(explanation).toHaveTextContent('Header-based client: Sub2-API')
+  }
+)
+
+test('does not add an inference marker to historical header records or disclose it in personal views', () => {
+  const view = render(<RequestMetadataTags isAdmin metadata={metadata} />)
+  expect(
+    screen.queryByRole('img', { name: 'Inferred from system prompt' })
+  ).not.toBeInTheDocument()
+  view.rerender(
+    <RequestMetadataTags
+      isAdmin
+      metadata={{ ...metadata, client_tool_source: 'headers' }}
+    />
+  )
+  expect(
+    screen.queryByRole('img', { name: 'Inferred from system prompt' })
+  ).not.toBeInTheDocument()
+  const inferred: LogOtherData = {
+    ...metadata,
+    client_tool_source: 'system_prompt',
+    client_tool_header: 'Sub2-API',
+  }
+  view.rerender(
+    <UsageLogsProvider>
+      <LogSourceCell
+        log={{ ...log, other: JSON.stringify(inferred) }}
+        isAdmin={false}
+        visibility={{}}
+      />
+      <RequestMetadataTags isAdmin={false} metadata={inferred} />
+      <LogRequestInfoCards log={log} other={inferred} isAdmin={false} />
+    </UsageLogsProvider>
+  )
+  expect(
+    screen.queryByRole('img', { name: 'Inferred from system prompt' })
+  ).not.toBeInTheDocument()
+  expect(screen.queryByText('Sub2-API')).not.toBeInTheDocument()
+  expect(screen.queryByText('Codex CLI')).not.toBeInTheDocument()
+})
 
 test.each(['source', 'details'] as const)(
   'does not label ordinary, unknown-purpose or personal requests as tests (%s)',

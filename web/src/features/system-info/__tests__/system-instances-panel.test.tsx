@@ -22,6 +22,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { formatTimestampToDate } from '@/lib/format'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -346,6 +347,47 @@ test.each(['stale', 'expired'] as const)(
     ).not.toBeInTheDocument()
   }
 )
+
+test('keeps each lane check time independent and marks only its expired report stale', async () => {
+  const lane: SatelliteSyncLane = {
+    active: false,
+    pending_count: 0,
+    updated_at: 1730649990,
+    last_success_at: 1730649940,
+    last_failure_at: 0,
+    duration_ms: 20,
+    last_ack_count: 0,
+    last_transfer_at_ms: 1730649940123,
+  }
+  const satellite = instance('node-satellite', 'online')
+  satellite.info = {
+    role: { is_satellite: true },
+    satellite_sync: {
+      updated_at: 1730650000,
+      config: lane,
+      logs: { ...lane, updated_at: 1730649995, active: true },
+      traces: { ...lane, updated_at: 1730649700, active: true },
+    },
+  }
+  responseInstances = [satellite]
+  renderPanel()
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Sync progress' })
+  )
+  const dialog = screen.getByRole('dialog', { name: 'Sync progress' })
+  const logs = within(dialog).getByRole('region', { name: 'Model Logs' })
+  const traces = within(dialog).getByRole('region', { name: 'Request Trace' })
+  expect(logs).toHaveTextContent('Updating')
+  expect(logs).toHaveTextContent(
+    `Last check time${formatTimestampToDate(1730649995)}`
+  )
+  expect(logs).toHaveTextContent('Last data transfer')
+  expect(traces).toHaveTextContent('Sync report is stale.')
+  expect(traces).not.toHaveTextContent('Updating')
+  expect(traces).toHaveTextContent(
+    `Last check time${formatTimestampToDate(1730649700)}`
+  )
+})
 
 test('keeps missing queue counts unknown and translates safe queue errors', async () => {
   const lane: SatelliteSyncLane = {

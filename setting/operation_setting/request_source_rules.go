@@ -21,7 +21,8 @@ type RequestSourceRule struct {
 }
 
 type RequestSourceCondition struct {
-	Header        string `json:"header"`
+	Source        string `json:"source,omitempty"`
+	Header        string `json:"header,omitempty"`
 	Match         string `json:"match"`
 	Value         string `json:"value"`
 	CaseSensitive bool   `json:"case_sensitive"`
@@ -111,12 +112,18 @@ func compileRequestSourceRules(value string) (*requestSourceRulesSnapshot, error
 			params := map[string]any{"rule": index + 1, "condition": conditionIndex + 1}
 			for key, raw := range rawConditions[conditionIndex] {
 				kind := common.GetJsonType(raw)
-				if key == "case_sensitive" && kind == "boolean" || (key == "header" || key == "match" || key == "value") && kind == "string" {
+				if key == "case_sensitive" && kind == "boolean" || (key == "source" || key == "header" || key == "match" || key == "value") && kind == "string" {
 					continue
 				}
 				return nil, common.NewMessage("Request source rule {{rule}} has invalid fields or field types", params)
 			}
-			if !validRequestSourceHeader(condition.Header) {
+			if condition.Source != "" && condition.Source != "header" && condition.Source != "system_prompt" {
+				return nil, common.NewMessage("Request source rule {{rule}}, condition {{condition}} has an unsupported source", params)
+			}
+			if condition.Source == "system_prompt" && condition.Header != "" {
+				return nil, common.NewMessage("Request source rule {{rule}}, condition {{condition}} must not specify a header for system prompts", params)
+			}
+			if condition.Source != "system_prompt" && !validRequestSourceHeader(condition.Header) {
 				return nil, common.NewMessage("Request source rule {{rule}}, condition {{condition}} has an invalid or sensitive header name", params)
 			}
 			if condition.Match != "exact" && condition.Match != "prefix" && condition.Match != "contains" && condition.Match != "regex" {
@@ -174,23 +181,44 @@ func validRequestSourceHeader(name string) bool {
 // IdentifyConfiguredRequestSource reads original inbound headers only. Labels
 // are fixed operator-defined names, never extracted header text or auth signals.
 func IdentifyConfiguredRequestSource(header http.Header) string {
+	name, _ := MatchConfiguredRequestSource(header, nil)
+	return name
+}
+
+// MatchConfiguredRequestSource preserves operator-defined ordering, including
+// AND conditions across headers and bounded system/developer text blocks.
+// It returns fixed labels only; neither input is retained or an auth signal.
+func MatchConfiguredRequestSource(header http.Header, prompts []string) (string, string) {
 	snapshot := requestSourceRules.Load()
 	if snapshot == nil {
-		return ""
+		return "", ""
 	}
 	for _, rule := range snapshot.rules {
 		matched := true
+		source := "headers"
 		for _, condition := range rule.conditions {
-			if !condition.matchesHeader(header) {
+			conditionMatched := false
+			if condition.Source == "system_prompt" {
+				source = "system_prompt"
+				for _, prompt := range prompts {
+					if condition.matchesValue(prompt) {
+						conditionMatched = true
+						break
+					}
+				}
+			} else {
+				conditionMatched = condition.matchesHeader(header)
+			}
+			if !conditionMatched {
 				matched = false
 				break
 			}
 		}
 		if matched {
-			return rule.name
+			return rule.name, source
 		}
 	}
-	return ""
+	return "", ""
 }
 
 func (condition compiledRequestSourceCondition) matchesHeader(header http.Header) bool {
@@ -208,24 +236,28 @@ func (condition compiledRequestSourceCondition) matchesHeader(header http.Header
 			if matched {
 				continue
 			}
-			if condition.regex != nil {
-				matched = condition.regex.MatchString(value)
-				continue
-			}
-			if !condition.CaseSensitive {
-				value = strings.ToLower(value)
-			}
-			switch condition.Match {
-			case "exact":
-				matched = value == condition.pattern
-			case "prefix":
-				matched = strings.HasPrefix(value, condition.pattern)
-			case "contains":
-				matched = strings.Contains(value, condition.pattern)
-			}
+			matched = condition.matchesValue(value)
 		}
 	}
 	return matched
+}
+
+func (condition compiledRequestSourceCondition) matchesValue(value string) bool {
+	if condition.regex != nil {
+		return condition.regex.MatchString(value)
+	}
+	if !condition.CaseSensitive {
+		value = strings.ToLower(value)
+	}
+	switch condition.Match {
+	case "exact":
+		return value == condition.pattern
+	case "prefix":
+		return strings.HasPrefix(value, condition.pattern)
+	case "contains":
+		return strings.Contains(value, condition.pattern)
+	}
+	return false
 }
 
 // NormalizeRequestSourceName accepts a public display name, never an identity

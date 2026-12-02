@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -793,6 +794,7 @@ func TestTraceWriterDiskPressureAvoidsQueuedChunksAndObjects(t *testing.T) {
 }
 
 func TestSatelliteTraceRetentionKeepsPendingAndPrimaryArchive(t *testing.T) {
+	t.Setenv("SATELLITE_NODE_ID", "test-us2")
 	db := useProviderPluginDatabase(t)
 	tables := []any{&model.RequestTrace{}, &model.RequestTracePayloadChunk{}, &model.SatelliteLogOutbox{}}
 	require.NoError(t, db.AutoMigrate(tables...))
@@ -814,7 +816,7 @@ func TestSatelliteTraceRetentionKeepsPendingAndPrimaryArchive(t *testing.T) {
 		{Owner: "u:1", Bucket: base, Digest: "old-pending", Size: 7, Data: "pending"},
 	}
 	require.NoError(t, db.Create(&chunks).Error)
-	pending := model.SatelliteLogOutbox{Kind: "trace", SourceID: "pending-source", Payload: "{}", CreatedAt: base + 3600}
+	pending := model.SatelliteLogOutbox{Kind: "trace", SourceID: strconv.Itoa(traces[1].Id), Payload: "{}", CreatedAt: base + 3600}
 	require.NoError(t, db.Create(&pending).Error)
 	cleanupExpiredRequestTraces()
 	var count int64

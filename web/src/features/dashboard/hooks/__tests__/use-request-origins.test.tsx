@@ -212,6 +212,9 @@ async function liveOrigins(
 function syncSnapshot(seconds: number): RequestOriginSyncSnapshot {
   const lane = {
     active: false,
+    updated_at: seconds,
+    last_started_at_ms: seconds * 1000 - 200,
+    last_transfer_at_ms: seconds * 1000,
     last_success_at: seconds,
     last_failure_at: 0,
     duration_ms: 200,
@@ -264,7 +267,9 @@ test('failed, stale and empty sync acknowledgements never create transfer pulses
   const next = syncSnapshot(now / 1000 + 5)
   next.nodes[0].progress.config.error_code = 'sync_failed'
   next.nodes[0].progress.logs.last_ack_count = 0
+  next.nodes[0].progress.logs.last_transfer_at_ms = now
   next.nodes[0].progress.traces.last_success_at = now / 1000 - 30
+  next.nodes[0].progress.traces.last_transfer_at_ms = now - 30_000
   await view.emitSync(next)
   expect(view.result.current.syncPulses).toEqual([])
   const stale = syncSnapshot(now / 1000 + 10)
@@ -273,7 +278,9 @@ test('failed, stale and empty sync acknowledgements never create transfer pulses
   expect(view.result.current.syncPulses).toEqual([])
   expect(view.result.current.syncNodes[0].last_seen_at).toBe(now / 1000 - 100)
   const oldReport = syncSnapshot(now / 1000 + 15)
-  oldReport.nodes[0].progress.updated_at = now / 1000 - 100
+  for (const kind of ['config', 'logs', 'traces'] as const) {
+    oldReport.nodes[0].progress[kind].updated_at = now / 1000 - 100
+  }
   await view.emitSync(oldReport)
   expect(view.result.current.syncPulses).toEqual([])
 })
@@ -285,14 +292,80 @@ test('sync pulses expire, telemetry becomes stale, and pausing suppresses new ac
   await act(async () => vi.advanceTimersByTimeAsync(5000))
   await view.emitSync(syncSnapshot(now / 1000 + 5))
   expect(view.result.current.syncPulses).toHaveLength(3)
-  await act(async () => vi.advanceTimersByTimeAsync(3001))
+  await act(async () => vi.advanceTimersByTimeAsync(10_000))
+  const heartbeat = syncSnapshot(now / 1000 + 5)
+  heartbeat.emitted_at = now / 1000 + 15
+  await view.emitSync(heartbeat)
+  await act(async () => vi.advanceTimersByTimeAsync(5001))
   expect(view.result.current.syncPulses).toEqual([])
   expect(view.result.current.syncStatus).toBe('live')
-  await act(async () => vi.advanceTimersByTimeAsync(12000))
+  await act(async () => vi.advanceTimersByTimeAsync(10_000))
   expect(view.result.current.syncStatus).toBe('stale')
   await act(async () => view.rerender({ paused: true }))
   expect(view.result.current.syncStatus).toBe('paused')
   expect(view.result.current.syncPulses).toEqual([])
+})
+
+test('independent transfers in one heartbeat keep their actual phases while idle checks remain still', async () => {
+  const view = await liveOrigins()
+  const baseline = syncSnapshot(now / 1000)
+  baseline.nodes[0].progress.config.last_transfer_at_ms = 0
+  await view.emitSync(baseline)
+  vi.setSystemTime(now + 12_000)
+  const next = syncSnapshot(now / 1000 + 12)
+  next.nodes[0].progress.config.last_transfer_at_ms = 0
+  next.nodes[0].progress.logs.last_transfer_at_ms = now + 4000
+  next.nodes[0].progress.traces.last_transfer_at_ms = now + 6500
+  // A subsequent idle check may clear last_ack_count without erasing the transfer.
+  next.nodes[0].progress.logs.last_ack_count = 0
+  await view.emitSync(next)
+  expect(view.result.current.syncPulses).toMatchObject([
+    {
+      kind: 'logs',
+      started_at: now + 4000,
+      animation_delay_ms: -8000,
+      expires_at: now + 19_000,
+    },
+    {
+      kind: 'traces',
+      started_at: now + 6500,
+      animation_delay_ms: -5500,
+      expires_at: now + 21_500,
+    },
+  ])
+  await view.emitSync(next)
+  expect(view.result.current.syncPulses).toHaveLength(2)
+  vi.setSystemTime(now + 30_000)
+  next.emitted_at += 18
+  // Newly reported transfers older than the activity window are not replayed.
+  next.nodes[0].progress.logs.last_transfer_at_ms = now + 13_000
+  next.nodes[0].progress.traces.last_transfer_at_ms = now + 14_000
+  for (const kind of ['config', 'logs', 'traces'] as const) {
+    next.nodes[0].progress[kind].updated_at = next.emitted_at
+    next.nodes[0].progress[kind].last_success_at = next.emitted_at
+  }
+  await view.emitSync(next)
+  expect(view.result.current.syncPulses).toEqual([])
+})
+
+test('legacy nodes animate acknowledged log batches but never configuration checks', async () => {
+  const view = await liveOrigins()
+  const baseline = syncSnapshot(now / 1000)
+  const next = syncSnapshot(now / 1000 + 5)
+  for (const snapshot of [baseline, next]) {
+    for (const kind of ['config', 'logs', 'traces'] as const) {
+      delete snapshot.nodes[0].progress[kind].updated_at
+      delete snapshot.nodes[0].progress[kind].last_started_at_ms
+      delete snapshot.nodes[0].progress[kind].last_transfer_at_ms
+    }
+  }
+  await view.emitSync(baseline)
+  vi.setSystemTime(now + 5000)
+  next.nodes[0].progress.traces.last_ack_count = 0
+  await view.emitSync(next)
+  expect(view.result.current.syncPulses.map((pulse) => pulse.kind)).toEqual([
+    'logs',
+  ])
 })
 
 test('member streams ignore global sync data without interrupting their request updates', async () => {

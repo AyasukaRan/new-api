@@ -31,6 +31,7 @@ import {
   sideDrawerFormClassName,
   sideDrawerHeaderClassName,
 } from '@/components/drawer-layout'
+import { MultiSelect } from '@/components/multi-select'
 import { PasswordInput } from '@/components/password-input'
 import { PasswordStrength } from '@/components/password-strength'
 import { PermissionMatrix } from '@/components/permission-matrix'
@@ -97,7 +98,7 @@ import {
   transformFormDataToPayload,
   transformUserToFormDefaults,
 } from '../lib'
-import type { User } from '../types'
+import type { User, UserGroupAccess } from '../types'
 import { UserQuotaDialog } from './user-quota-dialog'
 import { useUsers } from './users-provider'
 
@@ -123,6 +124,11 @@ export function UsersMutateDrawer({
   // routine edits of an administrator do not require step-up verification.
   const loadedPermissions = useRef<AdminPermissionMatrix | undefined>(undefined)
 
+  const loadedGroupAccess = useRef<UserGroupAccess | undefined>(undefined)
+  const [loadedUserId, setLoadedUserId] = useState<number | undefined>(
+    undefined
+  )
+
   // Fetch groups
   const { data: groupsData } = useQuery({
     queryKey: ['groups'],
@@ -146,21 +152,36 @@ export function UsersMutateDrawer({
 
   // Load existing data when updating
   useEffect(() => {
+    let cancelled = false
     if (open && isUpdate && currentRow) {
+      setLoadedUserId(undefined)
+      loadedGroupAccess.current = undefined
       // For update, fetch fresh data
       getUser(currentRow.id)
         .then((result) => {
+          if (cancelled) {
+            return
+          }
           if (result.success && result.data) {
             loadedPermissions.current = result.data.admin_permissions
+            loadedGroupAccess.current = result.data.group_access
+            setLoadedUserId(result.data.id)
             form.reset(transformUserToFormDefaults(result.data))
           } else {
             handleServerError(result, t('Failed to load'))
           }
         })
-        .catch((error) => handleServerError(error, t('Failed to load')))
+        .catch((error) => {
+          if (!cancelled) {
+            handleServerError(error, t('Failed to load'))
+          }
+        })
     } else if (open && !isUpdate) {
       // For create, reset to defaults
       form.reset(USER_FORM_DEFAULT_VALUES)
+    }
+    return () => {
+      cancelled = true
     }
   }, [open, isUpdate, currentRow, form, t])
 
@@ -175,6 +196,9 @@ export function UsersMutateDrawer({
   const targetIsAdmin = (selectedRole ?? currentRow?.role ?? 0) >= ROLE.ADMIN
 
   const onSubmit = async (data: UserFormValues) => {
+    if (isUpdate && loadedUserId !== currentRow?.id) {
+      return
+    }
     if (!isUpdate || data.password) {
       if (!accountPasswordSchema.safeParse(data.password ?? '').success) {
         form.setError('password', {
@@ -214,11 +238,22 @@ export function UsersMutateDrawer({
       ) {
         delete payload.admin_permissions
       }
-      // Resetting a password, rewriting admin permissions, or creating an
-      // administrator changes who can sign in or what they may do.
+      if (
+        !canEditAdminPermissions ||
+        !loadedGroupAccess.current ||
+        JSON.stringify(payload.group_access) ===
+          JSON.stringify(loadedGroupAccess.current)
+      ) {
+        delete payload.group_access
+      }
+      // Account credentials and permissions use the existing one-time verification.
       let proofToken: string | undefined
       if (isUpdate && currentRow) {
-        if (payload.password || payload.admin_permissions) {
+        if (
+          payload.password ||
+          payload.admin_permissions ||
+          payload.group_access
+        ) {
           const proof = await requestVerification({
             scope: 'admin.user.update',
             context: { user_id: currentRow.id },
@@ -286,6 +321,7 @@ export function UsersMutateDrawer({
       const result = requireServerSuccess(await getUser(currentRow.id))
       if (result.success && result.data) {
         loadedPermissions.current = result.data.admin_permissions
+        loadedGroupAccess.current = result.data.group_access
         form.reset(transformUserToFormDefaults(result.data))
       }
       triggerRefresh()
@@ -472,6 +508,82 @@ export function UsersMutateDrawer({
                     )}
                   />
 
+                  {canEditAdminPermissions &&
+                    loadedUserId === currentRow?.id &&
+                    form.watch('group_access') && (
+                      <FormField
+                        control={form.control}
+                        name='group_access'
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>{t('Group access')}</FormLabel>
+                            <Select
+                              value={field.value?.mode}
+                              onValueChange={(mode) => {
+                                if (
+                                  mode === 'inherit' ||
+                                  mode === 'restricted'
+                                ) {
+                                  field.onChange({
+                                    mode,
+                                    groups:
+                                      mode === 'inherit'
+                                        ? []
+                                        : (field.value?.groups ?? []),
+                                  })
+                                }
+                              }}
+                            >
+                              <FormControl>
+                                <SelectTrigger className='w-full'>
+                                  <SelectValue />
+                                </SelectTrigger>
+                              </FormControl>
+                              <SelectContent>
+                                <SelectItem value='inherit'>
+                                  {t('Follow group settings')}
+                                </SelectItem>
+                                <SelectItem value='restricted'>
+                                  {t('Only selected groups')}
+                                </SelectItem>
+                              </SelectContent>
+                            </Select>
+                            {field.value?.mode === 'restricted' && (
+                              <div className='space-y-2'>
+                                <Label htmlFor='user-allowed-groups'>
+                                  {t('Allowed groups')}
+                                </Label>
+                                <MultiSelect
+                                  id='user-allowed-groups'
+                                  options={groups
+                                    .filter((group) => group !== 'auto')
+                                    .map((group) => ({
+                                      value: group,
+                                      label: group,
+                                    }))}
+                                  selected={field.value.groups}
+                                  onChange={(selected) =>
+                                    field.onChange({
+                                      mode: 'restricted',
+                                      groups: [...selected].sort(),
+                                    })
+                                  }
+                                  placeholder={t('Select groups')}
+                                  maxVisibleChips={6}
+                                />
+                              </div>
+                            )}
+                            <FormDescription>
+                              {t(
+                                'Limits model catalog and API access within existing group permissions. An empty selection blocks all groups.'
+                              )}
+                            </FormDescription>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                    )}
+
                   <FormField
                     control={form.control}
                     name='quota_dollars'
@@ -657,7 +769,13 @@ export function UsersMutateDrawer({
             <SheetClose render={<Button variant='outline' />}>
               {t('Close')}
             </SheetClose>
-            <Button form='user-form' type='submit' disabled={isSubmitting}>
+            <Button
+              form='user-form'
+              type='submit'
+              disabled={
+                isSubmitting || (isUpdate && loadedUserId !== currentRow?.id)
+              }
+            >
               {isSubmitting ? t('Saving...') : t('Save changes')}
             </Button>
           </SheetFooter>

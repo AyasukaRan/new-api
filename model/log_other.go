@@ -340,7 +340,7 @@ func projectLogOtherJSONWithIPLocation(value string, visibility logOtherVisibili
 		}
 	}
 	if visibility == logOtherVisibilityUser {
-		for _, key := range []string{logOtherAdminInfoKey, logOtherRootInfoKey, logOtherAuditInfoKey, "client_tool", "request_purpose", "invoked_tools", "invoked_tool_counts", "tool_observation"} {
+		for _, key := range []string{logOtherAdminInfoKey, logOtherRootInfoKey, logOtherAuditInfoKey, "client_tool", "client_tool_source", "client_tool_header", "request_purpose", "invoked_tools", "invoked_tool_counts", "tool_observation"} {
 			if _, exists := values[key]; exists {
 				delete(values, key)
 				changed = true

@@ -64,12 +64,8 @@ export function validSourceName(value: string): boolean {
 export function requestSourceRulesSchema(t: TFunction) {
   const condition = z
     .object({
-      header: z
-        .string()
-        .refine(
-          validSourceHeader,
-          t('Enter a non-sensitive HTTP header name.')
-        ),
+      source: z.enum(['', 'header', 'system_prompt']).optional(),
+      header: z.string().optional(),
       match: z.enum(['exact', 'prefix', 'contains', 'regex']),
       value: z
         .string()
@@ -81,6 +77,27 @@ export function requestSourceRulesSchema(t: TFunction) {
       case_sensitive: z.boolean(),
     })
     .strict()
+    .superRefine((condition, context) => {
+      if (condition.source === 'system_prompt') {
+        if (condition.header) {
+          context.addIssue({
+            code: 'custom',
+            path: ['header'],
+            message: t(
+              'System prompt conditions cannot specify an HTTP header.'
+            ),
+          })
+        }
+        return
+      }
+      if (!validSourceHeader(condition.header || '')) {
+        context.addIssue({
+          code: 'custom',
+          path: ['header'],
+          message: t('Enter a non-sensitive HTTP header name.'),
+        })
+      }
+    })
   const rule = z
     .object({
       enabled: z.boolean(),
@@ -134,4 +151,10 @@ export const SOURCE_MATCH_LABELS = {
   prefix: 'Header value prefix',
   contains: 'Contains',
   regex: 'Regular expression (RE2)',
+} as const
+
+export const PROMPT_MATCH_LABELS = {
+  ...SOURCE_MATCH_LABELS,
+  exact: 'Exact text',
+  prefix: 'Text prefix',
 } as const

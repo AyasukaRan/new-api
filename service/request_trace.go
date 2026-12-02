@@ -828,6 +828,11 @@ func (t *requestTraceCollector) clientRequestLeg(c *gin.Context) *traceLeg {
 	}
 	if model.IsConversationTrace(record.Format, record.Url) {
 		client := IdentifyRequestClient(c.Request.Header)
+		if value, exists := c.Get(requestMetadataContextKey); exists {
+			if metadata, ok := value.(*requestMetadata); ok && metadata != nil {
+				client = metadata.clientTool
+			}
+		}
 		if t.scrub(client) != client {
 			client = ""
 		}
@@ -971,6 +976,10 @@ const requestTraceCleanupInterval = time.Hour
 // engines usage-log cleanup only runs when an administrator triggers it, and a
 // trace is orders of magnitude larger than the log row it belongs to.
 func StartRequestTraceCleanup() {
+	if common.IsSatellite() {
+		// Satellite expiry uses the bounded background delivery-buffer worker.
+		return
+	}
 	go func() {
 		cleanupExpiredRequestTraces()
 		ticker := time.NewTicker(requestTraceCleanupInterval)
@@ -982,31 +991,24 @@ func StartRequestTraceCleanup() {
 }
 
 func cleanupExpiredRequestTraces() {
-	days := common.RequestTraceRetentionDays
-	satellite := common.IsSatellite()
-	// Satellites retain a local delivery buffer, not a second long-term archive.
-	// The primary keeps its configured retention; unacknowledged payloads below
-	// still pin the cutoff, including their entire shared chunk day bucket.
-	if satellite && (days <= 0 || days > 1) {
-		days = 1
+	if common.IsSatellite() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if _, err := model.CleanupExpiredSatelliteTraceBuffer(ctx); err != nil {
+			common.SysError("satellite request trace cleanup deferred: " + err.Error())
+		}
+		return
 	}
+	days := common.RequestTraceRetentionDays
 	if days <= 0 {
 		return
 	}
 	cutoff := time.Now().AddDate(0, 0, -days).Unix()
-	if satellite {
-		var err error
-		cutoff, err = model.SatelliteTraceCleanupCutoff(context.Background(), cutoff)
-		if err != nil {
-			common.SysError("satellite request trace cleanup deferred until delivery state is available")
-			return
-		}
-	}
 	// Objects first: a row deleted before its payload would leave the payload
 	// with nothing pointing at it, and object storage has no other index.
 	// Imported primary traces share these object keys. Only the primary owns
 	// object expiry; deleting a satellite's local row must not remove its archive.
-	if !satellite && ObjectStoreEnabled() {
+	if ObjectStoreEnabled() {
 		keys, err := model.RequestTraceObjectKeysBefore(cutoff)
 		if err != nil {
 			common.SysError("failed to list expiring request trace payloads: " + err.Error())

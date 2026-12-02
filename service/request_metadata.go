@@ -45,6 +45,8 @@ type requestMetadata struct {
 	requestedStream   bool
 	stream            bool
 	clientTool        string
+	clientToolSource  string
+	clientToolHeader  string
 	requestPurpose    string
 	userAgent         string
 	reasoningLabel    string
@@ -71,15 +73,18 @@ func BeginRequestMetadata(c *gin.Context, info *relaycommon.RelayInfo) func() {
 		return func() {}
 	}
 	ua := c.Request.UserAgent()
+	client := classifyRequestClient(c.Request.Header, info.Request)
 	metadata := &requestMetadata{
-		format:          info.RelayFormat,
-		requestedStream: info.IsStream,
-		stream:          info.IsStream,
-		clientTool:      IdentifyRequestClient(c.Request.Header),
-		requestPurpose:  IdentifyRequestPurpose(c.Request.Header, c.Request.URL.Path, info.Request),
-		userAgent:       strings.Clone(strings.ToValidUTF8(ua[:min(len(ua), requestMetadataMaxUserAgentBytes)], "")),
-		reasoningLabel:  strings.Clone(requestReasoningLabel(info)),
-		modelParameters: captureRequestModelParameters(info.Request),
+		format:           info.RelayFormat,
+		requestedStream:  info.IsStream,
+		stream:           info.IsStream,
+		clientTool:       client.name,
+		clientToolSource: client.source,
+		clientToolHeader: client.header,
+		requestPurpose:   IdentifyRequestPurpose(c.Request.Header, c.Request.URL.Path, info.Request),
+		userAgent:        strings.Clone(strings.ToValidUTF8(ua[:min(len(ua), requestMetadataMaxUserAgentBytes)], "")),
+		reasoningLabel:   strings.Clone(requestReasoningLabel(info)),
+		modelParameters:  captureRequestModelParameters(info.Request),
 	}
 	c.Set(requestMetadataContextKey, metadata)
 	if info.IsStream && !info.IsChannelTest && (common.LogConsumeEnabled || constant.ErrorLogEnabled) {
@@ -92,6 +97,8 @@ func BeginRequestMetadata(c *gin.Context, info *relaycommon.RelayInfo) func() {
 		other.SetPublic("response_transport", transport)
 		other.SetPublic("reasoning_effort", metadata.reasoningLabel)
 		other.SetPublic("client_tool", metadata.clientTool)
+		other.SetPublic("client_tool_source", metadata.clientToolSource)
+		other.SetPublic("client_tool_header", metadata.clientToolHeader)
 		if metadata.requestPurpose != "" {
 			other.SetPublic("request_purpose", metadata.requestPurpose)
 		}
@@ -686,6 +693,8 @@ func AppendRequestMetadata(c *gin.Context, info *relaycommon.RelayInfo, other *m
 	}
 	if metadata.clientTool != "" {
 		other.SetPublic("client_tool", metadata.clientTool)
+		other.SetPublic("client_tool_source", metadata.clientToolSource)
+		other.SetPublic("client_tool_header", metadata.clientToolHeader)
 	}
 	if metadata.requestPurpose != "" {
 		other.SetPublic("request_purpose", metadata.requestPurpose)

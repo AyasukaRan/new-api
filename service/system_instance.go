@@ -177,7 +177,8 @@ func RecordSatelliteSystemInstance(ctx context.Context, nodeID string, info *Sys
 			return ErrInvalidSatelliteInstance
 		}
 		for _, lane := range []SatelliteSyncLaneProgress{progress.Config, progress.Logs, progress.Traces} {
-			if lane.LastSuccessAt < 0 || lane.LastSuccessAt > receivedAt+90 || lane.LastFailureAt < 0 || lane.LastFailureAt > receivedAt+90 || lane.DurationMS < 0 || lane.DurationMS > 3600000 || lane.LastAckCount < 0 || lane.LastAckCount > 128 ||
+			if lane.UpdatedAt < 0 || lane.UpdatedAt > receivedAt+90 || lane.LastStartedAtMS < 0 || lane.LastStartedAtMS > (receivedAt+90)*1000 || lane.LastTransferAtMS < 0 || lane.LastTransferAtMS > (receivedAt+90)*1000 ||
+				lane.LastSuccessAt < 0 || lane.LastSuccessAt > receivedAt+90 || lane.LastFailureAt < 0 || lane.LastFailureAt > receivedAt+90 || lane.DurationMS < 0 || lane.DurationMS > 3600000 || lane.LastAckCount < 0 || lane.LastAckCount > 128 ||
 				lane.PendingCount != nil && *lane.PendingCount < 0 || lane.OldestPendingAt != nil && (*lane.OldestPendingAt < 0 || *lane.OldestPendingAt > receivedAt+90) {
 				return ErrInvalidSatelliteInstance
 			}
@@ -207,15 +208,18 @@ func reportSystemInstanceWithLog() {
 }
 
 type SatelliteSyncLaneProgress struct {
-	Active          bool   `json:"active"`
-	PendingCount    *int64 `json:"pending_count,omitempty"`
-	OldestPendingAt *int64 `json:"oldest_pending_at,omitempty"`
-	LastSuccessAt   int64  `json:"last_success_at"`
-	LastFailureAt   int64  `json:"last_failure_at"`
-	DurationMS      int64  `json:"duration_ms"`
-	LastAckCount    int    `json:"last_ack_count"`
-	ErrorCode       string `json:"error_code,omitempty"`
-	Digest          string `json:"digest,omitempty"`
+	Active           bool   `json:"active"`
+	UpdatedAt        int64  `json:"updated_at"`
+	LastStartedAtMS  int64  `json:"last_started_at_ms"`
+	LastTransferAtMS int64  `json:"last_transfer_at_ms"`
+	PendingCount     *int64 `json:"pending_count,omitempty"`
+	OldestPendingAt  *int64 `json:"oldest_pending_at,omitempty"`
+	LastSuccessAt    int64  `json:"last_success_at"`
+	LastFailureAt    int64  `json:"last_failure_at"`
+	DurationMS       int64  `json:"duration_ms"`
+	LastAckCount     int    `json:"last_ack_count"`
+	ErrorCode        string `json:"error_code,omitempty"`
+	Digest           string `json:"digest,omitempty"`
 }
 
 type SatelliteSyncProgress struct {
@@ -244,8 +248,10 @@ func recordSatelliteSyncProgress(mode string, active bool, started time.Time, ac
 	}
 	now := common.GetTimestamp()
 	lane.Active = active
+	lane.UpdatedAt = now
 	satelliteProgress.UpdatedAt = now
 	if active {
+		lane.LastStartedAtMS = started.UnixMilli()
 		return
 	}
 	if mode != SatelliteSyncModeConfig && acknowledged == 0 && err == nil {
@@ -260,6 +266,9 @@ func recordSatelliteSyncProgress(mode string, active bool, started time.Time, ac
 		lane.ErrorCode = ""
 		if mode == SatelliteSyncModeConfig || acknowledged > 0 {
 			lane.LastSuccessAt = now
+		}
+		if acknowledged > 0 {
+			lane.LastTransferAtMS = time.Now().UnixMilli()
 		}
 	}
 }

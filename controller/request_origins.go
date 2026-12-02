@@ -47,14 +47,17 @@ type requestOriginSnapshot struct {
 
 // The map exposes synchronization activity, not the root-only instance report.
 type requestOriginSyncLane struct {
-	Active          bool   `json:"active"`
-	PendingCount    *int64 `json:"pending_count,omitempty"`
-	OldestPendingAt *int64 `json:"oldest_pending_at,omitempty"`
-	LastSuccessAt   int64  `json:"last_success_at"`
-	LastFailureAt   int64  `json:"last_failure_at"`
-	DurationMS      int64  `json:"duration_ms"`
-	LastAckCount    int    `json:"last_ack_count"`
-	ErrorCode       string `json:"error_code,omitempty"`
+	Active           bool   `json:"active"`
+	UpdatedAt        *int64 `json:"updated_at,omitempty"`
+	LastStartedAtMS  *int64 `json:"last_started_at_ms,omitempty"`
+	LastTransferAtMS *int64 `json:"last_transfer_at_ms,omitempty"`
+	PendingCount     *int64 `json:"pending_count,omitempty"`
+	OldestPendingAt  *int64 `json:"oldest_pending_at,omitempty"`
+	LastSuccessAt    int64  `json:"last_success_at"`
+	LastFailureAt    int64  `json:"last_failure_at"`
+	DurationMS       int64  `json:"duration_ms"`
+	LastAckCount     int    `json:"last_ack_count"`
+	ErrorCode        string `json:"error_code,omitempty"`
 }
 
 type requestOriginSyncProgress struct {
