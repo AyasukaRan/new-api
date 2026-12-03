@@ -12,6 +12,7 @@ import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { hasPermission } from "@/lib/admin-permissions";
 import { ROLE } from "@/lib/roles";
 import { useAuthStore } from "@/stores/auth-store";
 import {
@@ -19,7 +20,13 @@ import {
   type PanelDataPaneTab,
   type PanelDataTabHeaderProps,
 } from "app/features/dashboard-scene/panel-edit/PanelDataPane/types";
-import { metricLabels, metricNames, type MetricName, type MetricTarget } from "../dashboard-config";
+import {
+  isChannelKeyMetric,
+  metricLabels,
+  metricNames,
+  type MetricName,
+  type MetricTarget,
+} from "../dashboard-config";
 import { getPanelQueryRunner } from "./serialization";
 
 const groupLabels = {
@@ -58,6 +65,9 @@ export class PanelDataQueriesTab
 function QueryTabRenderer(props: SceneComponentProps<PanelDataQueriesTab>) {
   const { t } = useTranslation();
   const canReadNodes = useAuthStore((state) => (state.auth.user?.role ?? 0) >= ROLE.SUPER_ADMIN);
+  const canReadChannels = useAuthStore((state) =>
+    hasPermission(state.auth.user, "channel", "read"),
+  );
   const panel = props.model.state.panelRef.resolve();
   const runner = getPanelQueryRunner(panel);
   const { queries } = runner.useState();
@@ -68,72 +78,91 @@ function QueryTabRenderer(props: SceneComponentProps<PanelDataQueriesTab>) {
   }
   return (
     <div className="native-query-tab">
-      {targets.map((query) => (
-        <div key={query.refId} className="native-query-row">
-          <strong>{query.refId}</strong>
-          <label>
-            <span>{t("Metric")}</span>
-            <NativeSelect
-              value={query.metric}
-              aria-label={`${query.refId} ${t("Metric")}`}
-              onChange={(event) =>
-                update(
-                  targets.map((item) =>
-                    item.refId === query.refId
-                      ? { ...item, metric: event.target.value as MetricName }
-                      : item,
-                  ),
-                )
-              }
+      {targets.map((query) => {
+        let groupLabel = t("None");
+        if (isChannelKeyMetric(query.metric)) {
+          groupLabel = t("Key");
+          if (query.metric === "channel_account_balance_decrease")
+            groupLabel = t("Shared balance keys");
+        }
+        return (
+          <div key={query.refId} className="native-query-row">
+            <strong>{query.refId}</strong>
+            <label>
+              <span>{t("Metric")}</span>
+              <NativeSelect
+                value={query.metric}
+                aria-label={`${query.refId} ${t("Metric")}`}
+                onChange={(event) =>
+                  update(
+                    targets.map((item) => {
+                      if (item.refId !== query.refId) return item;
+                      const next = { ...item, metric: event.target.value as MetricName };
+                      if (isChannelKeyMetric(next.metric)) next.groupBy = undefined;
+                      return next;
+                    }),
+                  )
+                }
+              >
+                {metricNames
+                  .filter(
+                    (metric) =>
+                      canReadChannels || !isChannelKeyMetric(metric) || metric === query.metric,
+                  )
+                  .map((metric) => (
+                    <NativeSelectOption
+                      key={metric}
+                      value={metric}
+                      disabled={!canReadChannels && isChannelKeyMetric(metric)}
+                    >
+                      {t(metricLabels[metric])}
+                    </NativeSelectOption>
+                  ))}
+              </NativeSelect>
+            </label>
+            <label>
+              <span>{t("Group by")}</span>
+              <NativeSelect
+                value={query.groupBy ?? ""}
+                disabled={isChannelKeyMetric(query.metric)}
+                aria-label={`${query.refId} ${t("Group by")}`}
+                onChange={(event) =>
+                  update(
+                    targets.map((item) =>
+                      item.refId === query.refId
+                        ? {
+                            ...item,
+                            groupBy: (event.target.value || undefined) as MetricTarget["groupBy"],
+                          }
+                        : item,
+                    ),
+                  )
+                }
+              >
+                <NativeSelectOption value="">{groupLabel}</NativeSelectOption>
+                {Object.entries(groupLabels)
+                  .filter(([value]) => value !== "node" || canReadNodes || query.groupBy === "node")
+                  .map(([value, label]) => (
+                    <NativeSelectOption
+                      key={value}
+                      value={value}
+                      disabled={value === "node" && !canReadNodes}
+                    >
+                      {t(label)}
+                    </NativeSelectOption>
+                  ))}
+              </NativeSelect>
+            </label>
+            <Button
+              variant="ghost"
+              aria-label={`${t("Delete")} ${query.refId}`}
+              onClick={() => update(targets.filter((item) => item.refId !== query.refId))}
             >
-              {metricNames.map((metric) => (
-                <NativeSelectOption key={metric} value={metric}>
-                  {t(metricLabels[metric])}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-          </label>
-          <label>
-            <span>{t("Group by")}</span>
-            <NativeSelect
-              value={query.groupBy ?? ""}
-              aria-label={`${query.refId} ${t("Group by")}`}
-              onChange={(event) =>
-                update(
-                  targets.map((item) =>
-                    item.refId === query.refId
-                      ? {
-                          ...item,
-                          groupBy: (event.target.value || undefined) as MetricTarget["groupBy"],
-                        }
-                      : item,
-                  ),
-                )
-              }
-            >
-              <NativeSelectOption value="">{t("None")}</NativeSelectOption>
-              {Object.entries(groupLabels)
-                .filter(([value]) => value !== "node" || canReadNodes || query.groupBy === "node")
-                .map(([value, label]) => (
-                  <NativeSelectOption
-                    key={value}
-                    value={value}
-                    disabled={value === "node" && !canReadNodes}
-                  >
-                    {t(label)}
-                  </NativeSelectOption>
-                ))}
-            </NativeSelect>
-          </label>
-          <Button
-            variant="ghost"
-            aria-label={`${t("Delete")} ${query.refId}`}
-            onClick={() => update(targets.filter((item) => item.refId !== query.refId))}
-          >
-            {t("Delete")}
-          </Button>
-        </div>
-      ))}
+              {t("Delete")}
+            </Button>
+          </div>
+        );
+      })}
       <Button
         variant="outline"
         disabled={targets.length >= 16}

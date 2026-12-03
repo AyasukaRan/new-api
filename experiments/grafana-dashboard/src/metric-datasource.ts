@@ -13,6 +13,7 @@ import { useAuthStore } from "@/stores/auth-store";
 import { formatTimestamp } from "@/lib/format";
 import { getMetricVariables } from "./dashboard-api";
 import {
+  isChannelKeyMetric,
   metricLabels,
   type Dimension,
   type MetricFilters,
@@ -135,6 +136,13 @@ export class NewApiDataSource extends RuntimeDataSource {
               });
             }
             if (error) notices.push({ severity: "warning" as const, text: error.message });
+            let displayLabels = Object.values(series.labels);
+            if (isChannelKeyMetric(series.metric)) {
+              displayLabels = [series.labels.key || series.labels.account].filter(Boolean);
+              if (series.labels.key_identity === "unknown" || series.labels.key === "Unknown key")
+                displayLabels = [i18n.t("Unknown key")];
+              if (series.labels.account) displayLabels.push(i18n.t("Balance-matched group"));
+            }
             return {
               name: series.metric,
               refId: series.refId,
@@ -152,10 +160,9 @@ export class NewApiDataSource extends RuntimeDataSource {
                   labels: series.labels,
                   config: {
                     unit: coverage?.unit,
-                    displayNameFromDS: [
-                      i18n.t(metricLabels[series.metric]),
-                      ...Object.values(series.labels),
-                    ].join(" · "),
+                    displayNameFromDS: [i18n.t(metricLabels[series.metric]), ...displayLabels].join(
+                      " · ",
+                    ),
                   },
                   values: series.points.map((point) => point.value),
                 },

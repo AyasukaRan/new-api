@@ -29,7 +29,9 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -577,7 +579,7 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 			common.QuotaPerUnit, operation_setting.USDExchangeRate = 500000, 7.3
 			require.NoError(t, db.AutoMigrate(&model.Log{}, &model.QuotaData{}, &model.PerfMetric{}, &model.DashboardObservation{}, &model.DashboardObservationCheckpoint{}))
 			t.Cleanup(func() {
-				assert.NoError(t, db.Migrator().DropTable(&model.Log{}, &model.QuotaData{}, &model.PerfMetric{}, &model.DashboardObservation{}, &model.DashboardObservationCheckpoint{}))
+				assert.NoError(t, db.Migrator().DropTable(&model.Log{}, &model.QuotaData{}, &model.PerfMetric{}, &model.DashboardObservation{}, &model.DashboardObservationCheckpoint{}, &model.DashboardFinanceHour{}, &model.DashboardFinanceEntry{}))
 				sqlDB, err := db.DB()
 				require.NoError(t, err)
 				assert.NoError(t, sqlDB.Close())
@@ -586,8 +588,306 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 				common.QuotaPerUnit, operation_setting.USDExchangeRate = oldQuotaUnit, oldRate
 				common.NodeName = oldNode
 			})
+			t.Run("channel key management projection", func(t *testing.T) {
+				require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelBalanceSample{}))
+				require.NoError(t, model.MigrateDashboardFinance())
+				t.Cleanup(func() {
+					assert.NoError(t, db.Where("channel_id = ?", 7001).Delete(&model.Log{}).Error)
+					assert.NoError(t, db.Migrator().DropTable(&model.Channel{}, &model.ChannelBalanceSample{}))
+				})
+				channel := model.Channel{Id: 7001, Type: constant.ChannelTypeDeepSeek, Key: "sk-fixture-never-expose-key-one\nsk-fixture-never-expose-key-two", ChannelInfo: model.ChannelInfo{IsMultiKey: true}}
+				require.NoError(t, db.Create(&channel).Error)
+				views, _, err := channel.KeyConfiguration()
+				require.NoError(t, err)
+				require.Len(t, views, 2)
+				hour := time.Date(2026, 12, 2, 4, 0, 0, 0, time.UTC).Unix()
+				metadata := fmt.Sprintf(`{"cache_tokens":20,"input_tokens_total":100,"request_path":"/v1/chat/completions","admin_info":{"official_usage_key_identity":%q,"usage_billing_path":"upstream","upstream_usage_verified":true}}`, views[0].KeyIdentity)
+				logs := []model.Log{
+					{Id: 700101, ChannelId: 7001, CreatedAt: hour + 10, Type: model.LogTypeConsume, ModelName: "deepseek-flash", PromptTokens: 100, CompletionTokens: 10, Other: metadata},
+					{Id: 700103, ChannelId: 7001, CreatedAt: hour + 30, Type: model.LogTypeConsume, ModelName: "deepseek-flash", PromptTokens: 100, CompletionTokens: 10, Other: metadata},
+					{Id: 700104, ChannelId: 7001, CreatedAt: hour + 30, Type: model.LogTypeTestConsume, ModelName: "deepseek-flash", PromptTokens: 9000, Other: metadata},
+				}
+				require.NoError(t, db.Create(&logs).Error)
+				identities, err := channel.BalanceHistoryIdentityByKey()
+				require.NoError(t, err)
+				for index, raw := range []string{"100", "90", "120", "115"} {
+					readings := []model.ChannelKeyBalance{{Index: 0, HistoryIdentity: identities[views[0].KeyIdentity], RawBalance: raw, RawCurrency: "CNY", ObservedAt: hour + int64(index+1)*60}, {Index: 1, HistoryIdentity: identities[views[1].KeyIdentity], RawBalance: raw, RawCurrency: "CNY", ObservedAt: hour + int64(index+1)*60 + int64(index%2+1)}}
+					encoded, err := common.Marshal(readings)
+					require.NoError(t, err)
+					require.NoError(t, db.Create(&model.ChannelBalanceSample{ChannelID: 7001, CheckedAt: hour + int64(index+1)*60, ConfigurationHash: "same-account", Success: true, KeyBalancesJSON: string(encoded)}).Error)
+				}
+				ctx := context.Background()
+				done, err := service.RefreshChannelKeyDashboardHour(ctx, 7001, hour)
+				require.NoError(t, err)
+				require.True(t, done)
+				query := model.DashboardQuery{From: hour * 1000, To: (hour + 3600) * 1000, IntervalMS: 60000, Queries: []model.DashboardTarget{{RefID: "key_tokens", Metric: "channel_key_tokens", Filters: model.DashboardFilters{Channels: []int{7001}}}, {RefID: "official", Metric: "channel_key_official_cost", Filters: model.DashboardFilters{Channels: []int{7001}}}, {RefID: "balances", Metric: "channel_account_balance_decrease", Filters: model.DashboardFilters{Channels: []int{7001}}}}}
+				result := service.QueryChannelKeyDashboard(query)
+				require.Len(t, result.Series, 5)
+				var official float64
+				for _, series := range result.Series {
+					require.Len(t, series.Points, 1)
+					require.NotNil(t, series.Points[0].Value)
+					switch series.RefID {
+					case "key_tokens":
+						if series.Labels["key_identity"] == views[0].KeyIdentity {
+							assert.Equal(t, float64(220), *series.Points[0].Value)
+						}
+					case "official":
+						if series.Labels["key_identity"] == views[0].KeyIdentity {
+							official = *series.Points[0].Value
+						}
+					case "balances":
+						assert.Equal(t, float64(15), *series.Points[0].Value, "sequential lookups in shared collection rounds count once; recharge is not consumption")
+					}
+				}
+				for _, coverage := range result.Coverage {
+					if coverage.RefID == "balances" {
+						assert.Equal(t, (hour+60)*1000, coverage.ObservedFrom)
+						assert.Equal(t, (hour+242)*1000, coverage.ObservedUntil)
+					}
+				}
+				cost, _, err := service.DeepSeekOfficialLogCost(&logs[0], "CNY")
+				require.NoError(t, err)
+				assert.InDelta(t, 2*cost.InexactFloat64(), official, 1e-12)
+				encoded, err := common.Marshal(result)
+				require.NoError(t, err)
+				assert.NotContains(t, string(encoded), "never-expose-key")
+				// A low-ID commit arrives after the previous watermark, as can occur
+				// with concurrent inserts or imported US records. It must be included.
+				late := logs[0]
+				late.Id = 700102
+				late.CreatedAt = hour + 20
+				require.NoError(t, db.Create(&late).Error)
+				done, err = service.RefreshChannelKeyDashboardHour(ctx, 7001, hour)
+				require.NoError(t, err)
+				require.True(t, done)
+				result = service.QueryChannelKeyDashboard(query)
+				for _, series := range result.Series {
+					if series.RefID == "key_tokens" && series.Labels["key_identity"] == views[0].KeyIdentity {
+						assert.Equal(t, float64(330), *series.Points[0].Value)
+					}
+				}
+				// In-place corrections preserve count/MAX(id); the existing revision
+				// invalidation must still discard the old numeric projection.
+				require.NoError(t, db.Model(&model.Log{}).Where("id = ?", 700101).Update("other", strings.Replace(metadata, `"input_tokens_total":100`, `"input_tokens_total":50`, 1)).Error)
+				require.NoError(t, db.Where("id = ?", 700103).Delete(&model.Log{}).Error)
+				done, err = service.RefreshChannelKeyDashboardHour(ctx, 7001, hour)
+				require.NoError(t, err)
+				require.True(t, done)
+				result = service.QueryChannelKeyDashboard(query)
+				for _, series := range result.Series {
+					if series.RefID == "key_tokens" && series.Labels["key_identity"] == views[0].KeyIdentity {
+						assert.Equal(t, float64(170), *series.Points[0].Value)
+					}
+				}
+				// The finance projector advances the same revision during append.
+				// A completed fixed watermark must still publish instead of retrying
+				// forever while another channel or log importer remains busy.
+				const hook = "test:key_dashboard_finance_append"
+				appended := false
+				require.NoError(t, db.Callback().Query().After("gorm:query").Register(hook, func(tx *gorm.DB) {
+					if tx.Statement.Table != "logs" {
+						return
+					}
+					require.NoError(t, db.Model(&model.DashboardFinanceHour{}).Where("hour = ?", hour).Update("revision", gorm.Expr("revision + 1")).Error)
+					if !appended {
+						appended = true
+						next := logs[0]
+						next.Id = 700105
+						next.CreatedAt = hour + 40
+						require.NoError(t, db.Create(&next).Error)
+					}
+				}))
+				done, err = service.RefreshChannelKeyDashboardHour(ctx, 7001, hour)
+				require.NoError(t, err)
+				require.True(t, done)
+				require.NoError(t, db.Callback().Query().Remove(hook))
+				require.True(t, appended)
+				result = service.QueryChannelKeyDashboard(query)
+				for _, series := range result.Series {
+					if series.RefID == "key_tokens" && series.Labels["key_identity"] == views[0].KeyIdentity {
+						assert.Equal(t, float64(170), *series.Points[0].Value, "snapshot ends at the fixed source watermark")
+					}
+				}
+				done, err = service.RefreshChannelKeyDashboardHour(ctx, 7001, hour)
+				require.NoError(t, err)
+				require.True(t, done)
+				result = service.QueryChannelKeyDashboard(query)
+				for _, series := range result.Series {
+					if series.RefID == "key_tokens" && series.Labels["key_identity"] == views[0].KeyIdentity {
+						assert.Equal(t, float64(280), *series.Points[0].Value, "next pass adds the late high-ID record once")
+					}
+				}
+				done, err = service.RefreshChannelKeyDashboardHour(ctx, 7001, hour, true)
+				require.NoError(t, err)
+				require.True(t, done)
+				edge := query
+				edge.From = (hour + 20) * 1000
+				edge.To = (hour + 35) * 1000
+				edge.Queries = query.Queries[:1]
+				result = service.QueryChannelKeyDashboard(edge)
+				for _, series := range result.Series {
+					if series.Labels["key_identity"] == views[0].KeyIdentity {
+						assert.Equal(t, float64(110), *series.Points[0].Value, "partial hours are clipped using request seconds")
+					}
+				}
+				edge.From += 17
+				edge.To += 29
+				result = service.QueryChannelKeyDashboard(edge)
+				for _, coverage := range result.Coverage {
+					assert.GreaterOrEqual(t, coverage.ObservedFrom, edge.From)
+					assert.LessOrEqual(t, coverage.ObservedUntil, edge.To)
+				}
+				for _, series := range result.Series {
+					for _, point := range series.Points {
+						assert.GreaterOrEqual(t, point.Ts, edge.From)
+						assert.Less(t, point.Ts, edge.To)
+					}
+				}
+				// A busy hour spans multiple bounded worker slices. Only completed
+				// pages advance the cursor; totals are not capped at one slice.
+				busy := make([]model.Log, 4100)
+				for i := range busy {
+					busy[i] = model.Log{ChannelId: 7001, CreatedAt: hour + 3601, Type: model.LogTypeConsume, PromptTokens: 1, Other: fmt.Sprintf(`{"input_tokens_total":1,"admin_info":{"official_usage_key_identity":%q}}`, views[0].KeyIdentity)}
+				}
+				require.NoError(t, db.CreateInBatches(&busy, 256).Error)
+				const deleteHook = "test:key_dashboard_deleted_watermark"
+				removed := false
+				require.NoError(t, db.Callback().Query().After("gorm:query").Register(deleteHook, func(tx *gorm.DB) {
+					if tx.Statement.Table != "logs" || removed {
+						return
+					}
+					removed = true
+					require.NoError(t, db.Delete(&busy[len(busy)-1]).Error)
+				}))
+				for range 6 {
+					done, err = service.RefreshChannelKeyDashboardHour(ctx, 7001, hour+3600)
+					require.NoError(t, err)
+					if done {
+						break
+					}
+				}
+				require.NoError(t, db.Callback().Query().Remove(deleteHook))
+				require.True(t, removed)
+				require.True(t, done, "deleting the source watermark must rebuild instead of retrying empty pages forever")
+				busyQuery := query
+				busyQuery.From = (hour + 3600) * 1000
+				busyQuery.To = (hour + 7200) * 1000
+				busyQuery.Queries = query.Queries[:1]
+				result = service.QueryChannelKeyDashboard(busyQuery)
+				for _, series := range result.Series {
+					if series.Labels["key_identity"] == views[0].KeyIdentity {
+						assert.Equal(t, float64(4099), *series.Points[0].Value)
+					}
+				}
+				// Single-channel and dimension rules produce isolated coverage,
+				// rather than an unfiltered total under a filtered panel title.
+				query.Queries[0].Filters.Users = []string{"not-supported"}
+				result = service.QueryChannelKeyDashboard(query)
+				assert.Equal(t, "channel_key_scope_unsupported", result.Coverage[0].Reason)
+			})
 			const start int64 = 1_760_000_400 // Whole hour, independent of the test clock.
 			require.Equal(t, int64(0), start%3600)
+			t.Run("request token distributions merge before reduction", func(t *testing.T) {
+				ctx := context.Background()
+				t.Cleanup(func() {
+					assert.NoError(t, db.Where("node_name IN ?", []string{"tokens-main", "tokens-peer"}).Delete(&model.DashboardObservation{}).Error)
+					assert.NoError(t, db.Where("node_name IN ?", []string{"tokens-peer", "@local"}).Delete(&model.DashboardObservationCheckpoint{}).Error)
+				})
+				stamp := time.Unix(start, 0)
+				main := perfmetrics.NewDashboardObserver("tokens-main")
+				peer := perfmetrics.NewDashboardObserver("tokens-peer")
+				sample := perfmetrics.Sample{Model: "tokens-model", Group: "tokens-group", ChannelID: 1, Success: true, LatencyMs: 100}
+				for range 3 {
+					main.Record("tokens-user", sample, stamp, relaycommon.PerformanceTokenUsage{Input: 8, Output: 1, Recorded: true})
+				}
+				for _, usage := range []*dto.Usage{nil, {PromptTokens: 99999, BillingUsage: &dto.BillingUsage{Estimated: true}}} {
+					info := &relaycommon.RelayInfo{PerformanceTokenUsage: relaycommon.PerformanceTokenUsage{Input: 99999, Recorded: true}}
+					perfmetrics.RecordRequestUsage(info, usage, false)
+					require.False(t, info.PerformanceTokenUsage.Recorded)
+					main.Record("missing-user", sample, stamp, info.PerformanceTokenUsage)
+				}
+				require.NoError(t, main.Collect(ctx, stamp))
+				require.NoError(t, peer.Collect(ctx, stamp))
+				peer.Record("tokens-user", sample, stamp.Add(time.Second), relaycommon.PerformanceTokenUsage{Input: 512, Output: 32, CacheRead: 8, CacheWrite: 1, Recorded: true})
+				for _, seconds := range []int{1, 2, 4} {
+					require.NoError(t, main.Collect(ctx, stamp.Add(time.Duration(seconds)*time.Second)))
+					require.NoError(t, peer.Collect(ctx, stamp.Add(time.Duration(seconds)*time.Second)))
+				}
+				legacy := model.DashboardObservation{NodeName: "tokens-main", Instance: "legacy-array", Ts: start, Username: "tokens-user", ModelName: "tokens-model", UseGroup: "tokens-group", ChannelID: 1, Requests: 1, LatencySumMS: 100, Histogram: []byte(`[[100,1]]`)}
+				legacy.OriginKey = model.DashboardObservationKey(legacy)
+				require.NoError(t, model.SaveDashboardObservations(ctx, legacy.NodeName, []model.DashboardObservation{legacy}))
+
+				batch, err := model.ExportDashboardObservations(ctx, "tokens-peer", "", 0)
+				require.NoError(t, err)
+				require.NotEmpty(t, batch.Rows)
+				require.NoError(t, db.Where("node_name = ?", "tokens-peer").Delete(&model.DashboardObservation{}).Error)
+				for range 2 {
+					require.NoError(t, model.ImportDashboardObservations(ctx, "tokens-peer", *batch))
+				}
+				var imported int64
+				require.NoError(t, db.Model(&model.DashboardObservation{}).Where("node_name = ?", "tokens-peer").Count(&imported).Error)
+				assert.EqualValues(t, len(batch.Rows), imported, "repeated delivery must not duplicate histogram samples")
+
+				query := model.DashboardQuery{From: stamp.UnixMilli(), To: stamp.Add(2 * time.Second).UnixMilli(), IntervalMS: 2000}
+				want := map[string][3]float64{"input": {134, 435.2, 496.64}, "output": {8.75, 27.2, 31.04}, "cache_read": {2, 6.6, 7.72}, "cache_write": {.25, .8, .96}}
+				for _, kind := range []string{"input", "output", "cache_read", "cache_write"} {
+					for _, statistic := range []string{"mean", "p95", "p99"} {
+						metric := kind + "_tokens_" + statistic
+						query.Queries = append(query.Queries, model.DashboardTarget{RefID: metric, Metric: metric, Filters: model.DashboardFilters{Users: []string{"tokens-user"}, Nodes: []string{"tokens-main", "tokens-peer"}}})
+					}
+				}
+				result, err := model.QueryDashboardData(ctx, query)
+				require.NoError(t, err)
+				require.Len(t, result.Series, 12)
+				for index, series := range result.Series {
+					require.Len(t, series.Points, 1)
+					require.NotNil(t, series.Points[0].Value, series.Metric)
+					kind, statistic, _ := strings.Cut(series.Metric, "_tokens_")
+					assert.InDelta(t, want[kind][slices.Index([]string{"mean", "p95", "p99"}, statistic)], *series.Points[0].Value, 0.000001, series.Metric)
+					assert.Equal(t, "count:tokens/request", result.Coverage[index].Unit)
+					assert.Equal(t, "request_observations", result.Coverage[index].Source)
+				}
+				query.Queries = []model.DashboardTarget{{RefID: "zero", Metric: "cache_write_tokens_p99", Filters: model.DashboardFilters{Users: []string{"tokens-user"}, Nodes: []string{"tokens-main"}}}, {RefID: "missing", Metric: "input_tokens_mean", Filters: model.DashboardFilters{Users: []string{"missing-user"}, Nodes: []string{"tokens-main"}}}}
+				result, err = model.QueryDashboardData(ctx, query)
+				require.NoError(t, err)
+				require.Len(t, result.Series, 2)
+				require.NotNil(t, result.Series[0].Points[0].Value)
+				assert.Zero(t, *result.Series[0].Points[0].Value, "reported zero must remain zero")
+				assert.Nil(t, result.Series[1].Points[0].Value, "missing usage is not a zero sample")
+
+				// Exercise the largest permitted latency envelope together with all
+				// token buckets; no payload size limit may discard valid observations.
+				envelope := model.DashboardObservationHistogram{Version: 1, Tokens: &model.DashboardTokenDistribution{Count: 1_000_000}}
+				remaining := int64(1_000_000)
+				latencySum := int64(0)
+				for index := range 256 {
+					count := min(int64(3907), remaining)
+					duration := int64(604799745 + index)
+					envelope.Latency = append(envelope.Latency, [2]int64{duration, count})
+					latencySum += duration * count
+					remaining -= count
+				}
+				for kind := range envelope.Tokens.Sum {
+					remaining = envelope.Tokens.Count
+					for index, bound := range model.DashboardTokenBounds {
+						count := min(int64(37038), remaining)
+						envelope.Tokens.Buckets[kind][index] = count
+						envelope.Tokens.Sum[kind] += count * bound
+						remaining -= count
+					}
+				}
+				encoded, err := common.Marshal(envelope)
+				require.NoError(t, err)
+				assert.LessOrEqual(t, len(encoded), 8192)
+				large := model.DashboardObservation{NodeName: "tokens-main", Instance: "size-bound", Ts: start, Username: "size-user", Requests: 1_000_000, LatencySumMS: latencySum, Histogram: encoded}
+				large.OriginKey = model.DashboardObservationKey(large)
+				require.NoError(t, model.SaveDashboardObservations(ctx, large.NodeName, []model.DashboardObservation{large}))
+				envelope.Tokens.Buckets[0][0]++
+				large.Histogram, err = common.Marshal(envelope)
+				require.NoError(t, err)
+				assert.ErrorIs(t, model.SaveDashboardObservations(ctx, large.NodeName, []model.DashboardObservation{large}), model.ErrDashboardInvalid)
+			})
 			logs := []model.Log{
 				{CreatedAt: start + 5, Type: model.LogTypeConsume, Username: "alice", ModelName: "m1", Group: "g1", ChannelId: 1, PromptTokens: 100, CompletionTokens: 20, Quota: 500000, UseTime: 2, Other: `{"admin_info":{"request_body":"SECRET_REQUEST_BODY"}}`},
 				{CreatedAt: start + 30, Type: model.LogTypeError, Username: "alice", ModelName: "m1", Group: "g1", ChannelId: 1, UseTime: 4},
@@ -960,6 +1260,53 @@ func TestDashboardQueryRouteAndStream(t *testing.T) {
 		engine.ServeHTTP(recorder, request)
 		assert.Equal(t, test.want, recorder.Code, recorder.Body.String())
 	}
+	t.Run("channel permission applies before warmed cache", func(t *testing.T) {
+		require.NoError(t, model.DB.AutoMigrate(&model.CasbinRule{}, &model.AuthzRole{}, &model.ChannelBalanceSample{}))
+		oldMaster := common.IsMasterNode
+		common.IsMasterNode = true
+		t.Cleanup(func() { common.IsMasterNode = oldMaster })
+		require.NoError(t, authz.Init(model.DB))
+		require.NoError(t, authz.SetUserPermissions(users[1].Id, authz.PermissionsMap{authz.ResourceChannel: {authz.ActionRead: false}}))
+		channel := model.Channel{Id: 7002, Type: constant.ChannelTypeDeepSeek, Key: "sk-private-dashboard-fixture-key"}
+		t.Cleanup(func() {
+			assert.NoError(t, model.DB.Where("channel_id = ?", 7002).Delete(&model.Log{}).Error)
+			assert.NoError(t, model.DB.Delete(&channel).Error)
+		})
+		require.NoError(t, model.DB.Create(&channel).Error)
+		hour := start - start%3600
+		metadata := fmt.Sprintf(`{"input_tokens_total":100,"admin_info":{"official_usage_key_identity":%q}}`, channel.KeyIdentity(channel.Key))
+		require.NoError(t, model.DB.Create(&model.Log{ChannelId: 7002, CreatedAt: hour + 1, Type: model.LogTypeConsume, PromptTokens: 100, CompletionTokens: 10, Other: metadata}).Error)
+		done, err := service.RefreshChannelKeyDashboardHour(context.Background(), 7002, hour)
+		require.NoError(t, err)
+		require.True(t, done)
+		combined := model.DashboardQuery{From: hour * 1000, To: (hour + 3600) * 1000, IntervalMS: 3600000, Queries: []model.DashboardTarget{{RefID: "ordinary", Metric: "requests"}, {RefID: "keys", Metric: "channel_key_tokens", Filters: model.DashboardFilters{Channels: []int{7002}}}}}
+		payload, err := common.Marshal(combined)
+		require.NoError(t, err)
+		for _, role := range []int{common.RoleRootUser, common.RoleAdminUser, common.RoleRootUser} {
+			request := httptest.NewRequest(http.MethodPost, "/api/dashboard/query", bytes.NewReader(payload))
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("Authorization", "Bearer "+sessions[role])
+			recorder := httptest.NewRecorder()
+			engine.ServeHTTP(recorder, request)
+			require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+			var response struct {
+				Data model.DashboardQueryResult `json:"data"`
+			}
+			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+			hasOrdinary, hasKeys := false, false
+			for _, series := range response.Data.Series {
+				hasOrdinary = hasOrdinary || series.RefID == "ordinary"
+				hasKeys = hasKeys || series.RefID == "keys"
+			}
+			assert.True(t, hasOrdinary)
+			assert.Equal(t, role == common.RoleRootUser, hasKeys)
+			assert.NotContains(t, recorder.Body.String(), channel.Key)
+			if role == common.RoleAdminUser {
+				assert.Contains(t, recorder.Body.String(), "channel_read_required")
+				assert.NotContains(t, recorder.Body.String(), channel.KeyIdentity(channel.Key))
+			}
+		}
+	})
 	query.Queries[0].GroupBy = "node"
 	for _, path := range []string{"/api/dashboard/query", "/api/dashboard/stream"} {
 		payload, err := common.Marshal(query)

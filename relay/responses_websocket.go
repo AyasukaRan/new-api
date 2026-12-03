@@ -272,6 +272,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 	billingPrepared := false
 	var attemptChannel *appmodel.Channel
 	var finishActivity func(*bool)
+	var finishDashboardObservation func(context.Context, *relaycommon.RelayInfo, *types.NewAPIError)
 	var observation *bool
 	finishAttempt := func(attemptErr *types.NewAPIError) {
 		service.FinishChannelKeyUsage(c, info)
@@ -311,6 +312,9 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 			info.SetRequestPluginIngress(ingressSteps, ingressRecord)
 		}
 		finishAttempt(apiErr)
+		if finishDashboardObservation != nil {
+			finishDashboardObservation(c.Request.Context(), info, apiErr)
+		}
 		perfmetrics.RecordRelayResult(c.Request.Context(), info, apiErr)
 		// Settlement already marks the request policy successful, and nothing
 		// reads a termination decision after this point on the WebSocket path,
@@ -357,6 +361,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 		info = relaycommon.GenRelayInfoResponses(c, &create.Request)
 		info.ClientWs = s.client
 		info.IsStream = true
+		finishDashboardObservation = perfmetrics.BeginDashboardObservation(info, common.GetContextKeyString(c, appconstant.ContextKeyUserName))
 		defer service.BeginRequestMetadata(c, info)()
 		info.SetRequestPluginIngress(ingressSteps, ingressRecord)
 		common.SetContextKey(c, appconstant.ContextKeyIsStream, true)
@@ -394,6 +399,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 				info = relaycommon.GenRelayInfoResponses(c, &create.Request)
 				info.ClientWs = s.client
 				info.IsStream = true
+				finishDashboardObservation = perfmetrics.BeginDashboardObservation(info, common.GetContextKeyString(c, appconstant.ContextKeyUserName))
 				defer service.BeginRequestMetadata(c, info)()
 				info.SetRequestPluginIngress(ingressSteps, ingressRecord)
 				common.SetContextKey(c, appconstant.ContextKeyIsStream, true)

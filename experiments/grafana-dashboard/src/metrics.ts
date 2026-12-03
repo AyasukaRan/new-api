@@ -13,7 +13,13 @@ export interface MetricSeries {
 export interface MetricCoverage {
   refId: string;
   metric: MetricName;
-  source: "logs" | "quota_data" | "perf_metrics" | "request_observations" | "unavailable";
+  source:
+    | "logs"
+    | "quota_data"
+    | "perf_metrics"
+    | "request_observations"
+    | "channel_history"
+    | "unavailable";
   status: "ok" | "partial" | "unavailable";
   reason?: string;
   effective_interval_ms: number;
@@ -34,6 +40,25 @@ export const metricCoverageLabels: Record<string, string> = {
   concurrency_sampled_1s: "Concurrency is sampled every second.",
   observation_queue_dropped: "Some monitoring samples were dropped.",
   latency_histogram_limit: "Latency exceeds the measurable range.",
+  reported_request_token_usage:
+    "Reported request usage only; missing and estimated usage is excluded. Quantiles are estimated from merged token buckets.",
+  channel_read_required: "You do not have permission to perform this action.",
+  channel_key_single_channel_required: "Select exactly one channel to view key consumption.",
+  channel_key_scope_unsupported: "Key consumption supports only the channel filter.",
+  channel_key_aggregation_pending: "Key consumption is being prepared.",
+  channel_key_aggregation_failed: "Key usage statistics are temporarily unavailable.",
+  channel_key_recorded_usage:
+    "Retained, synced request logs only; channel tests and in-flight requests are excluded.",
+  channel_key_official_price_unavailable:
+    "Official-price consumption is unavailable for this channel or usage.",
+  channel_key_official_reference:
+    "Reference consumption at official prices; not actual supplier charges.",
+  channel_account_balance_observations:
+    "Decreases between valid balance readings. Matching histories are grouped; recharge and missing readings break the series.",
+  channel_key_identity_unknown: "Some records cannot be assigned to a known key.",
+  channel_balance_shared_inference:
+    "Matching balance changes imply shared accounts. Original-currency decreases are converted to RMB at the current exchange rate; only complete observation intervals are included.",
+  channel_balance_observations_missing: "Not enough consecutive balance readings are available.",
   node_observations_incomplete: "Some node observations are missing.",
   business_nodes_unavailable: "Some business data sources are unavailable.",
   business_source_unpartitioned: "This shared data source cannot separate node data.",
@@ -107,9 +132,14 @@ export function parseMetricBatch(value: unknown): MetricBatch {
       !isRecord(entry) ||
       typeof entry.refId !== "string" ||
       !metricNames.includes(entry.metric as MetricName) ||
-      !["logs", "quota_data", "perf_metrics", "request_observations", "unavailable"].includes(
-        String(entry.source),
-      ) ||
+      ![
+        "logs",
+        "quota_data",
+        "perf_metrics",
+        "request_observations",
+        "channel_history",
+        "unavailable",
+      ].includes(String(entry.source)) ||
       !["ok", "partial", "unavailable"].includes(String(entry.status)) ||
       typeof entry.unit !== "string" ||
       typeof entry.effective_interval_ms !== "number" ||

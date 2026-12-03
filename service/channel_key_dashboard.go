@@ -1,0 +1,713 @@
+package service
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
+)
+
+// This cache is a management projection. No relay hook, quota write, or new
+// database table is involved. Stable hours survive a moving dashboard window.
+type channelKeyDashboardKey struct {
+	main, logs *gorm.DB
+	channel    int
+	hour       int64
+}
+type channelKeyDashboardAmount struct {
+	tokens, cost               float64
+	unknownTokens, unknownCost int64
+}
+type channelKeyDashboardSecond struct {
+	at  int64
+	key string
+}
+type channelKeyDashboardHour struct {
+	builtAt     time.Time
+	source      model.ChannelKeyDashboardSource
+	count       int64
+	after       int
+	channelType int
+	labels      map[string]string
+	amounts     map[string]channelKeyDashboardAmount
+	seconds     map[channelKeyDashboardSecond]channelKeyDashboardAmount
+	detailed    bool
+	balances    []model.ChannelBalanceSample
+}
+type channelKeyDashboardEntry struct {
+	used, checked, detailUsed time.Time
+	queued, detailed          bool
+	failed                    string
+	published, working        *channelKeyDashboardHour
+}
+
+var channelKeyDashboardCache = struct {
+	sync.Mutex
+	once    sync.Once
+	entries map[channelKeyDashboardKey]*channelKeyDashboardEntry
+	jobs    chan channelKeyDashboardKey
+}{entries: map[channelKeyDashboardKey]*channelKeyDashboardEntry{}, jobs: make(chan channelKeyDashboardKey, 1024)}
+
+func IsChannelKeyDashboardMetric(metric string) bool {
+	return metric == "channel_key_tokens" || metric == "channel_key_official_cost" || metric == "channel_account_balance_decrease"
+}
+
+func (amount channelKeyDashboardAmount) add(other channelKeyDashboardAmount) channelKeyDashboardAmount {
+	amount.tokens += other.tokens
+	amount.cost += other.cost
+	amount.unknownTokens += other.unknownTokens
+	amount.unknownCost += other.unknownCost
+	return amount
+}
+
+// Called with the cache lock held. Pending hours also consume the global budget.
+func channelKeyDashboardWithinCapacity() bool {
+	seen := map[*channelKeyDashboardHour]bool{}
+	seconds, cells, readings := 0, 0, 0
+	for _, entry := range channelKeyDashboardCache.entries {
+		for _, state := range []*channelKeyDashboardHour{entry.published, entry.working} {
+			if state == nil || seen[state] {
+				continue
+			}
+			seen[state] = true
+			seconds += len(state.seconds)
+			cells += max(len(state.amounts), len(state.labels))
+			for _, sample := range state.balances {
+				readings += len(sample.KeyBalances)
+			}
+			if seconds > 250000 || cells > 131072 || readings > 250000 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// Read only confirmed identities. An absent/invalid identity stays in an
+// explicit unknown bucket; an index can be reassigned after a Key is replaced.
+func channelKeyDashboardLog(log *model.Log, channelType int) (string, channelKeyDashboardAmount) {
+	var metadata struct {
+		Input    *int64 `json:"input_tokens_total"`
+		Semantic string `json:"usage_semantic"`
+		Cache    int64  `json:"cache_tokens"`
+		Write    int64  `json:"cache_creation_tokens"`
+		Write5m  int64  `json:"cache_creation_tokens_5m"`
+		Write1h  int64  `json:"cache_creation_tokens_1h"`
+		Write12h int64  `json:"cache_creation_tokens_12h"`
+		Admin    struct {
+			Identity string `json:"official_usage_key_identity"`
+			Routing  struct {
+				Identity string `json:"key_identity"`
+			} `json:"key_routing"`
+		} `json:"admin_info"`
+	}
+	amount := channelKeyDashboardAmount{unknownTokens: 1, unknownCost: 1}
+	if common.UnmarshalJsonStr(log.Other, &metadata) != nil {
+		return "unknown", amount
+	}
+	identity := metadata.Admin.Identity
+	if identity == "" {
+		identity = metadata.Admin.Routing.Identity
+	}
+	decoded, err := hex.DecodeString(identity)
+	if err != nil || len(decoded) != 32 {
+		identity = "unknown"
+	}
+	input := int64(log.PromptTokens)
+	valid := true
+	for _, count := range []int64{input, metadata.Cache, metadata.Write, metadata.Write5m, metadata.Write1h, metadata.Write12h} {
+		if count < 0 || count > common.MaxQuota {
+			valid = false
+		}
+	}
+	if metadata.Input != nil {
+		input = *metadata.Input
+	} else if metadata.Semantic == "anthropic" {
+		input += metadata.Cache + max(metadata.Write, metadata.Write5m+metadata.Write1h+metadata.Write12h)
+	}
+	if valid && input >= 0 && input <= common.MaxQuota && log.CompletionTokens >= 0 && log.CompletionTokens <= common.MaxQuota {
+		amount.tokens, amount.unknownTokens = float64(input)+float64(log.CompletionTokens), 0
+	}
+	if channelType == constant.ChannelTypeDeepSeek {
+		if cost, _, err := DeepSeekOfficialLogCost(log, "CNY"); err == nil {
+			amount.cost, amount.unknownCost = cost.InexactFloat64(), 0
+		}
+	}
+	return identity, amount
+}
+
+// RefreshChannelKeyDashboardHour performs one bounded background slice. False
+// means more pages remain, not an incomplete result that may be displayed as 0.
+func RefreshChannelKeyDashboardHour(ctx context.Context, channelID int, hour int64, detailed ...bool) (bool, error) {
+	key := channelKeyDashboardKey{model.DB, model.LOG_DB, channelID, hour}
+	if len(detailed) > 0 && detailed[0] {
+		channelKeyDashboardCache.Lock()
+		entry := channelKeyDashboardCache.entries[key]
+		if entry == nil {
+			entry = &channelKeyDashboardEntry{used: time.Now()}
+			channelKeyDashboardCache.entries[key] = entry
+		}
+		entry.detailed, entry.detailUsed = true, time.Now()
+		channelKeyDashboardCache.Unlock()
+	}
+	return refreshChannelKeyDashboardHour(ctx, key)
+}
+
+func refreshChannelKeyDashboardHour(ctx context.Context, key channelKeyDashboardKey) (bool, error) {
+	channelKeyDashboardCache.Lock()
+	entry := channelKeyDashboardCache.entries[key]
+	if entry == nil {
+		entry = &channelKeyDashboardEntry{used: time.Now()}
+		channelKeyDashboardCache.entries[key] = entry
+	}
+	work, previous, detailed := entry.working, entry.published, entry.detailed
+	channelKeyDashboardCache.Unlock()
+	if work == nil {
+		var channel model.Channel
+		if err := key.main.WithContext(ctx).First(&channel, key.channel).Error; err != nil {
+			return false, err
+		}
+		views, _, err := channel.KeyConfiguration()
+		if err != nil {
+			return false, err
+		}
+		if len(views) > 256 {
+			return false, errors.New("channel key dashboard capacity exceeded")
+		}
+		last := 0
+		if previous != nil {
+			last = previous.after
+		}
+		source, err := model.ReadChannelKeyDashboardSource(ctx, key.logs, key.channel, key.hour, last)
+		if err != nil {
+			return false, err
+		}
+		work = &channelKeyDashboardHour{builtAt: time.Now(), source: source, channelType: channel.Type, labels: map[string]string{}, amounts: map[string]channelKeyDashboardAmount{}, detailed: detailed}
+		for _, view := range views {
+			work.labels[view.KeyIdentity] = fmt.Sprintf("Key #%d · %s", view.KeyIndex+1, view.KeyPreview)
+		}
+		if detailed {
+			work.seconds = map[channelKeyDashboardSecond]channelKeyDashboardAmount{}
+		}
+		// Rebuild on correction, deletion, low-ID late commit or requested edge
+		// detail. Without finance invalidation, periodically re-read retained facts.
+		// shortcut: finance revisions also advance during normal projection.
+		// Concurrent append plus an in-place correction may remain stale until
+		// this builtAt-based 10-minute rebuild; checked never extends that bound.
+		if previous != nil && source.PrefixCount == previous.count && (source.Revision == previous.source.Revision || source.LastID > previous.after) &&
+			previous.channelType == channel.Type && (!detailed || previous.detailed) && time.Since(previous.builtAt) < 10*time.Minute {
+			work.builtAt = previous.builtAt
+			work.count, work.after = previous.count, previous.after
+			for id, amount := range previous.amounts {
+				work.amounts[id] = amount
+			}
+			if detailed {
+				for second, amount := range previous.seconds {
+					work.seconds[second] = amount
+				}
+			}
+		}
+		channelKeyDashboardCache.Lock()
+		entry.working = work
+		channelKeyDashboardCache.Unlock()
+	}
+	// A slice contains at most 16 pages. Requeueing continues from its cursor;
+	// high-QPS hours are never truncated at a fixed total number of requests.
+	exhausted := false
+	for range 16 {
+		rows, err := model.ListChannelKeyDashboardPage(ctx, key.logs, key.channel, key.hour, work.after, work.source.LastID)
+		if err != nil {
+			return false, err
+		}
+		for i := range rows {
+			row := &rows[i]
+			identity, amount := channelKeyDashboardLog(row, work.channelType)
+			work.amounts[identity] = work.amounts[identity].add(amount)
+			if work.detailed {
+				second := channelKeyDashboardSecond{row.CreatedAt, identity}
+				work.seconds[second] = work.seconds[second].add(amount)
+			}
+			work.count++
+			work.after = row.Id
+		}
+		if len(work.amounts) > 2048 || len(work.seconds) > 100000 {
+			return false, errors.New("channel key dashboard capacity exceeded")
+		}
+		if len(rows) == 0 {
+			exhausted = true
+			break
+		}
+		if work.after >= work.source.LastID {
+			break
+		}
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+	}
+	channelKeyDashboardCache.Lock()
+	withinCapacity := channelKeyDashboardWithinCapacity()
+	if !withinCapacity {
+		entry.working = nil
+	}
+	channelKeyDashboardCache.Unlock()
+	if !withinCapacity {
+		return false, errors.New("channel key dashboard capacity exceeded")
+	}
+	if !exhausted && work.after < work.source.LastID {
+		return false, nil
+	}
+	latest, err := model.ReadChannelKeyDashboardSource(ctx, key.logs, key.channel, key.hour, work.after)
+	if err != nil {
+		return false, err
+	}
+	if work.count != work.source.Count || latest.PrefixCount != work.count {
+		channelKeyDashboardCache.Lock()
+		entry.working = nil
+		channelKeyDashboardCache.Unlock()
+		return false, nil
+	}
+	// Never discard a completed fixed watermark solely because the shared
+	// finance projector advanced. Retaining the source revision makes the next
+	// refresh rebuild a corrected stable source, without starving busy hours.
+	// Balance observations are small and separately paginated. Keep their exact
+	// sample times, including failures; do not interpolate missing observations.
+	work.balances = nil
+	var balanceChannel model.Channel
+	if err := key.main.WithContext(ctx).First(&balanceChannel, key.channel).Error; err != nil {
+		return false, err
+	}
+	var cursor int64
+	for {
+		rows, err := model.ListChannelKeyDashboardBalances(ctx, key.main, key.channel, key.hour, key.hour+3600, cursor)
+		if err != nil {
+			return false, err
+		}
+		for i := range rows {
+			if err := common.UnmarshalJsonStr(rows[i].KeyBalancesJSON, &rows[i].KeyBalances); err != nil && rows[i].KeyBalancesJSON != "" {
+				return false, err
+			}
+			rows[i].KeyBalancesJSON = ""
+		}
+		if err := model.PopulateChannelBalanceHistoryIdentities(&balanceChannel, rows); err != nil {
+			return false, err
+		}
+		work.balances = append(work.balances, rows...)
+		if len(work.balances) > 4096 {
+			return false, errors.New("channel balance dashboard capacity exceeded")
+		}
+		if len(rows) < 256 {
+			break
+		}
+		cursor = rows[len(rows)-1].ID
+	}
+	channelKeyDashboardCache.Lock()
+	defer channelKeyDashboardCache.Unlock()
+	// Never publish a non-detailed hour to satisfy a concurrently requested edge.
+	if entry.detailed && !work.detailed {
+		entry.working = nil
+		return false, nil
+	}
+	if !channelKeyDashboardWithinCapacity() {
+		entry.working = nil
+		return false, errors.New("channel key dashboard capacity exceeded")
+	}
+	entry.published, entry.working, entry.checked, entry.failed = work, nil, time.Now(), ""
+	return true, nil
+}
+
+func channelKeyDashboardWorker() {
+	for key := range channelKeyDashboardCache.jobs {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		done, err := refreshChannelKeyDashboardHour(ctx, key)
+		cancel()
+		channelKeyDashboardCache.Lock()
+		entry := channelKeyDashboardCache.entries[key]
+		entry.queued = false
+		if !channelKeyDashboardWithinCapacity() {
+			entry.working = nil
+			err = errors.New("channel key dashboard capacity exceeded")
+		}
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			// Preserve the cursor of already processed pages across IO timeouts.
+			select {
+			case channelKeyDashboardCache.jobs <- key:
+				entry.queued = true
+			default:
+			}
+		} else if err != nil {
+			entry.failed, entry.checked, entry.working = "channel_key_aggregation_failed", time.Now(), nil
+		} else if !done {
+			select {
+			case channelKeyDashboardCache.jobs <- key:
+				entry.queued = true
+			default:
+			}
+		}
+		channelKeyDashboardCache.Unlock()
+		// Yield between bounded slices; this worker must not monopolize database IO.
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func channelKeyDashboardHours(channelID int, from, to int64) (map[int64]*channelKeyDashboardHour, string) {
+	channelKeyDashboardCache.once.Do(func() { go channelKeyDashboardWorker() })
+	result := map[int64]*channelKeyDashboardHour{}
+	status := ""
+	channelKeyDashboardCache.Lock()
+	defer channelKeyDashboardCache.Unlock()
+	now := time.Now()
+	for key, entry := range channelKeyDashboardCache.entries {
+		if !entry.queued && now.Sub(entry.used) > 15*time.Minute {
+			delete(channelKeyDashboardCache.entries, key)
+			continue
+		}
+		if !entry.queued && entry.working == nil && entry.detailed && now.Sub(entry.detailUsed) > 2*time.Minute {
+			entry.detailed = false
+			if entry.published != nil {
+				copy := *entry.published
+				copy.seconds, copy.detailed = nil, false
+				entry.published = &copy
+			}
+		}
+	}
+	for hour := from - from%3600; hour <= (to-1)-(to-1)%3600; hour += 3600 {
+		key := channelKeyDashboardKey{model.DB, model.LOG_DB, channelID, hour}
+		entry := channelKeyDashboardCache.entries[key]
+		detailed := hour < from || hour+3600 > to
+		if entry == nil {
+			if len(channelKeyDashboardCache.entries) >= 1024 {
+				status = "channel_key_aggregation_failed"
+				continue
+			}
+			entry = &channelKeyDashboardEntry{}
+			channelKeyDashboardCache.entries[key] = entry
+		}
+		entry.used, entry.detailed = now, entry.detailed || detailed
+		if detailed {
+			entry.detailUsed = now
+		}
+		if !entry.queued && (entry.checked.IsZero() || now.Sub(entry.checked) >= time.Minute || (detailed && entry.published != nil && !entry.published.detailed)) {
+			select {
+			case channelKeyDashboardCache.jobs <- key:
+				entry.queued = true
+			default:
+			}
+		}
+		if entry.failed != "" {
+			status = entry.failed
+		}
+		if entry.published == nil || (detailed && !entry.published.detailed) {
+			if status == "" {
+				status = "channel_key_aggregation_pending"
+			}
+			continue
+		}
+		result[hour] = entry.published
+	}
+	return result, status
+}
+
+// QueryChannelKeyDashboard returns only cached management aggregates. Calling
+// it from SSE never scans logs or waits for the background projection.
+func QueryChannelKeyDashboard(query model.DashboardQuery) *model.DashboardQueryResult {
+	result := &model.DashboardQueryResult{From: query.From, To: query.To, Series: []model.DashboardSeries{}, Coverage: []model.DashboardCoverage{}}
+	points := 0
+	for _, target := range query.Queries {
+		if target.Hide {
+			continue
+		}
+		coverage := model.DashboardCoverage{RefID: target.RefID, Metric: target.Metric, Source: "channel_history", Status: "unavailable", Unit: "short", EffectiveIntervalMS: max(3600000, (query.IntervalMS+3599999)/3600000*3600000)}
+		if target.Metric != "channel_key_tokens" {
+			coverage.Unit = "currency:financial:¥"
+		}
+		if points >= 50000 || len(result.Series) >= 2048 {
+			coverage.Reason = "channel_key_aggregation_failed"
+			result.Coverage = append(result.Coverage, coverage)
+			continue
+		}
+		previousSeries := len(result.Series)
+		switch {
+		case len(target.Filters.Channels) != 1:
+			coverage.Reason = "channel_key_single_channel_required"
+		case target.GroupBy != "" || len(target.Filters.Users)+len(target.Filters.Models)+len(target.Filters.Groups)+len(target.Filters.Nodes) != 0:
+			coverage.Reason = "channel_key_scope_unsupported"
+		default:
+			from, to := (query.From+999)/1000, (query.To+999)/1000
+			if from >= to {
+				coverage.Status, coverage.Reason = "partial", "channel_key_recorded_usage"
+				result.Coverage = append(result.Coverage, coverage)
+				continue
+			}
+			hours, reason := channelKeyDashboardHours(target.Filters.Channels[0], from, to)
+			coverage.Reason = reason
+			if reason == "" {
+				coverage.Status, coverage.Reason = "partial", "channel_key_recorded_usage"
+				coverage.ObservedFrom, coverage.ObservedUntil = max(query.From, from*1000), query.To
+				if target.Metric == "channel_account_balance_decrease" {
+					series := channelKeyDashboardBalances(query, target, hours, &coverage)
+					result.Series = append(result.Series, series...)
+				} else {
+					series := channelKeyDashboardSeries(query, target, hours, &coverage)
+					result.Series = append(result.Series, series...)
+				}
+			}
+		}
+		result.Coverage = append(result.Coverage, coverage)
+		for _, series := range result.Series[previousSeries:] {
+			points += len(series.Points)
+		}
+	}
+	return result
+}
+
+func channelKeyDashboardSeries(query model.DashboardQuery, target model.DashboardTarget, hours map[int64]*channelKeyDashboardHour, coverage *model.DashboardCoverage) []model.DashboardSeries {
+	labels := map[string]string{}
+	buckets := map[string]map[int64]channelKeyDashboardAmount{}
+	from, to := (query.From+999)/1000, (query.To+999)/1000
+	step := coverage.EffectiveIntervalMS / 1000
+	officialSupported := true
+	identitiesInRange := map[string]bool{}
+	for _, data := range hours {
+		for id := range data.amounts {
+			identitiesInRange[id] = true
+		}
+		for id := range data.labels {
+			identitiesInRange[id] = true
+		}
+	}
+	step = max(step, ((to-from)*int64(max(1, len(identitiesInRange)))+16000*3600-1)/(16000*3600)*3600)
+	coverage.EffectiveIntervalMS = step * 1000
+	ordered := make([]int64, 0, len(hours))
+	for hour := range hours {
+		ordered = append(ordered, hour)
+	}
+	slices.Sort(ordered)
+	for _, hour := range ordered {
+		data := hours[hour]
+		for key, label := range data.labels {
+			labels[key] = label
+		}
+		officialSupported = officialSupported && data.channelType == constant.ChannelTypeDeepSeek
+		amounts := data.amounts
+		if hour < from || hour+3600 > to {
+			amounts = map[string]channelKeyDashboardAmount{}
+			for second, amount := range data.seconds {
+				if second.at >= from && second.at < to {
+					amounts[second.key] = amounts[second.key].add(amount)
+				}
+			}
+		}
+		for key, amount := range amounts {
+			if buckets[key] == nil {
+				buckets[key] = map[int64]channelKeyDashboardAmount{}
+			}
+			bucket := max(from, hour-hour%step)
+			buckets[key][bucket] = buckets[key][bucket].add(amount)
+		}
+		if target.Metric == "channel_key_official_cost" {
+			coverage.Reason = "channel_key_official_reference"
+			if data.channelType != constant.ChannelTypeDeepSeek {
+				coverage.Reason = "channel_key_official_price_unavailable"
+			}
+		}
+	}
+	for key := range labels {
+		if buckets[key] == nil {
+			buckets[key] = map[int64]channelKeyDashboardAmount{}
+		}
+	}
+	identities := make([]string, 0, len(buckets))
+	for id := range buckets {
+		identities = append(identities, id)
+	}
+	slices.Sort(identities)
+	series := make([]model.DashboardSeries, 0, len(identities))
+	for _, id := range identities {
+		label := labels[id]
+		if label == "" {
+			label = "Unknown key"
+			coverage.Reason = "channel_key_identity_unknown"
+		}
+		item := model.DashboardSeries{RefID: target.RefID, Metric: target.Metric, Labels: map[string]string{"key": label, "key_identity": id}, Points: []model.DashboardPoint{}}
+		for bucket := from - from%step; bucket < to; bucket += step {
+			at := max(from, bucket)
+			amount := buckets[id][at]
+			value, unknown := amount.tokens, amount.unknownTokens
+			if target.Metric == "channel_key_official_cost" {
+				value, unknown = amount.cost, amount.unknownCost
+			}
+			if target.Metric == "channel_key_official_cost" && !officialSupported {
+				unknown = 1
+			}
+			point := model.DashboardPoint{Ts: at * 1000}
+			if unknown == 0 {
+				point.Value = &value
+			} else if target.Metric == "channel_key_official_cost" {
+				coverage.Reason = "channel_key_official_price_unavailable"
+			}
+			item.Points = append(item.Points, point)
+		}
+		series = append(series, item)
+	}
+	return series
+}
+
+func channelKeyDashboardBalances(query model.DashboardQuery, target model.DashboardTarget, hours map[int64]*channelKeyDashboardHour, coverage *model.DashboardCoverage) []model.DashboardSeries {
+	coverage.Source, coverage.Reason = "channel_history", "channel_balance_shared_inference"
+	var samples []model.ChannelBalanceSample
+	for _, data := range hours {
+		samples = append(samples, data.balances...)
+	}
+	slices.SortFunc(samples, func(a, b model.ChannelBalanceSample) int {
+		if a.CheckedAt < b.CheckedAt {
+			return -1
+		}
+		if a.CheckedAt > b.CheckedAt {
+			return 1
+		}
+		if a.ID < b.ID {
+			return -1
+		}
+		if a.ID > b.ID {
+			return 1
+		}
+		return 0
+	})
+	type observation struct {
+		balance      decimal.Decimal
+		currency     string
+		at, sampleID int64
+	}
+	previous := map[string]observation{}
+	previousConfiguration := ""
+	values := map[string]map[int64]float64{}
+	labels := map[string]string{}
+	from, to, step := (query.From+999)/1000, (query.To+999)/1000, coverage.EffectiveIntervalMS/1000
+	coverage.ObservedFrom, coverage.ObservedUntil = 0, 0
+	for _, sample := range samples {
+		if sample.ConfigurationHash != previousConfiguration {
+			previous = map[string]observation{}
+		}
+		previousConfiguration = sample.ConfigurationHash
+		type interval struct {
+			decrease  decimal.Decimal
+			ids       []string
+			names     []string
+			at, start int64
+			currency  string
+		}
+		intervals := map[string]*interval{}
+		current := map[string]observation{}
+		for _, reading := range sample.KeyBalances {
+			id := reading.HistoryIdentity
+			if id == "" {
+				continue
+			}
+			if _, duplicate := current[id]; duplicate {
+				continue
+			}
+			point, valid := dailyWeightBalancePoint(reading, sample, false)
+			if !valid {
+				continue
+			}
+			amount, err := decimal.NewFromString(point.amount)
+			if err != nil {
+				continue
+			}
+			at := point.at
+			if at >= to {
+				continue
+			}
+			now := observation{balance: amount, currency: reading.RawCurrency, at: at, sampleID: sample.ID}
+			current[id] = now
+			before, exists := previous[id]
+			if !exists || before.at < from || before.at >= now.at || before.currency != now.currency || now.balance.GreaterThan(before.balance) {
+				continue
+			}
+			// Compare the same collection rounds: sequential Key lookups may
+			// cross a second boundary. Equal native balances remain only the
+			// user's shared-account heuristic, not a provider-confirmed identity.
+			group := fmt.Sprintf("%s/%d/%d/%s/%s", now.currency, before.sampleID, now.sampleID, before.balance.String(), now.balance.String())
+			entry := intervals[group]
+			if entry == nil {
+				entry = &interval{decrease: before.balance.Sub(now.balance), at: now.at, start: before.at, currency: now.currency}
+				intervals[group] = entry
+			}
+			entry.start, entry.at = min(entry.start, before.at), max(entry.at, now.at)
+			entry.ids = append(entry.ids, id)
+			entry.names = append(entry.names, fmt.Sprintf("Key #%d", reading.Index+1))
+		}
+		previous = current // failures, removed keys and missing readings break continuity
+		for _, entry := range intervals {
+			decrease := entry.decrease
+			if entry.currency == "USD" {
+				rate := operation_setting.USDExchangeRate
+				if rate <= 0 || math.IsNaN(rate) || math.IsInf(rate, 0) {
+					continue
+				}
+				decrease = decrease.Mul(decimal.NewFromFloat(rate))
+			}
+			amount := decrease.InexactFloat64()
+			if math.IsNaN(amount) || math.IsInf(amount, 0) {
+				continue
+			}
+			if coverage.ObservedFrom == 0 || entry.start*1000 < coverage.ObservedFrom {
+				coverage.ObservedFrom = entry.start * 1000
+			}
+			coverage.ObservedUntil = max(coverage.ObservedUntil, entry.at*1000)
+			slices.Sort(entry.ids)
+			slices.Sort(entry.names)
+			hash := sha256.Sum256([]byte(strings.Join(entry.ids, "/")))
+			id := hex.EncodeToString(hash[:])
+			labels[id] = strings.Join(entry.names, " / ")
+			if values[id] == nil {
+				values[id] = map[int64]float64{}
+			}
+			values[id][max(from, entry.at-entry.at%step)] += amount
+		}
+	}
+	ids := make([]string, 0, len(values))
+	for id := range values {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	if len(ids) > 2048 {
+		coverage.Status, coverage.Reason = "unavailable", "channel_key_aggregation_failed"
+		return nil
+	}
+	if int64(len(ids))*((to-from+step-1)/step) > 16000 {
+		coverage.Status, coverage.Reason = "unavailable", "channel_key_aggregation_failed"
+		coverage.ObservedFrom, coverage.ObservedUntil = 0, 0
+		return nil
+	}
+	result := make([]model.DashboardSeries, 0, len(ids))
+	for _, id := range ids {
+		item := model.DashboardSeries{RefID: target.RefID, Metric: target.Metric, Labels: map[string]string{"account": labels[id], "account_identity": id, "currency": "CNY"}, Points: []model.DashboardPoint{}}
+		for bucket := from - from%step; bucket < to; bucket += step {
+			at := max(from, bucket)
+			point := model.DashboardPoint{Ts: at * 1000}
+			if value, exists := values[id][at]; exists {
+				point.Value = &value
+			}
+			item.Points = append(item.Points, point)
+		}
+		result = append(result, item)
+	}
+	if len(result) == 0 {
+		coverage.Status, coverage.Reason = "unavailable", "channel_balance_observations_missing"
+	}
+	return result
+}

@@ -173,9 +173,10 @@ func QueryDashboardDataWithBusiness(ctx context.Context, query DashboardQuery, b
 	rowCount, pointCount := 0, 0
 	for _, target := range query.Queries {
 		provided, hasBusiness := business[target.RefID]
+		_, _, tokenMetric := DashboardRequestTokenMetric(target.Metric)
 		// Final relay health observations intentionally exclude business rejections.
 		// Request totals and success rate therefore retain their existing log basis.
-		if !target.Hide && slices.Contains([]string{"avg_latency_ms", "p95_latency_ms", "avg_ttft_ms", "avg_tps", "active_requests", "peak_concurrency"}, target.Metric) {
+		if !target.Hide && (tokenMetric || slices.Contains([]string{"avg_latency_ms", "p95_latency_ms", "avg_ttft_ms", "avg_tps", "active_requests", "peak_concurrency"}, target.Metric)) {
 			filters, err := common.Marshal(target.Filters)
 			if err != nil {
 				return nil, err
@@ -189,7 +190,7 @@ func QueryDashboardDataWithBusiness(ctx context.Context, query DashboardQuery, b
 				}
 				observationsByQuery[key] = data
 			}
-			if len(data.groups) > 0 {
+			if len(data.groups) > 0 || tokenMetric {
 				series, coverage := dashboardObservationSeries(query, target, baseStep, data)
 				for _, item := range series {
 					pointCount += len(item.Points)

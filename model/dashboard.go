@@ -135,6 +135,11 @@ var dashboardMetrics = []string{
 	"cache_read_tokens", "cache_creation_tokens", "avg_latency_ms", "p95_latency_ms",
 	"avg_ttft_ms", "avg_tps", "success_rate", "peak_concurrency", "active_requests",
 	"rpm", "tpm", "qps",
+	"input_tokens_mean", "input_tokens_p95", "input_tokens_p99",
+	"output_tokens_mean", "output_tokens_p95", "output_tokens_p99",
+	"cache_read_tokens_mean", "cache_read_tokens_p95", "cache_read_tokens_p99",
+	"cache_write_tokens_mean", "cache_write_tokens_p95", "cache_write_tokens_p99",
+	"channel_key_tokens", "channel_key_official_cost", "channel_account_balance_decrease",
 }
 
 // Shared layouts with concrete node settings have the same Root boundary as

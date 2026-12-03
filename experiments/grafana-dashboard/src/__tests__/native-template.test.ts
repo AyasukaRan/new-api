@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { dateTime } from "@grafana/data";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { I18nextProvider } from "react-i18next";
 import {
   CustomVariable,
   EmbeddedScene,
@@ -8,17 +11,22 @@ import {
   SafeSerializableSceneObject,
   SceneFlexLayout,
   SceneGridItem,
+  SceneQueryRunner,
   SceneTimeRange,
   SceneVariableSet,
   VizPanel,
 } from "@grafana/scenes";
 import { SceneTemplateService } from "../adapters/scene-template";
 import { getPanelQueryRunner } from "../adapters/serialization";
-import { createDashboard, createPanel } from "../dashboard-config";
+import { channelKeyMetricNames, createDashboard, createPanel } from "../dashboard-config";
 import { HostDashboard } from "../host-dashboard";
+import { PanelDataQueriesTab } from "../adapters/query-tab";
+import { ROLE } from "@/lib/roles";
+import { useAuthStore } from "@/stores/auth-store";
 import i18n from "i18next";
 
 vi.hoisted(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   // jsdom lacks viewport APIs used by Scenes at module load; no Scene or interpolation code is mocked.
   vi.stubGlobal(
     "IntersectionObserver",
@@ -81,6 +89,26 @@ describe("native editor template adapter", () => {
         grid: { x: 12, y: 4, w: 12, h: 9 },
       },
       { type: "table", metrics: ["tokens"], grid: { x: 0, y: 13, w: 24, h: 9 } },
+      {
+        type: "timeseries",
+        metrics: ["input_tokens_mean", "input_tokens_p95", "input_tokens_p99"],
+        grid: { x: 0, y: 22, w: 12, h: 8 },
+      },
+      {
+        type: "timeseries",
+        metrics: ["output_tokens_mean", "output_tokens_p95", "output_tokens_p99"],
+        grid: { x: 12, y: 22, w: 12, h: 8 },
+      },
+      {
+        type: "timeseries",
+        metrics: ["cache_read_tokens_mean", "cache_read_tokens_p95", "cache_read_tokens_p99"],
+        grid: { x: 0, y: 30, w: 12, h: 8 },
+      },
+      {
+        type: "timeseries",
+        metrics: ["cache_write_tokens_mean", "cache_write_tokens_p95", "cache_write_tokens_p99"],
+        grid: { x: 12, y: 30, w: 12, h: 8 },
+      },
     ]);
     for (const panel of document.panels.slice(0, 3)) {
       expect(panel.options).toMatchObject({ reduceOptions: { calcs: ["sum"], values: false } });
@@ -90,6 +118,11 @@ describe("native editor template adapter", () => {
       expect(panel.targets[0].groupBy).toBe("model");
       expect(panel.targets[0].filters).toBeUndefined();
     }
+    for (const panel of document.panels.slice(6)) {
+      expect(panel.fieldConfig.defaults.unit).toBe("count:tokens/request");
+      expect(panel.options).not.toHaveProperty("reduceOptions");
+      expect(panel.targets.every((target) => !target.groupBy && !target.filters)).toBe(true);
+    }
     const model = new HostDashboard(
       { revision: 0, dashboard: document },
       { save: vi.fn(), load: vi.fn() },
@@ -97,6 +130,102 @@ describe("native editor template adapter", () => {
     expect(
       model.serialize().panels.map(({ type, targets, gridPos }) => ({ type, targets, gridPos })),
     ).toEqual(document.panels.map(({ type, targets, gridPos }) => ({ type, targets, gridPos })));
+  });
+
+  it("adds channel key panels only with channel read permission and leaves channel selection to the viewer", () => {
+    const withoutPermission = createDashboard("Dashboard");
+    const metrics = withoutPermission.panels
+      .flatMap((panel) => panel.targets)
+      .map((target) => target.metric);
+    for (const metric of channelKeyMetricNames) expect(metrics).not.toContain(metric);
+    const panels = createDashboard("Dashboard", true).panels.slice(10);
+    expect(
+      panels.map((panel) => ({
+        type: panel.type,
+        metric: panel.targets[0].metric,
+        grid: panel.gridPos,
+      })),
+    ).toEqual([
+      { type: "timeseries", metric: "channel_key_tokens", grid: { x: 0, y: 38, w: 12, h: 8 } },
+      {
+        type: "timeseries",
+        metric: "channel_key_official_cost",
+        grid: { x: 12, y: 38, w: 12, h: 8 },
+      },
+      {
+        type: "timeseries",
+        metric: "channel_account_balance_decrease",
+        grid: { x: 0, y: 46, w: 24, h: 8 },
+      },
+    ]);
+    for (const panel of panels) {
+      expect(panel.targets[0].groupBy).toBeUndefined();
+      expect(panel.targets[0].filters).toBeUndefined();
+      expect(panel.fieldConfig.defaults.unit).toBeUndefined();
+      expect(panel.fieldConfig.defaults.custom).toMatchObject({
+        drawStyle: "bars",
+        stacking: { mode: "normal", group: "A" },
+        spanNulls: false,
+      });
+      expect(panel.options.legend).toEqual({
+        showLegend: true,
+        displayMode: "table",
+        placement: "bottom",
+        calcs: ["sum"],
+      });
+    }
+  });
+
+  it("hides unavailable channel metrics in the editor but preserves a saved selection as disabled", async () => {
+    const translations = i18n.createInstance();
+    await translations.init({ lng: "en", resources: { en: { translation: {} } } });
+    const previous = useAuthStore.getState().auth.user;
+    const user = { id: 2, username: "admin", email: "", role: ROLE.ADMIN };
+    const panel = new VizPanel({
+      pluginId: "timeseries",
+      title: "Key usage",
+      $data: new SceneQueryRunner({
+        datasource: { type: "new-api", uid: "new-api" },
+        queries: [{ refId: "A", metric: "channel_key_tokens" }],
+        runQueriesMode: "manual",
+      }),
+    });
+    const model = new PanelDataQueriesTab({ panelRef: panel.getRef() });
+    const element = document.createElement("div");
+    document.body.append(element);
+    const root = createRoot(element);
+    try {
+      useAuthStore
+        .getState()
+        .auth.setUser({ ...user, permissions: { admin_permissions: { channel: { read: true } } } });
+      await act(async () =>
+        root.render(
+          createElement(
+            I18nextProvider,
+            { i18n: translations },
+            createElement(PanelDataQueriesTab.Component, { model }),
+          ),
+        ),
+      );
+      for (const metric of channelKeyMetricNames) {
+        expect(
+          element.querySelector<HTMLOptionElement>(`option[value="${metric}"]`)?.disabled,
+        ).toBe(false);
+      }
+      expect(
+        element.querySelector<HTMLSelectElement>('select[aria-label="A Group by"]')?.disabled,
+      ).toBe(true);
+      await act(async () => useAuthStore.getState().auth.setUser(user));
+      expect(
+        element.querySelector<HTMLOptionElement>('option[value="channel_key_tokens"]')?.disabled,
+      ).toBe(true);
+      expect(element.querySelector('option[value="channel_key_official_cost"]')).toBeNull();
+      expect(element.querySelector('option[value="channel_account_balance_decrease"]')).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+      useAuthStore.getState().auth.setUser(previous);
+    }
   });
 
   it("adopts a saved Table through native migration and persists the result without migrating it twice", async () => {

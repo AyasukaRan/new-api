@@ -23,6 +23,7 @@ type dashboardCompleted struct {
 	dimension dashboardDimension
 	sample    Sample
 	at        int64
+	tokens    relaycommon.PerformanceTokenUsage
 }
 type dashboardSecondKey struct {
 	dimension dashboardDimension
@@ -32,6 +33,7 @@ type dashboardSecond struct {
 	row    model.DashboardObservation
 	hist   latencyHistogram
 	sealed bool
+	tokens *model.DashboardTokenDistribution
 }
 
 // Like the home live collector, sealed buckets are immutable and histograms are
@@ -100,7 +102,7 @@ func BeginDashboardObservation(info *relaycommon.RelayInfo, username string) fun
 			if sample.HasTtft {
 				sample.GenerationMs = max(int64(0), sample.LatencyMs-sample.TtftMs)
 			}
-			observer.Record(username, sample, time.Now())
+			observer.Record(username, sample, time.Now(), final.PerformanceTokenUsage)
 		})
 	}
 }
@@ -123,12 +125,22 @@ func (observer *DashboardObserver) Begin(user, modelName, group string, channel 
 	return sync.OnceFunc(func() { observer.activeMu.Lock(); observer.active[dimension]--; observer.activeMu.Unlock() })
 }
 
-func (observer *DashboardObserver) Record(user string, sample Sample, at time.Time) {
+func (observer *DashboardObserver) Record(user string, sample Sample, at time.Time, tokens ...relaycommon.PerformanceTokenUsage) {
 	if len(user) > 128 || len(sample.Model) > 128 || len(sample.Group) > 64 || sample.ChannelID < 0 || sample.LatencyMs < 0 || sample.LatencyMs > 7*24*3600*1000 || sample.OutputTokens < 0 || sample.OutputTokens > math.MaxInt32 || sample.GenerationMs < 0 || sample.GenerationMs > sample.LatencyMs {
 		observer.dropped.Add(1)
 		return
 	}
 	event := dashboardCompleted{dimension: dashboardDimension{user: user, model: sample.Model, group: sample.Group, channel: sample.ChannelID}, sample: sample, at: at.Unix()}
+	if len(tokens) > 0 && tokens[0].Recorded {
+		usage := tokens[0]
+		for _, count := range [...]int64{usage.Input, usage.Output, usage.CacheRead, usage.CacheWrite} {
+			if count < 0 || count > math.MaxInt32 {
+				observer.dropped.Add(1)
+				return
+			}
+		}
+		event.tokens = usage
+	}
 	select {
 	case observer.queue <- event:
 	default:
@@ -175,6 +187,12 @@ func (observer *DashboardObserver) Collect(ctx context.Context, now time.Time) e
 				bucket.row.Errors++
 			}
 			bucket.row.LatencySumMS += sample.LatencyMs
+			if usage := event.tokens; usage.Recorded {
+				if bucket.tokens == nil {
+					bucket.tokens = &model.DashboardTokenDistribution{}
+				}
+				bucket.tokens.Observe([4]int64{usage.Input, usage.Output, usage.CacheRead, usage.CacheWrite})
+			}
 			if sample.HasTtft && sample.TtftMs >= 0 && sample.TtftMs <= sample.LatencyMs {
 				bucket.row.TtftCount++
 				bucket.row.TtftSumMS += sample.TtftMs
@@ -227,7 +245,11 @@ drained:
 		for _, duration := range slices.Sorted(maps.Keys(bucket.hist)) {
 			histogram = append(histogram, [2]int64{duration, bucket.hist[duration]})
 		}
-		encoded, err := common.Marshal(histogram)
+		var payload any = histogram
+		if bucket.tokens != nil {
+			payload = model.DashboardObservationHistogram{Version: 1, Latency: histogram, Tokens: bucket.tokens}
+		}
+		encoded, err := common.Marshal(payload)
 		if err != nil {
 			return err
 		}

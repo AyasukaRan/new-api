@@ -13,6 +13,7 @@ import { ErrorState } from "@/components/error-state";
 import { LoadingState } from "@/components/loading-state";
 import { useTheme } from "@/context/theme-provider";
 import { resolveAuthentication } from "@/lib/auth-session";
+import { hasPermission } from "@/lib/admin-permissions";
 import { handleServerError } from "@/lib/handle-server-error";
 import { getServerErrorMessage } from "@/lib/server-error-message";
 import { ROLE } from "@/lib/roles";
@@ -148,7 +149,12 @@ export default function NativeDashboard() {
           loadDashboard(controller.signal),
         ]);
         if (controller.signal.aborted) return;
-        const dashboard = envelope.dashboard ?? createDashboard(i18n.t("Dashboard"));
+        const dashboard =
+          envelope.dashboard ??
+          createDashboard(
+            i18n.t("Dashboard"),
+            hasPermission(useAuthStore.getState().auth.user, "channel", "read"),
+          );
         setResult({
           identity,
           model: new HostDashboard(

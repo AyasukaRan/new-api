@@ -549,6 +549,7 @@ class RollingReleaseTests(unittest.TestCase):
                 if observability_mode:
                     observability_path = root / 'observability.env'
                     observability_values = {'METRICS_TOKEN': 'new-token-' * 4,
+                                            'DASHBOARD_OBSERVATIONS_ENABLED': 'true',
                                             'GRAFANA_UPSTREAM_URL': 'http://new-api-ran-grafana:3000',
                                             'PROMETHEUS_QUERY_URL': 'http://new-api-ran-prometheus:9090'}
                     observability_path.write_text(''.join(name + '=' + value + '\n'
@@ -591,8 +592,10 @@ class RollingReleaseTests(unittest.TestCase):
                     self.assertEqual(saved.get(key), 'true' if enabled else existing)
                     self.assertEqual(saved.get('SATELLITE_SYNC_NODES'), sync_value if sync_mode else None)
                     self.assertEqual(saved.get('DASHBOARD_CONFIG_READ_ONLY'), 'true' if container_name == release.BRIDGE else None)
+                    self.assertEqual(saved.get('DASHBOARD_OBSERVATIONS_ENABLED'),
+                                     'false' if container_name == release.BRIDGE else observability_values.get('DASHBOARD_OBSERVATIONS_ENABLED'))
                     for name, value in observability_values.items():
-                        self.assertEqual(saved[name], value)
+                        self.assertEqual(saved[name], 'false' if name == 'DASHBOARD_OBSERVATIONS_ENABLED' and container_name == release.BRIDGE else value)
                     candidate = copy.deepcopy(old)
                     candidate['Image'] = 'new'
                     candidate['Config']['Env'] = saved

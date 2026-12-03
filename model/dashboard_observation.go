@@ -1,6 +1,7 @@
 package model
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -51,6 +52,94 @@ type DashboardObservationCheckpoint struct {
 	GapSince   int64
 }
 
+// These are the same finite bounds used by the request-token Prometheus histogram.
+var DashboardTokenBounds = [...]int64{0, 1, 8, 32, 128, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 98304, 131072, 196608, 262144, 393216, 524288, 786432, 1048576, 1572864, 2097152, 4194304, 8388608, 16777216, 2147483647}
+
+// Counts are disjoint buckets, so node/time aggregation preserves the request
+// distribution. Sums remain exact; only quantiles use bucket interpolation.
+type DashboardTokenDistribution struct {
+	Count   int64                               `json:"count"`
+	Sum     [4]int64                            `json:"sum"`
+	Buckets [4][len(DashboardTokenBounds)]int64 `json:"buckets"`
+}
+
+// Version 1 extends the existing JSON column; old latency-array rows remain readable.
+type DashboardObservationHistogram struct {
+	Version int                         `json:"version"`
+	Latency [][2]int64                  `json:"latency"`
+	Tokens  *DashboardTokenDistribution `json:"tokens,omitempty"`
+}
+
+func (distribution *DashboardTokenDistribution) Observe(values [4]int64) {
+	distribution.Count++
+	for kind, value := range values {
+		distribution.Sum[kind] += value
+		index, _ := slices.BinarySearch(DashboardTokenBounds[:], value)
+		distribution.Buckets[kind][index]++
+	}
+}
+
+func (distribution *DashboardTokenDistribution) Merge(other *DashboardTokenDistribution) error {
+	if other.Count < 0 || distribution.Count > math.MaxInt64-other.Count {
+		return ErrDashboardInvalid
+	}
+	distribution.Count += other.Count
+	for kind := range distribution.Sum {
+		if other.Sum[kind] < 0 || distribution.Sum[kind] > math.MaxInt64-other.Sum[kind] {
+			return ErrDashboardInvalid
+		}
+		distribution.Sum[kind] += other.Sum[kind]
+		for index, count := range other.Buckets[kind] {
+			if count < 0 || distribution.Buckets[kind][index] > math.MaxInt64-count {
+				return ErrDashboardInvalid
+			}
+			distribution.Buckets[kind][index] += count
+		}
+	}
+	return nil
+}
+
+func (distribution *DashboardTokenDistribution) Quantile(kind int, quantile float64) float64 {
+	rank := quantile * float64(distribution.Count)
+	previous := int64(0)
+	for index, count := range distribution.Buckets[kind] {
+		if rank <= float64(count) && count > 0 {
+			if index == 0 {
+				return 0
+			}
+			return float64(previous) + float64(DashboardTokenBounds[index]-previous)*rank/float64(count)
+		}
+		rank -= float64(count)
+		previous = DashboardTokenBounds[index]
+	}
+	return float64(previous)
+}
+
+func decodeDashboardHistogram(encoded []byte) (DashboardObservationHistogram, error) {
+	histogram := DashboardObservationHistogram{}
+	encoded = bytes.TrimSpace(encoded)
+	if len(encoded) == 0 || bytes.Equal(encoded, []byte("null")) {
+		return histogram, nil
+	}
+	if encoded[0] == '[' {
+		err := common.Unmarshal(encoded, &histogram.Latency)
+		return histogram, err
+	}
+	if common.Unmarshal(encoded, &histogram) != nil || histogram.Version != 1 {
+		return histogram, ErrDashboardInvalid
+	}
+	return histogram, nil
+}
+
+func DashboardRequestTokenMetric(metric string) (kind int, statistic string, found bool) {
+	prefix, statistic, ok := strings.Cut(metric, "_tokens_")
+	if !ok || !slices.Contains([]string{"mean", "p95", "p99"}, statistic) {
+		return 0, "", false
+	}
+	kind = slices.Index([]string{"input", "output", "cache_read", "cache_write"}, prefix)
+	return kind, statistic, kind >= 0
+}
+
 func DashboardObservationKey(row DashboardObservation) string {
 	encoded, _ := common.Marshal([]any{row.NodeName, row.Instance, row.Ts, row.Username, row.ModelName, row.UseGroup, row.ChannelID})
 	return fmt.Sprintf("%x", sha256.Sum256(encoded))
@@ -60,25 +149,48 @@ func validDashboardObservation(row DashboardObservation, node string) bool {
 	if node == "" || row.NodeName != node || len(node) > 128 || row.OriginKey != DashboardObservationKey(row) || len(row.Instance) == 0 || len(row.Instance) > 64 || row.Ts <= 0 || row.Ts > time.Now().Add(time.Minute).Unix() || len(row.Username) > 128 || len(row.ModelName) > 128 || len(row.UseGroup) > 64 || row.ChannelID < 0 || row.Requests < 0 || row.Errors < 0 || row.Errors > row.Requests || row.Requests > 1_000_000 || row.Active < 0 || row.Active > 1_000_000 || row.Dropped < 0 || row.Dropped > math.MaxInt32 || row.LatencySumMS < 0 || row.TtftSumMS < 0 || row.TtftCount < 0 || row.TtftCount > row.Requests || row.OutputTokens < 0 || row.GenerationMS < 0 || len(row.Histogram) > 8192 {
 		return false
 	}
-	var histogram [][2]int64
-	if len(row.Histogram) > 0 && common.Unmarshal(row.Histogram, &histogram) != nil {
+	histogram, err := decodeDashboardHistogram(row.Histogram)
+	if err != nil {
 		return false
 	}
-	if len(histogram) > 256 {
+	if len(histogram.Latency) > 256 {
 		return false
 	}
 	if row.LatencySumMS > row.Requests*7*24*3600*1000 || row.TtftSumMS > row.LatencySumMS || row.GenerationMS > row.LatencySumMS || row.OutputTokens > row.Requests*math.MaxInt32 {
 		return false
 	}
 	count, previous := int64(0), int64(-1)
-	for _, pair := range histogram {
+	for _, pair := range histogram.Latency {
 		if pair[0] < 0 || pair[0] <= previous || pair[0] > 7*24*3600*1000 || pair[1] <= 0 || pair[1] > row.Requests-count {
 			return false
 		}
 		count += pair[1]
 		previous = pair[0]
 	}
-	return row.HistogramLimited || count == row.Requests
+	if !row.HistogramLimited && count != row.Requests {
+		return false
+	}
+	if tokens := histogram.Tokens; tokens != nil {
+		if tokens.Count < 0 || tokens.Count > row.Requests {
+			return false
+		}
+		for kind, sum := range tokens.Sum {
+			if sum < 0 || sum > tokens.Count*math.MaxInt32 {
+				return false
+			}
+			count := int64(0)
+			for _, value := range tokens.Buckets[kind] {
+				if value < 0 || value > tokens.Count-count {
+					return false
+				}
+				count += value
+			}
+			if count != tokens.Count {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func SaveDashboardObservations(ctx context.Context, node string, rows []DashboardObservation) error {
@@ -205,6 +317,7 @@ type dashboardObservationAggregate struct {
 	hist                                                           map[int64]int64
 	histLimited                                                    bool
 	active                                                         map[int64]int64
+	tokens                                                         *DashboardTokenDistribution
 }
 
 type dashboardObservationData struct {
@@ -382,16 +495,24 @@ func queryDashboardObservationData(ctx context.Context, query DashboardQuery, ta
 			}
 			bucket.active[row.Ts] += row.Active
 			bucket.histLimited = bucket.histLimited || row.HistogramLimited
-			var histogram [][2]int64
-			if common.Unmarshal(row.Histogram, &histogram) != nil && len(row.Histogram) > 0 {
+			histogram, decodeErr := decodeDashboardHistogram(row.Histogram)
+			if decodeErr != nil {
 				return ErrDashboardInvalid
 			}
-			for _, pair := range histogram {
+			for _, pair := range histogram.Latency {
 				if len(bucket.hist) >= 16384 && bucket.hist[pair[0]] == 0 {
 					bucket.histLimited = true
 					continue
 				}
 				bucket.hist[pair[0]] += pair[1]
+			}
+			if histogram.Tokens != nil {
+				if bucket.tokens == nil {
+					bucket.tokens = &DashboardTokenDistribution{}
+				}
+				if err := bucket.tokens.Merge(histogram.Tokens); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -420,6 +541,11 @@ func queryDashboardObservationData(ctx context.Context, query DashboardQuery, ta
 
 func dashboardObservationSeries(query DashboardQuery, target DashboardTarget, step int64, data *dashboardObservationData) ([]DashboardSeries, DashboardCoverage) {
 	coverage := DashboardCoverage{RefID: target.RefID, Metric: target.Metric, Source: "request_observations", Status: "partial", Reason: "observed_since_collection_started", EffectiveIntervalMS: step * 1000, Unit: "short", ObservedFrom: data.observedFrom, ObservedUntil: data.observedUntil}
+	tokenKind, tokenStatistic, tokenMetric := DashboardRequestTokenMetric(target.Metric)
+	if tokenMetric {
+		coverage.Unit = "count:tokens/request"
+		coverage.Reason = "reported_request_token_usage"
+	}
 	if slices.Contains([]string{"avg_latency_ms", "avg_ttft_ms", "p95_latency_ms"}, target.Metric) {
 		coverage.Unit = "ms"
 	}
@@ -529,6 +655,19 @@ func dashboardObservationSeries(query DashboardQuery, target DashboardTarget, st
 				}
 			default:
 				known = false
+			}
+			if tokenMetric {
+				known = bucket.tokens != nil && bucket.tokens.Count > 0
+				if known {
+					switch tokenStatistic {
+					case "mean":
+						number = float64(bucket.tokens.Sum[tokenKind]) / float64(bucket.tokens.Count)
+					case "p95":
+						number = bucket.tokens.Quantile(tokenKind, .95)
+					case "p99":
+						number = bucket.tokens.Quantile(tokenKind, .99)
+					}
+				}
 			}
 			if known && completeBucket && !math.IsNaN(number) && !math.IsInf(number, 0) {
 				value = &number
