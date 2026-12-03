@@ -241,6 +241,13 @@ func pendingSatelliteLogEvents(ctx context.Context, limit, maxBytes int, priorit
 	canonicalBytes := 0
 	wireEnabled := slices.Contains(kinds, "trace") && satelliteTraceWireBatchEnabled()
 	attached := make(map[satelliteTraceWireChunkKey]bool)
+	payloadLength := ""
+	switch {
+	case common.UsingLogDatabase(common.DatabaseTypeSQLite):
+		payloadLength = "length(CAST(payload AS BLOB))"
+	case common.UsingLogDatabase(common.DatabaseTypeMySQL), common.UsingLogDatabase(common.DatabaseTypePostgreSQL):
+		payloadLength = "octet_length(payload)"
+	}
 	for group, candidates := range [][]int64{priorityIDs, ids} {
 		budget, count := maxBytes, limit
 		if group == 0 && len(ids) > 0 && limit > 1 {
@@ -248,16 +255,44 @@ func pendingSatelliteLogEvents(ctx context.Context, limit, maxBytes int, priorit
 			budget -= max(1, maxBytes/8)
 			count -= max(1, limit/8)
 		}
-		for _, id := range candidates {
+		var prefetched map[int64]SatelliteLogOutbox
+		for index, id := range candidates {
 			if len(events) >= count {
 				break
 			}
 			var row SatelliteLogOutbox
-			if err := satelliteLogStore(LOG_DB).WithContext(ctx).First(&row, id).Error; err != nil {
-				if errors.Is(err, gorm.ErrRecordNotFound) {
+			if payloadLength != "" {
+				if index%16 == 0 {
+					// Bound prefetched JSON to 1 MiB; large bodies stay on the
+					// single-row path and spool references expand only in order.
+					prefetched = nil
+					var rows []SatelliteLogOutbox
+					if err := satelliteLogStore(LOG_DB).WithContext(ctx).Model(&SatelliteLogOutbox{}).
+						Select("id, kind, source_id, CASE WHEN "+payloadLength+" <= ? THEN payload ELSE '' END AS payload", 64<<10).
+						Where("id IN ?", candidates[index:min(index+16, len(candidates))]).Find(&rows).Error; err != nil {
+						return nil, err
+					}
+					prefetched = make(map[int64]SatelliteLogOutbox, len(rows))
+					for _, candidate := range rows {
+						prefetched[candidate.ID] = candidate
+					}
+				}
+				var found bool
+				row, found = prefetched[id]
+				if !found {
 					continue
 				}
-				return nil, err
+			}
+			// Empty payloads and unsupported log dialects retain the original
+			// read and validation behavior, as do rows above the prefetch cap.
+			if payloadLength == "" || row.Payload == "" {
+				row = SatelliteLogOutbox{}
+				if err := satelliteLogStore(LOG_DB).WithContext(ctx).First(&row, id).Error; err != nil {
+					if errors.Is(err, gorm.ErrRecordNotFound) {
+						continue
+					}
+					return nil, err
+				}
 			}
 			payload := []byte(row.Payload)
 			canonicalSize := len(payload)
