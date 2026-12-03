@@ -6,6 +6,8 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"database/sql"
+	sqldriver "database/sql/driver"
 	"errors"
 	"fmt"
 	"io"
@@ -1200,6 +1202,9 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 				require.NoError(t, model.PrepareDashboardBusinessIndex(t.Context()))
 			}
 			index := db.NamingStrategy.IndexName(db.NamingStrategy.TableName("satellite_log_receipts"), "kind_target_node")
+			if common.UsingLogDatabase(common.DatabaseTypePostgreSQL) {
+				index = db.NamingStrategy.IndexName(db.NamingStrategy.TableName("satellite_log_receipts"), "log_target_node")
+			}
 			require.NoError(t, db.Migrator().DropIndex(&satelliteLogReceipt{}, index))
 			foreign := model.Log{CreatedAt: start + 20, Type: model.LogTypeConsume, Username: "alice", ModelName: "m1", Group: "g1", ChannelId: 1, PromptTokens: 999, UseTime: 3}
 			require.NoError(t, db.Create(&foreign).Error)
@@ -1211,18 +1216,95 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 				{SourceNode: "foreign-node", Kind: "log", SourceID: "outside-source", TargetID: foreign.Id},
 				{SourceNode: "foreign-node", Kind: "log", SourceID: "also-selected", TargetID: logs[1].Id},
 			}).Error)
-			// Upgrade the previous unindexed receipt schema without modifying its
-			// rows or keys, then prove a repeated startup retains the finished index.
+			if common.UsingLogDatabase(common.DatabaseTypePostgreSQL) {
+				// A valid old partial index has the wrong leading column for the
+				// correlated lookup; it must not make the replacement appear ready.
+				table := db.NamingStrategy.TableName("satellite_log_receipts")
+				oldIndex := db.NamingStrategy.IndexName(table, "kind_target_node")
+				var quotedTable, quotedIndex strings.Builder
+				db.Dialector.QuoteTo(&quotedTable, table)
+				db.Dialector.QuoteTo(&quotedIndex, oldIndex)
+				require.NoError(t, db.Exec("CREATE INDEX "+quotedIndex.String()+" ON "+quotedTable.String()+" (kind, target_id, source_node) WHERE kind = 'log' AND target_id > 0").Error)
+				ready, err := model.DashboardBusinessIndexReady(t.Context())
+				require.NoError(t, err)
+				assert.False(t, ready, "the old valid index does not replace the target-first lookup index")
+			}
+			// Upgrade existing receipts without modifying rows or keys, then prove
+			// repeated startup retains the index and PostgreSQL's former index.
 			for range 2 {
 				require.NoError(t, model.PrepareDashboardBusinessIndex(t.Context()))
 				require.NoError(t, db.AutoMigrate(&satelliteLogReceipt{}))
 				ready, err := model.DashboardBusinessIndexReady(t.Context())
 				require.NoError(t, err)
 				assert.True(t, ready)
+				if common.UsingLogDatabase(common.DatabaseTypePostgreSQL) {
+					var leadingColumn string
+					require.NoError(t, db.Raw("SELECT a.attname FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0] WHERE i.indexrelid = to_regclass(?)", index).Scan(&leadingColumn).Error)
+					assert.Equal(t, "target_id", leadingColumn, "each log must probe the leading index column")
+					assert.True(t, db.Migrator().HasIndex(&satelliteLogReceipt{}, db.NamingStrategy.IndexName(db.NamingStrategy.TableName("satellite_log_receipts"), "kind_target_node")))
+				}
 			}
 			var receiptCount int64
 			require.NoError(t, db.Model(&satelliteLogReceipt{}).Count(&receiptCount).Error)
 			assert.Equal(t, int64(6), receiptCount)
+			if common.UsingLogDatabase(common.DatabaseTypePostgreSQL) {
+				t.Run("postgres-dashboard-local-jit", func(t *testing.T) {
+					discarded := false
+					var baseline string
+					require.NoError(t, db.Connection(func(conn *gorm.DB) error {
+						var previous sql.NullString
+						require.NoError(t, conn.Raw("SELECT current_setting('jit', true)").Scan(&previous).Error)
+						if !previous.Valid {
+							return nil // PostgreSQL 9.6 exercises the unchanged scan elsewhere in this matrix.
+						}
+						baseline = previous.String
+						require.NoError(t, conn.Exec("SET jit = on").Error)
+						defer func() {
+							if !discarded {
+								require.NoError(t, conn.Exec("SELECT set_config('jit', ?, false)", previous.String).Error)
+							}
+						}()
+						previousLogs := model.LOG_DB
+						model.LOG_DB = conn
+						defer func() { model.LOG_DB = previousLogs }()
+						batch, err := model.QueryDashboardBusiness(t.Context(), partitionQuery, partitionSource)
+						require.NoError(t, err)
+						require.Len(t, batch.Parts, 1)
+						assert.Empty(t, batch.Parts[0].Unavailable)
+						var after string
+						require.NoError(t, conn.Raw("SELECT current_setting('jit')").Scan(&after).Error)
+						assert.Equal(t, "on", after, "successful reads must restore the pooled connection setting")
+						ctx, cancel := context.WithCancel(t.Context())
+						defer cancel()
+						localApplied := false
+						require.NoError(t, conn.Callback().Raw().After("gorm:raw").Register("dashboard:cancel_local_jit", func(tx *gorm.DB) {
+							if tx.Statement.SQL.String() == "SET LOCAL jit = off" && tx.Error == nil {
+								localApplied = true
+								cancel()
+							}
+						}))
+						defer func() { require.NoError(t, conn.Callback().Raw().Remove("dashboard:cancel_local_jit")) }()
+						batch, err = model.QueryDashboardBusiness(ctx, partitionQuery, partitionSource)
+						require.NoError(t, err)
+						assert.True(t, localApplied, "cancellation follows the actual transaction-local setting")
+						require.Len(t, batch.Parts, 1)
+						assert.Equal(t, "business_nodes_unavailable", batch.Parts[0].Unavailable)
+						err = conn.Raw("SELECT current_setting('jit')").Scan(&after).Error
+						if errors.Is(err, sqldriver.ErrBadConn) {
+							discarded = true
+							return nil // pgx may discard the canceled connection instead of reusing it.
+						}
+						require.NoError(t, err)
+						assert.Equal(t, "on", after, "a canceled read must not leak JIT changes")
+						return nil
+					}))
+					if discarded {
+						var pooled string
+						require.NoError(t, db.Raw("SELECT current_setting('jit')").Scan(&pooled).Error)
+						assert.Equal(t, baseline, pooled, "replacement connections retain their original JIT setting")
+					}
+				})
+			}
 			partitionBatch, err := model.QueryDashboardBusiness(context.Background(), partitionQuery, partitionSource)
 			require.NoError(t, err)
 			require.NoError(t, model.ValidateDashboardBusinessBatch(partitionBatch, partitionQuery, partitionSource))

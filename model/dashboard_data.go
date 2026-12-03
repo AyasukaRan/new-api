@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"math"
@@ -500,7 +501,28 @@ func queryDashboardAggregateRows(ctx context.Context, query DashboardQuery, targ
 		end = (query.To / 1000 / 3600) * 3600
 	}
 	var rows []dashboardAggregateRow
-	err := tx.Where(timestamp+" >= ? AND "+timestamp+" < ?", start, end).Select(selectFields).Limit(20_001).Scan(&rows).Error
+	tx = tx.Where(timestamp+" >= ? AND "+timestamp+" < ?", start, end).Select(selectFields).Limit(20_001)
+	var err error
+	if source == "logs" && businessSource != nil && common.UsingLogDatabase(common.DatabaseTypePostgreSQL) {
+		// These short dashboard reads can cost more to JIT-compile than to run.
+		// Keep the setting transaction-local so pooled relay connections and
+		// PostgreSQL versions without JIT retain their original configuration.
+		err = tx.Transaction(func(read *gorm.DB) error {
+			control := read.Session(&gorm.Session{NewDB: true})
+			var jit sql.NullString
+			if err := control.Raw("SELECT current_setting('jit', true)").Scan(&jit).Error; err != nil {
+				return err
+			}
+			if jit.Valid && jit.String == "on" {
+				if err := control.Exec("SET LOCAL jit = off").Error; err != nil {
+					return err
+				}
+			}
+			return read.Scan(&rows).Error
+		}, &sql.TxOptions{ReadOnly: true})
+	} else {
+		err = tx.Scan(&rows).Error
+	}
 	if err != nil {
 		return nil, err
 	}

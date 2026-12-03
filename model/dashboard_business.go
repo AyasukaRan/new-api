@@ -20,6 +20,7 @@ func DashboardBusinessIndexReady(ctx context.Context) (bool, error) {
 	table := db.NamingStrategy.TableName("satellite_log_receipts")
 	index := db.NamingStrategy.IndexName(table, "kind_target_node")
 	if common.UsingLogDatabase(common.DatabaseTypePostgreSQL) {
+		index = db.NamingStrategy.IndexName(table, "log_target_node")
 		var valid bool
 		err := db.Raw("SELECT COALESCE((SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass(?)), false)", index).Scan(&valid).Error
 		return valid, err
@@ -40,10 +41,14 @@ func PrepareDashboardBusinessIndex(ctx context.Context) error {
 	}
 	table := db.NamingStrategy.TableName("satellite_log_receipts")
 	index := db.NamingStrategy.IndexName(table, "kind_target_node")
+	columns := " (kind, target_id, source_node)"
+	if common.UsingLogDatabase(common.DatabaseTypePostgreSQL) {
+		index = db.NamingStrategy.IndexName(table, "log_target_node")
+		columns = " (target_id, source_node)"
+	}
 	var quotedTable, quotedIndex strings.Builder
 	db.Dialector.QuoteTo(&quotedTable, table)
 	db.Dialector.QuoteTo(&quotedIndex, index)
-	columns := " (kind, target_id, source_node)"
 	if common.UsingLogDatabase(common.DatabaseTypePostgreSQL) {
 		return db.Connection(func(conn *gorm.DB) error {
 			var locked bool
@@ -68,6 +73,8 @@ func PrepareDashboardBusinessIndex(ctx context.Context) error {
 			}
 			// Only model-log receipts participate. Trace/chunk receipts dominate
 			// this table and must not consume an index entry for dashboard queries.
+			// PostgreSQL removes the implied kind predicate, so target_id must
+			// lead the partial index to avoid an index-wide scan for every log.
 			return conn.Exec("CREATE INDEX CONCURRENTLY IF NOT EXISTS " + quotedIndex.String() + " ON " + quotedTable.String() + columns + " WHERE kind = 'log' AND target_id > 0").Error
 		})
 	}
