@@ -207,7 +207,7 @@ export function createDashboard(title: string, canReadChannels = false): Dashboa
         { refId: "B", metric: `${kind}_tokens_p95` },
         { refId: "C", metric: `${kind}_tokens_p99` },
       ],
-      fieldConfig: { defaults: { unit: "count:tokens/request", min: 0 }, overrides: [] },
+      fieldConfig: { defaults: { unit: "short", min: 0 }, overrides: [] },
     });
   }
   if (canReadChannels) {
