@@ -1,0 +1,1764 @@
+{
+  "clipboard-button": {
+    "inline-toast": {
+      "success": "Copied"
+    }
+  },
+  "combobox": {
+    "async": {
+      "error": "An error occurred while loading options."
+    },
+    "clear": {
+      "title": "Clear value"
+    },
+    "custom-value": {
+      "description": "Use custom value"
+    },
+    "options": {
+      "loading": "Loading options...",
+      "no-found": "No options found."
+    }
+  },
+  "dashboard": {
+    "dynamic-config-value-editor": {
+      "render-label": {
+        "tooltip-remove-property": "Remove property"
+      }
+    },
+    "edit-actions": {
+      "panel-background": "panel background change",
+      "panel-description": "panel description change",
+      "panel-edit": "Panel changes",
+      "panel-preset": "Apply panel preset",
+      "panel-title": "panel title change"
+    },
+    "get-field-override-categories": {
+      "body-matcher-no-editor": "This override is active, but this matcher type can only be edited in the dashboard JSON.",
+      "body-unknown-matcher": "This override has no effect. Remove it, or correct the matcher id in the dashboard JSON.",
+      "label-add-field-override": "Add field override",
+      "label-add-override-property": "Add override property",
+      "override-name": "Override {{overrideNum}}",
+      "title": {
+        "add-button": "add button"
+      },
+      "title-matcher-no-editor": "Matcher \"{{matcherName}}\" has no visual editor",
+      "title-unknown-matcher": "Unknown matcher type \"{{matcherId}}\""
+    },
+    "options-pane-category": {
+      "aria-label-collapse": "Collapse {{title}} category",
+      "aria-label-expand": "Expand {{title}} category"
+    },
+    "options-pane-options": {
+      "title-matched_one": "Matched {{count}}/{{totalCount}} options",
+      "title-matched_other": "Matched {{count}}/{{totalCount}} options"
+    },
+    "override-category-title": {
+      "aria-label-remove-override": "Remove override",
+      "tooltip-remove-override": "Remove override"
+    },
+    "panel-edit": {
+      "only-overrides-button-tooltip": "Show only overrides",
+      "placeholder-search-options": "Search options",
+      "visualization-button-tooltip": "Search options"
+    },
+    "viz-panel": {
+      "options": {
+        "description": "Description",
+        "description-as-subtitle": "Use as subtitle"
+      }
+    }
+  },
+  "dashboard-scene": {
+    "get-panel-frame-options": {
+      "descriptor": {
+        "title": {
+          "panel-options": "Panel options"
+        }
+      },
+      "title": {
+        "description": "Description",
+        "panel-styles": "Panel styles",
+        "title": "Title",
+        "transparent-background": "Transparent background"
+      }
+    },
+    "panel-editor": {
+      "text": {
+        "edit-panel": "Edit panel"
+      }
+    },
+    "panel-editor-renderer": {
+      "aria-label-open-options-pane": "Open options pane",
+      "tooltip-open-options-pane": "Open options pane"
+    },
+    "panel-styles": {
+      "threshold-badge-tooltip": "This preset will modify thresholds",
+      "title": "Panel styles"
+    },
+    "panel-viz-type-picker": {
+      "button": {
+        "close": "Back"
+      },
+      "placeholder-search-for": "Search for...",
+      "radio-options": {
+        "label": {
+          "all-visualizations": "All visualizations"
+        }
+      },
+      "title-close": "Close"
+    },
+    "visualization-button": {
+      "aria-label-change-visualization": "Change visualization",
+      "text": "Change"
+    },
+    "viz-and-data-pane": {
+      "aria-label-open-query-pane": "Open query pane",
+      "tooltip-open-query-pane": "Open query pane"
+    }
+  },
+  "dimensions": {
+    "threshold-editor": {
+      "tooltip-remove-threshold": "Remove threshold {{thresholdNumber}}"
+    },
+    "thresholds-editor": {
+      "add-threshold": "Add threshold",
+      "aria-label-threshold": "Threshold {{thresholdNumber}}",
+      "description-percentage-means-thresholds-relative": "Percentage means thresholds relative to min & max",
+      "modes": {
+        "description": {
+          "threshold-based-percent-between-minmax": "Pick threshold based on the percent between min/max",
+          "thresholds-based-absolute-values": "Pick thresholds based on the absolute values"
+        },
+        "label": {
+          "absolute": "Absolute",
+          "percentage": "Percentage"
+        }
+      },
+      "thresholds-mode": "Thresholds mode",
+      "value-base": "Base"
+    },
+    "value-mapping-edit-row": {
+      "drag-handle-label": "Reorder value mapping row",
+      "duplicate-value-mapping-aria-label-duplicate-value-mapping": "Duplicate value mapping",
+      "duplicate-value-mapping-tooltip-duplicate": "Duplicate",
+      "placeholder-exact-value-to-match": "Exact value to match",
+      "placeholder-from": "From",
+      "placeholder-optional-display-text": "Optional display text",
+      "placeholder-regular-expression": "Regular expression",
+      "placeholder-to": "To",
+      "remove-value-mapping-aria-label-delete-value-mapping": "Delete value mapping",
+      "remove-value-mapping-tooltip-delete": "Delete",
+      "set-color": "Set color",
+      "special-match-options": {
+        "description": {
+          "boolean-false-values": "Boolean false values",
+          "boolean-true-values": "Boolean true values",
+          "empty-string": "Empty string",
+          "matches-against-number-na-n-not-a-number": "Matches against Number.NaN (not a number)",
+          "matches-null-and-undefined-values": "Matches null and undefined values",
+          "matches-null-undefined-and-na-n": "Matches null, undefined and NaN"
+        },
+        "label": {
+          "empty": "Empty"
+        }
+      },
+      "tooltip-remove-color": "Remove color"
+    },
+    "value-mappings-editor": {
+      "add-value-mappings": "Add value mappings",
+      "edit-value-mappings": "Edit value mappings",
+      "title-value-mappings": "Value mappings"
+    },
+    "value-mappings-editor-modal": {
+      "cancel": "Cancel",
+      "color": "Color",
+      "condition": "Condition",
+      "display-text": "Display text",
+      "icon": "Icon",
+      "label-add-a-new-mapping": "Add a new mapping",
+      "mapping-types": {
+        "description": {
+          "match-a-numerical-range-of-values": "Match a numerical range of values",
+          "match-a-regular-expression-with-replacement": "Match a regular expression with replacement",
+          "match-a-specific-text-value": "Match a specific text value",
+          "match-boolean-empty-values": "Match on null, NaN, boolean and empty values"
+        },
+        "label": {
+          "range": "Range",
+          "regex": "Regex",
+          "special": "Special",
+          "value": "Value"
+        }
+      },
+      "update": "Update"
+    }
+  },
+  "grafana-data": {
+    "datetime": {
+      "rangeutils": {
+        "fewSecondsFuture": "in a few seconds",
+        "fewSecondsPast": "a few seconds ago",
+        "getBaseRangeOptions": {
+          "dayBeforeYesterday": "Day before yesterday",
+          "previousFiscalQuarter": "Previous fiscal quarter",
+          "previousFiscalYear": "Previous fiscal year",
+          "previousMonth": "Previous month",
+          "previousWeek": "Previous week",
+          "previousYear": "Previous year",
+          "thisDayLastWeek": "This day last week",
+          "thisFiscalQuarter": "This fiscal quarter",
+          "thisFiscalQuarterSoFar": "This fiscal quarter so far",
+          "thisFiscalYear": "This fiscal year",
+          "thisFiscalYearSoFar": "This fiscal year so far",
+          "thisMonth": "This month",
+          "thisMonthSoFar": "This month so far",
+          "thisWeek": "This week",
+          "thisWeekSoFar": "This week so far",
+          "thisYear": "This year",
+          "thisYearSoFar": "This year so far",
+          "today": "Today",
+          "todaySoFar": "Today so far",
+          "yesterday": "Yesterday"
+        },
+        "lastNDays_one": "Last {{count}} day",
+        "lastNDays_other": "Last {{count}} days",
+        "lastNHours_one": "Last {{count}} hour",
+        "lastNHours_other": "Last {{count}} hours",
+        "lastNMinutes_one": "Last {{count}} minute",
+        "lastNMinutes_other": "Last {{count}} minutes",
+        "lastNMonths_one": "Last {{count}} month",
+        "lastNMonths_other": "Last {{count}} months",
+        "lastNYears_one": "Last {{count}} year",
+        "lastNYears_other": "Last {{count}} years",
+        "nextNDays_one": "Next {{count}} day",
+        "nextNDays_other": "Next {{count}} days",
+        "nextNHours_one": "Next {{count}} hour",
+        "nextNHours_other": "Next {{count}} hours",
+        "nextNMinutes_one": "Next {{count}} minute",
+        "nextNMinutes_other": "Next {{count}} minutes",
+        "nextNMonths_one": "Next {{count}} month",
+        "nextNMonths_other": "Next {{count}} months",
+        "nextNYears_one": "Next {{count}} year",
+        "nextNYears_other": "Next {{count}} years"
+      }
+    },
+    "field": {
+      "fieldColor": {
+        "accessibleGroup": "Accessible",
+        "experimentalGroup": "Experimental",
+        "otherGroup": "Others"
+      }
+    },
+    "valueFormats": {
+      "categories": {
+        "acceleration": {
+          "formats": {
+            "name-feet-sec": "Feet/sec²",
+            "name-g-unit": "G unit",
+            "name-meters-sec": "Meters/sec²"
+          },
+          "name": "Acceleration"
+        },
+        "angle": {
+          "formats": {
+            "name-arc-minutes": "Arc Minutes",
+            "name-arc-seconds": "Arc Seconds",
+            "name-degrees": "Degrees (°)",
+            "name-gradian": "Gradian",
+            "name-radians": "Radians"
+          },
+          "name": "Angle"
+        },
+        "area": {
+          "formats": {
+            "name-acres": "Acres (ac)",
+            "name-hectares": "Hectares (ha)",
+            "name-square-feet": "Square Feet (ft²)",
+            "name-square-meters": "Square Meters (m²)",
+            "name-square-miles": "Square Miles (mi²)"
+          },
+          "name": "Area"
+        },
+        "boolean": {
+          "formats": {
+            "name-on-off": "On / Off",
+            "name-true-false": "True / False",
+            "name-yes-no": "Yes / No"
+          },
+          "name": "Boolean"
+        },
+        "computation": {
+          "formats": {
+            "name-eflops": "EFLOP/s",
+            "name-flops": "FLOP/s",
+            "name-gflops": "GFLOP/s",
+            "name-mflops": "MFLOP/s",
+            "name-pflops": "PFLOP/s",
+            "name-tflops": "TFLOP/s",
+            "name-yflops": "YFLOP/s",
+            "name-zflops": "ZFLOP/s"
+          },
+          "name": "Computation"
+        },
+        "concentration": {
+          "formats": {
+            "name-g-m3": "gram per cubic meter (g/m³)",
+            "name-g-nm3": "gram per normal cubic meter (g/Nm³)",
+            "name-mg-dl": "milligrams per decilitre (mg/dL)",
+            "name-mg-m3": "milligram per cubic meter (mg/m³)",
+            "name-mg-nm3": "milligram per normal cubic meter (mg/Nm³)",
+            "name-mmol-l": "millimoles per litre (mmol/L)",
+            "name-ng-m3": "nanogram per cubic meter (ng/m³)",
+            "name-ng-nm3": "nanogram per normal cubic meter (ng/Nm³)",
+            "name-ppb": "parts-per-billion (ppb)",
+            "name-ppm": "parts-per-million (ppm)",
+            "name-ug-m3": "microgram per cubic meter (μg/m³)",
+            "name-ug-nm3": "microgram per normal cubic meter (μg/Nm³)"
+          },
+          "name": "Concentration"
+        },
+        "currency": {
+          "formats": {
+            "name-bgn": "Bulgarian Lev (BGN)",
+            "name-brl": "Real (R$)",
+            "name-btc": "Bitcoin (฿)",
+            "name-chf": "Swiss franc (CHF)",
+            "name-czk": "Czech koruna (czk)",
+            "name-dkk": "Danish Krone (kr)",
+            "name-eur": "Euro (€)",
+            "name-gbp": "Pounds (£)",
+            "name-idr": "Indonesian Rupiah (Rp)",
+            "name-ils": "Israeli New Shekels (₪)",
+            "name-inr": "Indian Rupee (₹)",
+            "name-isk": "Icelandic Króna (kr)",
+            "name-jpy": "Yen (¥)",
+            "name-krw": "South Korean Won (₩)",
+            "name-mbtc": "Milli Bitcoin (฿)",
+            "name-myr": "Malaysian Ringgit (RM)",
+            "name-nok": "Norwegian Krone (kr)",
+            "name-php": "Philippine Peso (PHP)",
+            "name-pln": "Polish Złoty (PLN)",
+            "name-pyg": "Guaraní (₲)",
+            "name-rub": "Rubles (₽)",
+            "name-sek": "Swedish Krona (kr)",
+            "name-try": "Turkish Lira (₺)",
+            "name-uah": "Hryvnias (₴)",
+            "name-ubtc": "Micro Bitcoin (฿)",
+            "name-usd": "Dollars ($)",
+            "name-uyu": "Uruguay Peso (UYU)",
+            "name-vnd": "Vietnamese Dong (VND)",
+            "name-xpf": "CFP franc (XPF)",
+            "name-zar": "South African Rand (R)"
+          },
+          "name": "Currency"
+        },
+        "data": {
+          "formats": {
+            "name-bits-iec": "bits(IEC)",
+            "name-bits-si": "bits(SI)",
+            "name-bytes-iec": "bytes(IEC)",
+            "name-bytes-si": "bytes(SI)",
+            "name-gibibytes": "gibibytes",
+            "name-gigabytes": "gigabytes",
+            "name-kibibytes": "kibibytes",
+            "name-kilobytes": "kilobytes",
+            "name-mebibytes": "mebibytes",
+            "name-megabytes": "megabytes",
+            "name-pebibytes": "pebibytes",
+            "name-petabytes": "petabytes",
+            "name-tebibytes": "tebibytes",
+            "name-terabytes": "terabytes"
+          },
+          "name": "Data"
+        },
+        "data-rate": {
+          "formats": {
+            "name-bits-sec-iec": "bits/sec(IEC)",
+            "name-bits-sec-si": "bits/sec(SI)",
+            "name-bytes-sec-iec": "bytes/sec(IEC)",
+            "name-bytes-sec-si": "bytes/sec(SI)",
+            "name-gibibits-sec": "gibibits/sec",
+            "name-gibibytes-sec": "gibibytes/sec",
+            "name-gigabits-sec": "gigabits/sec",
+            "name-gigabytes-sec": "gigabytes/sec",
+            "name-kibibits-sec": "kibibits/sec",
+            "name-kibibytes-sec": "kibibytes/sec",
+            "name-kilobits-sec": "kilobits/sec",
+            "name-kilobytes-sec": "kilobytes/sec",
+            "name-mebibits-sec": "mebibits/sec",
+            "name-mebibytes-sec": "mebibytes/sec",
+            "name-megabits-sec": "megabits/sec",
+            "name-megabytes-sec": "megabytes/sec",
+            "name-packets-sec": "packets/sec",
+            "name-pebibits-sec": "pebibits/sec",
+            "name-pebibytes-sec": "pebibytes/sec",
+            "name-petabits-sec": "petabits/sec",
+            "name-petabytes-sec": "petabytes/sec",
+            "name-tebibits-sec": "tebibits/sec",
+            "name-tebibytes-sec": "tebibytes/sec",
+            "name-terabits-sec": "terabits/sec",
+            "name-terabytes-sec": "terabytes/sec"
+          },
+          "name": "Data rate"
+        },
+        "date-time": {
+          "formats": {
+            "name-datetime-default": "Datetime default",
+            "name-datetime-iso": "Datetime ISO",
+            "name-datetime-iso-no-date": "Datetime ISO (No date if today)",
+            "name-datetime-local": "Datetime local",
+            "name-datetime-local-no-date": "Datetime local (No date if today)",
+            "name-datetime-us": "Datetime US",
+            "name-datetime-us-no-date": "Datetime US (No date if today)",
+            "name-from-now": "From Now"
+          },
+          "name": "Date & time"
+        },
+        "energy": {
+          "formats": {
+            "name-ampere": "Ampere (A)",
+            "name-ampere-hour": "Ampere-hour (Ah)",
+            "name-decibel-milliwatt": "Decibel-milliwatt (dBm)",
+            "name-electron-volt": "Electron volt (eV)",
+            "name-farad": "Farad (F)",
+            "name-femtofarad": "Femtofarad (fF)",
+            "name-gigawatt": "Gigawatt (GW)",
+            "name-henry": "Henry (H)",
+            "name-joule": "Joule (J)",
+            "name-kiloampere": "Kiloampere (kA)",
+            "name-kiloampere-hour": "Kiloampere-hour (kAh)",
+            "name-kiloohm": "Kiloohm (kΩ)",
+            "name-kilovolt": "Kilovolt (kV)",
+            "name-kilovolt-ampere": "Kilovolt-Ampere (kVA)",
+            "name-kilovolt-ampere-reactive": "Kilovolt-Ampere reactive (kVAr)",
+            "name-kilowatt": "Kilowatt (kW)",
+            "name-kilowatt-hour": "Kilowatt-hour (kWh)",
+            "name-kilowatt-min": "Kilowatt-min (kWm)",
+            "name-lumens": "Lumens (Lm)",
+            "name-megaohm": "Megaohm (MΩ)",
+            "name-megawatt": "Megawatt (MW)",
+            "name-megawatt-hour": "Megawatt-hour (MWh)",
+            "name-microfarad": "Microfarad (µF)",
+            "name-microhenry": "Microhenry (µH)",
+            "name-milliampere": "Milliampere (mA)",
+            "name-milliampere-hour": "Milliampere-hour (mAh)",
+            "name-millihenry": "Millihenry (mH)",
+            "name-milliohm": "Milliohm (mΩ)",
+            "name-millivolt": "Millivolt (mV)",
+            "name-milliwatt": "Milliwatt (mW)",
+            "name-nanofarad": "Nanofarad (nF)",
+            "name-ohm": "Ohm (Ω)",
+            "name-picofarad": "Picofarad (pF)",
+            "name-volt": "Volt (V)",
+            "name-volt-ampere": "Volt-Ampere (VA)",
+            "name-volt-ampere-reactive": "Volt-Ampere reactive (VAr)",
+            "name-watt": "Watt (W)",
+            "name-watt-hour": "Watt-hour (Wh)",
+            "name-watt-hour-per-kg": "Watt-hour per Kilogram (Wh/kg)",
+            "name-watt-square-meter": "Watt per square meter (W/m²)"
+          },
+          "name": "Energy"
+        },
+        "flow": {
+          "formats": {
+            "name-cubic-feet-min": "Cubic feet/min (cfm)",
+            "name-cubic-feet-sec": "Cubic feet/sec (cfs)",
+            "name-cubic-meters-sec": "Cubic meters/sec (cms)",
+            "name-gallons-min": "Gallons/min (gpm)",
+            "name-litre-hour": "Litre/hour",
+            "name-litre-min": "Litre/min (L/min)",
+            "name-lux": "Lux (lx)",
+            "name-millilitre-min": "milliLitre/min (mL/min)"
+          },
+          "name": "Flow"
+        },
+        "force": {
+          "formats": {
+            "name-kilonewton-meters": "Kilonewton-meters (kNm)",
+            "name-kilonewtons": "Kilonewtons (kN)",
+            "name-newton-meters": "Newton-meters (Nm)",
+            "name-newtons": "Newtons (N)"
+          },
+          "name": "Force"
+        },
+        "hash-rate": {
+          "formats": {
+            "name-exahashes-sec": "exahashes/sec",
+            "name-gigahashes-sec": "gigahashes/sec",
+            "name-hashes-sec": "hashes/sec",
+            "name-kilohashes-sec": "kilohashes/sec",
+            "name-megahashes-sec": "megahashes/sec",
+            "name-petahashes-sec": "petahashes/sec",
+            "name-terahashes-sec": "terahashes/sec"
+          },
+          "name": "Hash rate"
+        },
+        "length": {
+          "formats": {
+            "name-centimeter": "centimeter (cm)",
+            "name-feet": "feet (ft)",
+            "name-inch": "inch (in)",
+            "name-kilometer": "kilometer (km)",
+            "name-meter": "meter (m)",
+            "name-mile": "mile (mi)",
+            "name-millimeter": "millimeter (mm)"
+          },
+          "name": "Length"
+        },
+        "mass": {
+          "formats": {
+            "name-gram": "gram (g)",
+            "name-kilogram": "kilogram (kg)",
+            "name-metric-ton": "metric ton (t)",
+            "name-milligram": "milligram (mg)",
+            "name-pound": "pound (lb)"
+          },
+          "name": "Mass"
+        },
+        "misc": {
+          "formats": {
+            "name-candala": "Candela (cd)",
+            "name-decibel": "Decibel",
+            "name-hexadecimal": "Hexadecimal",
+            "name-hexadecimal-0x": "Hexadecimal (0x)",
+            "name-humidity": "Humidity (%H)",
+            "name-locale": "Locale format",
+            "name-number": "Number",
+            "name-ordinal": "Ordinal (1st, 2nd, 3rd)",
+            "name-percent-1": "Percent (0.0-1.0)",
+            "name-percent-100": "Percent (0-100)",
+            "name-pixels": "Pixels",
+            "name-scientific": "Scientific notation",
+            "name-short": "short",
+            "name-si-short": "SI short",
+            "name-string": "String"
+          },
+          "name": "Misc"
+        },
+        "pressure": {
+          "formats": {
+            "name-bars": "Bars",
+            "name-hectopascals": "Hectopascals",
+            "name-inches-mercury": "Inches of mercury",
+            "name-kilobars": "Kilobars",
+            "name-kilopascals": "Kilopascals",
+            "name-millibars": "Millibars",
+            "name-pascals": "Pascals",
+            "name-psi": "PSI"
+          },
+          "name": "Pressure"
+        },
+        "radiation": {
+          "formats": {
+            "name-becquerel": "Becquerel (Bq)",
+            "name-curie": "curie (Ci)",
+            "name-exposure": "Exposure (C/kg)",
+            "name-gray": "Gray (Gy)",
+            "name-microsievert": "microSievert (µSv)",
+            "name-microsievert-hour": "microSievert/hour (µSv/h)",
+            "name-millisievert": "milliSievert (mSv)",
+            "name-millisievert-hour": "milliSievert/hour (mSv/h)",
+            "name-rad": "rad",
+            "name-rem": "rem",
+            "name-roentgen": "roentgen (R)",
+            "name-sievert": "Sievert (Sv)",
+            "name-sievert-hour": "Sievert/hour (Sv/h)"
+          },
+          "name": "Radiation"
+        },
+        "rotational-speed": {
+          "formats": {
+            "name-degrees-sec": "Degrees per second (°/s)",
+            "name-gigahertz": "Gigahertz (GHz)",
+            "name-hertz": "Hertz (Hz)",
+            "name-kilohertz": "Kilohertz (kHz)",
+            "name-megahertz": "Megahertz (MHz)",
+            "name-radians-sec": "Radians per second (rad/s)",
+            "name-rpm": "Revolutions per minute (rpm)"
+          },
+          "name": "Rotational Speed"
+        },
+        "temperature": {
+          "formats": {
+            "name-celsius": "Celsius (°C)",
+            "name-fahrenheit": "Fahrenheit (°F)",
+            "name-kelvin": "Kelvin (K)"
+          },
+          "name": "Temperature"
+        },
+        "throughput": {
+          "formats": {
+            "name-counts-min": "counts/min (cpm)",
+            "name-counts-sec": "counts/sec (cps)",
+            "name-events-min": "events/min (epm)",
+            "name-events-sec": "events/sec (eps)",
+            "name-io-ops-sec": "I/O ops/sec (iops)",
+            "name-messages-min": "messages/min (mpm)",
+            "name-messages-sec": "messages/sec (mps)",
+            "name-ops-min": "ops/min (opm)",
+            "name-ops-sec": "ops/sec (ops)",
+            "name-reads-min": "reads/min (rpm)",
+            "name-reads-sec": "reads/sec (rps)",
+            "name-records-min": "records/min (rpm)",
+            "name-records-sec": "records/sec (rps)",
+            "name-requests-min": "requests/min (rpm)",
+            "name-requests-sec": "requests/sec (rps)",
+            "name-rows-min": "rows/min (rpm)",
+            "name-rows-sec": "rows/sec (rps)",
+            "name-writes-min": "writes/min (wpm)",
+            "name-writes-sec": "writes/sec (wps)"
+          },
+          "name": "Throughput"
+        },
+        "time": {
+          "formats": {
+            "name-clock-ms": "clock (ms)",
+            "name-clock-s": "clock (s)",
+            "name-days": "days (d)",
+            "name-duration-dhms": "duration (d hh:mm:ss)",
+            "name-duration-hms": "duration (hh:mm:ss)",
+            "name-duration-ms": "duration (ms)",
+            "name-duration-s": "duration (s)",
+            "name-hertz": "Hertz (1/s)",
+            "name-hours": "hours (h)",
+            "name-microseconds": "microseconds (µs)",
+            "name-milliseconds": "milliseconds (ms)",
+            "name-minutes": "minutes (m)",
+            "name-nanoseconds": "nanoseconds (ns)",
+            "name-seconds": "seconds (s)",
+            "name-timeticks": "Timeticks (s/100)"
+          },
+          "name": "Time"
+        },
+        "velocity": {
+          "formats": {
+            "name-kilometers-hour": "kilometers/hour (km/h)",
+            "name-knot": "knot (kn)",
+            "name-meters-second": "meters/second (m/s)",
+            "name-miles-hour": "miles/hour (mph)"
+          },
+          "name": "Velocity"
+        },
+        "volume": {
+          "formats": {
+            "name-cubic-decimeter": "cubic decimeter",
+            "name-cubic-meter": "cubic meter",
+            "name-gallons": "gallons",
+            "name-litre": "litre (L)",
+            "name-millilitre": "millilitre (mL)",
+            "name-normal-cubic-meter": "Normal cubic meter"
+          },
+          "name": "Volume"
+        }
+      },
+      "ordinal-suffix_ordinal_few": "rd",
+      "ordinal-suffix_ordinal_one": "st",
+      "ordinal-suffix_ordinal_other": "th",
+      "ordinal-suffix_ordinal_two": "nd"
+    }
+  },
+  "grafana-scenes": {
+    "components": {
+      "adhoc-filter-pill": {
+        "all-values": "All",
+        "edit-filter-with-key": "Edit filter with key {{keyLabel}}",
+        "managed-filter": "{{origin}} managed filter",
+        "non-applicable": "Filter is not applicable",
+        "remove-filter-with-key": "Remove filter with key {{keyLabel}}"
+      },
+      "adhoc-filters-combobox": {
+        "all-values": "All",
+        "remove-filter-value": "Remove filter value - {{itemLabel}}",
+        "use-custom-value": "Use custom value: {{itemLabel}}"
+      },
+      "base-pill": {
+        "remove": "Remove {{label}}"
+      },
+      "drilldown-recommendations": {
+        "recent": "Recent",
+        "recent-empty": "No recent values",
+        "recommended": "Recommended",
+        "recommended-empty": "No recommended values",
+        "tooltip": "Show recommendations"
+      },
+      "group-by-pill": {
+        "applied-by-default": "Applied by default in this dashboard. If edited, it carries over to other dashboards.",
+        "group-by-key": "Group by {{keyLabel}}",
+        "remove-group-by-key": "Remove group by {{keyLabel}}"
+      },
+      "layout": {
+        "grid": {
+          "scene-grid-layout": {
+            "move-panel": "Move panel",
+            "resize-panel": "Resize panel"
+          }
+        }
+      },
+      "scene-grid-row": {
+        "collapse-row": "Collapse row with title {{title}}",
+        "expand-row": "Expand row with title {{title}}"
+      },
+      "time-picker": {
+        "move-backward-tooltip": "Move {{moveBackwardDuration}} backward",
+        "move-forward-tooltip": "Move {{moveForwardDuration}} forward"
+      },
+      "viz-panel": {
+        "title": {
+          "title": "Title"
+        }
+      },
+      "viz-panel-renderer": {
+        "loading-plugin-panel": "Loading plugin panel...",
+        "outdated-plugin-error": "An unexpected error occurred. Updating the \"{{pluginName}}\" plugin to the latest version may fix the problem.",
+        "panel-plugin-has-no-panel-component": "Panel plugin has no panel component"
+      },
+      "viz-panel-series-limit": {
+        "content-rendering-series-single-panel-impact-performance": "Rendering too many series in a single panel may impact performance and make data harder to read.",
+        "warning-message": "Showing only {{seriesLimit}} series"
+      }
+    },
+    "utils": {
+      "controls-label": {
+        "tooltip-remove": "Remove"
+      },
+      "loading-indicator": {
+        "content-cancel-query": "Cancel query"
+      }
+    },
+    "variables": {
+      "ad-hoc-combobox": {
+        "aria-label-edit-filter-operator": "Edit filter operator"
+      },
+      "ad-hoc-filter-builder": {
+        "aria-label-add-filter": "Add filter",
+        "title-add-filter": "Add filter"
+      },
+      "ad-hoc-filter-renderer": {
+        "aria-label-remove-filter": "Remove filter",
+        "key-select": {
+          "placeholder-select-label": "Select label"
+        },
+        "label-select-label": "Select label",
+        "title-remove-filter": "Remove filter",
+        "value-select": {
+          "placeholder-select-value": "Select value"
+        }
+      },
+      "adhoc-filters-combobox-renderer": {
+        "clear-all": "Clear all",
+        "collapse": "Collapse",
+        "collapse-filters": "Collapse filters",
+        "expand-filters": "Expand filters",
+        "group-by-label": "Group by:",
+        "restore-default-group-by": "Restore groupby set by this dashboard.",
+        "show-more-filters_one": "Show {{count}} more filters",
+        "show-more-filters_other": "Show {{count}} more filters",
+        "show-more-group-by_one": "Show {{count}} more group by keys",
+        "show-more-group-by_other": "Show {{count}} more group by keys"
+      },
+      "default-group-by-custom-indicator-container": {
+        "aria-label-clear": "clear",
+        "tooltip": "Applied by default in this dashboard. If edited, it carries over to other dashboards.",
+        "tooltip-restore-groupby-set-by-this-dashboard": "Restore groupby set by this dashboard."
+      },
+      "expression-hint-placeholder": {
+        "press-enter-to-apply": "Press Enter to apply"
+      },
+      "format-registry": {
+        "formats": {
+          "description": {
+            "commaseparated-values": "Comma-separated values",
+            "double-quoted-values": "Double quoted values",
+            "format-date-in-different-ways": "Format date in different ways",
+            "format-multivalued-variables-using-syntax-example": "Format multi-valued variables using glob syntax, example {value1,value2}",
+            "html-escaping-of-values": "HTML escaping of values",
+            "join-values-with-a-comma": "Join values with a comma",
+            "json-stringify-value": "JSON stringify value",
+            "keep-value-as-is": "Keep value as is",
+            "multiple-values-are-formatted-like-variablevalue": "Multiple values are formatted like variable=value",
+            "single-quoted-values": "Single quoted values",
+            "useful-escaping-values-taking-syntax-characters": "Useful for URL escaping values, taking into URI syntax characters",
+            "useful-for-url-escaping-values": "Useful for URL escaping values",
+            "values-are-separated-by-character": "Values are separated by | character"
+          }
+        }
+      },
+      "group-by-variable-renderer": {
+        "aria-label-group-by-selector": "Group by selector",
+        "placeholder-group-by-label": "Group by label"
+      },
+      "interval-variable": {
+        "placeholder-select-value": "Select value"
+      },
+      "loading-options-placeholder": {
+        "loading-options": "Loading options..."
+      },
+      "multi-value-apply-button": {
+        "apply": "Apply"
+      },
+      "no-options-placeholder": {
+        "no-options-found": "No options found"
+      },
+      "options-error-placeholder": {
+        "error-occurred-fetching-labels-click-retry": "An error has occurred fetching labels. Click to retry"
+      },
+      "variable-value-select": {
+        "all-label": "All",
+        "placeholder-select-value": "Select value"
+      }
+    }
+  },
+  "grafana-ui": {
+    "alert": {
+      "close-button": "Close alert"
+    },
+    "axis-builder": {
+      "linear-threshold": {
+        "label": "Linear threshold",
+        "warning": {
+          "nan": "Linear threshold must be a number",
+          "zero": "Linear threshold cannot be zero"
+        }
+      },
+      "log-base": "Log base"
+    },
+    "builder": {
+      "axis": {
+        "category-axis": "Axis",
+        "color-label": "Color",
+        "color-options": {
+          "label-series": "Series",
+          "label-text": "Text"
+        },
+        "grid-line-options": {
+          "label-auto": "Auto",
+          "label-off": "Off",
+          "label-on": "On"
+        },
+        "name-centered-zero": "Centered zero",
+        "name-grid-lines": "Show grid lines",
+        "name-label": "Label",
+        "name-placement": "Placement",
+        "name-scale": "Scale",
+        "name-show-border": "Show border",
+        "name-soft-max": "Soft max",
+        "name-soft-min": "Soft min",
+        "name-width": "Width",
+        "placeholder-label": "Optional text",
+        "placeholder-soft-max": "See: Standard options > Max",
+        "placeholder-soft-min": "See: Standard options > Min",
+        "placeholder-width": "Auto",
+        "scale-distribution-editor": {
+          "distribution-options": {
+            "label-linear": "Linear",
+            "label-log": "Logarithmic",
+            "label-symlog": "Symlog"
+          }
+        }
+      },
+      "legend": {
+        "category": "Legend",
+        "description-limit": "Limits how many items are shown by default",
+        "description-values": "Select values or calculations to show in legend",
+        "mode-options": {
+          "label-list": "List",
+          "label-table": "Table"
+        },
+        "name-limit": "Limit",
+        "name-mode": "Mode",
+        "name-overflow": "Overflow",
+        "name-placement": "Placement",
+        "name-values": "Values",
+        "name-visibility": "Visibility",
+        "name-width": "Width",
+        "overflow-options": {
+          "label-ellipsis": "Ellipsis",
+          "label-wrap": "Wrap"
+        },
+        "placeholder-width": "Auto, px, or % (e.g. 220 or 35%)",
+        "placement-options": {
+          "label-bottom": "Bottom",
+          "label-right": "Right"
+        }
+      },
+      "stacking": {
+        "name-stack-series": "Stack series"
+      },
+      "text": {
+        "category-text-size": "Text size",
+        "name-percent-change": "Percent change",
+        "name-title": "Title",
+        "name-value": "Value",
+        "placeholder-percent-change": "Auto",
+        "placeholder-title": "Auto",
+        "placeholder-value": "Auto"
+      },
+      "tooltip": {
+        "category": "Tooltip",
+        "description-hover-proximity": "How close the cursor must be to a point to trigger the tooltip, in pixels",
+        "modeOptions": {
+          "label-all": "All",
+          "label-hidden": "Hidden",
+          "label-single": "Single"
+        },
+        "name-hide-zeros": "Hide zeros",
+        "name-hover-proximity": "Hover proximity",
+        "name-max-height": "Max height",
+        "name-max-width": "Max width",
+        "name-tooltip-mode": "Tooltip mode",
+        "name-values-sort-order": "Values sort order",
+        "sortOptions": {
+          "label-ascending": "Ascending",
+          "label-descending": "Descending",
+          "label-none": "None"
+        }
+      }
+    },
+    "cascader": {
+      "clear-button": "Clear selection"
+    },
+    "color-picker": {
+      "input-label": "RGBA value"
+    },
+    "color-picker-popover": {
+      "palette-tab": "Colors",
+      "spectrum-tab": "Custom"
+    },
+    "color-swatch": {
+      "aria-label-default": "Pick a color",
+      "aria-label-selected-color": "{{colorLabel}} color"
+    },
+    "components": {
+      "sparkline": {
+        "warning": {
+          "too-few-values": "Sparkline requires at least two values to render."
+        }
+      }
+    },
+    "date-time-pickers": {
+      "month-options": {
+        "label-april": "April",
+        "label-august": "August",
+        "label-december": "December",
+        "label-february": "February",
+        "label-january": "January",
+        "label-july": "July",
+        "label-june": "June",
+        "label-march": "March",
+        "label-may": "May",
+        "label-november": "November",
+        "label-october": "October",
+        "label-september": "September"
+      },
+      "quick-options": {
+        "day-before-yesterday": "Day before yesterday",
+        "last-1-hour": "Last 1 hour",
+        "last-1-year": "Last 1 year",
+        "last-12-hours": "Last 12 hours",
+        "last-15-mins": "Last 15 minutes",
+        "last-2-days": "Last 2 days",
+        "last-2-years": "Last 2 years",
+        "last-24-hours": "Last 24 hours",
+        "last-3-hours": "Last 3 hours",
+        "last-30-days": "Last 30 days",
+        "last-30-mins": "Last 30 minutes",
+        "last-5-mins": "Last 5 minutes",
+        "last-5-years": "Last 5 years",
+        "last-6-hours": "Last 6 hours",
+        "last-6-months": "Last 6 months",
+        "last-7-days": "Last 7 days",
+        "last-90-days": "Last 90 days",
+        "previous-fiscal-quarter": "Previous fiscal quarter",
+        "previous-fiscal-year": "Previous fiscal year",
+        "previous-month": "Previous month",
+        "previous-week": "Previous week",
+        "previous-year": "Previous year",
+        "this-day-last-week": "This day last week",
+        "this-fiscal-quarter": "This fiscal quarter",
+        "this-fiscal-quarter-so-far": "This fiscal quarter so far",
+        "this-fiscal-year": "This fiscal year",
+        "this-fiscal-year-so-far": "This fiscal year so far",
+        "this-month": "This month",
+        "this-month-so-far": "This month so far",
+        "this-week": "This week",
+        "this-week-so-far": "This week so far",
+        "this-year": "This year",
+        "this-year-so-far": "This year so far",
+        "today": "Today",
+        "today-so-far": "Today so far",
+        "yesterday": "Yesterday"
+      }
+    },
+    "drawer": {
+      "close": "Close"
+    },
+    "error-boundary": {
+      "title": "An unexpected error happened"
+    },
+    "field-name-by-regex-matcher": {
+      "input-placeholder": "Enter regular expression",
+      "scope": "Target fields"
+    },
+    "field-value-matcher": {
+      "operator-label": "Comparison operator",
+      "reducer-value-label": "Reducer value",
+      "select-field-placeholder": "Select field reducer"
+    },
+    "filter-input": {
+      "clear": "Clear"
+    },
+    "matchers": {
+      "groups": {
+        "annotation": "Annotations",
+        "annotation-description": "Annotations series for this panel.",
+        "exemplar": "Exemplars",
+        "exemplar-description": "Trace exemplars for this panel.",
+        "nested": "Nested",
+        "nested-description": "Fields from nested dataframes.",
+        "series": "Dataframe",
+        "series-description": "Fields from the dataframes in this panel."
+      },
+      "labels": {
+        "base-field-name": "{{name}} (base field name)",
+        "not-found": "{{name}} (not found)"
+      }
+    },
+    "matchers-ui": {
+      "description-field-name-by-regex-matcher": "Set properties for fields with names matching a regex",
+      "description-fields-by-query": "Set properties for fields from a specific query",
+      "description-fields-with-name": "Set properties for a specific field",
+      "description-fields-with-type": "Set properties for fields of a specific type (number, string, boolean)",
+      "description-fields-with-value": "Set properties for fields with reducer condition",
+      "field-name-picker": {
+        "placeholder": "Select field"
+      },
+      "get-all-field-type-icon-options": {
+        "label-boolean": "Boolean",
+        "label-enum": "Enum",
+        "label-number": "Number",
+        "label-other": "Other",
+        "label-string": "String",
+        "label-time": "Time",
+        "label-traces": "Traces"
+      },
+      "get-list-of-query-ref-ids": {
+        "description": "Frames ({{framesCount}}): {{framesNames}}",
+        "label": "Query: {{refId}}",
+        "label-missing-ref-id": "Query: (missing refId)"
+      },
+      "name-field-name-by-regex-matcher": "Fields with name matching regex",
+      "name-fields-by-query": "Fields returned by query",
+      "name-fields-with-name": "Fields with name",
+      "name-fields-with-type": "Fields with type",
+      "name-fields-with-value": "Fields with values"
+    },
+    "menu-item": {
+      "keyboard-shortcut-label": "Keyboard shortcut"
+    },
+    "modal": {
+      "close-tooltip": "Close"
+    },
+    "monaco": {
+      "error-label": "React Monaco Editor failed to load",
+      "loading-placeholder": "Loading editor"
+    },
+    "named-colors-palette": {
+      "text-color-swatch": "Text color",
+      "transparent-swatch": "Transparent"
+    },
+    "pagination": {
+      "next-page": "next page",
+      "previous-page": "previous page"
+    },
+    "panel-chrome": {
+      "aria-label-toggle-collapse": "toggle collapse panel",
+      "ariaLabel-panel-loading": "Panel loading bar",
+      "ariaLabel-panel-status": "Panel status",
+      "explain-with-assistant": "Explain with Assistant",
+      "fix-with-assistant": "Fix with Assistant",
+      "inspect": "Inspect",
+      "tooltip-cancel": "Cancel query",
+      "tooltip-cancel-loading": "Cancel query",
+      "tooltip-stop-streaming": "Stop streaming",
+      "tooltip-streaming": "Streaming"
+    },
+    "panel-menu": {
+      "label": "Menu for panel {{ title }}",
+      "title": "Menu"
+    },
+    "row-expander": {
+      "aria-label-expand": "Expand row"
+    },
+    "row-expander-ng": {
+      "aria-label-collapse": "Collapse row"
+    },
+    "select": {
+      "clear-value": "Clear value",
+      "default-create-label": "Hit enter to add",
+      "empty-options": "No options provided",
+      "menu-label": "Select options menu",
+      "multi-value-remove": "Remove",
+      "no-options-label": "No options found",
+      "placeholder": "Choose"
+    },
+    "series-color-picker-popover": {
+      "y-axis-usage": "Use right y-axis"
+    },
+    "slider": {
+      "drag-handle-aria-label": "Use arrow keys to change the value"
+    },
+    "spinner": {
+      "aria-label": "Loading"
+    },
+    "stacking-builder": {
+      "group": "Group",
+      "group-tooltip": "Name of the stacking group"
+    },
+    "stats-picker": {
+      "placeholder": "Choose"
+    },
+    "table": {
+      "add-to-assistant": "Add to Assistant",
+      "cell-actions": "Cell actions",
+      "cell-filter-on": "Filter for value",
+      "cell-filter-out": "Filter out value",
+      "cell-inspect-tooltip": "Inspect value",
+      "cell-preview": "Cell preview",
+      "cell-warnings": "Cell warnings",
+      "close-column-visibility": "Close column visibility panel",
+      "column-menu-filter": "Filter values",
+      "column-menu-hide": "Hide column",
+      "column-menu-label": "Column options for {{name}}",
+      "column-menu-manage-columns": "Manage columns",
+      "column-menu-update-filter": "Update filter",
+      "column-visibility": "Column visibility",
+      "columns": "Columns",
+      "copy": "Copy to Clipboard",
+      "edit-column-filter": "Edit filter on {{name}}",
+      "field-warnings": "Field warnings",
+      "filter": {
+        "add-all": "Add all displayed values to the filter",
+        "blanks": "(Blanks)",
+        "button": "Filter {{name}}",
+        "operator": {
+          "contains": "Contains",
+          "equals": "Equals",
+          "expression": "Expression",
+          "expression-description": "Bool Expression (Char $ represents the column value in the expression, e.g. \"$ >= 10 && $ <= 12\")",
+          "greater": "Greater",
+          "greater-or-equal": "Greater or Equal",
+          "less": "Less",
+          "less-or-equal": "Less or Equal",
+          "not-equals": "Not equals"
+        },
+        "remove-all": "Remove all displayed values from the filter",
+        "select-all": "Select all",
+        "selected": "{{ numSelected }} selected",
+        "selected-some-hidden": "{{ numSelected }} selected ({{ numHidden }} hidden)"
+      },
+      "filter-popup-apply": "Ok",
+      "filter-popup-aria-label-match-case": "Match case",
+      "filter-popup-cancel": "Cancel",
+      "filter-popup-clear": "Clear filter",
+      "filter-popup-input-placeholder": "Filter values",
+      "footer": {
+        "reducer": {
+          "count": "Count"
+        }
+      },
+      "hide-column-label": "Hide {{columnName}}",
+      "hover-expansion-disabled-warning": "Content is too long to expand on hover. Use Inspect value to view the full content.",
+      "inspect-drawer-title": "Inspect value",
+      "nested-table": {
+        "expander-column-name": "Expand nested rows",
+        "no-data": "No data"
+      },
+      "no-rows": "No rows",
+      "no-values-label": "No values",
+      "pagination-summary": "{{itemsRangeStart}} - {{displayedEnd}} of {{numRows}} rows",
+      "reorder-column-label": "Reorder {{columnName}}",
+      "show-column-label": "Show {{columnName}}",
+      "sparkline": {
+        "no-data": "no data"
+      },
+      "tooltip": {
+        "trigger": "Toggle tooltip"
+      },
+      "wrapping-disabled-warning": "Text wrapping is disabled for this column because a value is too long. Use Inspect value to view the full content."
+    },
+    "time-sync-button": {
+      "aria-label-sync": "Sync times",
+      "aria-label-unsync": "Unsync times"
+    },
+    "toggletip": {
+      "close": "Close"
+    },
+    "u-plot": {
+      "config": {
+        "get-graph-field-options": {
+          "axis-placement": {
+            "description-auto": "First field on the left, everything else on the right",
+            "label-auto": "Auto",
+            "label-hidden": "Hidden",
+            "label-left": "Left",
+            "label-right": "Right"
+          },
+          "bar-alignment": {
+            "description-after": "After",
+            "description-before": "Before",
+            "description-center": "Center"
+          },
+          "draw-style": {
+            "label-bars": "Bars",
+            "label-lines": "Lines",
+            "label-points": "Points"
+          },
+          "fill-gradient": {
+            "description-hue": "Small color hue gradient",
+            "description-opacity": "Enable fill opacity gradient",
+            "description-scheme": "Use color scheme to define gradient",
+            "label-hue": "Hue",
+            "label-none": "None",
+            "label-opacity": "Opacity",
+            "label-scheme": "Scheme"
+          },
+          "line-interpolation": {
+            "description-linear": "Linear",
+            "description-smooth": "Smooth",
+            "description-step-after": "Step after",
+            "description-step-before": "Step before"
+          },
+          "show-points": {
+            "description-auto": "Show points when the density is low",
+            "label-always": "Always",
+            "label-auto": "Auto",
+            "label-never": "Never"
+          },
+          "stacking": {
+            "label-100": "100%",
+            "label-normal": "Normal",
+            "label-off": "Off"
+          },
+          "thresholds-display-mode": {
+            "label-dashed-lines": "As lines (dashed)",
+            "label-filled-regions": "As filled regions",
+            "label-filled-regions-and-dashed-lines": "As filled regions and lines (dashed)",
+            "label-filled-regions-and-lines": "As filled regions and lines",
+            "label-lines": "As lines",
+            "label-off": "Off"
+          }
+        }
+      }
+    },
+    "unit-picker": {
+      "placeholder": "Choose"
+    },
+    "value-pill": {
+      "remove-button": "Remove {{children}}"
+    },
+    "viz-legend": {
+      "all-series-selected": "All series selected",
+      "clear-filters": "Clear all",
+      "color-picker": "Edit color for {{seriesName}}",
+      "faceted-by-labels": "By labels",
+      "faceted-by-name": "By name",
+      "faceted-deselect-all": "Deselect all",
+      "faceted-select-all": "Select all",
+      "only-this-series-selected": "Only {{label}} selected",
+      "pin-filter": "Pin to sidebar",
+      "right-axis-indicator": "(right y-axis)",
+      "series-visibility": "Series visibility",
+      "unpin-sidebar": "Unpin"
+    },
+    "viz-tooltip": {
+      "footer-add-annotation": "Add annotation",
+      "footer-apply-series-as-filter": "Filter on this value",
+      "footer-apply-series-as-inverse-filter": "Filter out this value",
+      "footer-filter-for-value": "Filter for '{{value}}'",
+      "timestamp": "Timestamp"
+    },
+    "week-start-picker": {
+      "weekStarts-label-default": "Default",
+      "weekStarts-label-monday": "Monday",
+      "weekStarts-label-saturday": "Saturday",
+      "weekStarts-label-sunday": "Sunday"
+    }
+  },
+  "legend": {
+    "container": {
+      "series-color-and-icon": "Series color",
+      "show-all-series": "...show all {{total}} items"
+    }
+  },
+  "multicombobox": {
+    "all": {
+      "title-deselect": "Deselect all",
+      "title-deselect-filtered": "Deselect all (filtered)",
+      "title-select": "Select all",
+      "title-select-filtered": "Select all (filtered)"
+    },
+    "clear": {
+      "title": "Clear all"
+    }
+  },
+  "options-ui": {
+    "color": {
+      "clear-tooltip": "Clear settings",
+      "swatch-aria-label": "Pick a color, current selection {{color}}",
+      "swatch-placeholder-aria-label": "Pick a color, {{placeholder}}"
+    },
+    "field-color": {
+      "color-by-label": "Color series by"
+    },
+    "number-input": {
+      "error-out-of-range": "Out of range. {{range}}",
+      "error-out-of-range-generic": "Out of range",
+      "range-max": "Maximum: {{max}}",
+      "range-min": "Minimum: {{min}}",
+      "range-min-max": "Range: {{min}} to {{max}}"
+    },
+    "registry": {
+      "get-all-option-editors": {
+        "description-time-zone": "Time zone selection",
+        "name-time-zone": "Time zone"
+      },
+      "standard-field-configs": {
+        "category": "Standard options",
+        "category-thresholds": "Thresholds",
+        "category-value-mappings": "Value mappings",
+        "description-ad-hoc": "Allow viewers to update dashboard filters by interacting with this panel.",
+        "description-display-name": "Change the field or series name",
+        "description-field-min-max": "Calculate min max per field",
+        "description-max": "Leave empty to calculate based on all values",
+        "description-min": "Leave empty to calculate based on all values",
+        "description-no-value": "What to show when there is no value",
+        "description-value-mappings": "Modify the display text based on input value",
+        "name-ad-hoc": "Filter from values",
+        "name-color-scheme": "Color scheme",
+        "name-decimals": "Decimals",
+        "name-display-name": "Display name",
+        "name-field-min-max": "Field min/max",
+        "name-max": "Max",
+        "name-min": "Min",
+        "name-no-value": "No value",
+        "name-thresholds": "Thresholds",
+        "name-unit": "Unit",
+        "name-value-mappings": "Value mappings",
+        "placeholder-decimals": "auto",
+        "placeholder-display-name": "none",
+        "placeholder-max": "auto",
+        "placeholder-min": "auto",
+        "placeholder-unit": "none"
+      }
+    },
+    "units": {
+      "clear-tooltip": "Clear unit selection"
+    }
+  },
+  "panel": {
+    "get-data-links-variable-suggestions": {
+      "value-time-var": {
+        "label": {
+          "time": "Time"
+        }
+      }
+    },
+    "get-field-vars": {
+      "label": {
+        "display-name": "Display name",
+        "name": "Name"
+      }
+    },
+    "get-panel-links-variable-suggestions": {
+      "label": {
+        "all-variables": "All variables"
+      }
+    },
+    "panel-plugin-error": {
+      "text-load-error": "Check the server startup logs for more information. <br/>If this plugin was loaded from Git, then make sure it was compiled.",
+      "title-load-error": "Error loading: {{panelId}}",
+      "title-not-found": "Panel plugin not found: {{id}}"
+    },
+    "panel-renderer": {
+      "failed-to-load-plugin": "Failed to load plugin: {{error}}",
+      "loading-plugin-panel": "Loading plugin panel...",
+      "no-panel-component": "Seems like the plugin you are trying to load does not have a panel component.",
+      "no-panel-data": "No panel data"
+    },
+    "panel-type-card": {
+      "aria-label-delete-button-on-panel-type-card": "Delete button on panel type card",
+      "title-click-to-close": "Click again to close this section",
+      "tooltip-delete": "Delete"
+    },
+    "visualization-suggestions": {
+      "unknown-viz-type": "Unknown visualization type"
+    },
+    "viz-type-picker": {
+      "could-anything-matching-query": "Could not find anything matching your query"
+    }
+  },
+  "plugins": {
+    "get-feature-state-info": {
+      "text": {
+        "alpha": "Alpha",
+        "beta": "Beta",
+        "deprecated": "Deprecated"
+      }
+    }
+  },
+  "select": {
+    "select-menu": {
+      "selected-count": "Selected"
+    }
+  },
+  "stat": {
+    "add-orientation-option": {
+      "description-orientation": "Layout orientation",
+      "name-orientation": "Orientation",
+      "orientation-options": {
+        "label-auto": "Auto",
+        "label-horizontal": "Horizontal",
+        "label-vertical": "Vertical"
+      }
+    },
+    "add-standard-data-reduce-options": {
+      "category-value-options": "Value options",
+      "description-calculation": "Choose a reducer function / calculation",
+      "description-fields": "Select the fields that should be included in the panel",
+      "description-limit": "Max number of rows to display",
+      "description-show": "Calculate a single value per column or series or show each row",
+      "fields-options": {
+        "label-all-fields": "All Fields",
+        "label-numeric-fields": "Numeric Fields"
+      },
+      "name-calculation": "Calculation",
+      "name-fields": "Fields",
+      "name-limit": "Limit",
+      "name-show": "Show",
+      "show-options": {
+        "label-all-values": "All values",
+        "label-calculate": "Calculate"
+      }
+    },
+    "category-stat-styles": "Stat styles",
+    "color-mode-options": {
+      "label-background-gradient": "Background Gradient",
+      "label-background-solid": "Background Solid",
+      "label-none": "None",
+      "label-value": "Value"
+    },
+    "description-graph-mode": "Stat panel graph / sparkline mode",
+    "description-text-mode": "Control if name and value is displayed or just name",
+    "graph-mode": {
+      "options": {
+        "label-area": "Area",
+        "label-none": "None"
+      }
+    },
+    "name-color-modcolor-mode-options": {
+      "label": "Color mode"
+    },
+    "name-graph-mode": "Graph mode",
+    "name-show-percent-change": "Show percent change",
+    "name-text-alignment": "Text alignment",
+    "name-text-mode": "Text mode",
+    "name-wide-layout": "Wide layout",
+    "percent-change-color-mode": "Percent change color mode",
+    "percent-change-color-mode-options": {
+      "label-inverted": "Inverted",
+      "label-same-as-value": "Same as Value",
+      "label-standard": "Standard"
+    },
+    "presets": {
+      "horizontal-threshold-value": "Horizontal threshold value",
+      "horizontal-threshold-value-desc": "Horizontal, value color from thresholds, no sparkline",
+      "horizontal-threshold-value-sparkline": "Horizontal threshold value with sparkline",
+      "horizontal-threshold-value-sparkline-desc": "Horizontal, value color from thresholds, area sparkline",
+      "list": "List",
+      "list_desc": "Compact horizontal list, centered, name and value, sparkline",
+      "threshold-background": "Threshold background",
+      "threshold-background-desc": "Background color from thresholds, no sparkline",
+      "threshold-background-sparkline": "Threshold background with sparkline",
+      "threshold-background-sparkline-desc": "Background color from thresholds, area sparkline",
+      "threshold-value": "Threshold value",
+      "threshold-value-desc": "Value color from thresholds, no sparkline",
+      "threshold-value-sparkline": "Threshold value with sparkline",
+      "threshold-value-sparkline-desc": "Value color from thresholds, area sparkline",
+      "wide-list": "Wide list",
+      "wide-list-desc": "Horizontal, name and value, area sparkline, single color"
+    },
+    "suggestions": {
+      "stat": "Stat",
+      "stat-color-background": "Stat - color background",
+      "stat-discrete-values": "Stat - discrete values",
+      "stat-discrete-values-color-background": "Stat - discrete values - color background",
+      "stat-single-string": "Stat - single string"
+    },
+    "text-alignment-options": {
+      "label-auto": "Auto",
+      "label-center": "Center"
+    },
+    "text-mode-options": {
+      "label-auto": "Auto",
+      "label-name": "Name",
+      "label-none": "None",
+      "label-value": "Value",
+      "label-value-and-name": "Value and name"
+    },
+    "wide-layout-options": {
+      "label-off": "Off",
+      "label-on": "On"
+    }
+  },
+  "table": {
+    "bar-gauge-cell-options-editor": {
+      "label-gauge-display-mode": "Gauge display mode",
+      "label-value-display": "Value display"
+    },
+    "category-cell-options": "Cell options",
+    "category-table": "Table",
+    "category-table-footer": "Table footer",
+    "cell-height-options": {
+      "label-large": "Large",
+      "label-medium": "Medium",
+      "label-small": "Small"
+    },
+    "cell-types": {
+      "auto": "Auto",
+      "color-background": "Colored background",
+      "color-text": "Colored text",
+      "gauge": "Gauge",
+      "json": "JSON View",
+      "pill": "Pill",
+      "sparkline": "Sparkline"
+    },
+    "color-background-cell-options-editor": {
+      "description-apply-to-entire-row": "If selected the entire row will be colored as this cell would be.",
+      "label-apply-to-entire-row": "Apply to entire row",
+      "label-background-display-mode": "Background display mode"
+    },
+    "column-alignment-options": {
+      "label-auto": "Auto",
+      "label-center": "Center",
+      "label-left": "Left",
+      "label-right": "Right"
+    },
+    "description-calculation": "Choose a reducer function / calculation",
+    "description-cell-value-inspect": "Enable cell value inspection in a modal window",
+    "description-column-filter": "Enables/disables field filters in table",
+    "description-frozen-columns": "Columns are frozen from the left side of the table",
+    "description-min-column-width": "The minimum width for column auto resizing",
+    "description-page-size": "Number of rows per page. When empty, the page size is based on the panel height.",
+    "description-show-columns-sidebar": "Open the column management sidebar with the panel, rather than from a column menu",
+    "description-styling-from-field": "A field containing JSON objects with CSS properties",
+    "description-tooltip-from-field": "Render a cell from a field (hidden or visible) in a tooltip",
+    "description-zebra-striping": "Alternate the background color of every other row",
+    "frame-picker": {
+      "label": "Query"
+    },
+    "json-cell-options": {
+      "syntax-highlighting": "Syntax highlighting"
+    },
+    "link-wrapper": {
+      "menu": "view data links and actions"
+    },
+    "name-calculation": "Calculation",
+    "name-cell-height": "Cell height",
+    "name-cell-type": "Cell type",
+    "name-cell-value-inspect": "Cell value inspect",
+    "name-column-alignment": "Column alignment",
+    "name-column-filter": "Column filter",
+    "name-column-width": "Column width",
+    "name-enable-pagination": "Enable pagination",
+    "name-frozen-columns": "Frozen columns",
+    "name-hide-in-table": "Hide in table",
+    "name-max-height": "Max row height",
+    "name-min-column-width": "Minimum column width",
+    "name-page-size": "Page size",
+    "name-show-columns-sidebar": "Show columns sidebar",
+    "name-show-table-header": "Show table header",
+    "name-sparkline-show-tooltip": "Show hover tooltip",
+    "name-styling-from-field": "Styling from field",
+    "name-tooltip-from-field": "Tooltip from field",
+    "name-tooltip-placement": "Tooltip placement",
+    "name-wrap-header-text": "Wrap header text",
+    "name-wrap-text": "Wrap text",
+    "name-zebra-striping": "Zebra striping",
+    "no-value-placeholder": "No rows",
+    "placeholder-column-width": "auto",
+    "placeholder-frozen-columns": "none",
+    "placeholder-max-height": "none",
+    "placeholder-page-size": "auto",
+    "tooltip-placement-options": {
+      "label-auto": "Auto",
+      "label-bottom": "Bottom",
+      "label-left": "Left",
+      "label-right": "Right",
+      "label-top": "Top"
+    }
+  },
+  "time-picker": {
+    "absolute": {
+      "recent-title": "Recently used absolute ranges",
+      "title": "Absolute time range"
+    },
+    "calendar": {
+      "apply-button": "Apply time range",
+      "cancel-button": "Cancel",
+      "close": "Close calendar",
+      "next-month": "Next month",
+      "previous-month": "Previous month",
+      "select-time": "Select a time range"
+    },
+    "content": {
+      "empty-recent-list-docs": "<0><0>Read the documentation</0><1> to find out more about how to enter custom time ranges.</1></0>",
+      "empty-recent-list-info": "It looks like you haven't used this time picker before. As soon as you enter some time intervals, recently used intervals will appear here.",
+      "filter-placeholder": "Search quick ranges"
+    },
+    "copy-paste": {
+      "tooltip-copy": "Copy time range to clipboard",
+      "tooltip-paste": "Paste time range"
+    },
+    "footer": {
+      "change-settings-button": "Change time settings",
+      "fiscal-year-option": "Fiscal year",
+      "fiscal-year-start": "Fiscal year start month",
+      "time-zone-option": "Time zone",
+      "time-zone-selection": "Time zone selection"
+    },
+    "range-content": {
+      "apply-button": "Apply time range",
+      "default-error": "Enter a date ({{dateExample}}) or relative time ({{relativeTimeExample1}}, {{relativeTimeExample2}})",
+      "fiscal-year": "Fiscal year: {{from}} - {{to}}",
+      "from-input": "From",
+      "open-input-calendar": "Open calendar",
+      "range-error": "\"From\" date must be before \"To\" date",
+      "to-input": "To"
+    },
+    "range-picker": {
+      "backwards-time-aria-label": "Move time range backwards",
+      "current-time-selected": "Time range selected: {{currentTimeRange}}",
+      "dialog-label": "Time range picker",
+      "forwards-time-aria-label": "Move time range forwards",
+      "to": "to",
+      "zoom-out-button": "Zoom out time range",
+      "zoom-out-tooltip-new": "Time range zoom out <br/> t -"
+    },
+    "time-range": {
+      "aria-role": "Time range selection",
+      "default-title": "Time ranges"
+    },
+    "zone": {
+      "select-aria-label": "Time zone picker",
+      "select-search-input": "Type to search (city, abbreviation)"
+    }
+  },
+  "timeseries": {
+    "category-axis": "Axis",
+    "config": {
+      "get-graph-field-config": {
+        "aria-label-bar-width-factor": "Bar width factor",
+        "aria-label-fill-opacity": "Fill opacity",
+        "aria-label-line-width": "Line width",
+        "aria-label-point-size": "Point size",
+        "category-graph-styles": "Graph styles",
+        "category-thresholds": "Thresholds",
+        "name-bar-alignment": "Bar alignment",
+        "name-bar-width-factor": "Bar width factor",
+        "name-connect-nulls": "Connect null values",
+        "name-disconnect-values": "Disconnect values",
+        "name-fill-below-to": "Fill below to",
+        "name-fill-opacity": "Fill opacity",
+        "name-gradient-mode": "Gradient mode",
+        "name-line-interpolation": "Line interpolation",
+        "name-line-style": "Line style",
+        "name-line-width": "Line width",
+        "name-point-size": "Point size",
+        "name-show-points": "Show points",
+        "name-show-thresholds": "Show thresholds",
+        "name-show-values": "Show values",
+        "name-style": "Style",
+        "name-transform": "Transform",
+        "transform-options": {
+          "description-constant": "The first value will be shown as a constant line",
+          "description-style": "Flip the results to negative values on the y axis",
+          "label-constant": "Constant",
+          "label-style": "Negative Y"
+        }
+      }
+    },
+    "insert-nulls-editor": {
+      "disconnect-options": {
+        "label-never": "Never",
+        "label-threshold": "Threshold"
+      }
+    },
+    "legend": {
+      "category": "Legend",
+      "description-faceted-filter": "Enable filter to display series based on labels or names",
+      "name-faceted-filter": "Series visibility"
+    },
+    "line-style-editor": {
+      "description-dash-pattern": "Comma or space separated lengths. Example: 10, 20",
+      "label-dash-pattern": "Dash pattern",
+      "line-fill-options": {
+        "label-accessible": "Accessible",
+        "label-dash": "Dash",
+        "label-dots": "Dots",
+        "label-solid": "Solid"
+      },
+      "title-the-input-expects-a-segment-list": "The input expects a segment list",
+      "tooltip-help": "Help"
+    },
+    "name-time-zone": "Time zone",
+    "nulls-threshold-input": {
+      "placeholder-never": "Never"
+    },
+    "outside-range-plugin": {
+      "data-outside-time-range": "Data outside time range",
+      "zoom-to-data": "Zoom to data"
+    },
+    "presets": {
+      "multi-many-points": "Lines with points",
+      "multi-many-points-stacked": "Stacked lines",
+      "multi-many-points-stacked-pct": "Stacked 100%",
+      "multi-points": "Lines with points",
+      "multi-stacked-bars": "Stacked bars",
+      "multi-stacked-points": "Stacked lines",
+      "single-bars": "Bars",
+      "single-bars-scheme": "Bars scheme",
+      "single-dashed-threshold": "Dashed threshold",
+      "single-few-points": "Single fill",
+      "single-many-points-fill": "Line fill",
+      "single-many-points-hue": "Line hue",
+      "single-many-points-scheme": "Line scheme",
+      "single-many-points-threshold-scheme": "Threshold scheme",
+      "single-smooth-scheme": "Smooth scheme",
+      "single-step-fill": "Step fill"
+    },
+    "span-nulls-editor": {
+      "gaps-options": {
+        "label-always": "Always",
+        "label-never": "Never",
+        "label-threshold": "Threshold"
+      }
+    },
+    "suggestions": {
+      "area": "Area chart",
+      "area-stacked": "Area chart - stacked",
+      "area-stacked-percentage": "Area chart - stacked by percentage",
+      "bar": "Bar chart",
+      "bar-stacked": "Bar chart - stacked",
+      "bar-stacked-percent": "Bar chart - stacked by percentage",
+      "line": "Line chart"
+    },
+    "time-series-panel": {
+      "null-time-value": "A query returned a time field with null values; filter out rows with empty timestamps",
+      "null-time-value-query": "Query {{refId}} returned a time field with null values; filter out rows with empty timestamps"
+    },
+    "timezones-editor": {
+      "tooltip-add-timezone": "Add timezone",
+      "tooltip-remove-timezone": "Remove timezone"
+    }
+  }
+}

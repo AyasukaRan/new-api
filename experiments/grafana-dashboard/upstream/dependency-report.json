@@ -1,0 +1,2783 @@
+{
+  "repository": "https://github.com/grafana/grafana.git",
+  "ref": "v13.3.2",
+  "commit": "b8e90ef2a99c8629339e7233a7a813456d87c075",
+  "entrypoints": [
+    "public/app/features/dashboard-scene/panel-edit/PanelEditor.tsx",
+    "public/app/features/dashboard-scene/panel-edit/PanelOptionsPane.tsx",
+    "public/app/features/dashboard-scene/panel-edit/PanelOptions.tsx",
+    "public/app/plugins/panel/timeseries/module.tsx",
+    "public/app/plugins/panel/stat/module.tsx",
+    "public/app/plugins/panel/table/module.tsx",
+    "packages/grafana-i18n/src/index.ts",
+    "packages/grafana-i18n/src/internal/index.ts",
+    "packages/grafana-runtime/src/internal/openFeature/openfeature.gen.ts",
+    "packages/grafana-runtime/src/internal/openFeature/index.ts",
+    "packages/grafana-runtime/src/services/pluginMeta/hooks.tsx",
+    "packages/grafana-runtime/src/services/pluginMeta/panels.ts",
+    "packages/grafana-ui/src/components/uPlot/config/UPlotAxisBuilder.ts",
+    "packages/grafana-ui/src/components/uPlot/config/UPlotScaleBuilder.ts",
+    "packages/grafana-ui/src/components/uPlot/config/UPlotConfigBuilder.ts",
+    "packages/grafana-ui/src/components/uPlot/utils.ts",
+    "packages/grafana-ui/src/components/uPlot/internal.ts",
+    "packages/grafana-ui/src/components/uPlot/config/gradientFills.ts",
+    "packages/grafana-ui/src/components/uPlot/PlotLegend.tsx",
+    "packages/grafana-ui/src/components/VizLegend/utils.ts",
+    "packages/grafana-ui/src/components/uPlot/plugins/TooltipPlugin2.tsx",
+    "packages/grafana-ui/src/options/builder/tooltip.tsx",
+    "packages/grafana-ui/src/components/ColorPicker/ColorSwatch.tsx",
+    "packages/grafana-ui/src/components/DragAndDrop/useDragAndDrop.tsx",
+    "packages/grafana-ui/src/components/Table/types.ts",
+    "packages/grafana-ui/src/components/Table/Cells/SparklineCell.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/transformations/columnContext.ts",
+    "packages/grafana-ui/src/components/Table/TableNG/transformations/useColumnTransformations.ts",
+    "packages/grafana-ui/src/components/Table/TableNG/TableNG.tsx",
+    "packages/grafana-ui/src/utils/skeleton.tsx",
+    "packages/grafana-ui/src/components/MatchersUI/types.ts",
+    "packages/grafana-ui/src/components/Forms/Label.tsx",
+    "packages/grafana-ui/src/themes/mixins.ts",
+    "packages/grafana-ui/src/themes/GlobalStyles/dashboardGrid.ts",
+    "packages/grafana-ui/src/themes/GlobalStyles/uPlot.ts",
+    "packages/grafana-ui/src/components/uPlot/Plot.tsx",
+    "packages/grafana-data/src/field/fieldOverrides.ts",
+    "packages/grafana-data/src/transformations/transformers/convertFieldType.ts",
+    "packages/grafana-data/src/transformations/transformers/joinDataFrames.ts",
+    "packages/grafana-data/src/transformations/transformers/nulls/nullToUndefThreshold.ts",
+    "packages/grafana-data/src/transformations/transformers/order.ts",
+    "packages/grafana-data/src/transformations/transformers/reduce.ts",
+    "packages/grafana-data/src/transformations/transformers/organize.ts",
+    "public/app/features/query/state/runRequest.ts",
+    "packages/grafana-ui/src/components/uPlot/plugins/KeyboardPlugin.tsx",
+    "packages/grafana-ui/src/components/uPlot/plugins/EventBusPlugin.tsx",
+    "packages/grafana-ui/src/components/uPlot/plugins/XAxisInteractionAreaPlugin.tsx",
+    "packages/grafana-ui/src/components/MatchersUI/FieldNamePicker.tsx",
+    "packages/grafana-ui/src/components/MatchersUI/fieldMatchersUI.ts"
+  ],
+  "fileCount": 444,
+  "files": [
+    "LICENSE",
+    "LICENSING.md",
+    "NOTICE.md",
+    "package.json",
+    "packages/grafana-data/LICENSE_APACHE2",
+    "packages/grafana-data/package.json",
+    "packages/grafana-data/src/field/fieldOverrides.ts",
+    "packages/grafana-data/src/transformations/transformers/convertFieldType.ts",
+    "packages/grafana-data/src/transformations/transformers/joinDataFrames.ts",
+    "packages/grafana-data/src/transformations/transformers/nulls/nullToUndefThreshold.ts",
+    "packages/grafana-data/src/transformations/transformers/order.ts",
+    "packages/grafana-data/src/transformations/transformers/organize.ts",
+    "packages/grafana-data/src/transformations/transformers/reduce.ts",
+    "packages/grafana-data/src/transformations/transformers/rename.ts",
+    "packages/grafana-e2e-selectors/LICENSE_APACHE2",
+    "packages/grafana-i18n/LICENSE_APACHE2",
+    "packages/grafana-i18n/package.json",
+    "packages/grafana-i18n/src/constants.ts",
+    "packages/grafana-i18n/src/dates.ts",
+    "packages/grafana-i18n/src/i18n.tsx",
+    "packages/grafana-i18n/src/index.ts",
+    "packages/grafana-i18n/src/internal/index.ts",
+    "packages/grafana-i18n/src/languages.ts",
+    "packages/grafana-i18n/src/types.ts",
+    "packages/grafana-runtime/LICENSE_APACHE2",
+    "packages/grafana-runtime/package.json",
+    "packages/grafana-runtime/src/internal/openFeature/index.ts",
+    "packages/grafana-runtime/src/internal/openFeature/openfeature-types.gen.d.ts",
+    "packages/grafana-runtime/src/internal/openFeature/openfeature.gen.ts",
+    "packages/grafana-runtime/src/services/pluginMeta/hooks.tsx",
+    "packages/grafana-runtime/src/services/pluginMeta/panels.ts",
+    "packages/grafana-runtime/src/services/pluginMeta/types.ts",
+    "packages/grafana-runtime/src/services/pluginMeta/types/meta/meta_object_gen.ts",
+    "packages/grafana-runtime/src/services/pluginMeta/types/meta/types.spec.gen.ts",
+    "packages/grafana-runtime/src/services/pluginMeta/types/meta/types.status.gen.ts",
+    "packages/grafana-schema/LICENSE_APACHE2",
+    "packages/grafana-ui/LICENSE_APACHE2",
+    "packages/grafana-ui/package.json",
+    "packages/grafana-ui/src/components/Alert/Alert.tsx",
+    "packages/grafana-ui/src/components/BarGauge/BarGauge.tsx",
+    "packages/grafana-ui/src/components/Button/Button.tsx",
+    "packages/grafana-ui/src/components/ClipboardButton/ClipboardButton.tsx",
+    "packages/grafana-ui/src/components/ColorPicker/ColorInput.tsx",
+    "packages/grafana-ui/src/components/ColorPicker/ColorPicker.tsx",
+    "packages/grafana-ui/src/components/ColorPicker/ColorPickerPopover.tsx",
+    "packages/grafana-ui/src/components/ColorPicker/ColorSwatch.tsx",
+    "packages/grafana-ui/src/components/ColorPicker/NamedColorsGroup.tsx",
+    "packages/grafana-ui/src/components/ColorPicker/NamedColorsPalette.tsx",
+    "packages/grafana-ui/src/components/ColorPicker/SeriesColorPickerPopover.tsx",
+    "packages/grafana-ui/src/components/ColorPicker/SpectrumPalette.tsx",
+    "packages/grafana-ui/src/components/Combobox/Combobox.tsx",
+    "packages/grafana-ui/src/components/Combobox/ComboboxList.tsx",
+    "packages/grafana-ui/src/components/Combobox/MessageRows.tsx",
+    "packages/grafana-ui/src/components/Combobox/SuffixIcon.tsx",
+    "packages/grafana-ui/src/components/Combobox/filter.ts",
+    "packages/grafana-ui/src/components/Combobox/getComboboxStyles.ts",
+    "packages/grafana-ui/src/components/Combobox/types.ts",
+    "packages/grafana-ui/src/components/Combobox/useComboboxFloat.ts",
+    "packages/grafana-ui/src/components/Combobox/useLatestAsyncCall.ts",
+    "packages/grafana-ui/src/components/Combobox/useOptions.ts",
+    "packages/grafana-ui/src/components/Combobox/utils.ts",
+    "packages/grafana-ui/src/components/DateTimePickers/TimeZonePicker/timeZoneUtils.ts",
+    "packages/grafana-ui/src/components/DragAndDrop/useDragAndDrop.tsx",
+    "packages/grafana-ui/src/components/DragHandle/DragHandle.tsx",
+    "packages/grafana-ui/src/components/Drawer/Drawer.tsx",
+    "packages/grafana-ui/src/components/Dropdown/ButtonSelect.tsx",
+    "packages/grafana-ui/src/components/Dropdown/Dropdown.tsx",
+    "packages/grafana-ui/src/components/ElementSelectionContext/ElementSelectionContext.tsx",
+    "packages/grafana-ui/src/components/ErrorBoundary/ErrorBoundary.tsx",
+    "packages/grafana-ui/src/components/ErrorBoundary/ErrorWithStack.tsx",
+    "packages/grafana-ui/src/components/FilterInput/FilterInput.tsx",
+    "packages/grafana-ui/src/components/FormattedValueDisplay/FormattedValueDisplay.tsx",
+    "packages/grafana-ui/src/components/Forms/Checkbox.tsx",
+    "packages/grafana-ui/src/components/Forms/Field.tsx",
+    "packages/grafana-ui/src/components/Forms/FieldContext.ts",
+    "packages/grafana-ui/src/components/Forms/FieldValidationMessage.tsx",
+    "packages/grafana-ui/src/components/Forms/InlineField.tsx",
+    "packages/grafana-ui/src/components/Forms/InlineLabel.tsx",
+    "packages/grafana-ui/src/components/Forms/Label.tsx",
+    "packages/grafana-ui/src/components/Forms/RadioButtonGroup/RadioButton.tsx",
+    "packages/grafana-ui/src/components/Forms/RadioButtonGroup/RadioButtonGroup.tsx",
+    "packages/grafana-ui/src/components/Forms/commonStyles.ts",
+    "packages/grafana-ui/src/components/Icon/Icon.tsx",
+    "packages/grafana-ui/src/components/Icon/utils.ts",
+    "packages/grafana-ui/src/components/IconButton/IconButton.tsx",
+    "packages/grafana-ui/src/components/InlineToast/InlineToast.tsx",
+    "packages/grafana-ui/src/components/Input/AutoSizeInput.tsx",
+    "packages/grafana-ui/src/components/Input/AutoSizeInputContext.ts",
+    "packages/grafana-ui/src/components/Input/Input.tsx",
+    "packages/grafana-ui/src/components/Layout/Box/Box.tsx",
+    "packages/grafana-ui/src/components/Layout/Stack/Stack.tsx",
+    "packages/grafana-ui/src/components/Layout/types.ts",
+    "packages/grafana-ui/src/components/Layout/utils/responsiveness.tsx",
+    "packages/grafana-ui/src/components/Layout/utils/styles.ts",
+    "packages/grafana-ui/src/components/List/AbstractList.tsx",
+    "packages/grafana-ui/src/components/List/InlineList.tsx",
+    "packages/grafana-ui/src/components/List/List.tsx",
+    "packages/grafana-ui/src/components/List/hooks.ts",
+    "packages/grafana-ui/src/components/LoadingBar/LoadingBar.tsx",
+    "packages/grafana-ui/src/components/LoadingPlaceholder/LoadingPlaceholder.tsx",
+    "packages/grafana-ui/src/components/MatchersUI/FieldNameByRegexMatcherEditor.tsx",
+    "packages/grafana-ui/src/components/MatchersUI/FieldNameMatcherEditor.tsx",
+    "packages/grafana-ui/src/components/MatchersUI/FieldNamePicker.tsx",
+    "packages/grafana-ui/src/components/MatchersUI/FieldNamesMatcherEditor.tsx",
+    "packages/grafana-ui/src/components/MatchersUI/FieldTypeMatcherEditor.tsx",
+    "packages/grafana-ui/src/components/MatchersUI/FieldValueMatcher.tsx",
+    "packages/grafana-ui/src/components/MatchersUI/FieldsByFrameRefIdMatcher.tsx",
+    "packages/grafana-ui/src/components/MatchersUI/fieldMatchersUI.ts",
+    "packages/grafana-ui/src/components/MatchersUI/types.ts",
+    "packages/grafana-ui/src/components/MatchersUI/utils.ts",
+    "packages/grafana-ui/src/components/Menu/Menu.tsx",
+    "packages/grafana-ui/src/components/Menu/MenuDivider.tsx",
+    "packages/grafana-ui/src/components/Menu/MenuGroup.tsx",
+    "packages/grafana-ui/src/components/Menu/MenuItem.tsx",
+    "packages/grafana-ui/src/components/Menu/SubMenu.tsx",
+    "packages/grafana-ui/src/components/Menu/hooks.ts",
+    "packages/grafana-ui/src/components/Monaco/CodeEditor.tsx",
+    "packages/grafana-ui/src/components/Monaco/ReactMonacoEditor.tsx",
+    "packages/grafana-ui/src/components/Monaco/ReactMonacoEditorLazy.tsx",
+    "packages/grafana-ui/src/components/Monaco/suggestions.ts",
+    "packages/grafana-ui/src/components/Monaco/theme.ts",
+    "packages/grafana-ui/src/components/Monaco/types.ts",
+    "packages/grafana-ui/src/components/Pagination/Pagination.tsx",
+    "packages/grafana-ui/src/components/PanelChrome/HoverWidget.tsx",
+    "packages/grafana-ui/src/components/PanelChrome/LoadingIndicator.tsx",
+    "packages/grafana-ui/src/components/PanelChrome/PanelChrome.tsx",
+    "packages/grafana-ui/src/components/PanelChrome/PanelDescription.tsx",
+    "packages/grafana-ui/src/components/PanelChrome/PanelMenu.tsx",
+    "packages/grafana-ui/src/components/PanelChrome/PanelStatus.tsx",
+    "packages/grafana-ui/src/components/PanelChrome/TitleItem.tsx",
+    "packages/grafana-ui/src/components/PanelChrome/index.ts",
+    "packages/grafana-ui/src/components/PanelChrome/types.ts",
+    "packages/grafana-ui/src/components/PanelChrome/useAdHocTransformations.ts",
+    "packages/grafana-ui/src/components/Portal/Portal.tsx",
+    "packages/grafana-ui/src/components/ScrollContainer/ScrollContainer.tsx",
+    "packages/grafana-ui/src/components/ScrollContainer/ScrollIndicators.tsx",
+    "packages/grafana-ui/src/components/Select/CustomInput.tsx",
+    "packages/grafana-ui/src/components/Select/DropdownIndicator.tsx",
+    "packages/grafana-ui/src/components/Select/IndicatorsContainer.tsx",
+    "packages/grafana-ui/src/components/Select/InputControl.tsx",
+    "packages/grafana-ui/src/components/Select/MultiValue.tsx",
+    "packages/grafana-ui/src/components/Select/Select.tsx",
+    "packages/grafana-ui/src/components/Select/SelectBase.tsx",
+    "packages/grafana-ui/src/components/Select/SelectContainer.tsx",
+    "packages/grafana-ui/src/components/Select/SelectMenu.tsx",
+    "packages/grafana-ui/src/components/Select/SelectOptionGroup.tsx",
+    "packages/grafana-ui/src/components/Select/SelectOptionGroupHeader.tsx",
+    "packages/grafana-ui/src/components/Select/SingleValue.tsx",
+    "packages/grafana-ui/src/components/Select/ValueContainer.tsx",
+    "packages/grafana-ui/src/components/Select/getSelectStyles.ts",
+    "packages/grafana-ui/src/components/Select/resetSelectStyles.ts",
+    "packages/grafana-ui/src/components/Select/types.ts",
+    "packages/grafana-ui/src/components/Select/utils.ts",
+    "packages/grafana-ui/src/components/Sparkline/Sparkline.tsx",
+    "packages/grafana-ui/src/components/Sparkline/utils.ts",
+    "packages/grafana-ui/src/components/Spinner/Spinner.tsx",
+    "packages/grafana-ui/src/components/Splitter/useSplitter.ts",
+    "packages/grafana-ui/src/components/Switch/Switch.tsx",
+    "packages/grafana-ui/src/components/Table/Cells/SparklineCell.tsx",
+    "packages/grafana-ui/src/components/Table/DataLinksActionsTooltip.tsx",
+    "packages/grafana-ui/src/components/Table/TableCellInspector.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/Cells/AutoCell.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/Cells/BarGaugeCell.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/Cells/JsonCell.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/Cells/JsonSyntaxHighlight.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/Cells/PillCell.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/Cells/SparklineCell.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/Cells/TextCellContents.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/Cells/renderers.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/Filter/Filter.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/Filter/FilterList.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/Filter/FilterPopup.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/Filter/useFilterPopupState.ts",
+    "packages/grafana-ui/src/components/Table/TableNG/Filter/utils.ts",
+    "packages/grafana-ui/src/components/Table/TableNG/TableDataGrid.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/TableFlat.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/TableNG.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/TableNested.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/cellLinks.ts",
+    "packages/grafana-ui/src/components/Table/TableNG/cellMenuOptions.ts",
+    "packages/grafana-ui/src/components/Table/TableNG/components/EmptyTablePlaceholder.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/components/HeaderCell.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/components/HeaderCellMenu.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/components/MaybeWrapWithLink.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/components/RowExpander.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/components/SummaryCell.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/components/TableCellActions.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/components/TableCellTooltip.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/components/TableSidebar.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/components/TableWarnings.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/constants.ts",
+    "packages/grafana-ui/src/components/Table/TableNG/hooks.ts",
+    "packages/grafana-ui/src/components/Table/TableNG/menuOptions.ts",
+    "packages/grafana-ui/src/components/Table/TableNG/render-hooks.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/scrollbar.ts",
+    "packages/grafana-ui/src/components/Table/TableNG/styles.ts",
+    "packages/grafana-ui/src/components/Table/TableNG/transformations/columnContext.ts",
+    "packages/grafana-ui/src/components/Table/TableNG/transformations/columnOrder.ts",
+    "packages/grafana-ui/src/components/Table/TableNG/transformations/columnVisibility.ts",
+    "packages/grafana-ui/src/components/Table/TableNG/transformations/organizeFields.ts",
+    "packages/grafana-ui/src/components/Table/TableNG/transformations/registry.ts",
+    "packages/grafana-ui/src/components/Table/TableNG/transformations/types.ts",
+    "packages/grafana-ui/src/components/Table/TableNG/transformations/useColumnTransformations.ts",
+    "packages/grafana-ui/src/components/Table/TableNG/transformations/useTableTransformations.ts",
+    "packages/grafana-ui/src/components/Table/TableNG/types.ts",
+    "packages/grafana-ui/src/components/Table/TableNG/utils.ts",
+    "packages/grafana-ui/src/components/Table/TableRT/styles.ts",
+    "packages/grafana-ui/src/components/Table/cellUtils.ts",
+    "packages/grafana-ui/src/components/Table/filterExpression.ts",
+    "packages/grafana-ui/src/components/Table/types.ts",
+    "packages/grafana-ui/src/components/Tabs/Counter.tsx",
+    "packages/grafana-ui/src/components/Tabs/Tab.tsx",
+    "packages/grafana-ui/src/components/Tabs/TabsBar.tsx",
+    "packages/grafana-ui/src/components/Tags/Tag.tsx",
+    "packages/grafana-ui/src/components/Text/Text.tsx",
+    "packages/grafana-ui/src/components/Text/TruncatedText.tsx",
+    "packages/grafana-ui/src/components/Text/utils.ts",
+    "packages/grafana-ui/src/components/Toggletip/Toggletip.tsx",
+    "packages/grafana-ui/src/components/Toggletip/types.ts",
+    "packages/grafana-ui/src/components/ToolbarButton/ToolbarButton.tsx",
+    "packages/grafana-ui/src/components/Tooltip/Popover.tsx",
+    "packages/grafana-ui/src/components/Tooltip/PopoverController.tsx",
+    "packages/grafana-ui/src/components/Tooltip/Tooltip.tsx",
+    "packages/grafana-ui/src/components/Tooltip/types.ts",
+    "packages/grafana-ui/src/components/VizLayout/VizLayout.tsx",
+    "packages/grafana-ui/src/components/VizLegend/FacetedLabelsFilter.tsx",
+    "packages/grafana-ui/src/components/VizLegend/SeriesIcon.tsx",
+    "packages/grafana-ui/src/components/VizLegend/VizLegend.tsx",
+    "packages/grafana-ui/src/components/VizLegend/VizLegendList.tsx",
+    "packages/grafana-ui/src/components/VizLegend/VizLegendListItem.tsx",
+    "packages/grafana-ui/src/components/VizLegend/VizLegendSeriesIcon.tsx",
+    "packages/grafana-ui/src/components/VizLegend/VizLegendStatsList.tsx",
+    "packages/grafana-ui/src/components/VizLegend/VizLegendTable.tsx",
+    "packages/grafana-ui/src/components/VizLegend/VizLegendTableItem.tsx",
+    "packages/grafana-ui/src/components/VizLegend/types.ts",
+    "packages/grafana-ui/src/components/VizLegend/utils.ts",
+    "packages/grafana-ui/src/components/VizTooltip/SeriesTable.tsx",
+    "packages/grafana-ui/src/components/VizTooltip/VizTooltip.tsx",
+    "packages/grafana-ui/src/components/VizTooltip/VizTooltipColorIndicator.tsx",
+    "packages/grafana-ui/src/components/VizTooltip/VizTooltipContainer.tsx",
+    "packages/grafana-ui/src/components/VizTooltip/VizTooltipContent.tsx",
+    "packages/grafana-ui/src/components/VizTooltip/VizTooltipFooter.tsx",
+    "packages/grafana-ui/src/components/VizTooltip/VizTooltipHeader.tsx",
+    "packages/grafana-ui/src/components/VizTooltip/VizTooltipRow.tsx",
+    "packages/grafana-ui/src/components/VizTooltip/VizTooltipWrapper.tsx",
+    "packages/grafana-ui/src/components/VizTooltip/index.tsx",
+    "packages/grafana-ui/src/components/VizTooltip/types.ts",
+    "packages/grafana-ui/src/components/VizTooltip/utils.ts",
+    "packages/grafana-ui/src/components/transitions/FadeTransition.tsx",
+    "packages/grafana-ui/src/components/transitions/SlideOutTransition.tsx",
+    "packages/grafana-ui/src/components/uPlot/Plot.tsx",
+    "packages/grafana-ui/src/components/uPlot/PlotLegend.tsx",
+    "packages/grafana-ui/src/components/uPlot/config/UPlotAxisBuilder.ts",
+    "packages/grafana-ui/src/components/uPlot/config/UPlotConfigBuilder.ts",
+    "packages/grafana-ui/src/components/uPlot/config/UPlotScaleBuilder.ts",
+    "packages/grafana-ui/src/components/uPlot/config/UPlotSeriesBuilder.ts",
+    "packages/grafana-ui/src/components/uPlot/config/UPlotThresholds.ts",
+    "packages/grafana-ui/src/components/uPlot/config/gradientFills.ts",
+    "packages/grafana-ui/src/components/uPlot/internal.ts",
+    "packages/grafana-ui/src/components/uPlot/plugins/CloseButton.tsx",
+    "packages/grafana-ui/src/components/uPlot/plugins/EventBusPlugin.tsx",
+    "packages/grafana-ui/src/components/uPlot/plugins/KeyboardPlugin.tsx",
+    "packages/grafana-ui/src/components/uPlot/plugins/TooltipPlugin2.tsx",
+    "packages/grafana-ui/src/components/uPlot/plugins/XAxisInteractionAreaPlugin.tsx",
+    "packages/grafana-ui/src/components/uPlot/types.ts",
+    "packages/grafana-ui/src/components/uPlot/utils.ts",
+    "packages/grafana-ui/src/options/builder/tooltip.tsx",
+    "packages/grafana-ui/src/themes/GlobalStyles/dashboardGrid.ts",
+    "packages/grafana-ui/src/themes/GlobalStyles/uPlot.ts",
+    "packages/grafana-ui/src/themes/mixins.ts",
+    "packages/grafana-ui/src/themes/stylesFactory.ts",
+    "packages/grafana-ui/src/types/icon.ts",
+    "packages/grafana-ui/src/types/size.ts",
+    "packages/grafana-ui/src/types/theme.ts",
+    "packages/grafana-ui/src/utils/DelayRender.tsx",
+    "packages/grafana-ui/src/utils/clamp.ts",
+    "packages/grafana-ui/src/utils/closePopover.ts",
+    "packages/grafana-ui/src/utils/colors.ts",
+    "packages/grafana-ui/src/utils/copyToClipboard.ts",
+    "packages/grafana-ui/src/utils/debug.ts",
+    "packages/grafana-ui/src/utils/floating.ts",
+    "packages/grafana-ui/src/utils/keyframes.ts",
+    "packages/grafana-ui/src/utils/logger.ts",
+    "packages/grafana-ui/src/utils/measureText.ts",
+    "packages/grafana-ui/src/utils/reactUtils.ts",
+    "packages/grafana-ui/src/utils/skeleton.tsx",
+    "packages/grafana-ui/src/utils/tags.ts",
+    "packages/grafana-ui/src/utils/tooltipUtils.ts",
+    "packages/grafana-ui/src/utils/useAsyncDependency.ts",
+    "packages/grafana-ui/src/utils/useCombinedRefs.ts",
+    "packages/grafana-ui/src/utils/useDelayedSwitch.ts",
+    "packages/grafana-ui/src/utils/usePointerDistance.ts",
+    "packages/grafana-ui/src/utils/useStableCallback.ts",
+    "public/app/core/app_events.ts",
+    "public/app/core/components/GraphNG/GraphNG.tsx",
+    "public/app/core/components/GraphNG/types.ts",
+    "public/app/core/components/GraphNG/utils.ts",
+    "public/app/core/components/OptionsUI/NumberInput.tsx",
+    "public/app/core/components/OptionsUI/color.tsx",
+    "public/app/core/components/OptionsUI/fieldColor.tsx",
+    "public/app/core/components/OptionsUI/multiSelect.tsx",
+    "public/app/core/components/OptionsUI/number.tsx",
+    "public/app/core/components/OptionsUI/registry.tsx",
+    "public/app/core/components/OptionsUI/select.tsx",
+    "public/app/core/components/OptionsUI/slider.tsx",
+    "public/app/core/components/OptionsUI/stats.tsx",
+    "public/app/core/components/OptionsUI/string.tsx",
+    "public/app/core/components/OptionsUI/strings.tsx",
+    "public/app/core/components/OptionsUI/units.tsx",
+    "public/app/core/components/TimeSeries/TimeSeries.tsx",
+    "public/app/core/components/TimeSeries/utils.ts",
+    "public/app/core/config.ts",
+    "public/app/core/constants.ts",
+    "public/app/core/hooks/useQueryParams.ts",
+    "public/app/core/utils/query.ts",
+    "public/app/features/dashboard-scene/actions/utils/edit.ts",
+    "public/app/features/dashboard-scene/panel-edit/PanelDataPane/DataProviderSharer.tsx",
+    "public/app/features/dashboard-scene/panel-edit/PanelDataPane/PanelDataPane.tsx",
+    "public/app/features/dashboard-scene/panel-edit/PanelDataPane/PanelDataPaneFactory.ts",
+    "public/app/features/dashboard-scene/panel-edit/PanelDataPane/types.ts",
+    "public/app/features/dashboard-scene/panel-edit/PanelEditPanelWrapper.tsx",
+    "public/app/features/dashboard-scene/panel-edit/PanelEditor.tsx",
+    "public/app/features/dashboard-scene/panel-edit/PanelEditorRenderer.tsx",
+    "public/app/features/dashboard-scene/panel-edit/PanelOptions.tsx",
+    "public/app/features/dashboard-scene/panel-edit/PanelOptionsPane.tsx",
+    "public/app/features/dashboard-scene/panel-edit/PanelStylesSection.tsx",
+    "public/app/features/dashboard-scene/panel-edit/PanelVizTypePicker.tsx",
+    "public/app/features/dashboard-scene/panel-edit/getPanelFrameOptions.tsx",
+    "public/app/features/dashboard-scene/panel-edit/interaction.ts",
+    "public/app/features/dashboard-scene/panel-edit/splitter/useSnappingSplitter.ts",
+    "public/app/features/dashboard-scene/panel-edit/useScrollReflowLimit.ts",
+    "public/app/features/dashboard-scene/scene/types/DashboardLayoutItem.ts",
+    "public/app/features/dashboard-scene/sidebar/events.ts",
+    "public/app/features/dashboard-scene/utils/findVizPanel.ts",
+    "public/app/features/dashboard-scene/utils/utils-panels.ts",
+    "public/app/features/dashboard/components/PanelEditor/DynamicConfigValueEditor.tsx",
+    "public/app/features/dashboard/components/PanelEditor/OptionsPaneCategory.tsx",
+    "public/app/features/dashboard/components/PanelEditor/OptionsPaneCategoryDescriptor.tsx",
+    "public/app/features/dashboard/components/PanelEditor/OptionsPaneItemDescriptor.tsx",
+    "public/app/features/dashboard/components/PanelEditor/OptionsPaneItemOverrides.tsx",
+    "public/app/features/dashboard/components/PanelEditor/OptionsPaneOptions.tsx",
+    "public/app/features/dashboard/components/PanelEditor/OptionsPaneReadOnlyContext.tsx",
+    "public/app/features/dashboard/components/PanelEditor/OverrideCategoryTitle.tsx",
+    "public/app/features/dashboard/components/PanelEditor/getFieldOverrideElements.tsx",
+    "public/app/features/dashboard/components/PanelEditor/getVisualizationOptions.tsx",
+    "public/app/features/dashboard/components/PanelEditor/state/OptionSearchEngine.ts",
+    "public/app/features/dashboard/components/PanelEditor/state/getOptionOverrides.ts",
+    "public/app/features/dashboard/components/PanelEditor/types.ts",
+    "public/app/features/dashboard/components/PanelEditor/utils.ts",
+    "public/app/features/dimensions/editors/ThresholdsEditor/ThresholdsEditor.tsx",
+    "public/app/features/dimensions/editors/ThresholdsEditor/thresholds.tsx",
+    "public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingEditRow.tsx",
+    "public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingsEditor.tsx",
+    "public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingsEditorModal.tsx",
+    "public/app/features/dimensions/editors/ValueMappingsEditor/editRowModels.ts",
+    "public/app/features/panel/components/PanelPluginError.tsx",
+    "public/app/features/panel/components/PanelRenderer.tsx",
+    "public/app/features/panel/components/VizTypePicker/PanelTypeCard.tsx",
+    "public/app/features/panel/components/VizTypePicker/VisualizationCardGrid.tsx",
+    "public/app/features/panel/components/VizTypePicker/VisualizationSuggestionCard.tsx",
+    "public/app/features/panel/components/VizTypePicker/VizTypePicker.tsx",
+    "public/app/features/panel/components/VizTypePicker/VizTypePickerPlugin.tsx",
+    "public/app/features/panel/components/VizTypePicker/interactions.ts",
+    "public/app/features/panel/components/VizTypePicker/types.ts",
+    "public/app/features/panel/filters/adhoc.ts",
+    "public/app/features/panel/frames/validation.ts",
+    "public/app/features/panel/panellinks/link_srv.ts",
+    "public/app/features/panel/presets/getPresets.ts",
+    "public/app/features/panel/state/util.ts",
+    "public/app/features/panel/suggestions/constants.ts",
+    "public/app/features/panel/suggestions/utils.ts",
+    "public/app/features/panel/table/PaginationEditor.tsx",
+    "public/app/features/panel/table/addTableCustomConfig.ts",
+    "public/app/features/panel/table/addTableCustomPanelOptions.ts",
+    "public/app/features/plugins/components/PluginStateInfo.tsx",
+    "public/app/features/query/state/runRequest.ts",
+    "public/app/features/table/hooks.ts",
+    "public/app/features/table/tableCapabilities.ts",
+    "public/app/features/table/utils.ts",
+    "public/app/plugins/panel/stat/StatMigrations.ts",
+    "public/app/plugins/panel/stat/StatPanel.tsx",
+    "public/app/plugins/panel/stat/common.ts",
+    "public/app/plugins/panel/stat/img/icn-singlestat-panel.svg",
+    "public/app/plugins/panel/stat/module.tsx",
+    "public/app/plugins/panel/stat/panelcfg.gen.ts",
+    "public/app/plugins/panel/stat/plugin.json",
+    "public/app/plugins/panel/stat/presets.ts",
+    "public/app/plugins/panel/stat/suggestions.ts",
+    "public/app/plugins/panel/table/TableCellOptionEditor.tsx",
+    "public/app/plugins/panel/table/TablePanel.tsx",
+    "public/app/plugins/panel/table/cells/BarGaugeCellOptionsEditor.tsx",
+    "public/app/plugins/panel/table/cells/ColorBackgroundCellOptionsEditor.tsx",
+    "public/app/plugins/panel/table/cells/SparklineCellOptionsEditor.tsx",
+    "public/app/plugins/panel/table/img/icn-table-panel.svg",
+    "public/app/plugins/panel/table/migrations.ts",
+    "public/app/plugins/panel/table/module.tsx",
+    "public/app/plugins/panel/table/panelcfg.gen.ts",
+    "public/app/plugins/panel/table/plugin.json",
+    "public/app/plugins/panel/table/suggestions.ts",
+    "public/app/plugins/panel/timeseries/InsertNullsEditor.tsx",
+    "public/app/plugins/panel/timeseries/LineStyleEditor.tsx",
+    "public/app/plugins/panel/timeseries/NullsThresholdInput.tsx",
+    "public/app/plugins/panel/timeseries/SpanNullsEditor.tsx",
+    "public/app/plugins/panel/timeseries/ThresholdsStyleEditor.tsx",
+    "public/app/plugins/panel/timeseries/TimeSeriesPanel.tsx",
+    "public/app/plugins/panel/timeseries/TimeSeriesTooltip.tsx",
+    "public/app/plugins/panel/timeseries/TimezonesEditor.tsx",
+    "public/app/plugins/panel/timeseries/config.ts",
+    "public/app/plugins/panel/timeseries/img/icn-timeseries-panel.svg",
+    "public/app/plugins/panel/timeseries/migrations.ts",
+    "public/app/plugins/panel/timeseries/module.tsx",
+    "public/app/plugins/panel/timeseries/panelcfg.gen.ts",
+    "public/app/plugins/panel/timeseries/plugin.json",
+    "public/app/plugins/panel/timeseries/plugins/OutsideRangePlugin.tsx",
+    "public/app/plugins/panel/timeseries/plugins/utils.ts",
+    "public/app/plugins/panel/timeseries/presets.ts",
+    "public/app/plugins/panel/timeseries/suggestions.ts",
+    "public/app/plugins/panel/timeseries/utils.ts",
+    "public/app/types/appNotifications.ts",
+    "public/img/grafana_icon.svg",
+    "public/img/icons/mono/circle-mono.svg",
+    "public/img/icons/unicons/angle-double-left.svg",
+    "public/img/icons/unicons/angle-double-right.svg",
+    "public/img/icons/unicons/angle-down.svg",
+    "public/img/icons/unicons/angle-left.svg",
+    "public/img/icons/unicons/angle-right.svg",
+    "public/img/icons/unicons/angle-up.svg",
+    "public/img/icons/unicons/calendar-alt.svg",
+    "public/img/icons/unicons/clipboard-alt.svg",
+    "public/img/icons/unicons/clock-nine.svg",
+    "public/img/icons/unicons/copy.svg",
+    "public/img/icons/unicons/exclamation-triangle.svg",
+    "public/img/icons/unicons/info-circle.svg",
+    "public/img/icons/unicons/link.svg",
+    "public/img/icons/unicons/search-minus.svg",
+    "public/img/icons/unicons/spinner.svg",
+    "public/img/icons/unicons/sync.svg",
+    "public/img/icons/unicons/times.svg",
+    "public/locales/en-US/grafana.json",
+    "public/locales/fr-FR/grafana.json",
+    "public/locales/ja-JP/grafana.json",
+    "public/locales/ru-RU/grafana.json",
+    "public/locales/zh-Hans/grafana.json",
+    "public/locales/zh-Hant/grafana.json"
+  ],
+  "adapters": [
+    {
+      "source": "packages/grafana-runtime/src/config.ts",
+      "target": "src/adapters/runtime-shared.ts",
+      "sha256": "fb407bb0342b0bc4690faccce183f26f62b13601f143c18ca2369d17145b3137",
+      "imports": [
+        {
+          "file": "packages/grafana-runtime/src/services/pluginMeta/panels.ts",
+          "specifier": "../../config"
+        }
+      ]
+    },
+    {
+      "source": "packages/grafana-runtime/src/services/LocationService.tsx",
+      "target": "src/adapters/location-service.ts",
+      "sha256": "49dbd76ea10bbd58d5e5a73a086e515295054e44a0b4de8f4c1cfeb4e63bd65c",
+      "imports": [
+        {
+          "file": "public/app/features/dashboard-scene/panel-edit/PanelEditor.tsx",
+          "specifier": "../../../../../packages/grafana-runtime/src/services/LocationService"
+        },
+        {
+          "file": "public/app/features/dashboard-scene/panel-edit/PanelOptionsPane.tsx",
+          "specifier": "../../../../../packages/grafana-runtime/src/services/LocationService"
+        },
+        {
+          "file": "public/app/core/hooks/useQueryParams.ts",
+          "specifier": "../../../../packages/grafana-runtime/src/services/LocationService"
+        }
+      ]
+    },
+    {
+      "source": "packages/grafana-ui/src/components/PanelChrome/PanelContext.ts",
+      "target": "src/adapters/ui-public.ts",
+      "sha256": "fc4193101f62b244c440ad011967837a71fc47a4a51223fbb1a7bedb5bb8215d",
+      "imports": [
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/transformations/useColumnTransformations.ts",
+          "specifier": "../../../PanelChrome/PanelContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/PanelChrome/index.ts",
+          "specifier": "./PanelContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/transformations/useTableTransformations.ts",
+          "specifier": "../../../PanelChrome/PanelContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/PanelChrome/useAdHocTransformations.ts",
+          "specifier": "./PanelContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/PanelChrome/PanelStatus.tsx",
+          "specifier": "./PanelContext"
+        }
+      ]
+    },
+    {
+      "source": "packages/grafana-ui/src/themes/ThemeContext.tsx",
+      "target": "src/adapters/ui-public.ts",
+      "sha256": "a0223b01901933d3983dee5c73973032fcb3724a239c2f1da5675e7ccd619fe5",
+      "imports": [
+        {
+          "file": "packages/grafana-ui/src/components/uPlot/PlotLegend.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/uPlot/plugins/TooltipPlugin2.tsx",
+          "specifier": "../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/ColorPicker/ColorSwatch.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/TableNG.tsx",
+          "specifier": "../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Forms/Label.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizTooltip/VizTooltipFooter.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Button/Button.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/IconButton/IconButton.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Toggletip/Toggletip.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizLayout/VizLayout.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizLegend/FacetedLabelsFilter.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Portal/Portal.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/uPlot/plugins/CloseButton.tsx",
+          "specifier": "../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableCellInspector.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/TableFlat.tsx",
+          "specifier": "../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/TableNested.tsx",
+          "specifier": "../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Icon/Icon.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Combobox/Combobox.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Dropdown/Dropdown.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Menu/Menu.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Menu/MenuItem.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Layout/Stack/Stack.tsx",
+          "specifier": "../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Tooltip/Tooltip.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/PanelChrome/LoadingIndicator.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/PanelChrome/PanelChrome.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/PanelChrome/TitleItem.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/ScrollContainer/ScrollContainer.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Forms/Checkbox.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizLegend/VizLegendList.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizLegend/VizLegendTable.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizTooltip/SeriesTable.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizTooltip/VizTooltip.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizTooltip/VizTooltipContainer.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizTooltip/VizTooltipContent.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizTooltip/VizTooltipHeader.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizTooltip/VizTooltipRow.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizTooltip/VizTooltipWrapper.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/ClipboardButton/ClipboardButton.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Drawer/Drawer.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Monaco/CodeEditor.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Tabs/Tab.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Tabs/TabsBar.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Splitter/useSplitter.ts",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/TableDataGrid.tsx",
+          "specifier": "../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/components/TableSidebar.tsx",
+          "specifier": "../../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/hooks.ts",
+          "specifier": "../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/components/EmptyTablePlaceholder.tsx",
+          "specifier": "../../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/components/RowExpander.tsx",
+          "specifier": "../../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Input/Input.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Combobox/ComboboxList.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Tags/Tag.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Layout/Box/Box.tsx",
+          "specifier": "../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Menu/MenuDivider.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Menu/MenuGroup.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Menu/SubMenu.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/LoadingBar/LoadingBar.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Text/Text.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/PanelChrome/HoverWidget.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/PanelChrome/PanelDescription.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/PanelChrome/PanelStatus.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/ScrollContainer/ScrollIndicators.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizLegend/VizLegendListItem.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizLegend/VizLegendTableItem.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizLegend/SeriesIcon.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/InlineToast/InlineToast.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizTooltip/VizTooltipColorIndicator.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Monaco/ReactMonacoEditorLazy.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Tabs/Counter.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Pagination/Pagination.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/DataLinksActionsTooltip.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/components/HeaderCell.tsx",
+          "specifier": "../../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/components/SummaryCell.tsx",
+          "specifier": "../../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/components/TableCellTooltip.tsx",
+          "specifier": "../../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Spinner/Spinner.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Select/SelectBase.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Select/SelectContainer.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizLegend/VizLegendStatsList.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/ErrorBoundary/ErrorWithStack.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/LoadingPlaceholder/LoadingPlaceholder.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Monaco/ReactMonacoEditor.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Tooltip/Popover.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/Filter/Filter.tsx",
+          "specifier": "../../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/Filter/FilterPopup.tsx",
+          "specifier": "../../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/components/HeaderCellMenu.tsx",
+          "specifier": "../../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/components/TableWarnings.tsx",
+          "specifier": "../../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Select/IndicatorsContainer.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Select/InputControl.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Select/MultiValue.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Select/SelectMenu.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Select/SelectOptionGroup.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Select/SelectOptionGroupHeader.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Select/SingleValue.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Select/ValueContainer.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/ColorPicker/ColorPicker.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/Filter/FilterList.tsx",
+          "specifier": "../../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/transitions/FadeTransition.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/transitions/SlideOutTransition.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/ColorPicker/ColorPickerPopover.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Alert/Alert.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/ToolbarButton/ToolbarButton.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/ColorPicker/NamedColorsPalette.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/ColorPicker/SpectrumPalette.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Forms/InlineField.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Switch/Switch.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/ColorPicker/NamedColorsGroup.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Forms/Field.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/ColorPicker/ColorInput.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Forms/FieldValidationMessage.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Forms/InlineLabel.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Forms/RadioButtonGroup/RadioButtonGroup.tsx",
+          "specifier": "../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Forms/RadioButtonGroup/RadioButton.tsx",
+          "specifier": "../../../themes/ThemeContext"
+        }
+      ]
+    },
+    {
+      "source": "public/app/features/dashboard-scene/panel-edit/PanelDataPane/PanelDataQueriesTab.tsx",
+      "target": "src/adapters/query-tab.tsx",
+      "sha256": "0b35edcd10ca80dbbbd35924a422e5300467b73b22a4ed6cbe45499c89962c24",
+      "imports": [
+        {
+          "file": "public/app/features/dashboard-scene/panel-edit/PanelDataPane/PanelDataPaneFactory.ts",
+          "specifier": "./PanelDataQueriesTab"
+        }
+      ]
+    },
+    {
+      "source": "public/app/features/dashboard-scene/saving/DashboardSceneChangeTracker.ts",
+      "target": "src/adapters/persisted-change.ts",
+      "sha256": "1e22eee8bcdb74bf9531b8ac17e477a18d32f4ab1442e6aeb2f5478b4393bf92",
+      "imports": [
+        {
+          "file": "public/app/features/dashboard-scene/panel-edit/PanelEditor.tsx",
+          "specifier": "../saving/DashboardSceneChangeTracker"
+        }
+      ]
+    },
+    {
+      "source": "public/app/features/dashboard-scene/scene/layouts-shared/utils.ts",
+      "target": "src/adapters/input-focus.ts",
+      "sha256": "e839c48b58fbc475df0ab4b7688242da9030a9c71f40cd0b63ecc505d6ff7226",
+      "imports": [
+        {
+          "file": "public/app/features/dashboard-scene/panel-edit/getPanelFrameOptions.tsx",
+          "specifier": "../scene/layouts-shared/utils"
+        }
+      ]
+    },
+    {
+      "source": "public/app/features/dashboard-scene/serialization/transformSceneToSaveModel.ts",
+      "target": "src/adapters/serialization.ts",
+      "sha256": "3b471c20a544bb062fb2191dc4627b3429f3939823910a995b726e8ad3ba6019",
+      "imports": [
+        {
+          "file": "public/app/features/dashboard-scene/panel-edit/PanelEditor.tsx",
+          "specifier": "../serialization/transformSceneToSaveModel"
+        }
+      ]
+    },
+    {
+      "source": "public/app/features/dashboard-scene/sidebar/shared.ts",
+      "target": "src/adapters/sidebar-state.ts",
+      "sha256": "7c34cbd33f8694a3546839408381edd2649c6ec14f3be3f9e5c25d51c3cdd0d2",
+      "imports": [
+        {
+          "file": "public/app/features/dashboard-scene/panel-edit/PanelEditorRenderer.tsx",
+          "specifier": "../sidebar/shared"
+        }
+      ]
+    },
+    {
+      "source": "public/app/features/dashboard-scene/utils/utils.ts",
+      "target": "src/adapters/dashboard-context.ts",
+      "sha256": "9cd24dec178cab5b0fbfffb6b78560939499f9ebd56ee08d17547120dc782e58",
+      "imports": [
+        {
+          "file": "public/app/features/dashboard-scene/panel-edit/PanelEditor.tsx",
+          "specifier": "../utils/utils"
+        },
+        {
+          "file": "public/app/features/dashboard-scene/panel-edit/PanelEditorRenderer.tsx",
+          "specifier": "../utils/utils"
+        },
+        {
+          "file": "public/app/features/dashboard-scene/panel-edit/getPanelFrameOptions.tsx",
+          "specifier": "../utils/utils"
+        }
+      ]
+    },
+    {
+      "source": "public/app/features/plugins/importPanelPlugin.ts",
+      "target": "src/adapters/plugin-loader.ts",
+      "sha256": "a58716af525f70b395ecb664f1f5aa8e14079ddd4ec6a2a3b5f1d6e183542598",
+      "imports": [
+        {
+          "file": "public/app/features/panel/presets/getPresets.ts",
+          "specifier": "app/features/plugins/importPanelPlugin"
+        },
+        {
+          "file": "public/app/features/panel/components/PanelRenderer.tsx",
+          "specifier": "../../plugins/importPanelPlugin"
+        }
+      ]
+    }
+  ],
+  "packages": [
+    {
+      "specifier": "@/i18n/languages",
+      "package": "@/i18n",
+      "upstreamVersion": null,
+      "importers": [
+        "packages/grafana-i18n/src/dates.ts",
+        "packages/grafana-i18n/src/i18n.tsx"
+      ]
+    },
+    {
+      "specifier": "@emotion/css",
+      "package": "@emotion/css",
+      "upstreamVersion": "11.13.5",
+      "importers": [
+        "packages/grafana-ui/src/components/Alert/Alert.tsx",
+        "packages/grafana-ui/src/components/BarGauge/BarGauge.tsx",
+        "packages/grafana-ui/src/components/Button/Button.tsx",
+        "packages/grafana-ui/src/components/ClipboardButton/ClipboardButton.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/ColorInput.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/ColorPicker.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/ColorPickerPopover.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/ColorSwatch.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/NamedColorsGroup.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/NamedColorsPalette.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/SpectrumPalette.tsx",
+        "packages/grafana-ui/src/components/Combobox/Combobox.tsx",
+        "packages/grafana-ui/src/components/Combobox/ComboboxList.tsx",
+        "packages/grafana-ui/src/components/Combobox/getComboboxStyles.ts",
+        "packages/grafana-ui/src/components/DragHandle/DragHandle.tsx",
+        "packages/grafana-ui/src/components/Drawer/Drawer.tsx",
+        "packages/grafana-ui/src/components/Dropdown/Dropdown.tsx",
+        "packages/grafana-ui/src/components/ErrorBoundary/ErrorWithStack.tsx",
+        "packages/grafana-ui/src/components/Forms/Checkbox.tsx",
+        "packages/grafana-ui/src/components/Forms/Field.tsx",
+        "packages/grafana-ui/src/components/Forms/FieldValidationMessage.tsx",
+        "packages/grafana-ui/src/components/Forms/InlineField.tsx",
+        "packages/grafana-ui/src/components/Forms/InlineLabel.tsx",
+        "packages/grafana-ui/src/components/Forms/Label.tsx",
+        "packages/grafana-ui/src/components/Forms/RadioButtonGroup/RadioButton.tsx",
+        "packages/grafana-ui/src/components/Forms/RadioButtonGroup/RadioButtonGroup.tsx",
+        "packages/grafana-ui/src/components/Forms/commonStyles.ts",
+        "packages/grafana-ui/src/components/Icon/Icon.tsx",
+        "packages/grafana-ui/src/components/IconButton/IconButton.tsx",
+        "packages/grafana-ui/src/components/InlineToast/InlineToast.tsx",
+        "packages/grafana-ui/src/components/Input/Input.tsx",
+        "packages/grafana-ui/src/components/Layout/Box/Box.tsx",
+        "packages/grafana-ui/src/components/Layout/Stack/Stack.tsx",
+        "packages/grafana-ui/src/components/Layout/utils/styles.ts",
+        "packages/grafana-ui/src/components/List/AbstractList.tsx",
+        "packages/grafana-ui/src/components/LoadingBar/LoadingBar.tsx",
+        "packages/grafana-ui/src/components/LoadingPlaceholder/LoadingPlaceholder.tsx",
+        "packages/grafana-ui/src/components/Menu/Menu.tsx",
+        "packages/grafana-ui/src/components/Menu/MenuDivider.tsx",
+        "packages/grafana-ui/src/components/Menu/MenuGroup.tsx",
+        "packages/grafana-ui/src/components/Menu/MenuItem.tsx",
+        "packages/grafana-ui/src/components/Menu/SubMenu.tsx",
+        "packages/grafana-ui/src/components/Monaco/CodeEditor.tsx",
+        "packages/grafana-ui/src/components/Monaco/ReactMonacoEditorLazy.tsx",
+        "packages/grafana-ui/src/components/Pagination/Pagination.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/HoverWidget.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/LoadingIndicator.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/PanelChrome.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/PanelDescription.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/PanelMenu.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/PanelStatus.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/TitleItem.tsx",
+        "packages/grafana-ui/src/components/Portal/Portal.tsx",
+        "packages/grafana-ui/src/components/ScrollContainer/ScrollContainer.tsx",
+        "packages/grafana-ui/src/components/ScrollContainer/ScrollIndicators.tsx",
+        "packages/grafana-ui/src/components/Select/IndicatorsContainer.tsx",
+        "packages/grafana-ui/src/components/Select/InputControl.tsx",
+        "packages/grafana-ui/src/components/Select/SelectContainer.tsx",
+        "packages/grafana-ui/src/components/Select/SelectMenu.tsx",
+        "packages/grafana-ui/src/components/Select/SingleValue.tsx",
+        "packages/grafana-ui/src/components/Select/ValueContainer.tsx",
+        "packages/grafana-ui/src/components/Select/getSelectStyles.ts",
+        "packages/grafana-ui/src/components/Spinner/Spinner.tsx",
+        "packages/grafana-ui/src/components/Splitter/useSplitter.ts",
+        "packages/grafana-ui/src/components/Switch/Switch.tsx",
+        "packages/grafana-ui/src/components/Table/DataLinksActionsTooltip.tsx",
+        "packages/grafana-ui/src/components/Table/TableCellInspector.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/AutoCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/PillCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/SparklineCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/TextCellContents.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Filter/Filter.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Filter/FilterList.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Filter/FilterPopup.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/TableNG.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/EmptyTablePlaceholder.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/HeaderCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/HeaderCellMenu.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/RowExpander.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/SummaryCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/TableCellTooltip.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/TableSidebar.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/TableWarnings.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/hooks.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/styles.ts",
+        "packages/grafana-ui/src/components/Table/TableRT/styles.ts",
+        "packages/grafana-ui/src/components/Tabs/Counter.tsx",
+        "packages/grafana-ui/src/components/Tabs/Tab.tsx",
+        "packages/grafana-ui/src/components/Tabs/TabsBar.tsx",
+        "packages/grafana-ui/src/components/Tags/Tag.tsx",
+        "packages/grafana-ui/src/components/Text/Text.tsx",
+        "packages/grafana-ui/src/components/Toggletip/Toggletip.tsx",
+        "packages/grafana-ui/src/components/ToolbarButton/ToolbarButton.tsx",
+        "packages/grafana-ui/src/components/VizLayout/VizLayout.tsx",
+        "packages/grafana-ui/src/components/VizLegend/FacetedLabelsFilter.tsx",
+        "packages/grafana-ui/src/components/VizLegend/SeriesIcon.tsx",
+        "packages/grafana-ui/src/components/VizLegend/VizLegendList.tsx",
+        "packages/grafana-ui/src/components/VizLegend/VizLegendListItem.tsx",
+        "packages/grafana-ui/src/components/VizLegend/VizLegendStatsList.tsx",
+        "packages/grafana-ui/src/components/VizLegend/VizLegendTable.tsx",
+        "packages/grafana-ui/src/components/VizLegend/VizLegendTableItem.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/SeriesTable.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltip.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltipColorIndicator.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltipContainer.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltipContent.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltipFooter.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltipHeader.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltipRow.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltipWrapper.tsx",
+        "packages/grafana-ui/src/components/transitions/FadeTransition.tsx",
+        "packages/grafana-ui/src/components/transitions/SlideOutTransition.tsx",
+        "packages/grafana-ui/src/components/uPlot/PlotLegend.tsx",
+        "packages/grafana-ui/src/components/uPlot/plugins/CloseButton.tsx",
+        "packages/grafana-ui/src/components/uPlot/plugins/TooltipPlugin2.tsx",
+        "packages/grafana-ui/src/utils/keyframes.ts",
+        "packages/grafana-ui/src/utils/skeleton.tsx",
+        "packages/grafana-ui/src/utils/tooltipUtils.ts",
+        "public/app/core/components/OptionsUI/NumberInput.tsx",
+        "public/app/core/components/OptionsUI/color.tsx",
+        "public/app/core/components/OptionsUI/fieldColor.tsx",
+        "public/app/core/components/OptionsUI/strings.tsx",
+        "public/app/core/components/OptionsUI/units.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelDataPane/PanelDataPane.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelEditPanelWrapper.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelEditorRenderer.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelOptionsPane.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelStylesSection.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelVizTypePicker.tsx",
+        "public/app/features/dashboard/components/PanelEditor/DynamicConfigValueEditor.tsx",
+        "public/app/features/dashboard/components/PanelEditor/OptionsPaneCategory.tsx",
+        "public/app/features/dashboard/components/PanelEditor/OptionsPaneItemDescriptor.tsx",
+        "public/app/features/dashboard/components/PanelEditor/OptionsPaneItemOverrides.tsx",
+        "public/app/features/dashboard/components/PanelEditor/OverrideCategoryTitle.tsx",
+        "public/app/features/dashboard/components/PanelEditor/getFieldOverrideElements.tsx",
+        "public/app/features/dimensions/editors/ThresholdsEditor/ThresholdsEditor.tsx",
+        "public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingEditRow.tsx",
+        "public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingsEditor.tsx",
+        "public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingsEditorModal.tsx",
+        "public/app/features/panel/components/VizTypePicker/PanelTypeCard.tsx",
+        "public/app/features/panel/components/VizTypePicker/VisualizationCardGrid.tsx",
+        "public/app/features/panel/components/VizTypePicker/VisualizationSuggestionCard.tsx",
+        "public/app/features/panel/components/VizTypePicker/VizTypePicker.tsx",
+        "public/app/plugins/panel/table/TablePanel.tsx",
+        "public/app/plugins/panel/table/cells/SparklineCellOptionsEditor.tsx",
+        "public/app/plugins/panel/timeseries/TimezonesEditor.tsx"
+      ]
+    },
+    {
+      "specifier": "@emotion/react",
+      "package": "@emotion/react",
+      "upstreamVersion": "11.14.0",
+      "importers": [
+        "packages/grafana-ui/src/themes/GlobalStyles/dashboardGrid.ts",
+        "packages/grafana-ui/src/themes/GlobalStyles/uPlot.ts"
+      ]
+    },
+    {
+      "specifier": "@emotion/serialize",
+      "package": "@emotion/serialize",
+      "upstreamVersion": null,
+      "importers": [
+        "packages/grafana-ui/src/components/Layout/utils/responsiveness.tsx",
+        "packages/grafana-ui/src/components/Text/Text.tsx"
+      ]
+    },
+    {
+      "specifier": "@floating-ui/react",
+      "package": "@floating-ui/react",
+      "upstreamVersion": "0.27.20",
+      "importers": [
+        "packages/grafana-ui/src/components/Combobox/useComboboxFloat.ts",
+        "packages/grafana-ui/src/components/Drawer/Drawer.tsx",
+        "packages/grafana-ui/src/components/Dropdown/Dropdown.tsx",
+        "packages/grafana-ui/src/components/InlineToast/InlineToast.tsx",
+        "packages/grafana-ui/src/components/Menu/SubMenu.tsx",
+        "packages/grafana-ui/src/components/Table/DataLinksActionsTooltip.tsx",
+        "packages/grafana-ui/src/components/Toggletip/Toggletip.tsx",
+        "packages/grafana-ui/src/components/Tooltip/Popover.tsx",
+        "packages/grafana-ui/src/components/Tooltip/Tooltip.tsx",
+        "packages/grafana-ui/src/components/Tooltip/types.ts",
+        "packages/grafana-ui/src/utils/floating.ts",
+        "packages/grafana-ui/src/utils/tooltipUtils.ts"
+      ]
+    },
+    {
+      "specifier": "@grafana/data",
+      "package": "@grafana/data",
+      "upstreamVersion": "workspace:*",
+      "importers": [
+        "packages/grafana-data/src/field/fieldOverrides.ts",
+        "packages/grafana-data/src/transformations/transformers/convertFieldType.ts",
+        "packages/grafana-data/src/transformations/transformers/reduce.ts",
+        "packages/grafana-runtime/src/services/pluginMeta/panels.ts",
+        "packages/grafana-runtime/src/services/pluginMeta/types.ts",
+        "packages/grafana-ui/src/components/Alert/Alert.tsx",
+        "packages/grafana-ui/src/components/BarGauge/BarGauge.tsx",
+        "packages/grafana-ui/src/components/Button/Button.tsx",
+        "packages/grafana-ui/src/components/ClipboardButton/ClipboardButton.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/ColorInput.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/ColorPicker.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/ColorPickerPopover.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/ColorSwatch.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/NamedColorsGroup.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/NamedColorsPalette.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/SpectrumPalette.tsx",
+        "packages/grafana-ui/src/components/Combobox/filter.ts",
+        "packages/grafana-ui/src/components/Combobox/getComboboxStyles.ts",
+        "packages/grafana-ui/src/components/Combobox/types.ts",
+        "packages/grafana-ui/src/components/Combobox/utils.ts",
+        "packages/grafana-ui/src/components/DateTimePickers/TimeZonePicker/timeZoneUtils.ts",
+        "packages/grafana-ui/src/components/DragHandle/DragHandle.tsx",
+        "packages/grafana-ui/src/components/Drawer/Drawer.tsx",
+        "packages/grafana-ui/src/components/Dropdown/ButtonSelect.tsx",
+        "packages/grafana-ui/src/components/Dropdown/Dropdown.tsx",
+        "packages/grafana-ui/src/components/FilterInput/FilterInput.tsx",
+        "packages/grafana-ui/src/components/FormattedValueDisplay/FormattedValueDisplay.tsx",
+        "packages/grafana-ui/src/components/Forms/Checkbox.tsx",
+        "packages/grafana-ui/src/components/Forms/Field.tsx",
+        "packages/grafana-ui/src/components/Forms/FieldValidationMessage.tsx",
+        "packages/grafana-ui/src/components/Forms/InlineField.tsx",
+        "packages/grafana-ui/src/components/Forms/InlineLabel.tsx",
+        "packages/grafana-ui/src/components/Forms/Label.tsx",
+        "packages/grafana-ui/src/components/Forms/RadioButtonGroup/RadioButton.tsx",
+        "packages/grafana-ui/src/components/Forms/RadioButtonGroup/RadioButtonGroup.tsx",
+        "packages/grafana-ui/src/components/Forms/commonStyles.ts",
+        "packages/grafana-ui/src/components/Icon/Icon.tsx",
+        "packages/grafana-ui/src/components/IconButton/IconButton.tsx",
+        "packages/grafana-ui/src/components/InlineToast/InlineToast.tsx",
+        "packages/grafana-ui/src/components/Input/Input.tsx",
+        "packages/grafana-ui/src/components/Layout/Box/Box.tsx",
+        "packages/grafana-ui/src/components/Layout/Stack/Stack.tsx",
+        "packages/grafana-ui/src/components/Layout/utils/responsiveness.tsx",
+        "packages/grafana-ui/src/components/Layout/utils/styles.ts",
+        "packages/grafana-ui/src/components/LoadingBar/LoadingBar.tsx",
+        "packages/grafana-ui/src/components/LoadingPlaceholder/LoadingPlaceholder.tsx",
+        "packages/grafana-ui/src/components/MatchersUI/FieldNameByRegexMatcherEditor.tsx",
+        "packages/grafana-ui/src/components/MatchersUI/FieldNameMatcherEditor.tsx",
+        "packages/grafana-ui/src/components/MatchersUI/FieldNamePicker.tsx",
+        "packages/grafana-ui/src/components/MatchersUI/FieldNamesMatcherEditor.tsx",
+        "packages/grafana-ui/src/components/MatchersUI/FieldTypeMatcherEditor.tsx",
+        "packages/grafana-ui/src/components/MatchersUI/FieldValueMatcher.tsx",
+        "packages/grafana-ui/src/components/MatchersUI/FieldsByFrameRefIdMatcher.tsx",
+        "packages/grafana-ui/src/components/MatchersUI/fieldMatchersUI.ts",
+        "packages/grafana-ui/src/components/MatchersUI/types.ts",
+        "packages/grafana-ui/src/components/MatchersUI/utils.ts",
+        "packages/grafana-ui/src/components/Menu/Menu.tsx",
+        "packages/grafana-ui/src/components/Menu/MenuDivider.tsx",
+        "packages/grafana-ui/src/components/Menu/MenuGroup.tsx",
+        "packages/grafana-ui/src/components/Menu/MenuItem.tsx",
+        "packages/grafana-ui/src/components/Menu/SubMenu.tsx",
+        "packages/grafana-ui/src/components/Monaco/CodeEditor.tsx",
+        "packages/grafana-ui/src/components/Monaco/ReactMonacoEditorLazy.tsx",
+        "packages/grafana-ui/src/components/Monaco/theme.ts",
+        "packages/grafana-ui/src/components/PanelChrome/HoverWidget.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/LoadingIndicator.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/PanelChrome.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/PanelDescription.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/PanelStatus.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/TitleItem.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/types.ts",
+        "packages/grafana-ui/src/components/PanelChrome/useAdHocTransformations.ts",
+        "packages/grafana-ui/src/components/Portal/Portal.tsx",
+        "packages/grafana-ui/src/components/ScrollContainer/ScrollContainer.tsx",
+        "packages/grafana-ui/src/components/ScrollContainer/ScrollIndicators.tsx",
+        "packages/grafana-ui/src/components/Select/InputControl.tsx",
+        "packages/grafana-ui/src/components/Select/Select.tsx",
+        "packages/grafana-ui/src/components/Select/SelectBase.tsx",
+        "packages/grafana-ui/src/components/Select/SelectContainer.tsx",
+        "packages/grafana-ui/src/components/Select/SelectMenu.tsx",
+        "packages/grafana-ui/src/components/Select/SingleValue.tsx",
+        "packages/grafana-ui/src/components/Select/getSelectStyles.ts",
+        "packages/grafana-ui/src/components/Select/resetSelectStyles.ts",
+        "packages/grafana-ui/src/components/Select/types.ts",
+        "packages/grafana-ui/src/components/Select/utils.ts",
+        "packages/grafana-ui/src/components/Sparkline/Sparkline.tsx",
+        "packages/grafana-ui/src/components/Sparkline/utils.ts",
+        "packages/grafana-ui/src/components/Spinner/Spinner.tsx",
+        "packages/grafana-ui/src/components/Splitter/useSplitter.ts",
+        "packages/grafana-ui/src/components/Switch/Switch.tsx",
+        "packages/grafana-ui/src/components/Table/DataLinksActionsTooltip.tsx",
+        "packages/grafana-ui/src/components/Table/TableCellInspector.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/AutoCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/BarGaugeCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/JsonCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/JsonSyntaxHighlight.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/PillCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/SparklineCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/TextCellContents.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/renderers.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Filter/Filter.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Filter/FilterList.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Filter/FilterPopup.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Filter/useFilterPopupState.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/Filter/utils.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/TableFlat.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/TableNG.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/TableNested.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/cellLinks.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/components/EmptyTablePlaceholder.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/HeaderCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/HeaderCellMenu.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/MaybeWrapWithLink.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/SummaryCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/TableCellTooltip.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/TableSidebar.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/TableWarnings.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/hooks.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/render-hooks.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/styles.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/transformations/columnContext.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/transformations/columnOrder.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/transformations/columnVisibility.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/transformations/organizeFields.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/transformations/types.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/transformations/useColumnTransformations.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/transformations/useTableTransformations.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/types.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/utils.ts",
+        "packages/grafana-ui/src/components/Table/TableRT/styles.ts",
+        "packages/grafana-ui/src/components/Table/cellUtils.ts",
+        "packages/grafana-ui/src/components/Table/types.ts",
+        "packages/grafana-ui/src/components/Tabs/Counter.tsx",
+        "packages/grafana-ui/src/components/Tabs/Tab.tsx",
+        "packages/grafana-ui/src/components/Tabs/TabsBar.tsx",
+        "packages/grafana-ui/src/components/Tags/Tag.tsx",
+        "packages/grafana-ui/src/components/Text/Text.tsx",
+        "packages/grafana-ui/src/components/Text/utils.ts",
+        "packages/grafana-ui/src/components/Toggletip/Toggletip.tsx",
+        "packages/grafana-ui/src/components/ToolbarButton/ToolbarButton.tsx",
+        "packages/grafana-ui/src/components/Tooltip/Tooltip.tsx",
+        "packages/grafana-ui/src/components/VizLayout/VizLayout.tsx",
+        "packages/grafana-ui/src/components/VizLegend/FacetedLabelsFilter.tsx",
+        "packages/grafana-ui/src/components/VizLegend/SeriesIcon.tsx",
+        "packages/grafana-ui/src/components/VizLegend/VizLegend.tsx",
+        "packages/grafana-ui/src/components/VizLegend/VizLegendList.tsx",
+        "packages/grafana-ui/src/components/VizLegend/VizLegendListItem.tsx",
+        "packages/grafana-ui/src/components/VizLegend/VizLegendStatsList.tsx",
+        "packages/grafana-ui/src/components/VizLegend/VizLegendTable.tsx",
+        "packages/grafana-ui/src/components/VizLegend/VizLegendTableItem.tsx",
+        "packages/grafana-ui/src/components/VizLegend/types.ts",
+        "packages/grafana-ui/src/components/VizTooltip/SeriesTable.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltip.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltipColorIndicator.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltipContainer.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltipContent.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltipFooter.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltipHeader.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltipRow.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltipWrapper.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/utils.ts",
+        "packages/grafana-ui/src/components/transitions/FadeTransition.tsx",
+        "packages/grafana-ui/src/components/transitions/SlideOutTransition.tsx",
+        "packages/grafana-ui/src/components/uPlot/PlotLegend.tsx",
+        "packages/grafana-ui/src/components/uPlot/config/UPlotAxisBuilder.ts",
+        "packages/grafana-ui/src/components/uPlot/config/UPlotConfigBuilder.ts",
+        "packages/grafana-ui/src/components/uPlot/config/UPlotScaleBuilder.ts",
+        "packages/grafana-ui/src/components/uPlot/config/UPlotSeriesBuilder.ts",
+        "packages/grafana-ui/src/components/uPlot/config/UPlotThresholds.ts",
+        "packages/grafana-ui/src/components/uPlot/config/gradientFills.ts",
+        "packages/grafana-ui/src/components/uPlot/internal.ts",
+        "packages/grafana-ui/src/components/uPlot/plugins/CloseButton.tsx",
+        "packages/grafana-ui/src/components/uPlot/plugins/EventBusPlugin.tsx",
+        "packages/grafana-ui/src/components/uPlot/plugins/TooltipPlugin2.tsx",
+        "packages/grafana-ui/src/components/uPlot/utils.ts",
+        "packages/grafana-ui/src/options/builder/tooltip.tsx",
+        "packages/grafana-ui/src/themes/GlobalStyles/dashboardGrid.ts",
+        "packages/grafana-ui/src/themes/GlobalStyles/uPlot.ts",
+        "packages/grafana-ui/src/themes/mixins.ts",
+        "packages/grafana-ui/src/types/icon.ts",
+        "packages/grafana-ui/src/types/theme.ts",
+        "packages/grafana-ui/src/utils/logger.ts",
+        "packages/grafana-ui/src/utils/tags.ts",
+        "packages/grafana-ui/src/utils/tooltipUtils.ts",
+        "public/app/core/app_events.ts",
+        "public/app/core/components/GraphNG/GraphNG.tsx",
+        "public/app/core/components/GraphNG/types.ts",
+        "public/app/core/components/GraphNG/utils.ts",
+        "public/app/core/components/OptionsUI/NumberInput.tsx",
+        "public/app/core/components/OptionsUI/color.tsx",
+        "public/app/core/components/OptionsUI/fieldColor.tsx",
+        "public/app/core/components/OptionsUI/multiSelect.tsx",
+        "public/app/core/components/OptionsUI/number.tsx",
+        "public/app/core/components/OptionsUI/registry.tsx",
+        "public/app/core/components/OptionsUI/select.tsx",
+        "public/app/core/components/OptionsUI/slider.tsx",
+        "public/app/core/components/OptionsUI/stats.tsx",
+        "public/app/core/components/OptionsUI/string.tsx",
+        "public/app/core/components/OptionsUI/strings.tsx",
+        "public/app/core/components/OptionsUI/units.tsx",
+        "public/app/core/components/TimeSeries/TimeSeries.tsx",
+        "public/app/core/components/TimeSeries/utils.ts",
+        "public/app/core/config.ts",
+        "public/app/core/hooks/useQueryParams.ts",
+        "public/app/core/utils/query.ts",
+        "public/app/features/dashboard-scene/panel-edit/PanelDataPane/PanelDataPane.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelEditPanelWrapper.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelEditor.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelEditorRenderer.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelOptions.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelOptionsPane.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelStylesSection.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelVizTypePicker.tsx",
+        "public/app/features/dashboard-scene/panel-edit/getPanelFrameOptions.tsx",
+        "public/app/features/dashboard-scene/sidebar/events.ts",
+        "public/app/features/dashboard/components/PanelEditor/DynamicConfigValueEditor.tsx",
+        "public/app/features/dashboard/components/PanelEditor/OptionsPaneCategory.tsx",
+        "public/app/features/dashboard/components/PanelEditor/OptionsPaneItemOverrides.tsx",
+        "public/app/features/dashboard/components/PanelEditor/OverrideCategoryTitle.tsx",
+        "public/app/features/dashboard/components/PanelEditor/getFieldOverrideElements.tsx",
+        "public/app/features/dashboard/components/PanelEditor/getVisualizationOptions.tsx",
+        "public/app/features/dashboard/components/PanelEditor/state/getOptionOverrides.ts",
+        "public/app/features/dashboard/components/PanelEditor/utils.ts",
+        "public/app/features/dimensions/editors/ThresholdsEditor/ThresholdsEditor.tsx",
+        "public/app/features/dimensions/editors/ThresholdsEditor/thresholds.tsx",
+        "public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingEditRow.tsx",
+        "public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingsEditor.tsx",
+        "public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingsEditorModal.tsx",
+        "public/app/features/dimensions/editors/ValueMappingsEditor/editRowModels.ts",
+        "public/app/features/panel/components/PanelPluginError.tsx",
+        "public/app/features/panel/components/PanelRenderer.tsx",
+        "public/app/features/panel/components/VizTypePicker/PanelTypeCard.tsx",
+        "public/app/features/panel/components/VizTypePicker/VisualizationCardGrid.tsx",
+        "public/app/features/panel/components/VizTypePicker/VisualizationSuggestionCard.tsx",
+        "public/app/features/panel/components/VizTypePicker/VizTypePicker.tsx",
+        "public/app/features/panel/components/VizTypePicker/VizTypePickerPlugin.tsx",
+        "public/app/features/panel/components/VizTypePicker/types.ts",
+        "public/app/features/panel/filters/adhoc.ts",
+        "public/app/features/panel/frames/validation.ts",
+        "public/app/features/panel/panellinks/link_srv.ts",
+        "public/app/features/panel/presets/getPresets.ts",
+        "public/app/features/panel/state/util.ts",
+        "public/app/features/panel/suggestions/utils.ts",
+        "public/app/features/panel/table/PaginationEditor.tsx",
+        "public/app/features/panel/table/addTableCustomConfig.ts",
+        "public/app/features/panel/table/addTableCustomPanelOptions.ts",
+        "public/app/features/plugins/components/PluginStateInfo.tsx",
+        "public/app/features/query/state/runRequest.ts",
+        "public/app/features/table/hooks.ts",
+        "public/app/features/table/tableCapabilities.ts",
+        "public/app/features/table/utils.ts",
+        "public/app/plugins/panel/stat/StatMigrations.ts",
+        "public/app/plugins/panel/stat/StatPanel.tsx",
+        "public/app/plugins/panel/stat/common.ts",
+        "public/app/plugins/panel/stat/module.tsx",
+        "public/app/plugins/panel/stat/presets.ts",
+        "public/app/plugins/panel/stat/suggestions.ts",
+        "public/app/plugins/panel/table/TablePanel.tsx",
+        "public/app/plugins/panel/table/cells/BarGaugeCellOptionsEditor.tsx",
+        "public/app/plugins/panel/table/cells/ColorBackgroundCellOptionsEditor.tsx",
+        "public/app/plugins/panel/table/cells/SparklineCellOptionsEditor.tsx",
+        "public/app/plugins/panel/table/migrations.ts",
+        "public/app/plugins/panel/table/module.tsx",
+        "public/app/plugins/panel/table/suggestions.ts",
+        "public/app/plugins/panel/timeseries/InsertNullsEditor.tsx",
+        "public/app/plugins/panel/timeseries/LineStyleEditor.tsx",
+        "public/app/plugins/panel/timeseries/NullsThresholdInput.tsx",
+        "public/app/plugins/panel/timeseries/SpanNullsEditor.tsx",
+        "public/app/plugins/panel/timeseries/ThresholdsStyleEditor.tsx",
+        "public/app/plugins/panel/timeseries/TimeSeriesPanel.tsx",
+        "public/app/plugins/panel/timeseries/TimeSeriesTooltip.tsx",
+        "public/app/plugins/panel/timeseries/TimezonesEditor.tsx",
+        "public/app/plugins/panel/timeseries/config.ts",
+        "public/app/plugins/panel/timeseries/migrations.ts",
+        "public/app/plugins/panel/timeseries/module.tsx",
+        "public/app/plugins/panel/timeseries/plugins/OutsideRangePlugin.tsx",
+        "public/app/plugins/panel/timeseries/plugins/utils.ts",
+        "public/app/plugins/panel/timeseries/presets.ts",
+        "public/app/plugins/panel/timeseries/suggestions.ts",
+        "public/app/plugins/panel/timeseries/utils.ts"
+      ]
+    },
+    {
+      "specifier": "@grafana/data/internal",
+      "package": "@grafana/data",
+      "upstreamVersion": "workspace:*",
+      "importers": [
+        "packages/grafana-ui/src/components/Table/TableNG/transformations/columnOrder.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/transformations/organizeFields.ts",
+        "public/app/core/components/GraphNG/utils.ts",
+        "public/app/plugins/panel/stat/StatPanel.tsx",
+        "public/app/plugins/panel/table/migrations.ts",
+        "public/app/plugins/panel/timeseries/utils.ts"
+      ]
+    },
+    {
+      "specifier": "@grafana/data/unstable",
+      "package": "@grafana/data",
+      "upstreamVersion": "workspace:*",
+      "importers": [
+        "packages/grafana-ui/src/components/DateTimePickers/TimeZonePicker/timeZoneUtils.ts",
+        "packages/grafana-ui/src/components/uPlot/config/UPlotConfigBuilder.ts",
+        "packages/grafana-ui/src/utils/tags.ts"
+      ]
+    },
+    {
+      "specifier": "@grafana/e2e-selectors",
+      "package": "@grafana/e2e-selectors",
+      "upstreamVersion": "workspace:*",
+      "importers": [
+        "packages/grafana-ui/src/components/Alert/Alert.tsx",
+        "packages/grafana-ui/src/components/BarGauge/BarGauge.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/ColorSwatch.tsx",
+        "packages/grafana-ui/src/components/Drawer/Drawer.tsx",
+        "packages/grafana-ui/src/components/Dropdown/ButtonSelect.tsx",
+        "packages/grafana-ui/src/components/Forms/RadioButtonGroup/RadioButton.tsx",
+        "packages/grafana-ui/src/components/Forms/RadioButtonGroup/RadioButtonGroup.tsx",
+        "packages/grafana-ui/src/components/Menu/SubMenu.tsx",
+        "packages/grafana-ui/src/components/Monaco/CodeEditor.tsx",
+        "packages/grafana-ui/src/components/Monaco/ReactMonacoEditorLazy.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/HoverWidget.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/LoadingIndicator.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/PanelChrome.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/PanelDescription.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/PanelMenu.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/PanelStatus.tsx",
+        "packages/grafana-ui/src/components/Portal/Portal.tsx",
+        "packages/grafana-ui/src/components/Select/Select.tsx",
+        "packages/grafana-ui/src/components/Select/SelectBase.tsx",
+        "packages/grafana-ui/src/components/Select/SelectMenu.tsx",
+        "packages/grafana-ui/src/components/Switch/Switch.tsx",
+        "packages/grafana-ui/src/components/Table/DataLinksActionsTooltip.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Filter/Filter.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Filter/FilterList.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Filter/FilterPopup.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/TableFlat.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/HeaderCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/HeaderCellMenu.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/RowExpander.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/SummaryCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/TableCellActions.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/TableCellTooltip.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/TableSidebar.tsx",
+        "packages/grafana-ui/src/components/Tabs/Tab.tsx",
+        "packages/grafana-ui/src/components/ToolbarButton/ToolbarButton.tsx",
+        "packages/grafana-ui/src/components/Tooltip/Tooltip.tsx",
+        "packages/grafana-ui/src/components/VizLayout/VizLayout.tsx",
+        "packages/grafana-ui/src/components/VizLegend/VizLegendListItem.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltipFooter.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltipWrapper.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelDataPane/PanelDataPane.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelEditorRenderer.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelOptionsPane.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelVizTypePicker.tsx",
+        "public/app/features/dashboard-scene/panel-edit/getPanelFrameOptions.tsx",
+        "public/app/features/dashboard/components/PanelEditor/OptionsPaneCategory.tsx",
+        "public/app/features/dashboard/components/PanelEditor/OptionsPaneItemDescriptor.tsx",
+        "public/app/features/panel/components/VizTypePicker/PanelTypeCard.tsx",
+        "public/app/features/panel/components/VizTypePicker/VisualizationSuggestionCard.tsx",
+        "public/app/features/panel/table/PaginationEditor.tsx",
+        "public/app/plugins/panel/table/cells/ColorBackgroundCellOptionsEditor.tsx"
+      ]
+    },
+    {
+      "specifier": "@grafana/faro-web-sdk",
+      "package": "@grafana/faro-web-sdk",
+      "upstreamVersion": "^2.12.0",
+      "importers": [
+        "packages/grafana-ui/src/components/ErrorBoundary/ErrorBoundary.tsx"
+      ]
+    },
+    {
+      "specifier": "@grafana/i18n",
+      "package": "@grafana/i18n",
+      "upstreamVersion": "workspace:*",
+      "importers": [
+        "packages/grafana-ui/src/components/Alert/Alert.tsx",
+        "packages/grafana-ui/src/components/ClipboardButton/ClipboardButton.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/ColorPickerPopover.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/ColorSwatch.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/NamedColorsPalette.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/SeriesColorPickerPopover.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/SpectrumPalette.tsx",
+        "packages/grafana-ui/src/components/Combobox/Combobox.tsx",
+        "packages/grafana-ui/src/components/Combobox/MessageRows.tsx",
+        "packages/grafana-ui/src/components/Combobox/useComboboxFloat.ts",
+        "packages/grafana-ui/src/components/Combobox/useOptions.ts",
+        "packages/grafana-ui/src/components/Drawer/Drawer.tsx",
+        "packages/grafana-ui/src/components/ErrorBoundary/ErrorBoundary.tsx",
+        "packages/grafana-ui/src/components/FilterInput/FilterInput.tsx",
+        "packages/grafana-ui/src/components/List/AbstractList.tsx",
+        "packages/grafana-ui/src/components/MatchersUI/FieldNameByRegexMatcherEditor.tsx",
+        "packages/grafana-ui/src/components/MatchersUI/FieldNameMatcherEditor.tsx",
+        "packages/grafana-ui/src/components/MatchersUI/FieldNamePicker.tsx",
+        "packages/grafana-ui/src/components/MatchersUI/FieldNamesMatcherEditor.tsx",
+        "packages/grafana-ui/src/components/MatchersUI/FieldTypeMatcherEditor.tsx",
+        "packages/grafana-ui/src/components/MatchersUI/FieldValueMatcher.tsx",
+        "packages/grafana-ui/src/components/MatchersUI/FieldsByFrameRefIdMatcher.tsx",
+        "packages/grafana-ui/src/components/MatchersUI/utils.ts",
+        "packages/grafana-ui/src/components/Menu/MenuItem.tsx",
+        "packages/grafana-ui/src/components/Monaco/ReactMonacoEditorLazy.tsx",
+        "packages/grafana-ui/src/components/Pagination/Pagination.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/LoadingIndicator.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/PanelChrome.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/PanelMenu.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/PanelStatus.tsx",
+        "packages/grafana-ui/src/components/Select/MultiValue.tsx",
+        "packages/grafana-ui/src/components/Select/SelectBase.tsx",
+        "packages/grafana-ui/src/components/Select/SelectMenu.tsx",
+        "packages/grafana-ui/src/components/Sparkline/utils.ts",
+        "packages/grafana-ui/src/components/Spinner/Spinner.tsx",
+        "packages/grafana-ui/src/components/Table/TableCellInspector.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/SparklineCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Filter/Filter.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Filter/FilterList.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Filter/FilterPopup.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Filter/utils.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/TableDataGrid.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/TableNested.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/EmptyTablePlaceholder.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/HeaderCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/HeaderCellMenu.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/MaybeWrapWithLink.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/RowExpander.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/SummaryCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/TableCellActions.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/TableCellTooltip.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/TableSidebar.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/TableWarnings.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/render-hooks.tsx",
+        "packages/grafana-ui/src/components/Toggletip/Toggletip.tsx",
+        "packages/grafana-ui/src/components/VizLegend/FacetedLabelsFilter.tsx",
+        "packages/grafana-ui/src/components/VizLegend/VizLegendListItem.tsx",
+        "packages/grafana-ui/src/components/VizLegend/VizLegendSeriesIcon.tsx",
+        "packages/grafana-ui/src/components/VizLegend/VizLegendTable.tsx",
+        "packages/grafana-ui/src/components/VizLegend/VizLegendTableItem.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/SeriesTable.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltipFooter.tsx",
+        "packages/grafana-ui/src/components/uPlot/PlotLegend.tsx",
+        "packages/grafana-ui/src/options/builder/tooltip.tsx",
+        "public/app/core/components/OptionsUI/NumberInput.tsx",
+        "public/app/core/components/OptionsUI/color.tsx",
+        "public/app/core/components/OptionsUI/fieldColor.tsx",
+        "public/app/core/components/OptionsUI/registry.tsx",
+        "public/app/core/components/OptionsUI/units.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelEditor.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelEditorRenderer.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelOptionsPane.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelStylesSection.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelVizTypePicker.tsx",
+        "public/app/features/dashboard-scene/panel-edit/getPanelFrameOptions.tsx",
+        "public/app/features/dashboard/components/PanelEditor/DynamicConfigValueEditor.tsx",
+        "public/app/features/dashboard/components/PanelEditor/OptionsPaneCategory.tsx",
+        "public/app/features/dashboard/components/PanelEditor/OptionsPaneOptions.tsx",
+        "public/app/features/dashboard/components/PanelEditor/OverrideCategoryTitle.tsx",
+        "public/app/features/dashboard/components/PanelEditor/getFieldOverrideElements.tsx",
+        "public/app/features/dashboard/components/PanelEditor/getVisualizationOptions.tsx",
+        "public/app/features/dimensions/editors/ThresholdsEditor/ThresholdsEditor.tsx",
+        "public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingEditRow.tsx",
+        "public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingsEditor.tsx",
+        "public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingsEditorModal.tsx",
+        "public/app/features/panel/components/PanelPluginError.tsx",
+        "public/app/features/panel/components/PanelRenderer.tsx",
+        "public/app/features/panel/components/VizTypePicker/PanelTypeCard.tsx",
+        "public/app/features/panel/components/VizTypePicker/VisualizationCardGrid.tsx",
+        "public/app/features/panel/components/VizTypePicker/VizTypePicker.tsx",
+        "public/app/features/panel/panellinks/link_srv.ts",
+        "public/app/features/panel/table/addTableCustomConfig.ts",
+        "public/app/features/panel/table/addTableCustomPanelOptions.ts",
+        "public/app/features/plugins/components/PluginStateInfo.tsx",
+        "public/app/plugins/panel/stat/common.ts",
+        "public/app/plugins/panel/stat/module.tsx",
+        "public/app/plugins/panel/stat/presets.ts",
+        "public/app/plugins/panel/stat/suggestions.ts",
+        "public/app/plugins/panel/table/TableCellOptionEditor.tsx",
+        "public/app/plugins/panel/table/TablePanel.tsx",
+        "public/app/plugins/panel/table/cells/BarGaugeCellOptionsEditor.tsx",
+        "public/app/plugins/panel/table/cells/ColorBackgroundCellOptionsEditor.tsx",
+        "public/app/plugins/panel/table/cells/SparklineCellOptionsEditor.tsx",
+        "public/app/plugins/panel/table/module.tsx",
+        "public/app/plugins/panel/timeseries/InsertNullsEditor.tsx",
+        "public/app/plugins/panel/timeseries/LineStyleEditor.tsx",
+        "public/app/plugins/panel/timeseries/NullsThresholdInput.tsx",
+        "public/app/plugins/panel/timeseries/SpanNullsEditor.tsx",
+        "public/app/plugins/panel/timeseries/TimezonesEditor.tsx",
+        "public/app/plugins/panel/timeseries/config.ts",
+        "public/app/plugins/panel/timeseries/module.tsx",
+        "public/app/plugins/panel/timeseries/plugins/OutsideRangePlugin.tsx",
+        "public/app/plugins/panel/timeseries/presets.ts",
+        "public/app/plugins/panel/timeseries/suggestions.ts",
+        "public/app/plugins/panel/timeseries/utils.ts"
+      ]
+    },
+    {
+      "specifier": "@grafana/react-data-grid",
+      "package": "@grafana/react-data-grid",
+      "upstreamVersion": null,
+      "importers": [
+        "packages/grafana-ui/src/components/Table/TableNG/TableDataGrid.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/TableFlat.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/TableNested.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/HeaderCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/TableCellTooltip.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/hooks.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/render-hooks.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/types.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/utils.ts"
+      ]
+    },
+    {
+      "specifier": "@grafana/react-data-grid/lib/styles.css",
+      "package": "@grafana/react-data-grid",
+      "upstreamVersion": null,
+      "importers": [
+        "packages/grafana-ui/src/components/Table/TableNG/TableDataGrid.tsx"
+      ]
+    },
+    {
+      "specifier": "@grafana/runtime",
+      "package": "@grafana/runtime",
+      "upstreamVersion": "workspace:*",
+      "importers": [
+        "public/app/core/config.ts",
+        "public/app/core/hooks/useQueryParams.ts",
+        "public/app/features/dashboard-scene/panel-edit/PanelEditor.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelOptionsPane.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelVizTypePicker.tsx",
+        "public/app/features/panel/components/PanelRenderer.tsx",
+        "public/app/features/panel/components/VizTypePicker/VisualizationSuggestionCard.tsx",
+        "public/app/features/panel/components/VizTypePicker/interactions.ts",
+        "public/app/features/panel/panellinks/link_srv.ts",
+        "public/app/features/query/state/runRequest.ts",
+        "public/app/plugins/panel/table/TablePanel.tsx",
+        "public/app/plugins/panel/timeseries/TimeSeriesPanel.tsx"
+      ]
+    },
+    {
+      "specifier": "@grafana/runtime/internal",
+      "package": "@grafana/runtime",
+      "upstreamVersion": "workspace:*",
+      "importers": [
+        "public/app/core/components/OptionsUI/fieldColor.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelDataPane/PanelDataPane.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelEditorRenderer.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelOptionsPane.tsx",
+        "public/app/features/dimensions/editors/ThresholdsEditor/ThresholdsEditor.tsx",
+        "public/app/features/panel/components/VizTypePicker/VizTypePicker.tsx",
+        "public/app/features/panel/filters/adhoc.ts",
+        "public/app/features/panel/table/addTableCustomPanelOptions.ts",
+        "public/app/features/table/hooks.ts",
+        "public/app/plugins/panel/table/TableCellOptionEditor.tsx",
+        "public/app/plugins/panel/table/cells/SparklineCellOptionsEditor.tsx",
+        "public/app/plugins/panel/table/module.tsx",
+        "public/app/plugins/panel/timeseries/LineStyleEditor.tsx"
+      ]
+    },
+    {
+      "specifier": "@grafana/scenes",
+      "package": "@grafana/scenes",
+      "upstreamVersion": "9.1.1",
+      "importers": [
+        "public/app/features/dashboard-scene/panel-edit/PanelDataPane/DataProviderSharer.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelDataPane/PanelDataPane.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelDataPane/PanelDataPaneFactory.ts",
+        "public/app/features/dashboard-scene/panel-edit/PanelDataPane/types.ts",
+        "public/app/features/dashboard-scene/panel-edit/PanelEditPanelWrapper.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelEditor.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelEditorRenderer.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelOptions.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelOptionsPane.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelStylesSection.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelVizTypePicker.tsx",
+        "public/app/features/dashboard-scene/panel-edit/getPanelFrameOptions.tsx",
+        "public/app/features/dashboard-scene/scene/types/DashboardLayoutItem.ts",
+        "public/app/features/dashboard-scene/sidebar/events.ts",
+        "public/app/features/dashboard-scene/utils/findVizPanel.ts",
+        "public/app/features/dashboard-scene/utils/utils-panels.ts",
+        "public/app/features/dashboard/components/PanelEditor/getVisualizationOptions.tsx"
+      ]
+    },
+    {
+      "specifier": "@grafana/schema",
+      "package": "@grafana/schema",
+      "upstreamVersion": "workspace:*",
+      "importers": [
+        "packages/grafana-data/src/transformations/transformers/convertFieldType.ts",
+        "packages/grafana-ui/src/components/BarGauge/BarGauge.tsx",
+        "packages/grafana-ui/src/components/MatchersUI/FieldTypeMatcherEditor.tsx",
+        "packages/grafana-ui/src/components/MatchersUI/FieldValueMatcher.tsx",
+        "packages/grafana-ui/src/components/MatchersUI/types.ts",
+        "packages/grafana-ui/src/components/MatchersUI/utils.ts",
+        "packages/grafana-ui/src/components/Sparkline/Sparkline.tsx",
+        "packages/grafana-ui/src/components/Sparkline/utils.ts",
+        "packages/grafana-ui/src/components/Table/Cells/SparklineCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/BarGaugeCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/JsonCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/PillCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/SparklineCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/SummaryCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/TableCellTooltip.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/hooks.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/render-hooks.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/types.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/utils.ts",
+        "packages/grafana-ui/src/components/Table/TableRT/styles.ts",
+        "packages/grafana-ui/src/components/Table/cellUtils.ts",
+        "packages/grafana-ui/src/components/Table/types.ts",
+        "packages/grafana-ui/src/components/VizLayout/VizLayout.tsx",
+        "packages/grafana-ui/src/components/VizLegend/SeriesIcon.tsx",
+        "packages/grafana-ui/src/components/VizLegend/VizLegend.tsx",
+        "packages/grafana-ui/src/components/VizLegend/VizLegendSeriesIcon.tsx",
+        "packages/grafana-ui/src/components/VizLegend/VizLegendTable.tsx",
+        "packages/grafana-ui/src/components/VizLegend/VizLegendTableItem.tsx",
+        "packages/grafana-ui/src/components/VizLegend/types.ts",
+        "packages/grafana-ui/src/components/VizLegend/utils.ts",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltip.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltipColorIndicator.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltipRow.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/types.ts",
+        "packages/grafana-ui/src/components/VizTooltip/utils.ts",
+        "packages/grafana-ui/src/components/uPlot/PlotLegend.tsx",
+        "packages/grafana-ui/src/components/uPlot/config/UPlotAxisBuilder.ts",
+        "packages/grafana-ui/src/components/uPlot/config/UPlotConfigBuilder.ts",
+        "packages/grafana-ui/src/components/uPlot/config/UPlotScaleBuilder.ts",
+        "packages/grafana-ui/src/components/uPlot/config/UPlotSeriesBuilder.ts",
+        "packages/grafana-ui/src/components/uPlot/config/UPlotThresholds.ts",
+        "packages/grafana-ui/src/components/uPlot/config/gradientFills.ts",
+        "packages/grafana-ui/src/components/uPlot/internal.ts",
+        "packages/grafana-ui/src/components/uPlot/plugins/TooltipPlugin2.tsx",
+        "packages/grafana-ui/src/components/uPlot/utils.ts",
+        "packages/grafana-ui/src/options/builder/tooltip.tsx",
+        "public/app/core/components/GraphNG/GraphNG.tsx",
+        "public/app/core/components/GraphNG/utils.ts",
+        "public/app/core/components/OptionsUI/registry.tsx",
+        "public/app/core/components/TimeSeries/utils.ts",
+        "public/app/features/dashboard/components/PanelEditor/getFieldOverrideElements.tsx",
+        "public/app/features/panel/panellinks/link_srv.ts",
+        "public/app/features/panel/suggestions/utils.ts",
+        "public/app/features/panel/table/addTableCustomConfig.ts",
+        "public/app/features/panel/table/addTableCustomPanelOptions.ts",
+        "public/app/features/table/hooks.ts",
+        "public/app/features/table/utils.ts",
+        "public/app/plugins/panel/stat/StatMigrations.ts",
+        "public/app/plugins/panel/stat/StatPanel.tsx",
+        "public/app/plugins/panel/stat/common.ts",
+        "public/app/plugins/panel/stat/module.tsx",
+        "public/app/plugins/panel/stat/panelcfg.gen.ts",
+        "public/app/plugins/panel/stat/presets.ts",
+        "public/app/plugins/panel/stat/suggestions.ts",
+        "public/app/plugins/panel/table/TableCellOptionEditor.tsx",
+        "public/app/plugins/panel/table/TablePanel.tsx",
+        "public/app/plugins/panel/table/cells/BarGaugeCellOptionsEditor.tsx",
+        "public/app/plugins/panel/table/cells/ColorBackgroundCellOptionsEditor.tsx",
+        "public/app/plugins/panel/table/cells/SparklineCellOptionsEditor.tsx",
+        "public/app/plugins/panel/table/module.tsx",
+        "public/app/plugins/panel/table/panelcfg.gen.ts",
+        "public/app/plugins/panel/timeseries/LineStyleEditor.tsx",
+        "public/app/plugins/panel/timeseries/ThresholdsStyleEditor.tsx",
+        "public/app/plugins/panel/timeseries/TimeSeriesPanel.tsx",
+        "public/app/plugins/panel/timeseries/TimeSeriesTooltip.tsx",
+        "public/app/plugins/panel/timeseries/TimezonesEditor.tsx",
+        "public/app/plugins/panel/timeseries/config.ts",
+        "public/app/plugins/panel/timeseries/panelcfg.gen.ts",
+        "public/app/plugins/panel/timeseries/presets.ts",
+        "public/app/plugins/panel/timeseries/suggestions.ts",
+        "public/app/plugins/panel/timeseries/utils.ts"
+      ]
+    },
+    {
+      "specifier": "@grafana/schema/dist/esm/raw/composable/table/panelcfg/x/TablePanelCfg_types.gen",
+      "package": "@grafana/schema",
+      "upstreamVersion": "workspace:*",
+      "importers": [
+        "public/app/features/panel/table/addTableCustomPanelOptions.ts"
+      ]
+    },
+    {
+      "specifier": "@grafana/ui",
+      "package": "@grafana/ui",
+      "upstreamVersion": "workspace:*",
+      "importers": [
+        "public/app/core/components/GraphNG/GraphNG.tsx",
+        "public/app/core/components/GraphNG/types.ts",
+        "public/app/core/components/OptionsUI/NumberInput.tsx",
+        "public/app/core/components/OptionsUI/color.tsx",
+        "public/app/core/components/OptionsUI/fieldColor.tsx",
+        "public/app/core/components/OptionsUI/multiSelect.tsx",
+        "public/app/core/components/OptionsUI/registry.tsx",
+        "public/app/core/components/OptionsUI/select.tsx",
+        "public/app/core/components/OptionsUI/slider.tsx",
+        "public/app/core/components/OptionsUI/stats.tsx",
+        "public/app/core/components/OptionsUI/string.tsx",
+        "public/app/core/components/OptionsUI/strings.tsx",
+        "public/app/core/components/OptionsUI/units.tsx",
+        "public/app/core/components/TimeSeries/TimeSeries.tsx",
+        "public/app/core/components/TimeSeries/utils.ts",
+        "public/app/features/dashboard-scene/panel-edit/PanelDataPane/PanelDataPane.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelEditPanelWrapper.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelEditorRenderer.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelOptionsPane.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelStylesSection.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelVizTypePicker.tsx",
+        "public/app/features/dashboard-scene/panel-edit/getPanelFrameOptions.tsx",
+        "public/app/features/dashboard-scene/panel-edit/splitter/useSnappingSplitter.ts",
+        "public/app/features/dashboard/components/PanelEditor/DynamicConfigValueEditor.tsx",
+        "public/app/features/dashboard/components/PanelEditor/OptionsPaneCategory.tsx",
+        "public/app/features/dashboard/components/PanelEditor/OptionsPaneCategoryDescriptor.tsx",
+        "public/app/features/dashboard/components/PanelEditor/OptionsPaneItemDescriptor.tsx",
+        "public/app/features/dashboard/components/PanelEditor/OptionsPaneItemOverrides.tsx",
+        "public/app/features/dashboard/components/PanelEditor/OverrideCategoryTitle.tsx",
+        "public/app/features/dashboard/components/PanelEditor/getFieldOverrideElements.tsx",
+        "public/app/features/dimensions/editors/ThresholdsEditor/ThresholdsEditor.tsx",
+        "public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingEditRow.tsx",
+        "public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingsEditor.tsx",
+        "public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingsEditorModal.tsx",
+        "public/app/features/panel/components/PanelPluginError.tsx",
+        "public/app/features/panel/components/PanelRenderer.tsx",
+        "public/app/features/panel/components/VizTypePicker/PanelTypeCard.tsx",
+        "public/app/features/panel/components/VizTypePicker/VisualizationCardGrid.tsx",
+        "public/app/features/panel/components/VizTypePicker/VisualizationSuggestionCard.tsx",
+        "public/app/features/panel/components/VizTypePicker/VizTypePicker.tsx",
+        "public/app/features/panel/filters/adhoc.ts",
+        "public/app/features/panel/table/PaginationEditor.tsx",
+        "public/app/features/plugins/components/PluginStateInfo.tsx",
+        "public/app/features/table/hooks.ts",
+        "public/app/plugins/panel/stat/StatMigrations.ts",
+        "public/app/plugins/panel/stat/StatPanel.tsx",
+        "public/app/plugins/panel/stat/module.tsx",
+        "public/app/plugins/panel/table/TableCellOptionEditor.tsx",
+        "public/app/plugins/panel/table/TablePanel.tsx",
+        "public/app/plugins/panel/table/cells/BarGaugeCellOptionsEditor.tsx",
+        "public/app/plugins/panel/table/cells/ColorBackgroundCellOptionsEditor.tsx",
+        "public/app/plugins/panel/table/cells/SparklineCellOptionsEditor.tsx",
+        "public/app/plugins/panel/timeseries/InsertNullsEditor.tsx",
+        "public/app/plugins/panel/timeseries/LineStyleEditor.tsx",
+        "public/app/plugins/panel/timeseries/NullsThresholdInput.tsx",
+        "public/app/plugins/panel/timeseries/SpanNullsEditor.tsx",
+        "public/app/plugins/panel/timeseries/ThresholdsStyleEditor.tsx",
+        "public/app/plugins/panel/timeseries/TimeSeriesPanel.tsx",
+        "public/app/plugins/panel/timeseries/TimeSeriesTooltip.tsx",
+        "public/app/plugins/panel/timeseries/TimezonesEditor.tsx",
+        "public/app/plugins/panel/timeseries/config.ts",
+        "public/app/plugins/panel/timeseries/module.tsx",
+        "public/app/plugins/panel/timeseries/plugins/OutsideRangePlugin.tsx"
+      ]
+    },
+    {
+      "specifier": "@grafana/ui/internal",
+      "package": "@grafana/ui",
+      "upstreamVersion": "workspace:*",
+      "importers": [
+        "public/app/core/components/GraphNG/GraphNG.tsx",
+        "public/app/core/components/OptionsUI/color.tsx",
+        "public/app/core/components/OptionsUI/registry.tsx",
+        "public/app/core/components/TimeSeries/TimeSeries.tsx",
+        "public/app/core/components/TimeSeries/utils.ts",
+        "public/app/features/dashboard/components/PanelEditor/OptionsPaneItemDescriptor.tsx",
+        "public/app/features/dashboard/components/PanelEditor/OverrideCategoryTitle.tsx",
+        "public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingEditRow.tsx",
+        "public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingsEditorModal.tsx",
+        "public/app/features/panel/components/VizTypePicker/PanelTypeCard.tsx",
+        "public/app/features/panel/filters/adhoc.ts",
+        "public/app/features/table/hooks.ts",
+        "public/app/features/table/utils.ts",
+        "public/app/plugins/panel/stat/StatPanel.tsx",
+        "public/app/plugins/panel/table/cells/SparklineCellOptionsEditor.tsx",
+        "public/app/plugins/panel/timeseries/TimeSeriesPanel.tsx",
+        "public/app/plugins/panel/timeseries/TimeSeriesTooltip.tsx",
+        "public/app/plugins/panel/timeseries/module.tsx",
+        "public/app/plugins/panel/timeseries/plugins/OutsideRangePlugin.tsx",
+        "public/app/plugins/panel/timeseries/utils.ts"
+      ]
+    },
+    {
+      "specifier": "@grafana/ui/unstable",
+      "package": "@grafana/ui",
+      "upstreamVersion": "workspace:*",
+      "importers": [
+        "public/app/features/panel/components/VizTypePicker/PanelTypeCard.tsx",
+        "public/app/plugins/panel/table/TablePanel.tsx"
+      ]
+    },
+    {
+      "specifier": "@hello-pangea/dnd",
+      "package": "@hello-pangea/dnd",
+      "upstreamVersion": "18.0.1",
+      "importers": [
+        "packages/grafana-ui/src/components/DragAndDrop/useDragAndDrop.tsx",
+        "public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingsEditorModal.tsx"
+      ]
+    },
+    {
+      "specifier": "@monaco-editor/react",
+      "package": "@monaco-editor/react",
+      "upstreamVersion": null,
+      "importers": [
+        "packages/grafana-ui/src/components/Monaco/ReactMonacoEditor.tsx",
+        "packages/grafana-ui/src/components/Monaco/types.ts"
+      ]
+    },
+    {
+      "specifier": "@openfeature/core",
+      "package": "@openfeature/core",
+      "upstreamVersion": null,
+      "importers": [
+        "packages/grafana-runtime/src/internal/openFeature/openfeature-types.gen.d.ts"
+      ]
+    },
+    {
+      "specifier": "@openfeature/react-sdk",
+      "package": "@openfeature/react-sdk",
+      "upstreamVersion": "^1.3.0",
+      "importers": [
+        "packages/grafana-runtime/src/internal/openFeature/index.ts",
+        "packages/grafana-runtime/src/internal/openFeature/openfeature.gen.ts"
+      ]
+    },
+    {
+      "specifier": "@popperjs/core",
+      "package": "@popperjs/core",
+      "upstreamVersion": "2.11.8",
+      "importers": [
+        "packages/grafana-ui/src/components/Toggletip/Toggletip.tsx",
+        "packages/grafana-ui/src/components/Tooltip/PopoverController.tsx"
+      ]
+    },
+    {
+      "specifier": "@rc-component/drawer",
+      "package": "@rc-component/drawer",
+      "upstreamVersion": null,
+      "importers": [
+        "packages/grafana-ui/src/components/Drawer/Drawer.tsx"
+      ]
+    },
+    {
+      "specifier": "@react-aria/focus",
+      "package": "@react-aria/focus",
+      "upstreamVersion": "3.22.1",
+      "importers": [
+        "packages/grafana-ui/src/components/ColorPicker/ColorPickerPopover.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/ColorSwatch.tsx"
+      ]
+    },
+    {
+      "specifier": "@tanstack/react-virtual",
+      "package": "@tanstack/react-virtual",
+      "upstreamVersion": "^3.5.1",
+      "importers": [
+        "packages/grafana-ui/src/components/Combobox/Combobox.tsx",
+        "packages/grafana-ui/src/components/Combobox/ComboboxList.tsx"
+      ]
+    },
+    {
+      "specifier": "clsx",
+      "package": "clsx",
+      "upstreamVersion": "^2.1.1",
+      "importers": [
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/AutoCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Filter/Filter.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/TableDataGrid.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/TableFlat.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/TableNested.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/HeaderCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/SummaryCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/render-hooks.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/utils.ts",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltipRow.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltipWrapper.tsx"
+      ]
+    },
+    {
+      "specifier": "csstype",
+      "package": "csstype",
+      "upstreamVersion": null,
+      "importers": [
+        "packages/grafana-ui/src/components/ColorPicker/NamedColorsGroup.tsx",
+        "packages/grafana-ui/src/components/Layout/Box/Box.tsx",
+        "packages/grafana-ui/src/components/Layout/utils/styles.ts",
+        "packages/grafana-ui/src/components/ScrollContainer/ScrollContainer.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/styles.ts",
+        "packages/grafana-ui/src/components/Table/cellUtils.ts",
+        "packages/grafana-ui/src/components/Table/types.ts"
+      ]
+    },
+    {
+      "specifier": "downshift",
+      "package": "downshift",
+      "upstreamVersion": null,
+      "importers": [
+        "packages/grafana-ui/src/components/Combobox/Combobox.tsx",
+        "packages/grafana-ui/src/components/Combobox/ComboboxList.tsx",
+        "packages/grafana-ui/src/components/Combobox/utils.ts"
+      ]
+    },
+    {
+      "specifier": "fast-deep-equal",
+      "package": "fast-deep-equal",
+      "upstreamVersion": "^3.1.3",
+      "importers": [
+        "packages/grafana-i18n/src/dates.ts",
+        "public/app/features/dashboard-scene/panel-edit/PanelEditor.tsx"
+      ]
+    },
+    {
+      "specifier": "history",
+      "package": "history",
+      "upstreamVersion": "4.10.1",
+      "importers": [
+        "public/app/features/dashboard-scene/panel-edit/PanelEditor.tsx"
+      ]
+    },
+    {
+      "specifier": "i18next",
+      "package": "i18next",
+      "upstreamVersion": "^26.3.6",
+      "importers": [
+        "packages/grafana-i18n/src/i18n.tsx",
+        "packages/grafana-i18n/src/types.ts"
+      ]
+    },
+    {
+      "specifier": "i18next-browser-languagedetector",
+      "package": "i18next-browser-languagedetector",
+      "upstreamVersion": null,
+      "importers": [
+        "packages/grafana-i18n/src/i18n.tsx"
+      ]
+    },
+    {
+      "specifier": "i18next-pseudo",
+      "package": "i18next-pseudo",
+      "upstreamVersion": null,
+      "importers": [
+        "packages/grafana-i18n/src/i18n.tsx"
+      ]
+    },
+    {
+      "specifier": "lodash",
+      "package": "lodash",
+      "upstreamVersion": "^4.17.23",
+      "importers": [
+        "packages/grafana-ui/src/components/ColorPicker/ColorInput.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/NamedColorsGroup.tsx",
+        "packages/grafana-ui/src/components/Combobox/useOptions.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/hooks.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/transformations/organizeFields.ts",
+        "packages/grafana-ui/src/components/VizLegend/VizLegendStatsList.tsx",
+        "packages/grafana-ui/src/components/uPlot/config/UPlotConfigBuilder.ts",
+        "packages/grafana-ui/src/components/uPlot/plugins/EventBusPlugin.tsx",
+        "packages/grafana-ui/src/utils/colors.ts",
+        "packages/grafana-ui/src/utils/logger.ts",
+        "public/app/core/components/OptionsUI/NumberInput.tsx",
+        "public/app/core/components/TimeSeries/utils.ts",
+        "public/app/features/dashboard-scene/panel-edit/PanelEditor.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelVizTypePicker.tsx",
+        "public/app/features/dashboard/components/PanelEditor/getFieldOverrideElements.tsx",
+        "public/app/features/dashboard/components/PanelEditor/getVisualizationOptions.tsx",
+        "public/app/features/dashboard/components/PanelEditor/state/getOptionOverrides.ts",
+        "public/app/features/dashboard/components/PanelEditor/utils.ts",
+        "public/app/features/dimensions/editors/ThresholdsEditor/ThresholdsEditor.tsx",
+        "public/app/features/dimensions/editors/ValueMappingsEditor/editRowModels.ts",
+        "public/app/features/panel/components/VizTypePicker/VisualizationSuggestionCard.tsx",
+        "public/app/features/panel/panellinks/link_srv.ts",
+        "public/app/features/query/state/runRequest.ts",
+        "public/app/plugins/panel/stat/StatPanel.tsx",
+        "public/app/plugins/panel/stat/suggestions.ts",
+        "public/app/plugins/panel/table/TableCellOptionEditor.tsx",
+        "public/app/plugins/panel/table/migrations.ts",
+        "public/app/plugins/panel/timeseries/suggestions.ts"
+      ]
+    },
+    {
+      "specifier": "micro-memoize",
+      "package": "micro-memoize",
+      "upstreamVersion": "^4.1.2",
+      "importers": [
+        "packages/grafana-i18n/src/dates.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/AutoCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/PillCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/SparklineCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Filter/Filter.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Filter/FilterList.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Filter/FilterPopup.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/TableFlat.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/TableNested.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/HeaderCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/HeaderCellMenu.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/TableSidebar.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/styles.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/utils.ts",
+        "packages/grafana-ui/src/themes/stylesFactory.ts"
+      ]
+    },
+    {
+      "specifier": "monaco-editor",
+      "package": "monaco-editor",
+      "upstreamVersion": "0.34.1",
+      "importers": [
+        "packages/grafana-ui/src/components/Monaco/ReactMonacoEditor.tsx"
+      ]
+    },
+    {
+      "specifier": "monaco-editor/esm/vs/editor/editor.api",
+      "package": "monaco-editor",
+      "upstreamVersion": "0.34.1",
+      "importers": [
+        "packages/grafana-ui/src/components/Monaco/CodeEditor.tsx",
+        "packages/grafana-ui/src/components/Monaco/suggestions.ts",
+        "packages/grafana-ui/src/components/Monaco/types.ts"
+      ]
+    },
+    {
+      "specifier": "prismjs",
+      "package": "prismjs",
+      "upstreamVersion": "1.30.0",
+      "importers": [
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/JsonSyntaxHighlight.tsx"
+      ]
+    },
+    {
+      "specifier": "prismjs/components/prism-json",
+      "package": "prismjs",
+      "upstreamVersion": "1.30.0",
+      "importers": [
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/JsonSyntaxHighlight.tsx"
+      ]
+    },
+    {
+      "specifier": "react",
+      "package": "react",
+      "upstreamVersion": "19.2.8",
+      "importers": [
+        "packages/grafana-i18n/src/i18n.tsx",
+        "packages/grafana-ui/src/components/Alert/Alert.tsx",
+        "packages/grafana-ui/src/components/BarGauge/BarGauge.tsx",
+        "packages/grafana-ui/src/components/Button/Button.tsx",
+        "packages/grafana-ui/src/components/ClipboardButton/ClipboardButton.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/ColorInput.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/ColorPicker.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/ColorPickerPopover.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/ColorSwatch.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/NamedColorsGroup.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/NamedColorsPalette.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/SpectrumPalette.tsx",
+        "packages/grafana-ui/src/components/Combobox/Combobox.tsx",
+        "packages/grafana-ui/src/components/Combobox/ComboboxList.tsx",
+        "packages/grafana-ui/src/components/Combobox/MessageRows.tsx",
+        "packages/grafana-ui/src/components/Combobox/SuffixIcon.tsx",
+        "packages/grafana-ui/src/components/Combobox/useComboboxFloat.ts",
+        "packages/grafana-ui/src/components/Combobox/useLatestAsyncCall.ts",
+        "packages/grafana-ui/src/components/Combobox/useOptions.ts",
+        "packages/grafana-ui/src/components/DragAndDrop/useDragAndDrop.tsx",
+        "packages/grafana-ui/src/components/Drawer/Drawer.tsx",
+        "packages/grafana-ui/src/components/Dropdown/ButtonSelect.tsx",
+        "packages/grafana-ui/src/components/Dropdown/Dropdown.tsx",
+        "packages/grafana-ui/src/components/ElementSelectionContext/ElementSelectionContext.tsx",
+        "packages/grafana-ui/src/components/ErrorBoundary/ErrorBoundary.tsx",
+        "packages/grafana-ui/src/components/FilterInput/FilterInput.tsx",
+        "packages/grafana-ui/src/components/FormattedValueDisplay/FormattedValueDisplay.tsx",
+        "packages/grafana-ui/src/components/Forms/Checkbox.tsx",
+        "packages/grafana-ui/src/components/Forms/Field.tsx",
+        "packages/grafana-ui/src/components/Forms/FieldContext.ts",
+        "packages/grafana-ui/src/components/Forms/FieldValidationMessage.tsx",
+        "packages/grafana-ui/src/components/Forms/InlineField.tsx",
+        "packages/grafana-ui/src/components/Forms/InlineLabel.tsx",
+        "packages/grafana-ui/src/components/Forms/Label.tsx",
+        "packages/grafana-ui/src/components/Forms/RadioButtonGroup/RadioButton.tsx",
+        "packages/grafana-ui/src/components/Forms/RadioButtonGroup/RadioButtonGroup.tsx",
+        "packages/grafana-ui/src/components/Icon/Icon.tsx",
+        "packages/grafana-ui/src/components/IconButton/IconButton.tsx",
+        "packages/grafana-ui/src/components/InlineToast/InlineToast.tsx",
+        "packages/grafana-ui/src/components/Input/AutoSizeInput.tsx",
+        "packages/grafana-ui/src/components/Input/AutoSizeInputContext.ts",
+        "packages/grafana-ui/src/components/Input/Input.tsx",
+        "packages/grafana-ui/src/components/Layout/Box/Box.tsx",
+        "packages/grafana-ui/src/components/Layout/Stack/Stack.tsx",
+        "packages/grafana-ui/src/components/List/AbstractList.tsx",
+        "packages/grafana-ui/src/components/List/hooks.ts",
+        "packages/grafana-ui/src/components/LoadingBar/LoadingBar.tsx",
+        "packages/grafana-ui/src/components/LoadingPlaceholder/LoadingPlaceholder.tsx",
+        "packages/grafana-ui/src/components/MatchersUI/FieldNameByRegexMatcherEditor.tsx",
+        "packages/grafana-ui/src/components/MatchersUI/FieldNameMatcherEditor.tsx",
+        "packages/grafana-ui/src/components/MatchersUI/FieldNamePicker.tsx",
+        "packages/grafana-ui/src/components/MatchersUI/FieldNamesMatcherEditor.tsx",
+        "packages/grafana-ui/src/components/MatchersUI/FieldTypeMatcherEditor.tsx",
+        "packages/grafana-ui/src/components/MatchersUI/FieldValueMatcher.tsx",
+        "packages/grafana-ui/src/components/MatchersUI/FieldsByFrameRefIdMatcher.tsx",
+        "packages/grafana-ui/src/components/MatchersUI/fieldMatchersUI.ts",
+        "packages/grafana-ui/src/components/MatchersUI/types.ts",
+        "packages/grafana-ui/src/components/MatchersUI/utils.ts",
+        "packages/grafana-ui/src/components/Menu/Menu.tsx",
+        "packages/grafana-ui/src/components/Menu/MenuGroup.tsx",
+        "packages/grafana-ui/src/components/Menu/MenuItem.tsx",
+        "packages/grafana-ui/src/components/Menu/SubMenu.tsx",
+        "packages/grafana-ui/src/components/Menu/hooks.ts",
+        "packages/grafana-ui/src/components/Monaco/CodeEditor.tsx",
+        "packages/grafana-ui/src/components/Monaco/ReactMonacoEditor.tsx",
+        "packages/grafana-ui/src/components/Pagination/Pagination.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/HoverWidget.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/PanelChrome.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/PanelDescription.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/PanelMenu.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/PanelStatus.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/TitleItem.tsx",
+        "packages/grafana-ui/src/components/PanelChrome/index.ts",
+        "packages/grafana-ui/src/components/PanelChrome/useAdHocTransformations.ts",
+        "packages/grafana-ui/src/components/Portal/Portal.tsx",
+        "packages/grafana-ui/src/components/ScrollContainer/ScrollContainer.tsx",
+        "packages/grafana-ui/src/components/ScrollContainer/ScrollIndicators.tsx",
+        "packages/grafana-ui/src/components/Select/IndicatorsContainer.tsx",
+        "packages/grafana-ui/src/components/Select/InputControl.tsx",
+        "packages/grafana-ui/src/components/Select/MultiValue.tsx",
+        "packages/grafana-ui/src/components/Select/SelectBase.tsx",
+        "packages/grafana-ui/src/components/Select/SelectMenu.tsx",
+        "packages/grafana-ui/src/components/Select/ValueContainer.tsx",
+        "packages/grafana-ui/src/components/Select/resetSelectStyles.ts",
+        "packages/grafana-ui/src/components/Select/types.ts",
+        "packages/grafana-ui/src/components/Sparkline/Sparkline.tsx",
+        "packages/grafana-ui/src/components/Spinner/Spinner.tsx",
+        "packages/grafana-ui/src/components/Splitter/useSplitter.ts",
+        "packages/grafana-ui/src/components/Switch/Switch.tsx",
+        "packages/grafana-ui/src/components/Table/DataLinksActionsTooltip.tsx",
+        "packages/grafana-ui/src/components/Table/TableCellInspector.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/JsonCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/JsonSyntaxHighlight.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/PillCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/SparklineCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/TextCellContents.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Cells/renderers.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Filter/Filter.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Filter/FilterList.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Filter/FilterPopup.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Filter/useFilterPopupState.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/TableDataGrid.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/TableFlat.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/TableNG.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/TableNested.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/HeaderCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/HeaderCellMenu.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/MaybeWrapWithLink.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/SummaryCell.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/TableCellActions.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/TableCellTooltip.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/components/TableSidebar.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/hooks.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/render-hooks.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/transformations/useColumnTransformations.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/transformations/useTableTransformations.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/types.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/utils.ts",
+        "packages/grafana-ui/src/components/Table/types.ts",
+        "packages/grafana-ui/src/components/Tabs/Tab.tsx",
+        "packages/grafana-ui/src/components/Tabs/TabsBar.tsx",
+        "packages/grafana-ui/src/components/Tags/Tag.tsx",
+        "packages/grafana-ui/src/components/Text/Text.tsx",
+        "packages/grafana-ui/src/components/Text/TruncatedText.tsx",
+        "packages/grafana-ui/src/components/Toggletip/Toggletip.tsx",
+        "packages/grafana-ui/src/components/Toggletip/types.ts",
+        "packages/grafana-ui/src/components/ToolbarButton/ToolbarButton.tsx",
+        "packages/grafana-ui/src/components/Tooltip/Popover.tsx",
+        "packages/grafana-ui/src/components/Tooltip/PopoverController.tsx",
+        "packages/grafana-ui/src/components/Tooltip/Tooltip.tsx",
+        "packages/grafana-ui/src/components/Tooltip/types.ts",
+        "packages/grafana-ui/src/components/VizLayout/VizLayout.tsx",
+        "packages/grafana-ui/src/components/VizLegend/FacetedLabelsFilter.tsx",
+        "packages/grafana-ui/src/components/VizLegend/SeriesIcon.tsx",
+        "packages/grafana-ui/src/components/VizLegend/VizLegend.tsx",
+        "packages/grafana-ui/src/components/VizLegend/VizLegendList.tsx",
+        "packages/grafana-ui/src/components/VizLegend/VizLegendListItem.tsx",
+        "packages/grafana-ui/src/components/VizLegend/VizLegendSeriesIcon.tsx",
+        "packages/grafana-ui/src/components/VizLegend/VizLegendTable.tsx",
+        "packages/grafana-ui/src/components/VizLegend/VizLegendTableItem.tsx",
+        "packages/grafana-ui/src/components/VizLegend/types.ts",
+        "packages/grafana-ui/src/components/VizTooltip/SeriesTable.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltip.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltipContainer.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltipContent.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltipFooter.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltipRow.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltipWrapper.tsx",
+        "packages/grafana-ui/src/components/transitions/FadeTransition.tsx",
+        "packages/grafana-ui/src/components/transitions/SlideOutTransition.tsx",
+        "packages/grafana-ui/src/components/uPlot/Plot.tsx",
+        "packages/grafana-ui/src/components/uPlot/PlotLegend.tsx",
+        "packages/grafana-ui/src/components/uPlot/plugins/CloseButton.tsx",
+        "packages/grafana-ui/src/components/uPlot/plugins/EventBusPlugin.tsx",
+        "packages/grafana-ui/src/components/uPlot/plugins/KeyboardPlugin.tsx",
+        "packages/grafana-ui/src/components/uPlot/plugins/TooltipPlugin2.tsx",
+        "packages/grafana-ui/src/components/uPlot/plugins/XAxisInteractionAreaPlugin.tsx",
+        "packages/grafana-ui/src/components/uPlot/types.ts",
+        "packages/grafana-ui/src/utils/DelayRender.tsx",
+        "packages/grafana-ui/src/utils/copyToClipboard.ts",
+        "packages/grafana-ui/src/utils/reactUtils.ts",
+        "packages/grafana-ui/src/utils/skeleton.tsx",
+        "packages/grafana-ui/src/utils/useCombinedRefs.ts",
+        "packages/grafana-ui/src/utils/useDelayedSwitch.ts",
+        "packages/grafana-ui/src/utils/usePointerDistance.ts",
+        "packages/grafana-ui/src/utils/useStableCallback.ts",
+        "public/app/core/components/GraphNG/GraphNG.tsx",
+        "public/app/core/components/OptionsUI/NumberInput.tsx",
+        "public/app/core/components/OptionsUI/color.tsx",
+        "public/app/core/components/OptionsUI/fieldColor.tsx",
+        "public/app/core/components/OptionsUI/multiSelect.tsx",
+        "public/app/core/components/OptionsUI/number.tsx",
+        "public/app/core/components/OptionsUI/registry.tsx",
+        "public/app/core/components/OptionsUI/select.tsx",
+        "public/app/core/components/OptionsUI/slider.tsx",
+        "public/app/core/components/OptionsUI/string.tsx",
+        "public/app/core/components/OptionsUI/strings.tsx",
+        "public/app/core/components/TimeSeries/TimeSeries.tsx",
+        "public/app/core/hooks/useQueryParams.ts",
+        "public/app/features/dashboard-scene/panel-edit/PanelEditorRenderer.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelOptions.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelOptionsPane.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelStylesSection.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelVizTypePicker.tsx",
+        "public/app/features/dashboard-scene/panel-edit/getPanelFrameOptions.tsx",
+        "public/app/features/dashboard-scene/panel-edit/splitter/useSnappingSplitter.ts",
+        "public/app/features/dashboard/components/PanelEditor/DynamicConfigValueEditor.tsx",
+        "public/app/features/dashboard/components/PanelEditor/OptionsPaneCategory.tsx",
+        "public/app/features/dashboard/components/PanelEditor/OptionsPaneCategoryDescriptor.tsx",
+        "public/app/features/dashboard/components/PanelEditor/OptionsPaneItemDescriptor.tsx",
+        "public/app/features/dashboard/components/PanelEditor/OptionsPaneReadOnlyContext.tsx",
+        "public/app/features/dimensions/editors/ThresholdsEditor/ThresholdsEditor.tsx",
+        "public/app/features/dimensions/editors/ThresholdsEditor/thresholds.tsx",
+        "public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingEditRow.tsx",
+        "public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingsEditor.tsx",
+        "public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingsEditorModal.tsx",
+        "public/app/features/panel/components/PanelPluginError.tsx",
+        "public/app/features/panel/components/PanelRenderer.tsx",
+        "public/app/features/panel/components/VizTypePicker/PanelTypeCard.tsx",
+        "public/app/features/panel/components/VizTypePicker/VisualizationCardGrid.tsx",
+        "public/app/features/panel/components/VizTypePicker/VisualizationSuggestionCard.tsx",
+        "public/app/features/panel/components/VizTypePicker/VizTypePicker.tsx",
+        "public/app/features/panel/table/PaginationEditor.tsx",
+        "public/app/features/table/hooks.ts",
+        "public/app/plugins/panel/stat/StatPanel.tsx",
+        "public/app/plugins/panel/table/TableCellOptionEditor.tsx",
+        "public/app/plugins/panel/table/TablePanel.tsx",
+        "public/app/plugins/panel/table/cells/ColorBackgroundCellOptionsEditor.tsx",
+        "public/app/plugins/panel/table/cells/SparklineCellOptionsEditor.tsx",
+        "public/app/plugins/panel/timeseries/LineStyleEditor.tsx",
+        "public/app/plugins/panel/timeseries/NullsThresholdInput.tsx",
+        "public/app/plugins/panel/timeseries/ThresholdsStyleEditor.tsx",
+        "public/app/plugins/panel/timeseries/TimeSeriesPanel.tsx",
+        "public/app/plugins/panel/timeseries/TimeSeriesTooltip.tsx",
+        "public/app/plugins/panel/timeseries/plugins/OutsideRangePlugin.tsx"
+      ]
+    },
+    {
+      "specifier": "react-colorful",
+      "package": "react-colorful",
+      "upstreamVersion": null,
+      "importers": [
+        "packages/grafana-ui/src/components/ColorPicker/SpectrumPalette.tsx"
+      ]
+    },
+    {
+      "specifier": "react-dom",
+      "package": "react-dom",
+      "upstreamVersion": "19.2.8",
+      "importers": [
+        "packages/grafana-ui/src/components/Portal/Portal.tsx",
+        "packages/grafana-ui/src/components/uPlot/plugins/TooltipPlugin2.tsx"
+      ]
+    },
+    {
+      "specifier": "react-highlight-words",
+      "package": "react-highlight-words",
+      "upstreamVersion": "0.21.0",
+      "importers": [
+        "public/app/features/dashboard/components/PanelEditor/DynamicConfigValueEditor.tsx",
+        "public/app/features/dashboard/components/PanelEditor/OptionsPaneItemDescriptor.tsx"
+      ]
+    },
+    {
+      "specifier": "react-i18next",
+      "package": "react-i18next",
+      "upstreamVersion": "^17.0.9",
+      "importers": [
+        "packages/grafana-i18n/src/i18n.tsx"
+      ]
+    },
+    {
+      "specifier": "react-inlinesvg",
+      "package": "react-inlinesvg",
+      "upstreamVersion": "^4.5.0",
+      "importers": [
+        "packages/grafana-ui/src/components/Icon/Icon.tsx",
+        "packages/grafana-ui/src/components/Spinner/Spinner.tsx"
+      ]
+    },
+    {
+      "specifier": "react-loading-skeleton",
+      "package": "react-loading-skeleton",
+      "upstreamVersion": "3.5.0",
+      "importers": [
+        "packages/grafana-ui/src/components/Tags/Tag.tsx",
+        "public/app/features/panel/components/VizTypePicker/PanelTypeCard.tsx"
+      ]
+    },
+    {
+      "specifier": "react-router-dom-v5-compat",
+      "package": "react-router-dom-v5-compat",
+      "upstreamVersion": "^6.26.1",
+      "importers": [
+        "public/app/core/hooks/useQueryParams.ts"
+      ]
+    },
+    {
+      "specifier": "react-select",
+      "package": "react-select",
+      "upstreamVersion": "5.10.2",
+      "importers": [
+        "packages/grafana-ui/src/components/Select/CustomInput.tsx",
+        "packages/grafana-ui/src/components/Select/DropdownIndicator.tsx",
+        "packages/grafana-ui/src/components/Select/SelectBase.tsx",
+        "packages/grafana-ui/src/components/Select/SelectContainer.tsx",
+        "packages/grafana-ui/src/components/Select/SelectOptionGroup.tsx",
+        "packages/grafana-ui/src/components/Select/SelectOptionGroupHeader.tsx",
+        "packages/grafana-ui/src/components/Select/SingleValue.tsx",
+        "packages/grafana-ui/src/components/Select/ValueContainer.tsx",
+        "packages/grafana-ui/src/components/Select/resetSelectStyles.ts",
+        "packages/grafana-ui/src/components/Select/types.ts"
+      ]
+    },
+    {
+      "specifier": "react-select/async",
+      "package": "react-select",
+      "upstreamVersion": "5.10.2",
+      "importers": [
+        "packages/grafana-ui/src/components/Select/SelectBase.tsx"
+      ]
+    },
+    {
+      "specifier": "react-select/async-creatable",
+      "package": "react-select",
+      "upstreamVersion": "5.10.2",
+      "importers": [
+        "packages/grafana-ui/src/components/Select/SelectBase.tsx"
+      ]
+    },
+    {
+      "specifier": "react-select/creatable",
+      "package": "react-select",
+      "upstreamVersion": "5.10.2",
+      "importers": [
+        "packages/grafana-ui/src/components/Select/SelectBase.tsx"
+      ]
+    },
+    {
+      "specifier": "react-table",
+      "package": "react-table",
+      "upstreamVersion": "7.8.0",
+      "importers": [
+        "packages/grafana-ui/src/components/Table/types.ts"
+      ]
+    },
+    {
+      "specifier": "react-transition-group",
+      "package": "react-transition-group",
+      "upstreamVersion": "4.4.5",
+      "importers": [
+        "packages/grafana-ui/src/components/Dropdown/Dropdown.tsx",
+        "packages/grafana-ui/src/components/transitions/FadeTransition.tsx",
+        "packages/grafana-ui/src/components/transitions/SlideOutTransition.tsx"
+      ]
+    },
+    {
+      "specifier": "react-use",
+      "package": "react-use",
+      "upstreamVersion": "17.6.1",
+      "importers": [
+        "packages/grafana-runtime/src/services/pluginMeta/hooks.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/SpectrumPalette.tsx",
+        "packages/grafana-ui/src/components/Input/Input.tsx",
+        "packages/grafana-ui/src/components/Menu/hooks.ts",
+        "packages/grafana-ui/src/components/PanelChrome/PanelChrome.tsx",
+        "packages/grafana-ui/src/components/VizLayout/VizLayout.tsx",
+        "packages/grafana-ui/src/components/VizTooltip/VizTooltipContainer.tsx",
+        "packages/grafana-ui/src/utils/useAsyncDependency.ts",
+        "public/app/features/dashboard-scene/panel-edit/PanelEditorRenderer.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelOptionsPane.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelVizTypePicker.tsx",
+        "public/app/features/dashboard-scene/panel-edit/useScrollReflowLimit.ts",
+        "public/app/features/dashboard/components/PanelEditor/OptionsPaneCategory.tsx",
+        "public/app/features/panel/components/VizTypePicker/VisualizationCardGrid.tsx"
+      ]
+    },
+    {
+      "specifier": "react-window",
+      "package": "react-window",
+      "upstreamVersion": "1.8.11",
+      "importers": [
+        "packages/grafana-ui/src/components/Select/SelectMenu.tsx",
+        "packages/grafana-ui/src/components/Table/TableNG/Filter/FilterList.tsx"
+      ]
+    },
+    {
+      "specifier": "rxjs",
+      "package": "rxjs",
+      "upstreamVersion": "7.8.2",
+      "importers": [
+        "packages/grafana-ui/src/components/uPlot/plugins/EventBusPlugin.tsx",
+        "public/app/features/dashboard-scene/panel-edit/PanelDataPane/DataProviderSharer.tsx",
+        "public/app/features/query/state/runRequest.ts"
+      ]
+    },
+    {
+      "specifier": "rxjs/operators",
+      "package": "rxjs",
+      "upstreamVersion": "7.8.2",
+      "importers": [
+        "packages/grafana-ui/src/components/uPlot/plugins/EventBusPlugin.tsx",
+        "public/app/features/query/state/runRequest.ts"
+      ]
+    },
+    {
+      "specifier": "tinycolor2",
+      "package": "tinycolor2",
+      "upstreamVersion": "1.6.0",
+      "importers": [
+        "packages/grafana-ui/src/components/ColorPicker/ColorInput.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/ColorSwatch.tsx",
+        "packages/grafana-ui/src/components/ColorPicker/SpectrumPalette.tsx",
+        "packages/grafana-ui/src/components/Monaco/theme.ts",
+        "packages/grafana-ui/src/components/Table/TableNG/utils.ts",
+        "packages/grafana-ui/src/components/uPlot/config/UPlotThresholds.ts",
+        "packages/grafana-ui/src/components/uPlot/config/gradientFills.ts",
+        "packages/grafana-ui/src/themes/mixins.ts",
+        "packages/grafana-ui/src/utils/colors.ts"
+      ]
+    },
+    {
+      "specifier": "uplot",
+      "package": "uplot",
+      "upstreamVersion": "1.6.32",
+      "importers": [
+        "packages/grafana-ui/src/components/Sparkline/utils.ts",
+        "packages/grafana-ui/src/components/uPlot/Plot.tsx",
+        "packages/grafana-ui/src/components/uPlot/config/UPlotAxisBuilder.ts",
+        "packages/grafana-ui/src/components/uPlot/config/UPlotConfigBuilder.ts",
+        "packages/grafana-ui/src/components/uPlot/config/UPlotScaleBuilder.ts",
+        "packages/grafana-ui/src/components/uPlot/config/UPlotSeriesBuilder.ts",
+        "packages/grafana-ui/src/components/uPlot/config/UPlotThresholds.ts",
+        "packages/grafana-ui/src/components/uPlot/config/gradientFills.ts",
+        "packages/grafana-ui/src/components/uPlot/plugins/KeyboardPlugin.tsx",
+        "packages/grafana-ui/src/components/uPlot/plugins/TooltipPlugin2.tsx",
+        "packages/grafana-ui/src/components/uPlot/plugins/XAxisInteractionAreaPlugin.tsx",
+        "packages/grafana-ui/src/components/uPlot/types.ts",
+        "packages/grafana-ui/src/components/uPlot/utils.ts",
+        "public/app/core/components/GraphNG/GraphNG.tsx",
+        "public/app/core/components/TimeSeries/utils.ts",
+        "public/app/plugins/panel/timeseries/plugins/OutsideRangePlugin.tsx"
+      ]
+    },
+    {
+      "specifier": "uplot/dist/uPlot.min.css",
+      "package": "uplot",
+      "upstreamVersion": "1.6.32",
+      "importers": [
+        "packages/grafana-ui/src/components/uPlot/Plot.tsx"
+      ]
+    },
+    {
+      "specifier": "uwrap",
+      "package": "uwrap",
+      "upstreamVersion": null,
+      "importers": [
+        "packages/grafana-ui/src/components/Table/TableNG/utils.ts"
+      ]
+    }
+  ],
+  "unresolved": [],
+  "dynamic": [],
+  "unreviewedDynamic": []
+}

@@ -5,6 +5,7 @@ import copy
 import datetime
 import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+import urllib.parse
 
 PROJECT = Path('/data/new-api-ran')
 COMPOSE, ENV = PROJECT / 'compose.yaml', PROJECT / '.env'
@@ -115,6 +117,19 @@ def satellite_sync_environment(path):
         'path': str(path), 'sha256': hashlib.sha256(raw).hexdigest()}
 
 
+def validate_dashboard_business_source(source):
+    identifier = r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}'
+    check(isinstance(source, dict) and set(source) <= {'id', 'nodes', 'log_local_node'}
+          and isinstance(source.get('id'), str) and re.fullmatch(identifier, source['id']),
+          'invalid_dashboard_business_source')
+    nodes = source.get('nodes')
+    check(isinstance(nodes, list) and 0 < len(nodes) <= 16
+          and all(isinstance(node, str) and re.fullmatch(identifier, node) for node in nodes)
+          and len(set(nodes)) == len(nodes), 'invalid_dashboard_business_source')
+    local = source.get('log_local_node', '')
+    check(isinstance(local, str) and (not local or local in nodes), 'invalid_dashboard_business_source')
+
+
 def observability_environment(path, allow_grafana=False):
     if path is None:
         return {}, None
@@ -130,7 +145,9 @@ def observability_environment(path, allow_grafana=False):
     check(all(char == '\n' or 32 <= ord(char) < 127 for char in text),
           'invalid_observability_environment')
     values = {}
-    allowed = {'METRICS_TOKEN', 'GRAFANA_UPSTREAM_URL', 'PROMETHEUS_QUERY_URL'} if allow_grafana else {'METRICS_TOKEN'}
+    allowed = {'METRICS_TOKEN', 'DASHBOARD_OBSERVATIONS_ENABLED', 'DASHBOARD_BUSINESS_SOURCE', 'DASHBOARD_METRIC_NODES'}
+    if allow_grafana:
+        allowed |= {'GRAFANA_UPSTREAM_URL', 'PROMETHEUS_QUERY_URL'}
     for line in text.splitlines():
         key, separator, value = line.partition('=')
         check(separator and key in allowed and key not in values, 'invalid_observability_environment')
@@ -138,6 +155,50 @@ def observability_environment(path, allow_grafana=False):
     # Common random-token encodings also avoid Compose's dollar interpolation.
     check(re.fullmatch(r'[A-Za-z0-9_+/=-]{32,}', values.get('METRICS_TOKEN', '')),
           'invalid_metrics_token')
+    if 'DASHBOARD_OBSERVATIONS_ENABLED' in values:
+        check(values['DASHBOARD_OBSERVATIONS_ENABLED'] in ('true', 'false'), 'invalid_dashboard_observation_flag')
+    if 'DASHBOARD_BUSINESS_SOURCE' in values:
+        source_raw = values['DASHBOARD_BUSINESS_SOURCE']
+        check(len(source_raw) <= 4096 and '$' not in source_raw, 'invalid_dashboard_business_source')
+        validate_dashboard_business_source(json.loads(source_raw))
+    if 'DASHBOARD_METRIC_NODES' in values:
+        peers_raw = values['DASHBOARD_METRIC_NODES']
+        check('$' not in peers_raw, 'invalid_dashboard_metric_nodes')
+        peers = json.loads(peers_raw)
+        check(isinstance(peers, list) and len(peers) <= 16, 'invalid_dashboard_metric_nodes')
+        seen = set()
+        for peer in peers:
+            check(isinstance(peer, dict) and set(peer) <= {'node', 'url', 'token', 'business', 'tls_server_name'}
+                  and isinstance(peer.get('node'), str)
+                  and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}', peer['node'])
+                  and peer['node'] not in seen and isinstance(peer.get('url'), str)
+                  and isinstance(peer.get('token'), str)
+                  and re.fullmatch(r'[A-Za-z0-9_+/=-]{32,256}', peer['token']), 'invalid_dashboard_metric_nodes')
+            seen.add(peer['node'])
+            endpoint = urllib.parse.urlsplit(peer['url'])
+            try:
+                loopback = ipaddress.ip_address(endpoint.hostname or '').is_loopback
+            except ValueError:
+                loopback = False
+            check(endpoint.hostname and endpoint.username is None and endpoint.password is None
+                  and endpoint.path in ('', '/') and not endpoint.query and not endpoint.fragment
+                  and '?' not in peer['url'] and '#' not in peer['url']
+                  and (endpoint.port is None or 0 < endpoint.port <= 65535)
+                  and (endpoint.scheme == 'https' or endpoint.scheme == 'http' and loopback),
+                  'invalid_dashboard_metric_url')
+            if 'tls_server_name' in peer:
+                name = peer['tls_server_name']
+                check(endpoint.scheme == 'https' and isinstance(name, str) and 0 < len(name) <= 253
+                      and all(re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?', label)
+                              for label in name.split('.')), 'invalid_dashboard_metric_tls_server_name')
+                try:
+                    ipaddress.ip_address(name)
+                except ValueError:
+                    pass
+                else:
+                    raise RuntimeError('invalid_dashboard_metric_tls_server_name')
+            if 'business' in peer:
+                validate_dashboard_business_source(peer['business'])
     if 'GRAFANA_UPSTREAM_URL' in values:
         check(values['GRAFANA_UPSTREAM_URL'] == 'http://new-api-ran-grafana:3000',
               'invalid_grafana_upstream')
@@ -767,7 +828,7 @@ def main(argv=None):
     parser.add_argument('--satellite-sync-env', type=Path,
                         help='Owner-only 0600 file containing only SATELLITE_SYNC_NODES for the new app and bridge')
     parser.add_argument('--observability-env', type=Path,
-                        help='Root-owned 0600 file with METRICS_TOKEN and optional fixed GRAFANA_UPSTREAM_URL')
+                        help='Root-owned 0600 file with METRICS_TOKEN, optional dashboard collection settings and fixed Grafana/Prometheus URLs')
     args = parser.parse_args(argv)
     args.release, args.backup, args.state = args.release.resolve(), args.backup.resolve(), args.state.resolve()
     os.umask(0o077)

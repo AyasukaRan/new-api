@@ -1,0 +1,1748 @@
+{
+  "clipboard-button": {
+    "inline-toast": {
+      "success": "コピー済み"
+    }
+  },
+  "combobox": {
+    "async": {
+      "error": "オプションの読み込み中にエラーが発生しました。"
+    },
+    "clear": {
+      "title": "値を消去"
+    },
+    "custom-value": {
+      "description": "カスタム値の利用"
+    },
+    "options": {
+      "loading": "オプションを読み込み中...",
+      "no-found": "オプションが見つかりません"
+    }
+  },
+  "dashboard": {
+    "dynamic-config-value-editor": {
+      "render-label": {
+        "tooltip-remove-property": "プロパティを削除"
+      }
+    },
+    "edit-actions": {
+      "panel-background": "パネルの背景の変更",
+      "panel-description": "パネルの説明の変更",
+      "panel-edit": "パネルの変更",
+      "panel-preset": "パネルプリセットを適用",
+      "panel-title": "パネルのタイトルの変更"
+    },
+    "get-field-override-categories": {
+      "body-matcher-no-editor": "このオーバーライドは有効ですが、このマッチャータイプはダッシュボードJSONでのみ編集できます。",
+      "body-unknown-matcher": "このオーバーライドは効果がありません。削除するか、ダッシュボードJSONでマッチャーIDを修正してください。",
+      "label-add-field-override": "フィールドオーバーライドを追加",
+      "label-add-override-property": "オーバーライドプロパティを追加",
+      "override-name": "{{overrideNum}}回上書き",
+      "title": {
+        "add-button": "追加ボタン"
+      },
+      "title-matcher-no-editor": "マッチャー「{{matcherName}}」にはビジュアルエディターがありません",
+      "title-unknown-matcher": "不明なマッチャータイプ「{{matcherId}}」"
+    },
+    "options-pane-category": {
+      "aria-label-collapse": "{{title}}カテゴリを折りたたむ",
+      "aria-label-expand": "{{title}}カテゴリを展開"
+    },
+    "options-pane-options": {
+      "title-matched_other": "{{count}}/{{totalCount}}件のオプションが一致"
+    },
+    "override-category-title": {
+      "aria-label-remove-override": "オーバーライドを削除",
+      "tooltip-remove-override": "オーバーライドを削除"
+    },
+    "panel-edit": {
+      "only-overrides-button-tooltip": "オーバーライドのみ表示",
+      "placeholder-search-options": "検索オプション",
+      "visualization-button-tooltip": "検索オプション"
+    },
+    "viz-panel": {
+      "options": {
+        "description": "説明",
+        "description-as-subtitle": "サブタイトルとして使用"
+      }
+    }
+  },
+  "dashboard-scene": {
+    "get-panel-frame-options": {
+      "descriptor": {
+        "title": {
+          "panel-options": "パネルオプション"
+        }
+      },
+      "title": {
+        "description": "説明",
+        "panel-styles": "パネルスタイル",
+        "title": "タイトル",
+        "transparent-background": "透明の背景"
+      }
+    },
+    "panel-editor": {
+      "text": {
+        "edit-panel": "パネルを編集"
+      }
+    },
+    "panel-editor-renderer": {
+      "aria-label-open-options-pane": "オプションペインを開く",
+      "tooltip-open-options-pane": "オプションペインを開く"
+    },
+    "panel-styles": {
+      "threshold-badge-tooltip": "このプリセットはしきい値を変更します",
+      "title": "パネルスタイル"
+    },
+    "panel-viz-type-picker": {
+      "button": {
+        "close": "戻る"
+      },
+      "placeholder-search-for": "次を検索...",
+      "radio-options": {
+        "label": {
+          "all-visualizations": "すべての視覚化"
+        }
+      },
+      "title-close": "閉じる"
+    },
+    "visualization-button": {
+      "aria-label-change-visualization": "可視化を変更",
+      "text": "変更"
+    },
+    "viz-and-data-pane": {
+      "aria-label-open-query-pane": "クエリペインを開く",
+      "tooltip-open-query-pane": "クエリペインを開く"
+    }
+  },
+  "dimensions": {
+    "threshold-editor": {
+      "tooltip-remove-threshold": "しきい値{{thresholdNumber}}を削除"
+    },
+    "thresholds-editor": {
+      "add-threshold": "しきい値を追加",
+      "aria-label-threshold": "しきい値{{thresholdNumber}}",
+      "description-percentage-means-thresholds-relative": "パーセンテージは最小値と最大値に対する相対的なしきい値を意味します",
+      "modes": {
+        "description": {
+          "threshold-based-percent-between-minmax": "最小値と最大値の間の割合に基づいてしきい値を選択",
+          "thresholds-based-absolute-values": "絶対値に基づいてしきい値を選択"
+        },
+        "label": {
+          "absolute": "絶対値",
+          "percentage": "割合"
+        }
+      },
+      "thresholds-mode": "しきい値モード",
+      "value-base": "基準"
+    },
+    "value-mapping-edit-row": {
+      "drag-handle-label": "値マッピング行の並べ替え",
+      "duplicate-value-mapping-aria-label-duplicate-value-mapping": "値マッピングを複製",
+      "duplicate-value-mapping-tooltip-duplicate": "複製",
+      "placeholder-exact-value-to-match": "一致する正確な値",
+      "placeholder-from": "開始",
+      "placeholder-optional-display-text": "表示テキスト（任意）",
+      "placeholder-regular-expression": "正規表現",
+      "placeholder-to": "終了月",
+      "remove-value-mapping-aria-label-delete-value-mapping": "値マッピングを削除",
+      "remove-value-mapping-tooltip-delete": "削除",
+      "set-color": "色を設定",
+      "special-match-options": {
+        "description": {
+          "boolean-false-values": "ブール値のfalse値",
+          "boolean-true-values": "ブール値のtrue値",
+          "empty-string": "空の文字列",
+          "matches-against-number-na-n-not-a-number": "Number.NaN（非数値）と一致",
+          "matches-null-and-undefined-values": "Nullと未定義値に一致",
+          "matches-null-undefined-and-na-n": "Null、未定義、NaNと一致"
+        },
+        "label": {
+          "empty": "空"
+        }
+      },
+      "tooltip-remove-color": "色を削除"
+    },
+    "value-mappings-editor": {
+      "add-value-mappings": "値マッピングを追加",
+      "edit-value-mappings": "値マッピングを編集",
+      "title-value-mappings": "値のマッピング"
+    },
+    "value-mappings-editor-modal": {
+      "cancel": "キャンセル",
+      "color": "色",
+      "condition": "条件",
+      "display-text": "表示テキスト",
+      "icon": "アイコン",
+      "label-add-a-new-mapping": "新しいマッピングを追加",
+      "mapping-types": {
+        "description": {
+          "match-a-numerical-range-of-values": "数値の範囲に一致",
+          "match-a-regular-expression-with-replacement": "正規表現での置換に一致",
+          "match-a-specific-text-value": "特定のテキスト値に一致",
+          "match-boolean-empty-values": "Null、NaN、ブール値、空値に一致"
+        },
+        "label": {
+          "range": "範囲",
+          "regex": "正規表現",
+          "special": "特殊",
+          "value": "値"
+        }
+      },
+      "update": "アップデート"
+    }
+  },
+  "grafana-data": {
+    "datetime": {
+      "rangeutils": {
+        "fewSecondsFuture": "数秒以内",
+        "fewSecondsPast": "数秒前",
+        "getBaseRangeOptions": {
+          "dayBeforeYesterday": "一昨日",
+          "previousFiscalQuarter": "前四半期",
+          "previousFiscalYear": "前年度",
+          "previousMonth": "前月",
+          "previousWeek": "前の週",
+          "previousYear": "前の年",
+          "thisDayLastWeek": "先週の同じ曜日",
+          "thisFiscalQuarter": "今四半期",
+          "thisFiscalQuarterSoFar": "今四半期の現在まで",
+          "thisFiscalYear": "今年度",
+          "thisFiscalYearSoFar": "今年度の累計",
+          "thisMonth": "今月",
+          "thisMonthSoFar": "今月の現在まで",
+          "thisWeek": "今週",
+          "thisWeekSoFar": "今週の現在まで",
+          "thisYear": "今年",
+          "thisYearSoFar": "今年の現在まで",
+          "today": "今日",
+          "todaySoFar": "今日の現在まで",
+          "yesterday": "昨日"
+        },
+        "lastNDays_other": "過去{{count}}日間",
+        "lastNHours_other": "過去{{count}}時間",
+        "lastNMinutes_other": "過去{{count}}分",
+        "lastNMonths_other": "過去{{count}}か月",
+        "lastNYears_other": "過去{{count}}年間",
+        "nextNDays_other": "今後{{count}}日間",
+        "nextNHours_other": "今後{{count}}時間",
+        "nextNMinutes_other": "今後{{count}}分",
+        "nextNMonths_other": "今後{{count}}か月",
+        "nextNYears_other": "今後{{count}}年間"
+      }
+    },
+    "field": {
+      "fieldColor": {
+        "accessibleGroup": "アクセス可能",
+        "experimentalGroup": "実験的機能",
+        "otherGroup": "その他"
+      }
+    },
+    "valueFormats": {
+      "categories": {
+        "acceleration": {
+          "formats": {
+            "name-feet-sec": "フィート/秒²",
+            "name-g-unit": "G (重力加速度単位) ",
+            "name-meters-sec": "メートル/秒²"
+          },
+          "name": "加速"
+        },
+        "angle": {
+          "formats": {
+            "name-arc-minutes": "角分",
+            "name-arc-seconds": "角秒",
+            "name-degrees": "度 (°) ",
+            "name-gradian": "グラディアン",
+            "name-radians": "ラジアン"
+          },
+          "name": "角度"
+        },
+        "area": {
+          "formats": {
+            "name-acres": "エーカー (ac) ",
+            "name-hectares": "ヘクタール (ha) ",
+            "name-square-feet": "平方フィート (ft²) ",
+            "name-square-meters": "平方メートル (m²) ",
+            "name-square-miles": "平方マイル (mi²) "
+          },
+          "name": "面積"
+        },
+        "boolean": {
+          "formats": {
+            "name-on-off": "オン/オフ",
+            "name-true-false": "真/偽",
+            "name-yes-no": "はい/いいえ"
+          },
+          "name": "真偽値"
+        },
+        "computation": {
+          "formats": {
+            "name-eflops": "EFLOP/秒",
+            "name-flops": "FLOP/秒",
+            "name-gflops": "GFLOP/秒",
+            "name-mflops": "MFLOP/秒",
+            "name-pflops": "PFLOP/秒",
+            "name-tflops": "TFLOP/秒",
+            "name-yflops": "YFLOP/秒",
+            "name-zflops": "ZFLOP/秒"
+          },
+          "name": "計算"
+        },
+        "concentration": {
+          "formats": {
+            "name-g-m3": "グラム毎立方メートル (g/m³) ",
+            "name-g-nm3": "グラム毎標準立方メートル (g/Nm³) ",
+            "name-mg-dl": "ミリグラム/デシリットル (mg/dL) ",
+            "name-mg-m3": "ミリグラム毎立方メートル (mg/m³) ",
+            "name-mg-nm3": "1標準立方メートルあたりのミリグラム (mg/Nm³) ",
+            "name-mmol-l": "ミリモル/リットル (mmol/L)",
+            "name-ng-m3": "ナノグラム毎立方メートル (ng/m³)",
+            "name-ng-nm3": "ナノグラム/標準立方メートル (ng/Nm³)",
+            "name-ppb": "10億分の1 (ppb)",
+            "name-ppm": "100万分の1 (ppm)",
+            "name-ug-m3": "マイクログラム毎立方メートル (μg/m³)",
+            "name-ug-nm3": "標準立方メートルあたりのマイクログラム (μg/Nm³)"
+          },
+          "name": "濃度"
+        },
+        "currency": {
+          "formats": {
+            "name-bgn": "ブルガリア・レフ (BGN)",
+            "name-brl": "レアル (R$)",
+            "name-btc": "ビットコイン",
+            "name-chf": "スイス・フラン (CHF)",
+            "name-czk": "チェコ・コルナ (czk)",
+            "name-dkk": "デンマーク・クローネ (kr)",
+            "name-eur": "ユーロ (€)",
+            "name-gbp": "ポンド (£)",
+            "name-idr": "インドネシアルピア (Rp)",
+            "name-ils": "イスラエル新シェケル (₪)",
+            "name-inr": "インド・ルピー (₹)",
+            "name-isk": "アイスランド・クローナ (kr)",
+            "name-jpy": "円 (¥)",
+            "name-krw": "韓国ウォン (₩)",
+            "name-mbtc": "ミリビットコイン (฿)",
+            "name-myr": "マレーシア・リンギット (RM)",
+            "name-nok": "ノルウェー・クローネ (Kr.)",
+            "name-php": "フィリピン・ペソ (PHP)",
+            "name-pln": "ポーランド・ズウォティ (PLN)",
+            "name-pyg": "グアラニー (₲)",
+            "name-rub": "ロシアルーブル (₽)",
+            "name-sek": "スウェーデン・クローナ (kr)",
+            "name-try": "トルコ・リラ (₺)",
+            "name-uah": "ウクライナ・グリブナ (₴)",
+            "name-ubtc": "マイクロビットコイン (฿)",
+            "name-usd": "ドル ($)",
+            "name-uyu": "ウルグアイ・ペソ (UYU)",
+            "name-vnd": "ベトナム・ドン (VND)",
+            "name-xpf": "CFPフラン (XPF)",
+            "name-zar": "南アフリカ・ランド (R)"
+          },
+          "name": "通貨"
+        },
+        "data": {
+          "formats": {
+            "name-bits-iec": "ビット (IEC)",
+            "name-bits-si": "ビット (SI)",
+            "name-bytes-iec": "バイト (IEC)",
+            "name-bytes-si": "バイト (SI)",
+            "name-gibibytes": "ギビバイト",
+            "name-gigabytes": "ギガバイト",
+            "name-kibibytes": "キロビバイト",
+            "name-kilobytes": "キロバイト",
+            "name-mebibytes": "メビバイト",
+            "name-megabytes": "メガバイト",
+            "name-pebibytes": "ペビバイト",
+            "name-petabytes": "ペタバイト",
+            "name-tebibytes": "テビバイト",
+            "name-terabytes": "テラバイト"
+          },
+          "name": "データ"
+        },
+        "data-rate": {
+          "formats": {
+            "name-bits-sec-iec": "ビット/秒 (IEC)",
+            "name-bits-sec-si": "ビット/秒 (SI)",
+            "name-bytes-sec-iec": "バイト/秒 (IEC)",
+            "name-bytes-sec-si": "バイト/秒 (SI)",
+            "name-gibibits-sec": "ギビビット/秒",
+            "name-gibibytes-sec": "ギビバイト/秒",
+            "name-gigabits-sec": "ギガビット/秒",
+            "name-gigabytes-sec": "ギガバイト/秒",
+            "name-kibibits-sec": "キビビット/秒",
+            "name-kibibytes-sec": "キビバイト/秒",
+            "name-kilobits-sec": "キロビット/秒",
+            "name-kilobytes-sec": "キロバイト/秒",
+            "name-mebibits-sec": "メビビット/秒",
+            "name-mebibytes-sec": "メビバイト/秒",
+            "name-megabits-sec": "メガビット/秒",
+            "name-megabytes-sec": "メガバイト/秒",
+            "name-packets-sec": "パケット/秒",
+            "name-pebibits-sec": "ペビビット/秒",
+            "name-pebibytes-sec": "ペビバイト/秒",
+            "name-petabits-sec": "ペタビット/秒",
+            "name-petabytes-sec": "ペタバイト/秒",
+            "name-tebibits-sec": "テビビット/秒",
+            "name-tebibytes-sec": "テビバイト/秒",
+            "name-terabits-sec": "テラビット/秒",
+            "name-terabytes-sec": "テラバイト/秒"
+          },
+          "name": "データレート"
+        },
+        "date-time": {
+          "formats": {
+            "name-datetime-default": "デフォルトの日時",
+            "name-datetime-iso": "ISO形式の日時",
+            "name-datetime-iso-no-date": "ISO形式の日時 (今日であれば日付なし)",
+            "name-datetime-local": "ローカル日時",
+            "name-datetime-local-no-date": "ローカル日時 (今日であれば日付なし)",
+            "name-datetime-us": "米国式日時",
+            "name-datetime-us-no-date": "米国式日時 (今日であれば日付なし)",
+            "name-from-now": "現在からの経過時間"
+          },
+          "name": "日付と時刻"
+        },
+        "energy": {
+          "formats": {
+            "name-ampere": "アンペア (A)",
+            "name-ampere-hour": "アンペア時 (Ah)",
+            "name-decibel-milliwatt": "デシベルミリワット (dBm)",
+            "name-electron-volt": "電子ボルト (eV)",
+            "name-farad": "ファラッド (F)",
+            "name-femtofarad": "フェムトファラッド (fF)",
+            "name-gigawatt": "ギガワット (GW)",
+            "name-henry": "ヘンリー (H)",
+            "name-joule": "ジュール (J)",
+            "name-kiloampere": "キロアンペア (kA)",
+            "name-kiloampere-hour": "キロアンペア時 (kAh)",
+            "name-kiloohm": "キロオーム (kΩ)",
+            "name-kilovolt": "キロボルト (kV)",
+            "name-kilovolt-ampere": "キロボルトアンペア (kVA)",
+            "name-kilovolt-ampere-reactive": "キロボルトアンペア無効電力 (kVAr)",
+            "name-kilowatt": "キロワット (kW)",
+            "name-kilowatt-hour": "キロワット時 (kWh)",
+            "name-kilowatt-min": "キロワット分 (kWm)",
+            "name-lumens": "ルーメン (Lm)",
+            "name-megaohm": "メガオーム (MΩ)",
+            "name-megawatt": "メガワット (MW)",
+            "name-megawatt-hour": "メガワット時 (MWh)",
+            "name-microfarad": "マイクロファラッド (µF)",
+            "name-microhenry": "マイクロヘンリー (µH)",
+            "name-milliampere": "ミリアンペア (mA)",
+            "name-milliampere-hour": "ミリアンペア時 (mAh)",
+            "name-millihenry": "ミリヘンリー (mH)",
+            "name-milliohm": "ミリオーム (mΩ)",
+            "name-millivolt": "ミリボルト (mV)",
+            "name-milliwatt": "ミリワット (mW)",
+            "name-nanofarad": "ナノファラッド (nF)",
+            "name-ohm": "オーム (Ω)",
+            "name-picofarad": "ピコファラッド (pF)",
+            "name-volt": "ボルト (V)",
+            "name-volt-ampere": "ボルトアンペア (VA)",
+            "name-volt-ampere-reactive": "ボルトアンペア無効電力 (VAr)",
+            "name-watt": "ワット (W)",
+            "name-watt-hour": "ワット時 (Wh)",
+            "name-watt-hour-per-kg": "キログラムあたりのワット時 (Wh/kg)",
+            "name-watt-square-meter": "平方メートルあたりのワット (W/m²)"
+          },
+          "name": "エネルギー"
+        },
+        "flow": {
+          "formats": {
+            "name-cubic-feet-min": "立方フィート/分 (cfm)",
+            "name-cubic-feet-sec": "立方フィート/秒 (cfs)",
+            "name-cubic-meters-sec": "立方メートル/秒 (cms)",
+            "name-gallons-min": "ガロン/分 (gpm)",
+            "name-litre-hour": "リットル/時間",
+            "name-litre-min": "リットル/分 (L/min)",
+            "name-lux": "ルクス (lx)",
+            "name-millilitre-min": "ミリリットル/分 (mL/min)"
+          },
+          "name": "流量"
+        },
+        "force": {
+          "formats": {
+            "name-kilonewton-meters": "キロニュートンメートル(kNm)",
+            "name-kilonewtons": "キロニュートン (kN)",
+            "name-newton-meters": "ニュートンメートル (Nm)",
+            "name-newtons": "ニュートン (N)"
+          },
+          "name": "力学"
+        },
+        "hash-rate": {
+          "formats": {
+            "name-exahashes-sec": "エクサハッシュ/秒",
+            "name-gigahashes-sec": "ギガハッシュ/秒",
+            "name-hashes-sec": "ハッシュ/秒",
+            "name-kilohashes-sec": "キロハッシュ/秒",
+            "name-megahashes-sec": "メガハッシュ/秒",
+            "name-petahashes-sec": "ペタハッシュ/秒",
+            "name-terahashes-sec": "テラハッシュ/秒"
+          },
+          "name": "ハッシュレート"
+        },
+        "length": {
+          "formats": {
+            "name-centimeter": "センチメートル（cm）",
+            "name-feet": "フィート (ft)",
+            "name-inch": "インチ (in)",
+            "name-kilometer": "キロメートル (km)",
+            "name-meter": "メートル (m)",
+            "name-mile": "マイル (mi)",
+            "name-millimeter": "ミリメートル(mm)"
+          },
+          "name": "長さ"
+        },
+        "mass": {
+          "formats": {
+            "name-gram": "グラム (g)",
+            "name-kilogram": "キログラム (kg)",
+            "name-metric-ton": "メトリックトン (t)",
+            "name-milligram": "ミリグラム (mg)",
+            "name-pound": "ポンド (lb)"
+          },
+          "name": "質量"
+        },
+        "misc": {
+          "formats": {
+            "name-candala": "カンデラ (cd)",
+            "name-decibel": "デシベル",
+            "name-hexadecimal": "16進数",
+            "name-hexadecimal-0x": "16進数 (0x)",
+            "name-humidity": "湿度 (%H)",
+            "name-locale": "ロケールの日付書式",
+            "name-number": "数値",
+            "name-ordinal": "序数（1番目、2番目、3番目）",
+            "name-percent-1": "パーセント (0.0-1.0)",
+            "name-percent-100": "パーセント (0〜100)",
+            "name-pixels": "ピクセル",
+            "name-scientific": "科学的表記",
+            "name-short": "ショート",
+            "name-si-short": "SI省略形",
+            "name-string": "文字列"
+          },
+          "name": "その他"
+        },
+        "pressure": {
+          "formats": {
+            "name-bars": "バー",
+            "name-hectopascals": "ヘクトパスカル",
+            "name-inches-mercury": "水銀柱インチ",
+            "name-kilobars": "キロバール",
+            "name-kilopascals": "キロパスカル",
+            "name-millibars": "ミリバール",
+            "name-pascals": "パスカル",
+            "name-psi": "PSI"
+          },
+          "name": "圧力"
+        },
+        "radiation": {
+          "formats": {
+            "name-becquerel": "ベクレル (Bq)",
+            "name-curie": "キュリー (Ci)",
+            "name-exposure": "照射線量 (C/kg)",
+            "name-gray": "グレイ (Gy)",
+            "name-microsievert": "マイクロシーベルト (µSv)",
+            "name-microsievert-hour": "マイクロシーベルト/時間 (µSv/h)",
+            "name-millisievert": "ミリシーベルト (mSv)",
+            "name-millisievert-hour": "ミリシーベルト/時間 (mSv/h)",
+            "name-rad": "ラド",
+            "name-rem": "レム",
+            "name-roentgen": "レントゲン (R)",
+            "name-sievert": "シーベルト (Sv)",
+            "name-sievert-hour": "シーベルト/時間 (Sv/h)"
+          },
+          "name": "放射能"
+        },
+        "rotational-speed": {
+          "formats": {
+            "name-degrees-sec": "1秒あたりの度数 (°/秒)",
+            "name-gigahertz": "ギガヘルツ (GHz)",
+            "name-hertz": "ヘルツ (Hz)",
+            "name-kilohertz": "キロヘルツ (kHz)",
+            "name-megahertz": "メガヘルツ (MHz)",
+            "name-radians-sec": "ラジアン毎秒 (rad/s)",
+            "name-rpm": "回転数/分 (r/m)"
+          },
+          "name": "回転速度"
+        },
+        "temperature": {
+          "formats": {
+            "name-celsius": "摂氏 (°C)",
+            "name-fahrenheit": "華氏 (°F)",
+            "name-kelvin": "ケルビン (K)"
+          },
+          "name": "温度"
+        },
+        "throughput": {
+          "formats": {
+            "name-counts-min": "カウント/分 (c/m)",
+            "name-counts-sec": "カウント/秒 (c/s)",
+            "name-events-min": "イベント/分 (e/m)",
+            "name-events-sec": "イベント/秒 (e/s)",
+            "name-io-ops-sec": "I/Oオペレーション/秒 (io/s)",
+            "name-messages-min": "メッセージ/分 (m/m)",
+            "name-messages-sec": "メッセージ/秒 (m/s)",
+            "name-ops-min": "オペレーション/分 (o/m)",
+            "name-ops-sec": "オペレーション/秒 (o/s)",
+            "name-reads-min": "読み取り/分 (r/m)",
+            "name-reads-sec": "読み取り/秒 (r/s)",
+            "name-records-min": "レコード/分 (r/m)",
+            "name-records-sec": "レコード/秒 (r/s)",
+            "name-requests-min": "リクエスト/分 (r/m)",
+            "name-requests-sec": "リクエスト/秒 (r/s)",
+            "name-rows-min": "行/分 (r/m)",
+            "name-rows-sec": "行/秒 (r/s)",
+            "name-writes-min": "書き込み/分 (w/m)",
+            "name-writes-sec": "書き込み/秒 (w/s)"
+          },
+          "name": "スループット"
+        },
+        "time": {
+          "formats": {
+            "name-clock-ms": "クロック時間 (ミリ秒)",
+            "name-clock-s": "クロック時間",
+            "name-days": "日 (d)",
+            "name-duration-dhms": "期間 (d hh:mm:ss)",
+            "name-duration-hms": "期間 (hh:mm:ss)",
+            "name-duration-ms": "期間 (ms)",
+            "name-duration-s": "期間 (s)",
+            "name-hertz": "ヘルツ (1/秒)",
+            "name-hours": "時間 (h)",
+            "name-microseconds": "マイクロ秒 (µs)",
+            "name-milliseconds": "ミリ秒 (ms)",
+            "name-minutes": "分 (m)",
+            "name-nanoseconds": "ナノ秒 (ns)",
+            "name-seconds": "秒 (s)",
+            "name-timeticks": "タイムティック (1/100秒)"
+          },
+          "name": "時刻"
+        },
+        "velocity": {
+          "formats": {
+            "name-kilometers-hour": "キロメートル/時間 (km/h)",
+            "name-knot": "ノット (kn)",
+            "name-meters-second": "メートル/秒 (m/s)",
+            "name-miles-hour": "マイル/時間 (mph)"
+          },
+          "name": "速度"
+        },
+        "volume": {
+          "formats": {
+            "name-cubic-decimeter": "立方デシメートル",
+            "name-cubic-meter": "立方メートル",
+            "name-gallons": "ガロン",
+            "name-litre": "リットル (L)",
+            "name-millilitre": "ミリリットル (mL)",
+            "name-normal-cubic-meter": "標準立方メートル"
+          },
+          "name": "容量"
+        }
+      },
+      "ordinal-suffix_ordinal_other": ""
+    }
+  },
+  "grafana-scenes": {
+    "components": {
+      "adhoc-filter-pill": {
+        "all-values": "すべて",
+        "edit-filter-with-key": "{{keyLabel}}キーでフィルターを編集 ",
+        "managed-filter": "{{origin}}管理フィルター",
+        "non-applicable": "フィルターは適用されません",
+        "remove-filter-with-key": "{{keyLabel}}キーでフィルターを削除 "
+      },
+      "adhoc-filters-combobox": {
+        "all-values": "すべて",
+        "remove-filter-value": "フィルター値を削除 - {{itemLabel}}",
+        "use-custom-value": "カスタム値を使用：{{itemLabel}} "
+      },
+      "base-pill": {
+        "remove": "{{label}}を削除"
+      },
+      "drilldown-recommendations": {
+        "recent": "最近",
+        "recent-empty": "最近の値がありません",
+        "recommended": "推奨",
+        "recommended-empty": "推奨値がありません",
+        "tooltip": "推奨事項を表示する"
+      },
+      "group-by-pill": {
+        "applied-by-default": "このダッシュボードでデフォルトで適用されます。編集した場合、他のダッシュボードに引き継がれます。",
+        "group-by-key": "{{keyLabel}}によりグループ化",
+        "remove-group-by-key": "{{keyLabel}}によるグループ化を削除"
+      },
+      "layout": {
+        "grid": {
+          "scene-grid-layout": {
+            "move-panel": "パネルを移動",
+            "resize-panel": "パネルのサイズを変更"
+          }
+        }
+      },
+      "scene-grid-row": {
+        "collapse-row": "タイトル{{title}}付きの行を折りたたむ",
+        "expand-row": "タイトル{{title}}付きの行を展開"
+      },
+      "time-picker": {
+        "move-backward-tooltip": "{{moveBackwardDuration}}前に戻る",
+        "move-forward-tooltip": "{{moveForwardDuration}}先に進む"
+      },
+      "viz-panel": {
+        "title": {
+          "title": "タイトル"
+        }
+      },
+      "viz-panel-renderer": {
+        "loading-plugin-panel": "プラグインパネルを読み込み中...",
+        "outdated-plugin-error": "予期しないエラーが発生しました。「{{pluginName}}」プラグインを最新バージョンに更新すると、問題が解決する可能性があります。",
+        "panel-plugin-has-no-panel-component": "パネルプラグインにパネルコンポーネントがありません"
+      },
+      "viz-panel-series-limit": {
+        "content-rendering-series-single-panel-impact-performance": "単一パネルで多数の系列を表示すると、パフォーマンスに影響し、データが読みにくくなる場合があります。",
+        "warning-message": "{{seriesLimit}}系列のみ表示"
+      }
+    },
+    "utils": {
+      "controls-label": {
+        "tooltip-remove": "削除"
+      },
+      "loading-indicator": {
+        "content-cancel-query": "クエリをキャンセル"
+      }
+    },
+    "variables": {
+      "ad-hoc-combobox": {
+        "aria-label-edit-filter-operator": "フィルター演算子を編集"
+      },
+      "ad-hoc-filter-builder": {
+        "aria-label-add-filter": "フィルターを追加",
+        "title-add-filter": "フィルターを追加"
+      },
+      "ad-hoc-filter-renderer": {
+        "aria-label-remove-filter": "フィルターを削除",
+        "key-select": {
+          "placeholder-select-label": "ラベルを選択"
+        },
+        "label-select-label": "ラベルを選択",
+        "title-remove-filter": "フィルターを削除",
+        "value-select": {
+          "placeholder-select-value": "値を選択"
+        }
+      },
+      "adhoc-filters-combobox-renderer": {
+        "clear-all": "すべてをクリア",
+        "collapse": "折りたたみ表示",
+        "collapse-filters": "フィルターを折りたたむ",
+        "expand-filters": "フィルターを展開",
+        "group-by-label": "グループ化：",
+        "restore-default-group-by": "このダッシュボードで設定されたグループ化を復元します。",
+        "show-more-filters_other": "さらに{{count}}件のフィルターを表示",
+        "show-more-group-by_other": "キーによるグループ化をさらに{{count}}件表示"
+      },
+      "default-group-by-custom-indicator-container": {
+        "aria-label-clear": "クリア",
+        "tooltip": "このダッシュボードでデフォルトで適用されます。編集した場合、他のダッシュボードに引き継がれます。",
+        "tooltip-restore-groupby-set-by-this-dashboard": "このダッシュボードで設定されたグループ化を復元します。"
+      },
+      "expression-hint-placeholder": {
+        "press-enter-to-apply": "Enterキーを押して適用"
+      },
+      "format-registry": {
+        "formats": {
+          "description": {
+            "commaseparated-values": "カンマ区切り値",
+            "double-quoted-values": "二重引用符で囲まれた値",
+            "format-date-in-different-ways": "日付を様々な形式でフォーマット",
+            "format-multivalued-variables-using-syntax-example": "glob構文を使用して複数値変数をフォーマット（例：{value1,value2}）",
+            "html-escaping-of-values": "値のHTMLエスケープ",
+            "join-values-with-a-comma": "値をコンマで結合します",
+            "json-stringify-value": "JSON文字列化値",
+            "keep-value-as-is": "値をそのまま保持",
+            "multiple-values-are-formatted-like-variablevalue": "複数の値は変数=値の形式でフォーマットされます",
+            "single-quoted-values": "一重引用符で囲まれた値",
+            "useful-escaping-values-taking-syntax-characters": "URI構文文字を考慮したURLエスケープ値に便利",
+            "useful-for-url-escaping-values": "URLエスケープ値に便利",
+            "values-are-separated-by-character": "値は|文字で区切られます"
+          }
+        }
+      },
+      "group-by-variable-renderer": {
+        "aria-label-group-by-selector": "セレクターでグループ化",
+        "placeholder-group-by-label": "ラベルでグループ化"
+      },
+      "interval-variable": {
+        "placeholder-select-value": "値を選択"
+      },
+      "loading-options-placeholder": {
+        "loading-options": "オプションを読み込み中..."
+      },
+      "multi-value-apply-button": {
+        "apply": "適用"
+      },
+      "no-options-placeholder": {
+        "no-options-found": "オプションが見つかりません"
+      },
+      "options-error-placeholder": {
+        "error-occurred-fetching-labels-click-retry": "ラベルの取得中にエラーが発生しました。クリックして再試行"
+      },
+      "variable-value-select": {
+        "all-label": "すべて",
+        "placeholder-select-value": "値を選択"
+      }
+    }
+  },
+  "grafana-ui": {
+    "alert": {
+      "close-button": "アラートを閉じる"
+    },
+    "axis-builder": {
+      "linear-threshold": {
+        "label": "線形のしきい値",
+        "warning": {
+          "nan": "線形のしきい値は数値である必要があります",
+          "zero": "線形のしきい値をゼロにすることはできません"
+        }
+      },
+      "log-base": "ログベース"
+    },
+    "builder": {
+      "axis": {
+        "category-axis": "軸",
+        "color-label": "色",
+        "color-options": {
+          "label-series": "系列",
+          "label-text": "テキスト"
+        },
+        "grid-line-options": {
+          "label-auto": "自動",
+          "label-off": "オフ",
+          "label-on": "オン"
+        },
+        "name-centered-zero": "中央ゼロ",
+        "name-grid-lines": "グリッド線を表示",
+        "name-label": "ラベル",
+        "name-placement": "配置",
+        "name-scale": "スケール",
+        "name-show-border": "境界線を表示",
+        "name-soft-max": "ソフトマックス",
+        "name-soft-min": "ソフトミン",
+        "name-width": "幅",
+        "placeholder-label": "オプションのテキスト",
+        "placeholder-soft-max": "参照：標準オプション > 最大",
+        "placeholder-soft-min": "参照：標準オプション > 最小",
+        "placeholder-width": "自動",
+        "scale-distribution-editor": {
+          "distribution-options": {
+            "label-linear": "線形",
+            "label-log": "対数",
+            "label-symlog": "Symlog"
+          }
+        }
+      },
+      "legend": {
+        "category": "凡例",
+        "description-limit": "デフォルトで表示される項目数を制限します",
+        "description-values": "凡例に表示する値または計算を選択",
+        "mode-options": {
+          "label-list": "リスト",
+          "label-table": "テーブル"
+        },
+        "name-limit": "制限",
+        "name-mode": "モード",
+        "name-overflow": "オーバーフロー",
+        "name-placement": "配置",
+        "name-values": "値",
+        "name-visibility": "表示レベル",
+        "name-width": "幅",
+        "overflow-options": {
+          "label-ellipsis": "省略記号",
+          "label-wrap": "折り返す"
+        },
+        "placeholder-width": "自動、px、または%（例：220または35%）",
+        "placement-options": {
+          "label-bottom": "下",
+          "label-right": "右"
+        }
+      },
+      "stacking": {
+        "name-stack-series": "系列を積み上げ"
+      },
+      "text": {
+        "category-text-size": "文字サイズ",
+        "name-percent-change": "変化率（%）",
+        "name-title": "タイトル",
+        "name-value": "値",
+        "placeholder-percent-change": "自動",
+        "placeholder-title": "自動",
+        "placeholder-value": "自動"
+      },
+      "tooltip": {
+        "category": "ツールチップ",
+        "description-hover-proximity": "カーソルをポイントにどれだけ近づけるとツールチップがトリガーされるか（ピクセル単位）",
+        "modeOptions": {
+          "label-all": "すべて",
+          "label-hidden": "非表示",
+          "label-single": "単体"
+        },
+        "name-hide-zeros": "ゼロを非表示",
+        "name-hover-proximity": "ホバー時の距離",
+        "name-max-height": "最大の高さ",
+        "name-max-width": "最大幅",
+        "name-tooltip-mode": "ツールチップモード",
+        "name-values-sort-order": "値のソート順",
+        "sortOptions": {
+          "label-ascending": "昇順",
+          "label-descending": "降順",
+          "label-none": "なし"
+        }
+      }
+    },
+    "cascader": {
+      "clear-button": "選択をクリア"
+    },
+    "color-picker": {
+      "input-label": "RGBA値"
+    },
+    "color-picker-popover": {
+      "palette-tab": "カラー",
+      "spectrum-tab": "カスタム"
+    },
+    "color-swatch": {
+      "aria-label-default": "色を選択",
+      "aria-label-selected-color": "{{colorLabel}}色"
+    },
+    "components": {
+      "sparkline": {
+        "warning": {
+          "too-few-values": "スパークラインをレンダリングするには、少なくとも2つの値が必要です。"
+        }
+      }
+    },
+    "date-time-pickers": {
+      "month-options": {
+        "label-april": "4月",
+        "label-august": "8月",
+        "label-december": "12月",
+        "label-february": "2月",
+        "label-january": "1月",
+        "label-july": "7月",
+        "label-june": "6月",
+        "label-march": "3月",
+        "label-may": "5月",
+        "label-november": "11月",
+        "label-october": "10月",
+        "label-september": "9月"
+      },
+      "quick-options": {
+        "day-before-yesterday": "一昨日",
+        "last-1-hour": "過去1時間",
+        "last-1-year": "過去1年",
+        "last-12-hours": "過去12時間",
+        "last-15-mins": "過去15分間",
+        "last-2-days": "過去2日間",
+        "last-2-years": "過去2年間",
+        "last-24-hours": "過去24時間",
+        "last-3-hours": "過去3時間",
+        "last-30-days": "過去30日間",
+        "last-30-mins": "過去30分間",
+        "last-5-mins": "過去5分間",
+        "last-5-years": "過去５年間",
+        "last-6-hours": "過去6時間",
+        "last-6-months": "過去6か月間",
+        "last-7-days": "過去7日間",
+        "last-90-days": "過去90日間",
+        "previous-fiscal-quarter": "前四半期",
+        "previous-fiscal-year": "前年度",
+        "previous-month": "前月",
+        "previous-week": "前の週",
+        "previous-year": "前の年",
+        "this-day-last-week": "先週の同じ曜日",
+        "this-fiscal-quarter": "今四半期",
+        "this-fiscal-quarter-so-far": "今四半期の現在まで",
+        "this-fiscal-year": "今年度",
+        "this-fiscal-year-so-far": "今年度の累計",
+        "this-month": "今月",
+        "this-month-so-far": "今月の現在まで",
+        "this-week": "今週",
+        "this-week-so-far": "今週の現在まで",
+        "this-year": "今年",
+        "this-year-so-far": "今年の現在まで",
+        "today": "今日",
+        "today-so-far": "今日の現在まで",
+        "yesterday": "昨日"
+      }
+    },
+    "drawer": {
+      "close": "閉じる"
+    },
+    "error-boundary": {
+      "title": "予期しないエラーが発生しました"
+    },
+    "field-name-by-regex-matcher": {
+      "input-placeholder": "正規表現を入力",
+      "scope": "ターゲットフィールド"
+    },
+    "field-value-matcher": {
+      "operator-label": "比較演算子",
+      "reducer-value-label": "リデューサー値",
+      "select-field-placeholder": "フィールドリデューサーを選択"
+    },
+    "filter-input": {
+      "clear": "消去"
+    },
+    "matchers": {
+      "groups": {
+        "annotation": "注釈",
+        "annotation-description": "このパネルのアノテーション系列。",
+        "exemplar": "エグゼンプラー",
+        "exemplar-description": "このパネルのトレース例。",
+        "nested": "ネストされた",
+        "nested-description": "ネストされたデータフレームからのフィールド。",
+        "series": "データフレーム",
+        "series-description": "このパネルのデータフレームからのフィールド。"
+      },
+      "labels": {
+        "base-field-name": "{{name}}（ベースフィールド名）",
+        "not-found": "{{name}}（見つかりません）"
+      }
+    },
+    "matchers-ui": {
+      "description-field-name-by-regex-matcher": "正規表現に一致する名前のフィールドのプロパティを設定",
+      "description-fields-by-query": "特定のクエリからのフィールドのプロパティを設定",
+      "description-fields-with-name": "特定のフィールドのプロパティを設定",
+      "description-fields-with-type": "特定のタイプ（数値、文字列、ブール値）のフィールドのプロパティを設定",
+      "description-fields-with-value": "リデューサー条件付きフィールドのプロパティを設定",
+      "field-name-picker": {
+        "placeholder": "フィールドを選択"
+      },
+      "get-all-field-type-icon-options": {
+        "label-boolean": "真偽値",
+        "label-enum": "列挙",
+        "label-number": "数値",
+        "label-other": "その他",
+        "label-string": "文字列",
+        "label-time": "時刻",
+        "label-traces": "トレース"
+      },
+      "get-list-of-query-ref-ids": {
+        "description": "フレーム ({{framesCount}})：{{framesNames}} ",
+        "label": "クエリ：{{refId}} ",
+        "label-missing-ref-id": "クエリ：(refIdなし)"
+      },
+      "name-field-name-by-regex-matcher": "名前が正規表現と一致するフィールド",
+      "name-fields-by-query": "クエリによって返されるフィールド",
+      "name-fields-with-name": "名前付きフィールド",
+      "name-fields-with-type": "タイプ付きフィールド",
+      "name-fields-with-value": "値付きフィールド"
+    },
+    "menu-item": {
+      "keyboard-shortcut-label": "キーボードショートカット"
+    },
+    "modal": {
+      "close-tooltip": "閉じる"
+    },
+    "monaco": {
+      "error-label": "React Monaco Editorの読み込みに失敗しました",
+      "loading-placeholder": "エディタを読み込んでいます"
+    },
+    "named-colors-palette": {
+      "text-color-swatch": "文字色",
+      "transparent-swatch": "透明"
+    },
+    "pagination": {
+      "next-page": "次のページ",
+      "previous-page": "前のページ"
+    },
+    "panel-chrome": {
+      "aria-label-toggle-collapse": "パネルを折りたたむの切り替え",
+      "ariaLabel-panel-loading": "パネル読み込みバー",
+      "ariaLabel-panel-status": "パネルステータス",
+      "explain-with-assistant": "Assistantで解説",
+      "fix-with-assistant": "Assistantで修正",
+      "inspect": "検査",
+      "tooltip-cancel": "クエリをキャンセル",
+      "tooltip-cancel-loading": "クエリをキャンセル",
+      "tooltip-stop-streaming": "ストリーミングを停止",
+      "tooltip-streaming": "ストリーミング"
+    },
+    "panel-menu": {
+      "label": "パネル、{{ title }}のメニュー",
+      "title": "メニュー"
+    },
+    "row-expander": {
+      "aria-label-expand": "行を展開する"
+    },
+    "row-expander-ng": {
+      "aria-label-collapse": "行を折りたたむ"
+    },
+    "select": {
+      "clear-value": "値を消去",
+      "default-create-label": "Enterキーを押して追加",
+      "empty-options": "オプションは提供されていません",
+      "menu-label": "オプションメニューを選択します",
+      "multi-value-remove": "削除",
+      "no-options-label": "オプションが見つかりません",
+      "placeholder": "選択する"
+    },
+    "series-color-picker-popover": {
+      "y-axis-usage": "右y軸を使用"
+    },
+    "slider": {
+      "drag-handle-aria-label": "矢印キーを使用して値を変更する"
+    },
+    "spinner": {
+      "aria-label": "読込中"
+    },
+    "stacking-builder": {
+      "group": "グループ",
+      "group-tooltip": "スタッキンググループの名前"
+    },
+    "stats-picker": {
+      "placeholder": "選択する"
+    },
+    "table": {
+      "add-to-assistant": "アシスタントに追加",
+      "cell-actions": "セルのアクション",
+      "cell-filter-on": "値でフィルタリング",
+      "cell-filter-out": "値を除外してフィルタリング",
+      "cell-inspect-tooltip": "値を検査",
+      "cell-preview": "セルのプレビュー",
+      "cell-warnings": "セルの警告",
+      "close-column-visibility": "列の表示設定を閉じる",
+      "column-menu-filter": "値で絞り込む",
+      "column-menu-hide": "列を非表示",
+      "column-menu-label": "{{name}}の列オプション",
+      "column-menu-manage-columns": "列を管理",
+      "column-menu-update-filter": "フィルターを更新",
+      "column-visibility": "列の表示",
+      "columns": "列",
+      "copy": "クリップボードにコピー",
+      "edit-column-filter": "{{name}}のフィルターを編集",
+      "field-warnings": "フィールドの警告",
+      "filter": {
+        "add-all": "表示されたすべての値をフィルターに追加",
+        "blanks": "（空白）",
+        "button": "フィルター{{name}}",
+        "operator": {
+          "contains": "含む",
+          "equals": "等しい",
+          "expression": "式",
+          "expression-description": "ブール式（文字「$」は式内の列の値を表します。例：「$ >= 10 && $ <= 12」）",
+          "greater": "より大きい",
+          "greater-or-equal": "以上",
+          "less": "未満",
+          "less-or-equal": "以下",
+          "not-equals": "等しくない"
+        },
+        "remove-all": "フィルターから表示されているすべての値を削除",
+        "select-all": "すべて選択",
+        "selected": "{{ numSelected }}件選択済み",
+        "selected-some-hidden": "{{ numSelected }}件選択済み（{{ numHidden }}件非表示）"
+      },
+      "filter-popup-apply": "OK",
+      "filter-popup-aria-label-match-case": "大文字/小文字を区別",
+      "filter-popup-cancel": "キャンセル",
+      "filter-popup-clear": "フィルタを解除",
+      "filter-popup-input-placeholder": "値をフィルタリング",
+      "footer": {
+        "reducer": {
+          "count": "カウント"
+        }
+      },
+      "hide-column-label": "{{columnName}} を非表示",
+      "hover-expansion-disabled-warning": "内容が長すぎるため、ホバーでは展開できません。「値を検査」で全内容を確認してください。",
+      "inspect-drawer-title": "値を検査",
+      "nested-table": {
+        "expander-column-name": "ネストされた行を展開",
+        "no-data": "データなし"
+      },
+      "no-rows": "行なし",
+      "no-values-label": "値がありません",
+      "pagination-summary": "{{itemsRangeStart}} - {{displayedEnd}}（{{numRows}}行）",
+      "reorder-column-label": "{{columnName}} の順序を変更",
+      "show-column-label": "{{columnName}} を表示",
+      "sparkline": {
+        "no-data": "データなし"
+      },
+      "tooltip": {
+        "trigger": "ツールチップを切り替え"
+      },
+      "wrapping-disabled-warning": "長すぎる値があるため、この列の折り返しは無効です。「値を検査」で全内容を確認してください。"
+    },
+    "time-sync-button": {
+      "aria-label-sync": "時間を同期",
+      "aria-label-unsync": "時間の同期を解除"
+    },
+    "toggletip": {
+      "close": "閉じる"
+    },
+    "u-plot": {
+      "config": {
+        "get-graph-field-options": {
+          "axis-placement": {
+            "description-auto": "最初のフィールドを左側に、その他すべてを右側に",
+            "label-auto": "自動",
+            "label-hidden": "非表示",
+            "label-left": "左",
+            "label-right": "右"
+          },
+          "bar-alignment": {
+            "description-after": "後",
+            "description-before": "前",
+            "description-center": "中央"
+          },
+          "draw-style": {
+            "label-bars": "バー",
+            "label-lines": "線",
+            "label-points": "ポイント"
+          },
+          "fill-gradient": {
+            "description-hue": "小さな色相グラデーション",
+            "description-opacity": "塗りつぶしの不透明度グラデーションを有効化",
+            "description-scheme": "配色を使用してグラデーションを定義",
+            "label-hue": "色相",
+            "label-none": "なし",
+            "label-opacity": "不透明度",
+            "label-scheme": "配色"
+          },
+          "line-interpolation": {
+            "description-linear": "線形",
+            "description-smooth": "スムーズ",
+            "description-step-after": "ステップの後",
+            "description-step-before": "ステップの前"
+          },
+          "show-points": {
+            "description-auto": "密度が低いときにポイントを表示",
+            "label-always": "常時",
+            "label-auto": "自動",
+            "label-never": "なし"
+          },
+          "stacking": {
+            "label-100": "100%",
+            "label-normal": "通常",
+            "label-off": "オフ"
+          },
+          "thresholds-display-mode": {
+            "label-dashed-lines": "線（破線）として",
+            "label-filled-regions": "塗りつぶし領域として",
+            "label-filled-regions-and-dashed-lines": "塗りつぶし領域と線（破線）として",
+            "label-filled-regions-and-lines": "塗りつぶし領域と線として",
+            "label-lines": "線として",
+            "label-off": "オフ"
+          }
+        }
+      }
+    },
+    "unit-picker": {
+      "placeholder": "選択する"
+    },
+    "value-pill": {
+      "remove-button": "{{children}}を削除"
+    },
+    "viz-legend": {
+      "all-series-selected": "すべての系列が選択されています",
+      "clear-filters": "すべてをクリア",
+      "color-picker": "{{seriesName}}の色を編集",
+      "faceted-by-labels": "ラベル別",
+      "faceted-by-name": "名前別",
+      "faceted-deselect-all": "すべての選択を解除",
+      "faceted-select-all": "すべて選択",
+      "only-this-series-selected": "{{label}}のみ選択済み",
+      "pin-filter": "サイドバーにピン留め",
+      "right-axis-indicator": "（右y軸）",
+      "series-visibility": "系列の表示状態",
+      "unpin-sidebar": "ピン留めを解除"
+    },
+    "viz-tooltip": {
+      "footer-add-annotation": "注釈を追加",
+      "footer-apply-series-as-filter": "この値でフィルタリング",
+      "footer-apply-series-as-inverse-filter": "この値を除外してフィルタリング",
+      "footer-filter-for-value": "{{value}}値でフィルタリング",
+      "timestamp": "タイムスタンプ"
+    },
+    "week-start-picker": {
+      "weekStarts-label-default": "デフォルト",
+      "weekStarts-label-monday": "月曜日",
+      "weekStarts-label-saturday": "土曜日",
+      "weekStarts-label-sunday": "日曜日"
+    }
+  },
+  "legend": {
+    "container": {
+      "series-color-and-icon": "系列の色",
+      "show-all-series": "...{{total}}件の項目をすべて表示"
+    }
+  },
+  "multicombobox": {
+    "all": {
+      "title-deselect": "すべての選択を解除",
+      "title-deselect-filtered": "フィルター結果をすべて選択解除",
+      "title-select": "すべて選択",
+      "title-select-filtered": "フィルター結果をすべて選択"
+    },
+    "clear": {
+      "title": "すべてをクリア"
+    }
+  },
+  "options-ui": {
+    "color": {
+      "clear-tooltip": "設定をクリア",
+      "swatch-aria-label": "色を選択してください。現在の選択：{{color}}",
+      "swatch-placeholder-aria-label": "色を選択してください。{{placeholder}}"
+    },
+    "field-color": {
+      "color-by-label": "色分けの基準"
+    },
+    "number-input": {
+      "error-out-of-range": "範囲外。{{range}}",
+      "error-out-of-range-generic": "範囲外",
+      "range-max": "最大：{{max}}",
+      "range-min": "最小：{{min}}",
+      "range-min-max": "範囲：{{min}} ～ {{max}}"
+    },
+    "registry": {
+      "get-all-option-editors": {
+        "description-time-zone": "タイムゾーンの選択",
+        "name-time-zone": "タイムゾーン"
+      },
+      "standard-field-configs": {
+        "category": "標準オプション",
+        "category-thresholds": "しきい値",
+        "category-value-mappings": "値のマッピング",
+        "description-ad-hoc": "閲覧者がこのパネルを操作してダッシュボードのフィルターを更新できるようにします。",
+        "description-display-name": "フィールドまたは系列名を変更",
+        "description-field-min-max": "フィールドごとに最小値と最大値を計算",
+        "description-max": "すべての値に基づいて計算するには、空のままにします",
+        "description-min": "すべての値に基づいて計算するには、空のままにします",
+        "description-no-value": "値がない場合に表示するものです",
+        "description-value-mappings": "入力値に基づいて表示テキストを変更します",
+        "name-ad-hoc": "値でフィルター",
+        "name-color-scheme": "配色",
+        "name-decimals": "小数点以下",
+        "name-display-name": "表示名",
+        "name-field-min-max": "フィールドの最小/最大",
+        "name-max": "最大",
+        "name-min": "最小",
+        "name-no-value": "値なし",
+        "name-thresholds": "しきい値",
+        "name-unit": "単位",
+        "name-value-mappings": "値のマッピング",
+        "placeholder-decimals": "自動",
+        "placeholder-display-name": "なし",
+        "placeholder-max": "自動",
+        "placeholder-min": "自動",
+        "placeholder-unit": "なし"
+      }
+    },
+    "units": {
+      "clear-tooltip": "単位選択をクリア"
+    }
+  },
+  "panel": {
+    "get-data-links-variable-suggestions": {
+      "value-time-var": {
+        "label": {
+          "time": "時間"
+        }
+      }
+    },
+    "get-field-vars": {
+      "label": {
+        "display-name": "表示名",
+        "name": "名前"
+      }
+    },
+    "get-panel-links-variable-suggestions": {
+      "label": {
+        "all-variables": "すべての変数"
+      }
+    },
+    "panel-plugin-error": {
+      "text-load-error": "詳細はサーバーの起動ログを確認してください。<br/>このプラグインがGitから読み込まれた場合は、コンパイルされていることを確認してください。",
+      "title-load-error": "読み込みエラー：{{panelId}}",
+      "title-not-found": "パネルプラグインが見つかりません：{{id}}"
+    },
+    "panel-renderer": {
+      "failed-to-load-plugin": "プラグインの読み込みに失敗しました：{{error}}",
+      "loading-plugin-panel": "プラグインパネル読み込み中...",
+      "no-panel-component": "読み込もうとしているプラグインにパネルコンポーネントがないようです。",
+      "no-panel-data": "パネルデータなし"
+    },
+    "panel-type-card": {
+      "aria-label-delete-button-on-panel-type-card": "パネルタイプカードの削除ボタン",
+      "title-click-to-close": "もう一度クリックしてこのセクションを閉じる",
+      "tooltip-delete": "削除"
+    },
+    "visualization-suggestions": {
+      "unknown-viz-type": "不明な視覚化タイプ"
+    },
+    "viz-type-picker": {
+      "could-anything-matching-query": "クエリに一致するものが見つかりませんでした"
+    }
+  },
+  "plugins": {
+    "get-feature-state-info": {
+      "text": {
+        "alpha": "アルファ",
+        "beta": "ベータ版",
+        "deprecated": "非推奨"
+      }
+    }
+  },
+  "select": {
+    "select-menu": {
+      "selected-count": "選択中"
+    }
+  },
+  "stat": {
+    "add-orientation-option": {
+      "description-orientation": "レイアウトの向き",
+      "name-orientation": "向き",
+      "orientation-options": {
+        "label-auto": "自動",
+        "label-horizontal": "水平",
+        "label-vertical": "垂直"
+      }
+    },
+    "add-standard-data-reduce-options": {
+      "category-value-options": "値のオプション",
+      "description-calculation": "リデューサー関数/計算を選択",
+      "description-fields": "パネルに含めるフィールドを選択",
+      "description-limit": "表示する最大行数",
+      "description-show": "列または系列ごとに単一の値を計算するか、各行を表示",
+      "fields-options": {
+        "label-all-fields": "すべてのフィールド",
+        "label-numeric-fields": "数値フィールド"
+      },
+      "name-calculation": "計算",
+      "name-fields": "フィールド",
+      "name-limit": "制限",
+      "name-show": "表示",
+      "show-options": {
+        "label-all-values": "すべての値",
+        "label-calculate": "計算"
+      }
+    },
+    "category-stat-styles": "統計スタイル",
+    "color-mode-options": {
+      "label-background-gradient": "背景グラデーション",
+      "label-background-solid": "背景ソリッド",
+      "label-none": "なし",
+      "label-value": "値"
+    },
+    "description-graph-mode": "統計パネルグラフ/スパークラインモード",
+    "description-text-mode": "名前と値を表示するか、名前のみを表示するかを制御",
+    "graph-mode": {
+      "options": {
+        "label-area": "面積",
+        "label-none": "なし"
+      }
+    },
+    "name-color-modcolor-mode-options": {
+      "label": "カラーモード"
+    },
+    "name-graph-mode": "グラフモード",
+    "name-show-percent-change": "変化率を表示",
+    "name-text-alignment": "テキストの配置",
+    "name-text-mode": "テキストモード",
+    "name-wide-layout": "ワイドレイアウト",
+    "percent-change-color-mode": "変化率カラーモード",
+    "percent-change-color-mode-options": {
+      "label-inverted": "反転",
+      "label-same-as-value": "値と同じ",
+      "label-standard": "標準"
+    },
+    "presets": {
+      "horizontal-threshold-value": "水平のしきい値",
+      "horizontal-threshold-value-desc": "水平、しきい値に基づく値の色、スパークラインなし",
+      "horizontal-threshold-value-sparkline": "水平、しきい値、スパークライン付き",
+      "horizontal-threshold-value-sparkline-desc": "水平、しきい値に基づく値の色、面スパークライン",
+      "list": "リスト",
+      "list_desc": "コンパクトな水平リスト、中央揃え、名前と値、スパークライン",
+      "threshold-background": "しきい値の背景",
+      "threshold-background-desc": "しきい値に基づく背景色、スパークラインなし",
+      "threshold-background-sparkline": "しきい値の背景、スパークライン付き",
+      "threshold-background-sparkline-desc": "しきい値に基づく背景色、面スパークライン",
+      "threshold-value": "しきい値",
+      "threshold-value-desc": "しきい値に基づく値の色、スパークラインなし",
+      "threshold-value-sparkline": "スパークライン付きのしきい値",
+      "threshold-value-sparkline-desc": "しきい値に基づく値の色、面スパークライン",
+      "wide-list": "ワイドリスト",
+      "wide-list-desc": "水平、名前と値、面スパークライン、単色"
+    },
+    "suggestions": {
+      "stat": "統計",
+      "stat-color-background": "統計 - 背景色",
+      "stat-discrete-values": "統計 - 個別の値",
+      "stat-discrete-values-color-background": "統計 - 個別の値 - 背景色",
+      "stat-single-string": "統計 - 単一の文字列"
+    },
+    "text-alignment-options": {
+      "label-auto": "自動",
+      "label-center": "中央"
+    },
+    "text-mode-options": {
+      "label-auto": "自動",
+      "label-name": "名前",
+      "label-none": "なし",
+      "label-value": "値",
+      "label-value-and-name": "値と名前"
+    },
+    "wide-layout-options": {
+      "label-off": "オフ",
+      "label-on": "オン"
+    }
+  },
+  "table": {
+    "bar-gauge-cell-options-editor": {
+      "label-gauge-display-mode": "ゲージ表示モード",
+      "label-value-display": "値を表示"
+    },
+    "category-cell-options": "セルオプション",
+    "category-table": "テーブル",
+    "category-table-footer": "テーブルフッター",
+    "cell-height-options": {
+      "label-large": "大",
+      "label-medium": "中",
+      "label-small": "小"
+    },
+    "cell-types": {
+      "auto": "自動",
+      "color-background": "色付きの背景",
+      "color-text": "色付きテキスト",
+      "gauge": "ゲージ",
+      "json": "JSONビュー",
+      "pill": "ピル",
+      "sparkline": "スパークライン"
+    },
+    "color-background-cell-options-editor": {
+      "description-apply-to-entire-row": "選択されている場合、行全体がこのセルと同じ色で表示されます。",
+      "label-apply-to-entire-row": "行全体に適用",
+      "label-background-display-mode": "背景表示モード"
+    },
+    "column-alignment-options": {
+      "label-auto": "自動",
+      "label-center": "中央",
+      "label-left": "左",
+      "label-right": "右"
+    },
+    "description-calculation": "リデューサー関数/計算を選択",
+    "description-cell-value-inspect": "モーダルウィンドウでセル値の検査を有効化",
+    "description-column-filter": "テーブルのフィールドフィルターを有効/無効化",
+    "description-frozen-columns": "表の左側から列を固定します",
+    "description-min-column-width": "列の自動サイズ変更の最小幅",
+    "description-page-size": "1ページあたりの行数。空の場合、ページサイズはパネルの高さに基づいています。",
+    "description-show-columns-sidebar": "列メニューからではなく、パネルと同時に列管理サイドバーを開きます",
+    "description-styling-from-field": "CSSプロパティを持つJSONオブジェクトを含むフィールド",
+    "description-tooltip-from-field": "表示中または非表示のフィールドのセルをツールチップに表示します",
+    "description-zebra-striping": "1行おきに背景色を交互に切り替えます",
+    "frame-picker": {
+      "label": "クエリ"
+    },
+    "json-cell-options": {
+      "syntax-highlighting": "構文ハイライト"
+    },
+    "link-wrapper": {
+      "menu": "データリンクとアクションを表示"
+    },
+    "name-calculation": "計算",
+    "name-cell-height": "セルの高さ",
+    "name-cell-type": "セルの種類",
+    "name-cell-value-inspect": "セル値の検査",
+    "name-column-alignment": "列の配置",
+    "name-column-filter": "列フィルター",
+    "name-column-width": "列幅",
+    "name-enable-pagination": "ページ分割を有効化",
+    "name-frozen-columns": "列を固定",
+    "name-hide-in-table": "テーブルで非表示",
+    "name-max-height": "行の最大高さ",
+    "name-min-column-width": "最小列幅",
+    "name-page-size": "ページサイズ",
+    "name-show-columns-sidebar": "列管理サイドバーを表示",
+    "name-show-table-header": "テーブルヘッダーを表示",
+    "name-sparkline-show-tooltip": "ホバー時にツールチップを表示",
+    "name-styling-from-field": "フィールドからのスタイリング",
+    "name-tooltip-from-field": "ツールチップのフィールド",
+    "name-tooltip-placement": "ツールチップの位置",
+    "name-wrap-header-text": "ヘッダーテキストの折り返し",
+    "name-wrap-text": "テキストを折り返す",
+    "name-zebra-striping": "ゼブラストライプ",
+    "no-value-placeholder": "行なし",
+    "placeholder-column-width": "自動",
+    "placeholder-frozen-columns": "なし",
+    "placeholder-max-height": "なし",
+    "placeholder-page-size": "自動",
+    "tooltip-placement-options": {
+      "label-auto": "自動",
+      "label-bottom": "下",
+      "label-left": "左",
+      "label-right": "右",
+      "label-top": "上"
+    }
+  },
+  "time-picker": {
+    "absolute": {
+      "recent-title": "最近使用した絶対的な範囲",
+      "title": "絶対的な時間範囲"
+    },
+    "calendar": {
+      "apply-button": "時間範囲を適用",
+      "cancel-button": "キャンセル",
+      "close": "カレンダーを閉じる",
+      "next-month": "翌月",
+      "previous-month": "前月",
+      "select-time": "時間範囲を選択"
+    },
+    "content": {
+      "empty-recent-list-docs": "<0><0>ドキュメントを読んで</0><1>カスタムの時間範囲の入力方法の詳細を確認してください。</1></0>",
+      "empty-recent-list-info": "このタイムピッカーを使用したことがないようです。時間間隔を入力するとすぐに、最近使用した間隔がここに表示されます。",
+      "filter-placeholder": "クイック範囲を検索"
+    },
+    "copy-paste": {
+      "tooltip-copy": "時間範囲をクリップボードにコピー",
+      "tooltip-paste": "時間範囲を貼り付け"
+    },
+    "footer": {
+      "change-settings-button": "時間設定を変更",
+      "fiscal-year-option": "会計年度",
+      "fiscal-year-start": "会計年度の開始月",
+      "time-zone-option": "タイムゾーン",
+      "time-zone-selection": "タイムゾーンの選択"
+    },
+    "range-content": {
+      "apply-button": "時間範囲を適用",
+      "default-error": "日付（{{dateExample}}）または相対時間（{{relativeTimeExample1}}、{{relativeTimeExample2}}）を入力してください",
+      "fiscal-year": "会計年度：{{from}}～{{to}}",
+      "from-input": "開始",
+      "open-input-calendar": "カレンダー",
+      "range-error": "「開始日」は「終了日」より前である必要があります",
+      "to-input": "終了月"
+    },
+    "range-picker": {
+      "backwards-time-aria-label": "時間範囲を後ろに移動",
+      "current-time-selected": "選択した時間範囲：{{currentTimeRange}}",
+      "dialog-label": "時間範囲の選択",
+      "forwards-time-aria-label": "時間範囲を前に移動",
+      "to": "へ",
+      "zoom-out-button": "時間範囲をズームアウト",
+      "zoom-out-tooltip-new": "時間範囲ズームアウト <br/> t -"
+    },
+    "time-range": {
+      "aria-role": "時間範囲の選択",
+      "default-title": "時間範囲"
+    },
+    "zone": {
+      "select-aria-label": "タイムゾーンピッカー",
+      "select-search-input": "入力して検索（都市名、略語）"
+    }
+  },
+  "timeseries": {
+    "category-axis": "軸",
+    "config": {
+      "get-graph-field-config": {
+        "aria-label-bar-width-factor": "バー幅係数",
+        "aria-label-fill-opacity": "塗りつぶし不透明度",
+        "aria-label-line-width": "線の太さ",
+        "aria-label-point-size": "ポイントサイズ",
+        "category-graph-styles": "グラフスタイル",
+        "category-thresholds": "しきい値",
+        "name-bar-alignment": "バーの配置",
+        "name-bar-width-factor": "バー幅係数",
+        "name-connect-nulls": "null値を接続",
+        "name-disconnect-values": "値の切断",
+        "name-fill-below-to": "以下を塗りつぶし",
+        "name-fill-opacity": "塗りつぶし不透明度",
+        "name-gradient-mode": "グラデーションモード",
+        "name-line-interpolation": "線補間",
+        "name-line-style": "線のスタイル",
+        "name-line-width": "線の太さ",
+        "name-point-size": "ポイントサイズ",
+        "name-show-points": "ポイントを表示",
+        "name-show-thresholds": "しきい値を表示",
+        "name-show-values": "値を表示",
+        "name-style": "スタイル",
+        "name-transform": "変換",
+        "transform-options": {
+          "description-constant": "最初の値は定数線として表示されます",
+          "description-style": "結果をY軸の負の値に反転表示",
+          "label-constant": "定数",
+          "label-style": "Y軸を反転"
+        }
+      }
+    },
+    "insert-nulls-editor": {
+      "disconnect-options": {
+        "label-never": "なし",
+        "label-threshold": "しきい値"
+      }
+    },
+    "legend": {
+      "category": "凡例",
+      "description-faceted-filter": "ラベルまたは名前に基づいて系列を表示するフィルターを有効にする",
+      "name-faceted-filter": "系列の表示状態"
+    },
+    "line-style-editor": {
+      "description-dash-pattern": "カンマまたはスペースで区切られた長さ。例：10、20",
+      "label-dash-pattern": "破線パターン",
+      "line-fill-options": {
+        "label-accessible": "アクセス可能",
+        "label-dash": "破線",
+        "label-dots": "点線",
+        "label-solid": "実線"
+      },
+      "title-the-input-expects-a-segment-list": "入力にはセグメントリストが必要です",
+      "tooltip-help": "ヘルプ"
+    },
+    "name-time-zone": "タイムゾーン",
+    "nulls-threshold-input": {
+      "placeholder-never": "なし"
+    },
+    "outside-range-plugin": {
+      "data-outside-time-range": "時間範囲外のデータ",
+      "zoom-to-data": "データにズーム"
+    },
+    "presets": {
+      "multi-many-points": "ポイント付き線",
+      "multi-many-points-stacked": "積み上げ線",
+      "multi-many-points-stacked-pct": "100%積み上げ",
+      "multi-points": "ポイント付き線",
+      "multi-stacked-bars": "積み上げバー",
+      "multi-stacked-points": "積み上げ線",
+      "single-bars": "バー",
+      "single-bars-scheme": "バーの配色",
+      "single-dashed-threshold": "破線のしきい値",
+      "single-few-points": "単一塗りつぶし",
+      "single-many-points-fill": "線の塗りつぶし",
+      "single-many-points-hue": "線の色相",
+      "single-many-points-scheme": "線の配色",
+      "single-many-points-threshold-scheme": "しきい値の配色",
+      "single-smooth-scheme": "スムーズ配色",
+      "single-step-fill": "ステップの塗りつぶし"
+    },
+    "span-nulls-editor": {
+      "gaps-options": {
+        "label-always": "常時",
+        "label-never": "なし",
+        "label-threshold": "しきい値"
+      }
+    },
+    "suggestions": {
+      "area": "面グラフ",
+      "area-stacked": "面グラフ - 積み上げ",
+      "area-stacked-percentage": "面グラフ - パーセンテージで積み上げ",
+      "bar": "棒グラフ",
+      "bar-stacked": "棒グラフ - 積み上げ",
+      "bar-stacked-percent": "棒グラフ - パーセンテージで積み上げ",
+      "line": "折れ線グラフ"
+    },
+    "time-series-panel": {
+      "null-time-value": "クエリがnull値を含む時間フィールドを返しました。タイムスタンプが空の行を除外してください",
+      "null-time-value-query": "クエリ{{refId}}がnull値を含む時間フィールドを返しました。タイムスタンプが空の行を除外してください"
+    },
+    "timezones-editor": {
+      "tooltip-add-timezone": "タイムゾーンを追加",
+      "tooltip-remove-timezone": "タイムゾーンを削除"
+    }
+  }
+}

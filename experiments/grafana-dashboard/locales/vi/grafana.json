@@ -1,0 +1,1749 @@
+{
+  "clipboard-button": {
+    "inline-toast": {
+      "success": "Đã sao chép"
+    }
+  },
+  "combobox": {
+    "async": {
+      "error": "Đã xảy ra lỗi khi tải tùy chọn."
+    },
+    "clear": {
+      "title": "Xóa giá trị"
+    },
+    "custom-value": {
+      "description": "Dùng giá trị tùy chỉnh"
+    },
+    "options": {
+      "loading": "Đang tải tùy chọn...",
+      "no-found": "Không tìm thấy tùy chọn."
+    }
+  },
+  "dashboard": {
+    "dynamic-config-value-editor": {
+      "render-label": {
+        "tooltip-remove-property": "Xóa thuộc tính"
+      }
+    },
+    "edit-actions": {
+      "panel-background": "thay đổi nền ô biểu đồ",
+      "panel-description": "thay đổi mô tả ô biểu đồ",
+      "panel-edit": "Thay đổi ô biểu đồ",
+      "panel-preset": "Áp dụng mẫu ô biểu đồ",
+      "panel-title": "thay đổi tiêu đề ô biểu đồ"
+    },
+    "get-field-override-categories": {
+      "body-matcher-no-editor": "Ghi đè này đang có hiệu lực, nhưng chỉ có thể sửa kiểu đối sánh này trong JSON của bảng điều khiển.",
+      "body-unknown-matcher": "Ghi đè này không có hiệu lực. Hãy xóa hoặc sửa mã đối sánh trong JSON của bảng điều khiển.",
+      "label-add-field-override": "Thêm ghi đè trường",
+      "label-add-override-property": "Thêm thuộc tính ghi đè",
+      "override-name": "Ghi đè {{overrideNum}}",
+      "title": {
+        "add-button": "nút thêm"
+      },
+      "title-matcher-no-editor": "Bộ đối sánh \"{{matcherName}}\" không có trình chỉnh sửa trực quan",
+      "title-unknown-matcher": "Không nhận diện kiểu đối sánh \"{{matcherId}}\""
+    },
+    "options-pane-category": {
+      "aria-label-collapse": "Thu gọn mục {{title}}",
+      "aria-label-expand": "Mở rộng mục {{title}}"
+    },
+    "options-pane-options": {
+      "title-matched_other": "Khớp {{count}}/{{totalCount}} tùy chọn"
+    },
+    "override-category-title": {
+      "aria-label-remove-override": "Xóa ghi đè",
+      "tooltip-remove-override": "Xóa ghi đè"
+    },
+    "panel-edit": {
+      "only-overrides-button-tooltip": "Chỉ hiện ghi đè",
+      "placeholder-search-options": "Tìm tùy chọn",
+      "visualization-button-tooltip": "Tìm tùy chọn"
+    },
+    "viz-panel": {
+      "options": {
+        "description": "Mô tả",
+        "description-as-subtitle": "Dùng làm phụ đề"
+      }
+    }
+  },
+  "dashboard-scene": {
+    "get-panel-frame-options": {
+      "descriptor": {
+        "title": {
+          "panel-options": "Tùy chọn ô biểu đồ"
+        }
+      },
+      "title": {
+        "description": "Mô tả",
+        "panel-styles": "Kiểu ô biểu đồ",
+        "title": "Tiêu đề",
+        "transparent-background": "Nền trong suốt"
+      }
+    },
+    "panel-editor": {
+      "text": {
+        "edit-panel": "Chỉnh sửa ô biểu đồ"
+      }
+    },
+    "panel-editor-renderer": {
+      "aria-label-open-options-pane": "Mở ngăn tùy chọn",
+      "tooltip-open-options-pane": "Mở ngăn tùy chọn"
+    },
+    "panel-styles": {
+      "threshold-badge-tooltip": "Mẫu này sẽ thay đổi các ngưỡng",
+      "title": "Kiểu ô biểu đồ"
+    },
+    "panel-viz-type-picker": {
+      "button": {
+        "close": "Quay lại"
+      },
+      "placeholder-search-for": "Tìm kiếm...",
+      "radio-options": {
+        "label": {
+          "all-visualizations": "Tất cả dạng hiển thị"
+        }
+      },
+      "title-close": "Đóng"
+    },
+    "visualization-button": {
+      "aria-label-change-visualization": "Đổi dạng hiển thị",
+      "text": "Thay đổi"
+    },
+    "viz-and-data-pane": {
+      "aria-label-open-query-pane": "Mở ngăn truy vấn",
+      "tooltip-open-query-pane": "Mở ngăn truy vấn"
+    }
+  },
+  "dimensions": {
+    "threshold-editor": {
+      "tooltip-remove-threshold": "Xóa ngưỡng {{thresholdNumber}}"
+    },
+    "thresholds-editor": {
+      "add-threshold": "Thêm ngưỡng",
+      "aria-label-threshold": "Ngưỡng {{thresholdNumber}}",
+      "description-percentage-means-thresholds-relative": "Phần trăm là ngưỡng tương đối so với giá trị nhỏ nhất và lớn nhất",
+      "modes": {
+        "description": {
+          "threshold-based-percent-between-minmax": "Chọn ngưỡng theo phần trăm giữa giá trị nhỏ nhất và lớn nhất",
+          "thresholds-based-absolute-values": "Chọn ngưỡng theo giá trị tuyệt đối"
+        },
+        "label": {
+          "absolute": "Tuyệt đối",
+          "percentage": "Phần trăm"
+        }
+      },
+      "thresholds-mode": "Chế độ ngưỡng",
+      "value-base": "Cơ bản"
+    },
+    "value-mapping-edit-row": {
+      "drag-handle-label": "Đổi thứ tự dòng ánh xạ giá trị",
+      "duplicate-value-mapping-aria-label-duplicate-value-mapping": "Nhân bản ánh xạ giá trị",
+      "duplicate-value-mapping-tooltip-duplicate": "Nhân bản",
+      "placeholder-exact-value-to-match": "Giá trị chính xác cần khớp",
+      "placeholder-from": "Từ",
+      "placeholder-optional-display-text": "Văn bản hiển thị tùy chọn",
+      "placeholder-regular-expression": "Biểu thức chính quy",
+      "placeholder-to": "Đến",
+      "remove-value-mapping-aria-label-delete-value-mapping": "Xóa ánh xạ giá trị",
+      "remove-value-mapping-tooltip-delete": "Xóa",
+      "set-color": "Đặt màu",
+      "special-match-options": {
+        "description": {
+          "boolean-false-values": "Giá trị luận lý false",
+          "boolean-true-values": "Giá trị luận lý true",
+          "empty-string": "Chuỗi rỗng",
+          "matches-against-number-na-n-not-a-number": "Khớp với Number.NaN (không phải số)",
+          "matches-null-and-undefined-values": "Khớp với giá trị null và undefined",
+          "matches-null-undefined-and-na-n": "Khớp với null, undefined và NaN"
+        },
+        "label": {
+          "empty": "Trống"
+        }
+      },
+      "tooltip-remove-color": "Xóa màu"
+    },
+    "value-mappings-editor": {
+      "add-value-mappings": "Thêm ánh xạ giá trị",
+      "edit-value-mappings": "Sửa ánh xạ giá trị",
+      "title-value-mappings": "Ánh xạ giá trị"
+    },
+    "value-mappings-editor-modal": {
+      "cancel": "Hủy bỏ",
+      "color": "Màu",
+      "condition": "Điều kiện",
+      "display-text": "Văn bản hiển thị",
+      "icon": "Biểu tượng",
+      "label-add-a-new-mapping": "Thêm ánh xạ mới",
+      "mapping-types": {
+        "description": {
+          "match-a-numerical-range-of-values": "Khớp với một khoảng giá trị số",
+          "match-a-regular-expression-with-replacement": "Khớp biểu thức chính quy và thay thế",
+          "match-a-specific-text-value": "Khớp với một giá trị văn bản cụ thể",
+          "match-boolean-empty-values": "Khớp với null, NaN, giá trị luận lý và giá trị rỗng"
+        },
+        "label": {
+          "range": "Khoảng",
+          "regex": "Biểu thức chính quy",
+          "special": "Đặc biệt",
+          "value": "Giá trị"
+        }
+      },
+      "update": "Cập nhật"
+    }
+  },
+  "grafana-data": {
+    "datetime": {
+      "rangeutils": {
+        "fewSecondsFuture": "trong vài giây nữa",
+        "fewSecondsPast": "vài giây trước",
+        "getBaseRangeOptions": {
+          "dayBeforeYesterday": "Hôm kia",
+          "previousFiscalQuarter": "Quý tài chính trước",
+          "previousFiscalYear": "Năm tài chính trước",
+          "previousMonth": "Tháng trước",
+          "previousWeek": "Tuần trước",
+          "previousYear": "Năm trước",
+          "thisDayLastWeek": "Ngày này tuần trước",
+          "thisFiscalQuarter": "Quý tài chính này",
+          "thisFiscalQuarterSoFar": "Từ đầu quý tài chính đến nay",
+          "thisFiscalYear": "Năm tài chính này",
+          "thisFiscalYearSoFar": "Từ đầu năm tài chính đến nay",
+          "thisMonth": "Tháng này",
+          "thisMonthSoFar": "Từ đầu tháng đến nay",
+          "thisWeek": "Tuần này",
+          "thisWeekSoFar": "Từ đầu tuần đến nay",
+          "thisYear": "Năm nay",
+          "thisYearSoFar": "Từ đầu năm đến nay",
+          "today": "Hôm nay",
+          "todaySoFar": "Từ đầu ngày đến nay",
+          "yesterday": "Hôm qua"
+        },
+        "lastNDays_other": "{{count}} ngày qua",
+        "lastNHours_other": "{{count}} giờ qua",
+        "lastNMinutes_other": "{{count}} phút qua",
+        "lastNMonths_other": "{{count}} tháng qua",
+        "lastNYears_other": "{{count}} năm qua",
+        "nextNDays_other": "{{count}} ngày tới",
+        "nextNHours_other": "{{count}} giờ tới",
+        "nextNMinutes_other": "{{count}} phút tới",
+        "nextNMonths_other": "{{count}} tháng tới",
+        "nextNYears_other": "{{count}} năm tới"
+      }
+    },
+    "field": {
+      "fieldColor": {
+        "accessibleGroup": "Dễ tiếp cận",
+        "experimentalGroup": "Thử nghiệm",
+        "otherGroup": "Khác"
+      }
+    },
+    "valueFormats": {
+      "categories": {
+        "acceleration": {
+          "formats": {
+            "name-feet-sec": "Foot/giây²",
+            "name-g-unit": "Đơn vị g",
+            "name-meters-sec": "Mét/giây²"
+          },
+          "name": "Gia tốc"
+        },
+        "angle": {
+          "formats": {
+            "name-arc-minutes": "Phút cung",
+            "name-arc-seconds": "Giây cung",
+            "name-degrees": "Độ (°)",
+            "name-gradian": "Gradian",
+            "name-radians": "Radian"
+          },
+          "name": "Góc"
+        },
+        "area": {
+          "formats": {
+            "name-acres": "Mẫu Anh (ac)",
+            "name-hectares": "Héc-ta (ha)",
+            "name-square-feet": "Foot vuông (ft²)",
+            "name-square-meters": "Mét vuông (m²)",
+            "name-square-miles": "Dặm vuông (mi²)"
+          },
+          "name": "Vùng"
+        },
+        "boolean": {
+          "formats": {
+            "name-on-off": "Bật / Tắt",
+            "name-true-false": "Đúng / Sai",
+            "name-yes-no": "Có / Không"
+          },
+          "name": "Luận lý"
+        },
+        "computation": {
+          "formats": {
+            "name-eflops": "EFLOP/s",
+            "name-flops": "FLOP/s",
+            "name-gflops": "GFLOP/s",
+            "name-mflops": "MFLOP/s",
+            "name-pflops": "PFLOP/s",
+            "name-tflops": "TFLOP/s",
+            "name-yflops": "YFLOP/s",
+            "name-zflops": "ZFLOP/s"
+          },
+          "name": "Tính toán"
+        },
+        "concentration": {
+          "formats": {
+            "name-g-m3": "Gam trên mét khối (g/m³)",
+            "name-g-nm3": "Gam trên mét khối chuẩn (g/Nm³)",
+            "name-mg-dl": "Miligam trên đêxilit (mg/dL)",
+            "name-mg-m3": "Miligam trên mét khối (mg/m³)",
+            "name-mg-nm3": "Miligam trên mét khối chuẩn (mg/Nm³)",
+            "name-mmol-l": "Milimol trên lít (mmol/L)",
+            "name-ng-m3": "Nanogam trên mét khối (ng/m³)",
+            "name-ng-nm3": "Nanogam trên mét khối chuẩn (ng/Nm³)",
+            "name-ppb": "Phần tỷ (ppb)",
+            "name-ppm": "Phần triệu (ppm)",
+            "name-ug-m3": "Microgam trên mét khối (μg/m³)",
+            "name-ug-nm3": "Microgam trên mét khối chuẩn (μg/Nm³)"
+          },
+          "name": "Nồng độ"
+        },
+        "currency": {
+          "formats": {
+            "name-bgn": "Lev Bulgaria (BGN)",
+            "name-brl": "Real Brasil (R$)",
+            "name-btc": "Bitcoin (฿)",
+            "name-chf": "Franc Thụy Sĩ (CHF)",
+            "name-czk": "Koruna Séc (czk)",
+            "name-dkk": "Krone Đan Mạch (kr)",
+            "name-eur": "Euro (€)",
+            "name-gbp": "Bảng Anh (£)",
+            "name-idr": "Rupiah Indonesia (Rp)",
+            "name-ils": "Shekel mới Israel (₪)",
+            "name-inr": "Rupee Ấn Độ (₹)",
+            "name-isk": "Króna Iceland (kr)",
+            "name-jpy": "Yên Nhật (¥)",
+            "name-krw": "Won Hàn Quốc (₩)",
+            "name-mbtc": "Mili Bitcoin (฿)",
+            "name-myr": "Ringgit Malaysia (RM)",
+            "name-nok": "Krone Na Uy (kr)",
+            "name-php": "Peso Philippines (PHP)",
+            "name-pln": "Złoty Ba Lan (PLN)",
+            "name-pyg": "Guaraní Paraguay (₲)",
+            "name-rub": "Rúp Nga (₽)",
+            "name-sek": "Krona Thụy Điển (kr)",
+            "name-try": "Lira Thổ Nhĩ Kỳ (₺)",
+            "name-uah": "Hryvnia Ukraina (₴)",
+            "name-ubtc": "Micro Bitcoin (฿)",
+            "name-usd": "Đô la ($)",
+            "name-uyu": "Peso Uruguay (UYU)",
+            "name-vnd": "Đồng Việt Nam (VND)",
+            "name-xpf": "Franc CFP (XPF)",
+            "name-zar": "Rand Nam Phi (R)"
+          },
+          "name": "Tiền tệ"
+        },
+        "data": {
+          "formats": {
+            "name-bits-iec": "Bit (IEC)",
+            "name-bits-si": "Bit (SI)",
+            "name-bytes-iec": "Byte (IEC)",
+            "name-bytes-si": "Byte (SI)",
+            "name-gibibytes": "Gibibyte",
+            "name-gigabytes": "Gigabyte",
+            "name-kibibytes": "Kibibyte",
+            "name-kilobytes": "Kilobyte",
+            "name-mebibytes": "Mebibyte",
+            "name-megabytes": "Megabyte",
+            "name-pebibytes": "Pebibyte",
+            "name-petabytes": "Petabyte",
+            "name-tebibytes": "Tebibyte",
+            "name-terabytes": "Terabyte"
+          },
+          "name": "Dữ liệu"
+        },
+        "data-rate": {
+          "formats": {
+            "name-bits-sec-iec": "Bit/giây (IEC)",
+            "name-bits-sec-si": "Bit/giây (SI)",
+            "name-bytes-sec-iec": "Byte/giây (IEC)",
+            "name-bytes-sec-si": "Byte/giây (SI)",
+            "name-gibibits-sec": "Gibibit/giây",
+            "name-gibibytes-sec": "Gibibyte/giây",
+            "name-gigabits-sec": "Gigabit/giây",
+            "name-gigabytes-sec": "Gigabyte/giây",
+            "name-kibibits-sec": "Kibibit/giây",
+            "name-kibibytes-sec": "Kibibyte/giây",
+            "name-kilobits-sec": "Kilobit/giây",
+            "name-kilobytes-sec": "Kilobyte/giây",
+            "name-mebibits-sec": "Mebibit/giây",
+            "name-mebibytes-sec": "Mebibyte/giây",
+            "name-megabits-sec": "Megabit/giây",
+            "name-megabytes-sec": "Megabyte/giây",
+            "name-packets-sec": "Gói/giây",
+            "name-pebibits-sec": "Pebibit/giây",
+            "name-pebibytes-sec": "Pebibyte/giây",
+            "name-petabits-sec": "Petabit/giây",
+            "name-petabytes-sec": "Petabyte/giây",
+            "name-tebibits-sec": "Tebibit/giây",
+            "name-tebibytes-sec": "Tebibyte/giây",
+            "name-terabits-sec": "Terabit/giây",
+            "name-terabytes-sec": "Terabyte/giây"
+          },
+          "name": "Tốc độ dữ liệu"
+        },
+        "date-time": {
+          "formats": {
+            "name-datetime-default": "Ngày giờ mặc định",
+            "name-datetime-iso": "Ngày giờ ISO",
+            "name-datetime-iso-no-date": "Ngày giờ ISO (ẩn ngày nếu là hôm nay)",
+            "name-datetime-local": "Ngày giờ địa phương",
+            "name-datetime-local-no-date": "Ngày giờ địa phương (ẩn ngày nếu là hôm nay)",
+            "name-datetime-us": "Ngày giờ kiểu Mỹ",
+            "name-datetime-us-no-date": "Ngày giờ kiểu Mỹ (ẩn ngày nếu là hôm nay)",
+            "name-from-now": "Tương đối so với hiện tại"
+          },
+          "name": "Ngày và giờ"
+        },
+        "energy": {
+          "formats": {
+            "name-ampere": "Ampe (A)",
+            "name-ampere-hour": "Ampe-giờ (Ah)",
+            "name-decibel-milliwatt": "Decibel-miliwatt (dBm)",
+            "name-electron-volt": "Electron vôn (eV)",
+            "name-farad": "Fara (F)",
+            "name-femtofarad": "Femtofara (fF)",
+            "name-gigawatt": "Gigawatt (GW)",
+            "name-henry": "Henry (H)",
+            "name-joule": "Jun (J)",
+            "name-kiloampere": "Kiloampe (kA)",
+            "name-kiloampere-hour": "Kiloampe-giờ (kAh)",
+            "name-kiloohm": "Kiloôm (kΩ)",
+            "name-kilovolt": "Kilovôn (kV)",
+            "name-kilovolt-ampere": "Kilovôn-ampe (kVA)",
+            "name-kilovolt-ampere-reactive": "Kilovôn-ampe phản kháng (kVAr)",
+            "name-kilowatt": "Kilowatt (kW)",
+            "name-kilowatt-hour": "Kilowatt-giờ (kWh)",
+            "name-kilowatt-min": "Kilowatt-phút (kWm)",
+            "name-lumens": "Lumen (Lm)",
+            "name-megaohm": "Megaôm (MΩ)",
+            "name-megawatt": "Megawatt (MW)",
+            "name-megawatt-hour": "Megawatt-giờ (MWh)",
+            "name-microfarad": "Microfara (µF)",
+            "name-microhenry": "Microhenry (µH)",
+            "name-milliampere": "Miliampe (mA)",
+            "name-milliampere-hour": "Miliampe-giờ (mAh)",
+            "name-millihenry": "Milihenry (mH)",
+            "name-milliohm": "Miliôm (mΩ)",
+            "name-millivolt": "Milivôn (mV)",
+            "name-milliwatt": "Miliwatt (mW)",
+            "name-nanofarad": "Nanofara (nF)",
+            "name-ohm": "Ôm (Ω)",
+            "name-picofarad": "Picofara (pF)",
+            "name-volt": "Vôn (V)",
+            "name-volt-ampere": "Vôn-ampe (VA)",
+            "name-volt-ampere-reactive": "Vôn-ampe phản kháng (VAr)",
+            "name-watt": "Watt (W)",
+            "name-watt-hour": "Watt-giờ (Wh)",
+            "name-watt-hour-per-kg": "Watt-giờ trên kilôgam (Wh/kg)",
+            "name-watt-square-meter": "Watt trên mét vuông (W/m²)"
+          },
+          "name": "Năng lượng"
+        },
+        "flow": {
+          "formats": {
+            "name-cubic-feet-min": "Foot khối/phút (cfm)",
+            "name-cubic-feet-sec": "Foot khối/giây (cfs)",
+            "name-cubic-meters-sec": "Mét khối/giây (cms)",
+            "name-gallons-min": "Gallon/phút (gpm)",
+            "name-litre-hour": "Lít/giờ",
+            "name-litre-min": "Lít/phút (L/min)",
+            "name-lux": "Lux (lx)",
+            "name-millilitre-min": "Mililít/phút (mL/min)"
+          },
+          "name": "Luồng"
+        },
+        "force": {
+          "formats": {
+            "name-kilonewton-meters": "Kiloniutơn-mét (kNm)",
+            "name-kilonewtons": "Kiloniutơn (kN)",
+            "name-newton-meters": "Niutơn-mét (Nm)",
+            "name-newtons": "Niutơn (N)"
+          },
+          "name": "Lực"
+        },
+        "hash-rate": {
+          "formats": {
+            "name-exahashes-sec": "Exahash/giây",
+            "name-gigahashes-sec": "Gigahash/giây",
+            "name-hashes-sec": "Phép băm/giây",
+            "name-kilohashes-sec": "Kilohash/giây",
+            "name-megahashes-sec": "Megahash/giây",
+            "name-petahashes-sec": "Petahash/giây",
+            "name-terahashes-sec": "Terahash/giây"
+          },
+          "name": "Tốc độ băm"
+        },
+        "length": {
+          "formats": {
+            "name-centimeter": "Xentimét (cm)",
+            "name-feet": "Foot (ft)",
+            "name-inch": "Inch (in)",
+            "name-kilometer": "Kilômét (km)",
+            "name-meter": "Mét (m)",
+            "name-mile": "Dặm (mi)",
+            "name-millimeter": "Milimét (mm)"
+          },
+          "name": "Độ dài"
+        },
+        "mass": {
+          "formats": {
+            "name-gram": "Gam (g)",
+            "name-kilogram": "Kilôgam (kg)",
+            "name-metric-ton": "Tấn (t)",
+            "name-milligram": "Miligam (mg)",
+            "name-pound": "Pao (lb)"
+          },
+          "name": "Khối lượng"
+        },
+        "misc": {
+          "formats": {
+            "name-candala": "Candela (cd)",
+            "name-decibel": "Decibel",
+            "name-hexadecimal": "Hệ thập lục phân",
+            "name-hexadecimal-0x": "Hệ thập lục phân (0x)",
+            "name-humidity": "Độ ẩm (%H)",
+            "name-locale": "Định dạng theo vùng",
+            "name-number": "Số",
+            "name-ordinal": "Số thứ tự (1st, 2nd, 3rd)",
+            "name-percent-1": "Phần trăm (0.0–1.0)",
+            "name-percent-100": "Phần trăm (0–100)",
+            "name-pixels": "Điểm ảnh",
+            "name-scientific": "Ký hiệu khoa học",
+            "name-short": "Rút gọn",
+            "name-si-short": "Rút gọn SI",
+            "name-string": "Chuỗi"
+          },
+          "name": "Khác"
+        },
+        "pressure": {
+          "formats": {
+            "name-bars": "Cột",
+            "name-hectopascals": "Hectopascal",
+            "name-inches-mercury": "Inch thủy ngân",
+            "name-kilobars": "Kilobar",
+            "name-kilopascals": "Kilopascal",
+            "name-millibars": "Milibar",
+            "name-pascals": "Pascal",
+            "name-psi": "PSI"
+          },
+          "name": "Áp suất"
+        },
+        "radiation": {
+          "formats": {
+            "name-becquerel": "Becquerel (Bq)",
+            "name-curie": "Curie (Ci)",
+            "name-exposure": "Liều chiếu xạ (C/kg)",
+            "name-gray": "Gray (Gy)",
+            "name-microsievert": "Microsievert (µSv)",
+            "name-microsievert-hour": "Microsievert/giờ (µSv/h)",
+            "name-millisievert": "Milisievert (mSv)",
+            "name-millisievert-hour": "Milisievert/giờ (mSv/h)",
+            "name-rad": "rad",
+            "name-rem": "rem",
+            "name-roentgen": "Roentgen (R)",
+            "name-sievert": "Sievert (Sv)",
+            "name-sievert-hour": "Sievert/giờ (Sv/h)"
+          },
+          "name": "Bức xạ"
+        },
+        "rotational-speed": {
+          "formats": {
+            "name-degrees-sec": "Độ trên giây (°/s)",
+            "name-gigahertz": "Gigahertz (GHz)",
+            "name-hertz": "Hertz (Hz)",
+            "name-kilohertz": "Kilohertz (kHz)",
+            "name-megahertz": "Megahertz (MHz)",
+            "name-radians-sec": "Radian trên giây (rad/s)",
+            "name-rpm": "Vòng trên phút (rpm)"
+          },
+          "name": "Tốc độ quay"
+        },
+        "temperature": {
+          "formats": {
+            "name-celsius": "Độ C (°C)",
+            "name-fahrenheit": "Độ F (°F)",
+            "name-kelvin": "Kelvin (K)"
+          },
+          "name": "Nhiệt độ"
+        },
+        "throughput": {
+          "formats": {
+            "name-counts-min": "Lượt đếm/phút (cpm)",
+            "name-counts-sec": "Lượt đếm/giây (cps)",
+            "name-events-min": "Sự kiện/phút (epm)",
+            "name-events-sec": "Sự kiện/giây (eps)",
+            "name-io-ops-sec": "Thao tác I/O/giây (iops)",
+            "name-messages-min": "Thông điệp/phút (mpm)",
+            "name-messages-sec": "Thông điệp/giây (mps)",
+            "name-ops-min": "Thao tác/phút (opm)",
+            "name-ops-sec": "Thao tác/giây (ops)",
+            "name-reads-min": "Lần đọc/phút (rpm)",
+            "name-reads-sec": "Lần đọc/giây (rps)",
+            "name-records-min": "Bản ghi/phút (rpm)",
+            "name-records-sec": "Bản ghi/giây (rps)",
+            "name-requests-min": "Yêu cầu/phút (rpm)",
+            "name-requests-sec": "Yêu cầu/giây (rps)",
+            "name-rows-min": "Hàng/phút (rpm)",
+            "name-rows-sec": "Hàng/giây (rps)",
+            "name-writes-min": "Lần ghi/phút (wpm)",
+            "name-writes-sec": "Lần ghi/giây (wps)"
+          },
+          "name": "Thông lượng"
+        },
+        "time": {
+          "formats": {
+            "name-clock-ms": "Đồng hồ (ms)",
+            "name-clock-s": "Đồng hồ (s)",
+            "name-days": "Ngày (d)",
+            "name-duration-dhms": "Khoảng thời gian (d hh:mm:ss)",
+            "name-duration-hms": "Khoảng thời gian (hh:mm:ss)",
+            "name-duration-ms": "Khoảng thời gian (ms)",
+            "name-duration-s": "Khoảng thời gian (s)",
+            "name-hertz": "Hertz (1/s)",
+            "name-hours": "Giờ (h)",
+            "name-microseconds": "Microgiây (µs)",
+            "name-milliseconds": "Miligiây (ms)",
+            "name-minutes": "Phút (m)",
+            "name-nanoseconds": "Nanogiây (ns)",
+            "name-seconds": "Giây (s)",
+            "name-timeticks": "Nhịp thời gian (s/100)"
+          },
+          "name": "Thời gian"
+        },
+        "velocity": {
+          "formats": {
+            "name-kilometers-hour": "Kilômét/giờ (km/h)",
+            "name-knot": "Hải lý/giờ (kn)",
+            "name-meters-second": "Mét/giây (m/s)",
+            "name-miles-hour": "Dặm/giờ (mph)"
+          },
+          "name": "Vận tốc"
+        },
+        "volume": {
+          "formats": {
+            "name-cubic-decimeter": "Đêximét khối",
+            "name-cubic-meter": "Mét khối",
+            "name-gallons": "Gallon",
+            "name-litre": "Lít (L)",
+            "name-millilitre": "Mililít (mL)",
+            "name-normal-cubic-meter": "Mét khối chuẩn"
+          },
+          "name": "Thể tích"
+        }
+      },
+      "ordinal-suffix_ordinal_one": "",
+      "ordinal-suffix_ordinal_other": ""
+    }
+  },
+  "grafana-scenes": {
+    "components": {
+      "adhoc-filter-pill": {
+        "all-values": "Tất cả",
+        "edit-filter-with-key": "Sửa bộ lọc có khóa {{keyLabel}}",
+        "managed-filter": "Bộ lọc do {{origin}} quản lý",
+        "non-applicable": "Bộ lọc không áp dụng được",
+        "remove-filter-with-key": "Xóa bộ lọc có khóa {{keyLabel}}"
+      },
+      "adhoc-filters-combobox": {
+        "all-values": "Tất cả",
+        "remove-filter-value": "Xóa giá trị lọc - {{itemLabel}}",
+        "use-custom-value": "Dùng giá trị tùy chỉnh: {{itemLabel}}"
+      },
+      "base-pill": {
+        "remove": "Xóa {{label}}"
+      },
+      "drilldown-recommendations": {
+        "recent": "Gần đây",
+        "recent-empty": "Không có giá trị gần đây",
+        "recommended": "Đề xuất",
+        "recommended-empty": "Không có giá trị đề xuất",
+        "tooltip": "Hiện đề xuất"
+      },
+      "group-by-pill": {
+        "applied-by-default": "Áp dụng mặc định cho bảng điều khiển này. Nếu sửa, thay đổi sẽ được giữ khi chuyển sang bảng điều khiển khác.",
+        "group-by-key": "Nhóm theo {{keyLabel}}",
+        "remove-group-by-key": "Bỏ nhóm theo {{keyLabel}}"
+      },
+      "layout": {
+        "grid": {
+          "scene-grid-layout": {
+            "move-panel": "Di chuyển ô biểu đồ",
+            "resize-panel": "Đổi kích thước ô biểu đồ"
+          }
+        }
+      },
+      "scene-grid-row": {
+        "collapse-row": "Thu gọn hàng có tiêu đề {{title}}",
+        "expand-row": "Mở rộng hàng có tiêu đề {{title}}"
+      },
+      "time-picker": {
+        "move-backward-tooltip": "Lùi {{moveBackwardDuration}}",
+        "move-forward-tooltip": "Tiến {{moveForwardDuration}}"
+      },
+      "viz-panel": {
+        "title": {
+          "title": "Tiêu đề"
+        }
+      },
+      "viz-panel-renderer": {
+        "loading-plugin-panel": "Đang tải ô biểu đồ của tiện ích...",
+        "outdated-plugin-error": "Đã xảy ra lỗi không mong đợi. Cập nhật tiện ích \"{{pluginName}}\" lên phiên bản mới nhất có thể khắc phục sự cố.",
+        "panel-plugin-has-no-panel-component": "Tiện ích không có thành phần ô biểu đồ"
+      },
+      "viz-panel-series-limit": {
+        "content-rendering-series-single-panel-impact-performance": "Hiển thị quá nhiều chuỗi trong một ô biểu đồ có thể giảm hiệu năng và khiến dữ liệu khó đọc.",
+        "warning-message": "Chỉ hiển thị {{seriesLimit}} chuỗi"
+      }
+    },
+    "utils": {
+      "controls-label": {
+        "tooltip-remove": "Xóa"
+      },
+      "loading-indicator": {
+        "content-cancel-query": "Hủy truy vấn"
+      }
+    },
+    "variables": {
+      "ad-hoc-combobox": {
+        "aria-label-edit-filter-operator": "Sửa toán tử lọc"
+      },
+      "ad-hoc-filter-builder": {
+        "aria-label-add-filter": "Thêm bộ lọc",
+        "title-add-filter": "Thêm bộ lọc"
+      },
+      "ad-hoc-filter-renderer": {
+        "aria-label-remove-filter": "Xóa bộ lọc",
+        "key-select": {
+          "placeholder-select-label": "Chọn nhãn"
+        },
+        "label-select-label": "Chọn nhãn",
+        "title-remove-filter": "Xóa bộ lọc",
+        "value-select": {
+          "placeholder-select-value": "Chọn giá trị"
+        }
+      },
+      "adhoc-filters-combobox-renderer": {
+        "clear-all": "Xóa tất cả",
+        "collapse": "Thu gọn",
+        "collapse-filters": "Thu gọn bộ lọc",
+        "expand-filters": "Mở rộng bộ lọc",
+        "group-by-label": "Nhóm theo:",
+        "restore-default-group-by": "Khôi phục cách nhóm do bảng điều khiển này thiết lập.",
+        "show-more-filters_other": "Hiện thêm {{count}} bộ lọc",
+        "show-more-group-by_other": "Hiện thêm {{count}} khóa nhóm"
+      },
+      "default-group-by-custom-indicator-container": {
+        "aria-label-clear": "xóa",
+        "tooltip": "Áp dụng mặc định cho bảng điều khiển này. Nếu sửa, thay đổi sẽ được giữ khi chuyển sang bảng điều khiển khác.",
+        "tooltip-restore-groupby-set-by-this-dashboard": "Khôi phục cách nhóm do bảng điều khiển này thiết lập."
+      },
+      "expression-hint-placeholder": {
+        "press-enter-to-apply": "Nhấn Enter để áp dụng"
+      },
+      "format-registry": {
+        "formats": {
+          "description": {
+            "commaseparated-values": "Các giá trị phân cách bằng dấu phẩy",
+            "double-quoted-values": "Các giá trị trong dấu ngoặc kép",
+            "format-date-in-different-ways": "Định dạng ngày theo nhiều cách",
+            "format-multivalued-variables-using-syntax-example": "Định dạng biến nhiều giá trị theo cú pháp glob, ví dụ {value1,value2}",
+            "html-escaping-of-values": "Chuyển đổi ký tự đặc biệt HTML trong giá trị",
+            "join-values-with-a-comma": "Nối các giá trị bằng dấu phẩy",
+            "json-stringify-value": "Chuyển giá trị thành chuỗi JSON",
+            "keep-value-as-is": "Giữ nguyên giá trị",
+            "multiple-values-are-formatted-like-variablevalue": "Nhiều giá trị được định dạng thành variable=value",
+            "single-quoted-values": "Các giá trị trong dấu nháy đơn",
+            "useful-escaping-values-taking-syntax-characters": "Mã hóa giá trị URL có xét đến các ký tự cú pháp URI",
+            "useful-for-url-escaping-values": "Mã hóa các giá trị dùng trong URL",
+            "values-are-separated-by-character": "Các giá trị phân cách bằng ký tự |"
+          }
+        }
+      },
+      "group-by-variable-renderer": {
+        "aria-label-group-by-selector": "Bộ chọn cách nhóm",
+        "placeholder-group-by-label": "Nhóm theo nhãn"
+      },
+      "interval-variable": {
+        "placeholder-select-value": "Chọn giá trị"
+      },
+      "loading-options-placeholder": {
+        "loading-options": "Đang tải tùy chọn..."
+      },
+      "multi-value-apply-button": {
+        "apply": "Áp dụng"
+      },
+      "no-options-placeholder": {
+        "no-options-found": "Không tìm thấy tùy chọn"
+      },
+      "options-error-placeholder": {
+        "error-occurred-fetching-labels-click-retry": "Đã xảy ra lỗi khi tải nhãn. Nhấp để thử lại"
+      },
+      "variable-value-select": {
+        "all-label": "Tất cả",
+        "placeholder-select-value": "Chọn giá trị"
+      }
+    }
+  },
+  "grafana-ui": {
+    "alert": {
+      "close-button": "Đóng cảnh báo"
+    },
+    "axis-builder": {
+      "linear-threshold": {
+        "label": "Ngưỡng tuyến tính",
+        "warning": {
+          "nan": "Ngưỡng tuyến tính phải là số",
+          "zero": "Ngưỡng tuyến tính không thể bằng không"
+        }
+      },
+      "log-base": "Cơ số logarit"
+    },
+    "builder": {
+      "axis": {
+        "category-axis": "Trục",
+        "color-label": "Màu",
+        "color-options": {
+          "label-series": "Chuỗi",
+          "label-text": "Văn bản"
+        },
+        "grid-line-options": {
+          "label-auto": "Tự động",
+          "label-off": "Tắt",
+          "label-on": "Bật"
+        },
+        "name-centered-zero": "Đặt số không ở giữa",
+        "name-grid-lines": "Hiện đường lưới",
+        "name-label": "Nhãn",
+        "name-placement": "Vị trí",
+        "name-scale": "Thang đo",
+        "name-show-border": "Hiện viền",
+        "name-soft-max": "Giới hạn trên linh hoạt",
+        "name-soft-min": "Giới hạn dưới linh hoạt",
+        "name-width": "Chiều rộng",
+        "placeholder-label": "Văn bản tùy chọn",
+        "placeholder-soft-max": "Xem: Tùy chọn tiêu chuẩn > Lớn nhất",
+        "placeholder-soft-min": "Xem: Tùy chọn tiêu chuẩn > Nhỏ nhất",
+        "placeholder-width": "Tự động",
+        "scale-distribution-editor": {
+          "distribution-options": {
+            "label-linear": "Tuyến tính",
+            "label-log": "Logarit",
+            "label-symlog": "Logarit đối xứng"
+          }
+        }
+      },
+      "legend": {
+        "category": "Chú giải",
+        "description-limit": "Giới hạn số mục hiển thị mặc định",
+        "description-values": "Chọn giá trị hoặc phép tính để hiển thị trong chú giải",
+        "mode-options": {
+          "label-list": "Danh sách",
+          "label-table": "Bảng"
+        },
+        "name-limit": "Hạn mức",
+        "name-mode": "Chế độ",
+        "name-overflow": "Tràn trên",
+        "name-placement": "Vị trí",
+        "name-values": "Giá trị",
+        "name-visibility": "Hiển thị",
+        "name-width": "Chiều rộng",
+        "overflow-options": {
+          "label-ellipsis": "Dấu ba chấm",
+          "label-wrap": "Xuống dòng"
+        },
+        "placeholder-width": "Tự động, px hoặc % (ví dụ 220 hoặc 35%)",
+        "placement-options": {
+          "label-bottom": "Dưới",
+          "label-right": "Phải"
+        }
+      },
+      "stacking": {
+        "name-stack-series": "Xếp chồng chuỗi"
+      },
+      "text": {
+        "category-text-size": "Cỡ chữ",
+        "name-percent-change": "Phần trăm thay đổi",
+        "name-title": "Tiêu đề",
+        "name-value": "Giá trị",
+        "placeholder-percent-change": "Tự động",
+        "placeholder-title": "Tự động",
+        "placeholder-value": "Tự động"
+      },
+      "tooltip": {
+        "category": "Chú giải khi di chuột",
+        "description-hover-proximity": "Khoảng cách tối đa từ con trỏ đến điểm để hiện chú giải, tính bằng pixel",
+        "modeOptions": {
+          "label-all": "Tất cả",
+          "label-hidden": "Ẩn",
+          "label-single": "Một"
+        },
+        "name-hide-zeros": "Ẩn giá trị bằng không",
+        "name-hover-proximity": "Khoảng cách di chuột",
+        "name-max-height": "Chiều cao tối đa",
+        "name-max-width": "Chiều rộng tối đa",
+        "name-tooltip-mode": "Chế độ chú giải",
+        "name-values-sort-order": "Thứ tự sắp xếp giá trị",
+        "sortOptions": {
+          "label-ascending": "Tăng dần",
+          "label-descending": "Giảm dần",
+          "label-none": "Không có"
+        }
+      }
+    },
+    "cascader": {
+      "clear-button": "Bỏ chọn"
+    },
+    "color-picker": {
+      "input-label": "Giá trị RGBA"
+    },
+    "color-picker-popover": {
+      "palette-tab": "Màu sắc",
+      "spectrum-tab": "Tùy chỉnh"
+    },
+    "color-swatch": {
+      "aria-label-default": "Chọn màu",
+      "aria-label-selected-color": "Màu {{colorLabel}}"
+    },
+    "components": {
+      "sparkline": {
+        "warning": {
+          "too-few-values": "Biểu đồ thu nhỏ cần ít nhất hai giá trị để hiển thị."
+        }
+      }
+    },
+    "date-time-pickers": {
+      "month-options": {
+        "label-april": "Tháng 4",
+        "label-august": "Tháng 8",
+        "label-december": "Tháng 12",
+        "label-february": "Tháng 2",
+        "label-january": "Tháng 1",
+        "label-july": "Tháng 7",
+        "label-june": "Tháng 6",
+        "label-march": "Tháng 3",
+        "label-may": "Tháng 5",
+        "label-november": "Tháng 11",
+        "label-october": "Tháng 10",
+        "label-september": "Tháng 9"
+      },
+      "quick-options": {
+        "day-before-yesterday": "Hôm kia",
+        "last-1-hour": "1 giờ qua",
+        "last-1-year": "1 năm qua",
+        "last-12-hours": "12 giờ qua",
+        "last-15-mins": "15 phút qua",
+        "last-2-days": "2 ngày qua",
+        "last-2-years": "2 năm qua",
+        "last-24-hours": "24 giờ qua",
+        "last-3-hours": "3 giờ qua",
+        "last-30-days": "30 ngày qua",
+        "last-30-mins": "30 phút qua",
+        "last-5-mins": "5 phút qua",
+        "last-5-years": "5 năm qua",
+        "last-6-hours": "6 giờ qua",
+        "last-6-months": "6 tháng qua",
+        "last-7-days": "7 ngày qua",
+        "last-90-days": "90 ngày qua",
+        "previous-fiscal-quarter": "Quý tài chính trước",
+        "previous-fiscal-year": "Năm tài chính trước",
+        "previous-month": "Tháng trước",
+        "previous-week": "Tuần trước",
+        "previous-year": "Năm trước",
+        "this-day-last-week": "Ngày này tuần trước",
+        "this-fiscal-quarter": "Quý tài chính này",
+        "this-fiscal-quarter-so-far": "Từ đầu quý tài chính đến nay",
+        "this-fiscal-year": "Năm tài chính này",
+        "this-fiscal-year-so-far": "Từ đầu năm tài chính đến nay",
+        "this-month": "Tháng này",
+        "this-month-so-far": "Từ đầu tháng đến nay",
+        "this-week": "Tuần này",
+        "this-week-so-far": "Từ đầu tuần đến nay",
+        "this-year": "Năm nay",
+        "this-year-so-far": "Từ đầu năm đến nay",
+        "today": "Hôm nay",
+        "today-so-far": "Từ đầu ngày đến nay",
+        "yesterday": "Hôm qua"
+      }
+    },
+    "drawer": {
+      "close": "Đóng"
+    },
+    "error-boundary": {
+      "title": "Đã xảy ra lỗi không mong đợi"
+    },
+    "field-name-by-regex-matcher": {
+      "input-placeholder": "Nhập biểu thức chính quy",
+      "scope": "Trường đích"
+    },
+    "field-value-matcher": {
+      "operator-label": "Toán tử so sánh",
+      "reducer-value-label": "Giá trị tổng hợp",
+      "select-field-placeholder": "Chọn hàm tổng hợp trường"
+    },
+    "filter-input": {
+      "clear": "Xóa"
+    },
+    "matchers": {
+      "groups": {
+        "annotation": "Chú thích",
+        "annotation-description": "Chuỗi chú thích của ô biểu đồ này.",
+        "exemplar": "Mẫu tham chiếu",
+        "exemplar-description": "Mẫu truy vết tham chiếu của ô biểu đồ này.",
+        "nested": "Lồng nhau",
+        "nested-description": "Các trường từ khung dữ liệu lồng nhau.",
+        "series": "Khung dữ liệu",
+        "series-description": "Các trường từ khung dữ liệu trong ô biểu đồ này."
+      },
+      "labels": {
+        "base-field-name": "{{name}} (tên trường gốc)",
+        "not-found": "{{name}} (không tìm thấy)"
+      }
+    },
+    "matchers-ui": {
+      "description-field-name-by-regex-matcher": "Đặt thuộc tính cho các trường có tên khớp biểu thức chính quy",
+      "description-fields-by-query": "Đặt thuộc tính cho các trường từ một truy vấn cụ thể",
+      "description-fields-with-name": "Đặt thuộc tính cho một trường cụ thể",
+      "description-fields-with-type": "Đặt thuộc tính cho các trường thuộc một kiểu cụ thể (số, chuỗi, luận lý)",
+      "description-fields-with-value": "Đặt thuộc tính cho các trường khớp điều kiện tổng hợp",
+      "field-name-picker": {
+        "placeholder": "Chọn trường"
+      },
+      "get-all-field-type-icon-options": {
+        "label-boolean": "Luận lý",
+        "label-enum": "Liệt kê",
+        "label-number": "Số",
+        "label-other": "Khác",
+        "label-string": "Chuỗi",
+        "label-time": "Thời gian",
+        "label-traces": "Truy vết"
+      },
+      "get-list-of-query-ref-ids": {
+        "description": "Khung ({{framesCount}}): {{framesNames}}",
+        "label": "Truy vấn: {{refId}}",
+        "label-missing-ref-id": "Truy vấn: (thiếu refId)"
+      },
+      "name-field-name-by-regex-matcher": "Trường có tên khớp biểu thức chính quy",
+      "name-fields-by-query": "Trường do truy vấn trả về",
+      "name-fields-with-name": "Trường có tên",
+      "name-fields-with-type": "Trường có kiểu",
+      "name-fields-with-value": "Trường có giá trị"
+    },
+    "menu-item": {
+      "keyboard-shortcut-label": "Phím tắt"
+    },
+    "modal": {
+      "close-tooltip": "Đóng"
+    },
+    "monaco": {
+      "error-label": "Không tải được trình soạn thảo React Monaco",
+      "loading-placeholder": "Đang tải trình chỉnh sửa"
+    },
+    "named-colors-palette": {
+      "text-color-swatch": "Màu chữ",
+      "transparent-swatch": "Trong suốt"
+    },
+    "pagination": {
+      "next-page": "trang sau",
+      "previous-page": "trang trước"
+    },
+    "panel-chrome": {
+      "aria-label-toggle-collapse": "thu gọn hoặc mở rộng ô biểu đồ",
+      "ariaLabel-panel-loading": "Thanh tải ô biểu đồ",
+      "ariaLabel-panel-status": "Trạng thái ô biểu đồ",
+      "explain-with-assistant": "Giải thích bằng Trợ lý",
+      "fix-with-assistant": "Sửa bằng Trợ lý",
+      "inspect": "Kiểm tra",
+      "tooltip-cancel": "Hủy truy vấn",
+      "tooltip-cancel-loading": "Hủy truy vấn",
+      "tooltip-stop-streaming": "Dừng truyền luồng",
+      "tooltip-streaming": "Truyền liên tục"
+    },
+    "panel-menu": {
+      "label": "Menu của ô biểu đồ {{ title }}",
+      "title": "Menu"
+    },
+    "row-expander": {
+      "aria-label-expand": "Mở rộng dòng"
+    },
+    "row-expander-ng": {
+      "aria-label-collapse": "Thu gọn dòng"
+    },
+    "select": {
+      "clear-value": "Xóa giá trị",
+      "default-create-label": "Nhấn Enter để thêm",
+      "empty-options": "Chưa có tùy chọn",
+      "menu-label": "Menu chọn tùy chọn",
+      "multi-value-remove": "Xóa",
+      "no-options-label": "Không tìm thấy tùy chọn",
+      "placeholder": "Chọn"
+    },
+    "series-color-picker-popover": {
+      "y-axis-usage": "Dùng trục y bên phải"
+    },
+    "slider": {
+      "drag-handle-aria-label": "Dùng phím mũi tên để đổi giá trị"
+    },
+    "spinner": {
+      "aria-label": "Đang tải"
+    },
+    "stacking-builder": {
+      "group": "Nhóm",
+      "group-tooltip": "Tên nhóm xếp chồng"
+    },
+    "stats-picker": {
+      "placeholder": "Chọn"
+    },
+    "table": {
+      "add-to-assistant": "Thêm vào Trợ lý",
+      "cell-actions": "Thao tác ô",
+      "cell-filter-on": "Lọc theo giá trị",
+      "cell-filter-out": "Loại giá trị khỏi bộ lọc",
+      "cell-inspect-tooltip": "Kiểm tra giá trị",
+      "cell-preview": "Xem trước ô",
+      "cell-warnings": "Cảnh báo ô",
+      "close-column-visibility": "Đóng ngăn hiển thị cột",
+      "column-menu-filter": "Lọc giá trị",
+      "column-menu-hide": "Ẩn cột",
+      "column-menu-label": "Tùy chọn cột {{name}}",
+      "column-menu-manage-columns": "Quản lý cột",
+      "column-menu-update-filter": "Cập nhật bộ lọc",
+      "column-visibility": "Hiển thị cột",
+      "columns": "Cột",
+      "copy": "Sao chép vào bộ nhớ tạm",
+      "edit-column-filter": "Sửa bộ lọc cho {{name}}",
+      "field-warnings": "Cảnh báo trường",
+      "filter": {
+        "add-all": "Thêm tất cả giá trị đang hiển thị vào bộ lọc",
+        "blanks": "(Trống)",
+        "button": "Lọc {{name}}",
+        "operator": {
+          "contains": "Chứa",
+          "equals": "Bằng",
+          "expression": "Biểu thức",
+          "expression-description": "Biểu thức luận lý (ký tự $ biểu thị giá trị cột, ví dụ: \"$ >= 10 && $ <= 12\")",
+          "greater": "Lớn hơn",
+          "greater-or-equal": "Lớn hơn hoặc bằng",
+          "less": "Ít hơn",
+          "less-or-equal": "Nhỏ hơn hoặc bằng",
+          "not-equals": "Không bằng"
+        },
+        "remove-all": "Xóa tất cả giá trị đang hiển thị khỏi bộ lọc",
+        "select-all": "Chọn tất cả",
+        "selected": "Đã chọn {{ numSelected }}",
+        "selected-some-hidden": "Đã chọn {{ numSelected }} (ẩn {{ numHidden }})"
+      },
+      "filter-popup-apply": "Đồng ý",
+      "filter-popup-aria-label-match-case": "Phân biệt hoa thường",
+      "filter-popup-cancel": "Hủy bỏ",
+      "filter-popup-clear": "Xóa bộ lọc",
+      "filter-popup-input-placeholder": "Lọc giá trị",
+      "footer": {
+        "reducer": {
+          "count": "Số lượng"
+        }
+      },
+      "hide-column-label": "Ẩn {{columnName}}",
+      "hover-expansion-disabled-warning": "Nội dung quá dài để mở rộng khi di chuột. Dùng Kiểm tra giá trị để xem toàn bộ.",
+      "inspect-drawer-title": "Kiểm tra giá trị",
+      "nested-table": {
+        "expander-column-name": "Mở rộng các dòng lồng nhau",
+        "no-data": "Không có dữ liệu"
+      },
+      "no-rows": "Không có dòng",
+      "no-values-label": "Không có giá trị",
+      "pagination-summary": "{{itemsRangeStart}} - {{displayedEnd}} trong {{numRows}} dòng",
+      "reorder-column-label": "Đổi thứ tự {{columnName}}",
+      "show-column-label": "Hiện {{columnName}}",
+      "sparkline": {
+        "no-data": "không có dữ liệu"
+      },
+      "tooltip": {
+        "trigger": "Bật hoặc tắt chú giải"
+      },
+      "wrapping-disabled-warning": "Đã tắt xuống dòng ở cột này vì có giá trị quá dài. Dùng Kiểm tra giá trị để xem toàn bộ."
+    },
+    "time-sync-button": {
+      "aria-label-sync": "Đồng bộ thời gian",
+      "aria-label-unsync": "Bỏ đồng bộ thời gian"
+    },
+    "toggletip": {
+      "close": "Đóng"
+    },
+    "u-plot": {
+      "config": {
+        "get-graph-field-options": {
+          "axis-placement": {
+            "description-auto": "Trường đầu tiên ở bên trái, các trường còn lại ở bên phải",
+            "label-auto": "Tự động",
+            "label-hidden": "Ẩn",
+            "label-left": "Trái",
+            "label-right": "Phải"
+          },
+          "bar-alignment": {
+            "description-after": "Sau",
+            "description-before": "Trước",
+            "description-center": "Giữa"
+          },
+          "draw-style": {
+            "label-bars": "Cột",
+            "label-lines": "Đường",
+            "label-points": "Điểm"
+          },
+          "fill-gradient": {
+            "description-hue": "Chuyển sắc nhẹ",
+            "description-opacity": "Bật chuyển dần độ đậm màu tô",
+            "description-scheme": "Dùng bảng màu để xác định chuyển sắc",
+            "label-hue": "Sắc màu",
+            "label-none": "Không có",
+            "label-opacity": "Độ đậm",
+            "label-scheme": "Bảng màu"
+          },
+          "line-interpolation": {
+            "description-linear": "Tuyến tính",
+            "description-smooth": "Mượt",
+            "description-step-after": "Bậc sau",
+            "description-step-before": "Bậc trước"
+          },
+          "show-points": {
+            "description-auto": "Hiện điểm khi mật độ thấp",
+            "label-always": "Luôn luôn",
+            "label-auto": "Tự động",
+            "label-never": "Không bao giờ"
+          },
+          "stacking": {
+            "label-100": "100%",
+            "label-normal": "Bình thường",
+            "label-off": "Tắt"
+          },
+          "thresholds-display-mode": {
+            "label-dashed-lines": "Dạng đường nét đứt",
+            "label-filled-regions": "Dạng vùng tô",
+            "label-filled-regions-and-dashed-lines": "Dạng vùng tô và đường nét đứt",
+            "label-filled-regions-and-lines": "Dạng vùng tô và đường",
+            "label-lines": "Dạng đường",
+            "label-off": "Tắt"
+          }
+        }
+      }
+    },
+    "unit-picker": {
+      "placeholder": "Chọn"
+    },
+    "value-pill": {
+      "remove-button": "Xóa {{children}}"
+    },
+    "viz-legend": {
+      "all-series-selected": "Đã chọn tất cả chuỗi",
+      "clear-filters": "Xóa tất cả",
+      "color-picker": "Sửa màu của {{seriesName}}",
+      "faceted-by-labels": "Theo nhãn",
+      "faceted-by-name": "Theo tên",
+      "faceted-deselect-all": "Bỏ chọn tất cả",
+      "faceted-select-all": "Chọn tất cả",
+      "only-this-series-selected": "Chỉ chọn {{label}}",
+      "pin-filter": "Ghim vào thanh bên",
+      "right-axis-indicator": "(trục y bên phải)",
+      "series-visibility": "Hiển thị chuỗi",
+      "unpin-sidebar": "Bỏ ghim"
+    },
+    "viz-tooltip": {
+      "footer-add-annotation": "Thêm chú thích",
+      "footer-apply-series-as-filter": "Lọc theo giá trị này",
+      "footer-apply-series-as-inverse-filter": "Loại giá trị này khỏi bộ lọc",
+      "footer-filter-for-value": "Lọc theo '{{value}}'",
+      "timestamp": "Dấu thời gian"
+    },
+    "week-start-picker": {
+      "weekStarts-label-default": "Mặc định",
+      "weekStarts-label-monday": "Thứ Hai",
+      "weekStarts-label-saturday": "Thứ Bảy",
+      "weekStarts-label-sunday": "Chủ nhật"
+    }
+  },
+  "legend": {
+    "container": {
+      "series-color-and-icon": "Màu chuỗi",
+      "show-all-series": "...hiện tất cả {{total}} mục"
+    }
+  },
+  "multicombobox": {
+    "all": {
+      "title-deselect": "Bỏ chọn tất cả",
+      "title-deselect-filtered": "Bỏ chọn tất cả (đã lọc)",
+      "title-select": "Chọn tất cả",
+      "title-select-filtered": "Chọn tất cả (đã lọc)"
+    },
+    "clear": {
+      "title": "Xóa tất cả"
+    }
+  },
+  "options-ui": {
+    "color": {
+      "clear-tooltip": "Xóa thiết lập",
+      "swatch-aria-label": "Chọn màu, đang chọn {{color}}",
+      "swatch-placeholder-aria-label": "Chọn màu, {{placeholder}}"
+    },
+    "field-color": {
+      "color-by-label": "Tô màu chuỗi theo"
+    },
+    "number-input": {
+      "error-out-of-range": "Ngoài phạm vi. {{range}}",
+      "error-out-of-range-generic": "Ngoài phạm vi",
+      "range-max": "Tối đa: {{max}}",
+      "range-min": "Tối thiểu: {{min}}",
+      "range-min-max": "Phạm vi: {{min}} đến {{max}}"
+    },
+    "registry": {
+      "get-all-option-editors": {
+        "description-time-zone": "Lựa chọn múi giờ",
+        "name-time-zone": "Múi giờ"
+      },
+      "standard-field-configs": {
+        "category": "Tùy chọn tiêu chuẩn",
+        "category-thresholds": "Ngưỡng",
+        "category-value-mappings": "Ánh xạ giá trị",
+        "description-ad-hoc": "Cho phép người xem cập nhật bộ lọc bảng điều khiển khi tương tác với ô biểu đồ này.",
+        "description-display-name": "Đổi tên trường hoặc chuỗi",
+        "description-field-min-max": "Tính giá trị nhỏ nhất và lớn nhất cho từng trường",
+        "description-max": "Để trống để tính từ tất cả giá trị",
+        "description-min": "Để trống để tính từ tất cả giá trị",
+        "description-no-value": "Nội dung hiển thị khi không có giá trị",
+        "description-value-mappings": "Thay đổi văn bản hiển thị theo giá trị đầu vào",
+        "name-ad-hoc": "Lọc từ giá trị",
+        "name-color-scheme": "Bảng màu",
+        "name-decimals": "Số chữ số thập phân",
+        "name-display-name": "Tên hiển thị",
+        "name-field-min-max": "Giá trị nhỏ nhất/lớn nhất của trường",
+        "name-max": "Tối đa",
+        "name-min": "Nhỏ nhất",
+        "name-no-value": "Không có giá trị",
+        "name-thresholds": "Ngưỡng",
+        "name-unit": "Đơn vị",
+        "name-value-mappings": "Ánh xạ giá trị",
+        "placeholder-decimals": "tự động",
+        "placeholder-display-name": "không có",
+        "placeholder-max": "tự động",
+        "placeholder-min": "tự động",
+        "placeholder-unit": "không có"
+      }
+    },
+    "units": {
+      "clear-tooltip": "Xóa lựa chọn đơn vị"
+    }
+  },
+  "panel": {
+    "get-data-links-variable-suggestions": {
+      "value-time-var": {
+        "label": {
+          "time": "Thời gian"
+        }
+      }
+    },
+    "get-field-vars": {
+      "label": {
+        "display-name": "Tên hiển thị",
+        "name": "Tên"
+      }
+    },
+    "get-panel-links-variable-suggestions": {
+      "label": {
+        "all-variables": "Tất cả biến"
+      }
+    },
+    "panel-plugin-error": {
+      "text-load-error": "Xem nhật ký khởi động máy chủ để biết thêm chi tiết. <br/>Nếu tiện ích này được tải từ Git, hãy đảm bảo nó đã được biên dịch.",
+      "title-load-error": "Lỗi tải: {{panelId}}",
+      "title-not-found": "Không tìm thấy tiện ích ô biểu đồ: {{id}}"
+    },
+    "panel-renderer": {
+      "failed-to-load-plugin": "Không tải được tiện ích: {{error}}",
+      "loading-plugin-panel": "Đang tải ô biểu đồ của tiện ích...",
+      "no-panel-component": "Tiện ích bạn đang tải dường như không có thành phần ô biểu đồ.",
+      "no-panel-data": "Không có dữ liệu ô biểu đồ"
+    },
+    "panel-type-card": {
+      "aria-label-delete-button-on-panel-type-card": "Nút xóa trên thẻ loại ô biểu đồ",
+      "title-click-to-close": "Nhấp lần nữa để đóng phần này",
+      "tooltip-delete": "Xóa"
+    },
+    "visualization-suggestions": {
+      "unknown-viz-type": "Không nhận diện dạng hiển thị"
+    },
+    "viz-type-picker": {
+      "could-anything-matching-query": "Không tìm thấy kết quả khớp truy vấn"
+    }
+  },
+  "plugins": {
+    "get-feature-state-info": {
+      "text": {
+        "alpha": "Alpha",
+        "beta": "Beta",
+        "deprecated": "Đã ngừng dùng"
+      }
+    }
+  },
+  "select": {
+    "select-menu": {
+      "selected-count": "Đã chọn"
+    }
+  },
+  "stat": {
+    "add-orientation-option": {
+      "description-orientation": "Hướng bố cục",
+      "name-orientation": "Hướng",
+      "orientation-options": {
+        "label-auto": "Tự động",
+        "label-horizontal": "Ngang",
+        "label-vertical": "Dọc"
+      }
+    },
+    "add-standard-data-reduce-options": {
+      "category-value-options": "Tùy chọn giá trị",
+      "description-calculation": "Chọn hàm tổng hợp / phép tính",
+      "description-fields": "Chọn các trường cần hiển thị trong ô biểu đồ",
+      "description-limit": "Số dòng hiển thị tối đa",
+      "description-show": "Tính một giá trị cho mỗi cột hoặc chuỗi, hoặc hiển thị từng dòng",
+      "fields-options": {
+        "label-all-fields": "Tất cả trường",
+        "label-numeric-fields": "Trường số"
+      },
+      "name-calculation": "Phép tính",
+      "name-fields": "Các trường",
+      "name-limit": "Hạn mức",
+      "name-show": "Hiển thị",
+      "show-options": {
+        "label-all-values": "Tất cả giá trị",
+        "label-calculate": "Tính toán"
+      }
+    },
+    "category-stat-styles": "Kiểu số liệu",
+    "color-mode-options": {
+      "label-background-gradient": "Nền chuyển sắc",
+      "label-background-solid": "Nền một màu",
+      "label-none": "Không có",
+      "label-value": "Giá trị"
+    },
+    "description-graph-mode": "Chế độ biểu đồ / biểu đồ thu nhỏ của ô số liệu",
+    "description-text-mode": "Hiển thị cả tên và giá trị hoặc chỉ tên",
+    "graph-mode": {
+      "options": {
+        "label-area": "Vùng",
+        "label-none": "Không có"
+      }
+    },
+    "name-color-modcolor-mode-options": {
+      "label": "Chế độ màu"
+    },
+    "name-graph-mode": "Chế độ biểu đồ",
+    "name-show-percent-change": "Hiển thị phần trăm thay đổi",
+    "name-text-alignment": "Căn văn bản",
+    "name-text-mode": "Chế độ văn bản",
+    "name-wide-layout": "Bố cục rộng",
+    "percent-change-color-mode": "Chế độ màu phần trăm thay đổi",
+    "percent-change-color-mode-options": {
+      "label-inverted": "Đảo ngược",
+      "label-same-as-value": "Giống giá trị",
+      "label-standard": "Tiêu chuẩn"
+    },
+    "presets": {
+      "horizontal-threshold-value": "Giá trị ngưỡng nằm ngang",
+      "horizontal-threshold-value-desc": "Nằm ngang, màu giá trị theo ngưỡng, không có biểu đồ thu nhỏ",
+      "horizontal-threshold-value-sparkline": "Giá trị ngưỡng nằm ngang kèm biểu đồ thu nhỏ",
+      "horizontal-threshold-value-sparkline-desc": "Nằm ngang, màu giá trị theo ngưỡng, biểu đồ vùng thu nhỏ",
+      "list": "Danh sách",
+      "list_desc": "Danh sách ngang gọn, căn giữa, tên và giá trị, biểu đồ thu nhỏ",
+      "threshold-background": "Nền theo ngưỡng",
+      "threshold-background-desc": "Màu nền theo ngưỡng, không có biểu đồ thu nhỏ",
+      "threshold-background-sparkline": "Nền theo ngưỡng kèm biểu đồ thu nhỏ",
+      "threshold-background-sparkline-desc": "Màu nền theo ngưỡng, biểu đồ vùng thu nhỏ",
+      "threshold-value": "Giá trị theo ngưỡng",
+      "threshold-value-desc": "Màu giá trị theo ngưỡng, không có biểu đồ thu nhỏ",
+      "threshold-value-sparkline": "Giá trị theo ngưỡng kèm biểu đồ thu nhỏ",
+      "threshold-value-sparkline-desc": "Màu giá trị theo ngưỡng, biểu đồ vùng thu nhỏ",
+      "wide-list": "Danh sách rộng",
+      "wide-list-desc": "Nằm ngang, tên và giá trị, biểu đồ vùng thu nhỏ, một màu"
+    },
+    "suggestions": {
+      "stat": "Số liệu",
+      "stat-color-background": "Số liệu - nền màu",
+      "stat-discrete-values": "Số liệu - giá trị rời rạc",
+      "stat-discrete-values-color-background": "Số liệu - giá trị rời rạc - nền màu",
+      "stat-single-string": "Số liệu - một chuỗi văn bản"
+    },
+    "text-alignment-options": {
+      "label-auto": "Tự động",
+      "label-center": "Giữa"
+    },
+    "text-mode-options": {
+      "label-auto": "Tự động",
+      "label-name": "Tên",
+      "label-none": "Không có",
+      "label-value": "Giá trị",
+      "label-value-and-name": "Giá trị và tên"
+    },
+    "wide-layout-options": {
+      "label-off": "Tắt",
+      "label-on": "Bật"
+    }
+  },
+  "table": {
+    "bar-gauge-cell-options-editor": {
+      "label-gauge-display-mode": "Chế độ hiển thị thước đo",
+      "label-value-display": "Hiển thị giá trị"
+    },
+    "category-cell-options": "Tùy chọn ô",
+    "category-table": "Bảng",
+    "category-table-footer": "Chân bảng",
+    "cell-height-options": {
+      "label-large": "Lớn",
+      "label-medium": "Trung bình",
+      "label-small": "Nhỏ"
+    },
+    "cell-types": {
+      "auto": "Tự động",
+      "color-background": "Nền có màu",
+      "color-text": "Chữ có màu",
+      "gauge": "Thước đo",
+      "json": "Dạng xem JSON",
+      "pill": "Nhãn viên",
+      "sparkline": "Biểu đồ thu nhỏ"
+    },
+    "color-background-cell-options-editor": {
+      "description-apply-to-entire-row": "Nếu chọn, toàn bộ dòng sẽ được tô màu như ô này.",
+      "label-apply-to-entire-row": "Áp dụng cho toàn dòng",
+      "label-background-display-mode": "Chế độ hiển thị nền"
+    },
+    "column-alignment-options": {
+      "label-auto": "Tự động",
+      "label-center": "Giữa",
+      "label-left": "Trái",
+      "label-right": "Phải"
+    },
+    "description-calculation": "Chọn hàm tổng hợp / phép tính",
+    "description-cell-value-inspect": "Cho phép xem giá trị ô trong hộp thoại",
+    "description-column-filter": "Bật hoặc tắt bộ lọc trường trong bảng",
+    "description-frozen-columns": "Cố định các cột từ bên trái bảng",
+    "description-min-column-width": "Chiều rộng tối thiểu khi tự động điều chỉnh cột",
+    "description-page-size": "Số dòng mỗi trang. Nếu để trống, số dòng dựa trên chiều cao ô biểu đồ.",
+    "description-show-columns-sidebar": "Mở thanh quản lý cột cùng ô biểu đồ thay vì từ menu cột",
+    "description-styling-from-field": "Trường chứa đối tượng JSON có thuộc tính CSS",
+    "description-tooltip-from-field": "Hiển thị ô từ một trường (ẩn hoặc hiện) trong chú giải",
+    "description-zebra-striping": "Tô màu nền xen kẽ các dòng",
+    "frame-picker": {
+      "label": "Truy vấn"
+    },
+    "json-cell-options": {
+      "syntax-highlighting": "Tô màu cú pháp"
+    },
+    "link-wrapper": {
+      "menu": "xem liên kết dữ liệu và thao tác"
+    },
+    "name-calculation": "Phép tính",
+    "name-cell-height": "Chiều cao ô",
+    "name-cell-type": "Loại ô",
+    "name-cell-value-inspect": "Kiểm tra giá trị ô",
+    "name-column-alignment": "Căn cột",
+    "name-column-filter": "Bộ lọc cột",
+    "name-column-width": "Chiều rộng cột",
+    "name-enable-pagination": "Bật phân trang",
+    "name-frozen-columns": "Cột cố định",
+    "name-hide-in-table": "Ẩn trong bảng",
+    "name-max-height": "Chiều cao dòng tối đa",
+    "name-min-column-width": "Chiều rộng cột tối thiểu",
+    "name-page-size": "Số dòng mỗi trang",
+    "name-show-columns-sidebar": "Hiện thanh quản lý cột",
+    "name-show-table-header": "Hiện tiêu đề bảng",
+    "name-sparkline-show-tooltip": "Hiện chú giải khi di chuột",
+    "name-styling-from-field": "Kiểu từ trường",
+    "name-tooltip-from-field": "Chú giải từ trường",
+    "name-tooltip-placement": "Vị trí chú giải",
+    "name-wrap-header-text": "Xuống dòng tiêu đề",
+    "name-wrap-text": "Xuống dòng văn bản",
+    "name-zebra-striping": "Màu dòng xen kẽ",
+    "no-value-placeholder": "Không có dòng",
+    "placeholder-column-width": "tự động",
+    "placeholder-frozen-columns": "không có",
+    "placeholder-max-height": "không có",
+    "placeholder-page-size": "tự động",
+    "tooltip-placement-options": {
+      "label-auto": "Tự động",
+      "label-bottom": "Dưới",
+      "label-left": "Trái",
+      "label-right": "Phải",
+      "label-top": "Trên"
+    }
+  },
+  "time-picker": {
+    "absolute": {
+      "recent-title": "Khoảng thời gian tuyệt đối dùng gần đây",
+      "title": "Khoảng thời gian tuyệt đối"
+    },
+    "calendar": {
+      "apply-button": "Áp dụng khoảng thời gian",
+      "cancel-button": "Hủy bỏ",
+      "close": "Đóng lịch",
+      "next-month": "Tháng sau",
+      "previous-month": "Tháng trước",
+      "select-time": "Chọn khoảng thời gian"
+    },
+    "content": {
+      "empty-recent-list-docs": "<0><0>Đọc tài liệu</0><1> để tìm hiểu cách nhập khoảng thời gian tùy chỉnh.</1></0>",
+      "empty-recent-list-info": "Bạn chưa sử dụng bộ chọn thời gian này. Sau khi nhập khoảng thời gian, các khoảng dùng gần đây sẽ xuất hiện ở đây.",
+      "filter-placeholder": "Tìm khoảng thời gian nhanh"
+    },
+    "copy-paste": {
+      "tooltip-copy": "Sao chép khoảng thời gian vào bộ nhớ tạm",
+      "tooltip-paste": "Dán khoảng thời gian"
+    },
+    "footer": {
+      "change-settings-button": "Đổi thiết lập thời gian",
+      "fiscal-year-option": "Năm tài chính",
+      "fiscal-year-start": "Tháng bắt đầu năm tài chính",
+      "time-zone-option": "Múi giờ",
+      "time-zone-selection": "Lựa chọn múi giờ"
+    },
+    "range-content": {
+      "apply-button": "Áp dụng khoảng thời gian",
+      "default-error": "Nhập ngày ({{dateExample}}) hoặc thời gian tương đối ({{relativeTimeExample1}}, {{relativeTimeExample2}})",
+      "fiscal-year": "Năm tài chính: {{from}} - {{to}}",
+      "from-input": "Từ",
+      "open-input-calendar": "Mở lịch",
+      "range-error": "Ngày \"Từ\" phải trước ngày \"Đến\"",
+      "to-input": "Đến"
+    },
+    "range-picker": {
+      "backwards-time-aria-label": "Lùi khoảng thời gian",
+      "current-time-selected": "Khoảng thời gian đã chọn: {{currentTimeRange}}",
+      "dialog-label": "Bộ chọn khoảng thời gian",
+      "forwards-time-aria-label": "Tiến khoảng thời gian",
+      "to": "đến",
+      "zoom-out-button": "Thu nhỏ khoảng thời gian",
+      "zoom-out-tooltip-new": "Thu nhỏ khoảng thời gian <br/> t -"
+    },
+    "time-range": {
+      "aria-role": "Lựa chọn khoảng thời gian",
+      "default-title": "Khoảng thời gian"
+    },
+    "zone": {
+      "select-aria-label": "Bộ chọn múi giờ",
+      "select-search-input": "Nhập để tìm (thành phố, chữ viết tắt)"
+    }
+  },
+  "timeseries": {
+    "category-axis": "Trục",
+    "config": {
+      "get-graph-field-config": {
+        "aria-label-bar-width-factor": "Hệ số chiều rộng cột",
+        "aria-label-fill-opacity": "Độ đậm màu tô",
+        "aria-label-line-width": "Độ dày đường",
+        "aria-label-point-size": "Kích thước điểm",
+        "category-graph-styles": "Kiểu biểu đồ",
+        "category-thresholds": "Ngưỡng",
+        "name-bar-alignment": "Căn cột",
+        "name-bar-width-factor": "Hệ số chiều rộng cột",
+        "name-connect-nulls": "Nối qua giá trị null",
+        "name-disconnect-values": "Ngắt nối các giá trị",
+        "name-fill-below-to": "Tô vùng phía dưới đến",
+        "name-fill-opacity": "Độ đậm màu tô",
+        "name-gradient-mode": "Chế độ chuyển sắc",
+        "name-line-interpolation": "Nội suy đường",
+        "name-line-style": "Kiểu đường",
+        "name-line-width": "Độ dày đường",
+        "name-point-size": "Kích thước điểm",
+        "name-show-points": "Hiện điểm",
+        "name-show-thresholds": "Hiện ngưỡng",
+        "name-show-values": "Hiện giá trị",
+        "name-style": "Kiểu",
+        "name-transform": "Biến đổi",
+        "transform-options": {
+          "description-constant": "Giá trị đầu tiên sẽ hiển thị thành đường hằng số",
+          "description-style": "Đổi dấu kết quả thành giá trị âm trên trục y",
+          "label-constant": "Hằng số",
+          "label-style": "Y âm"
+        }
+      }
+    },
+    "insert-nulls-editor": {
+      "disconnect-options": {
+        "label-never": "Không bao giờ",
+        "label-threshold": "Ngưỡng"
+      }
+    },
+    "legend": {
+      "category": "Chú giải",
+      "description-faceted-filter": "Bật bộ lọc để hiển thị chuỗi theo nhãn hoặc tên",
+      "name-faceted-filter": "Hiển thị chuỗi"
+    },
+    "line-style-editor": {
+      "description-dash-pattern": "Các độ dài cách nhau bằng dấu phẩy hoặc khoảng trắng. Ví dụ: 10, 20",
+      "label-dash-pattern": "Mẫu nét đứt",
+      "line-fill-options": {
+        "label-accessible": "Dễ tiếp cận",
+        "label-dash": "Nét đứt",
+        "label-dots": "Nét chấm",
+        "label-solid": "Nét liền"
+      },
+      "title-the-input-expects-a-segment-list": "Hãy nhập danh sách các đoạn",
+      "tooltip-help": "Trợ giúp"
+    },
+    "name-time-zone": "Múi giờ",
+    "nulls-threshold-input": {
+      "placeholder-never": "Không bao giờ"
+    },
+    "outside-range-plugin": {
+      "data-outside-time-range": "Dữ liệu ngoài khoảng thời gian",
+      "zoom-to-data": "Thu phóng đến dữ liệu"
+    },
+    "presets": {
+      "multi-many-points": "Đường kèm điểm",
+      "multi-many-points-stacked": "Đường xếp chồng",
+      "multi-many-points-stacked-pct": "Xếp chồng 100%",
+      "multi-points": "Đường kèm điểm",
+      "multi-stacked-bars": "Cột xếp chồng",
+      "multi-stacked-points": "Đường xếp chồng",
+      "single-bars": "Cột",
+      "single-bars-scheme": "Bảng màu cột",
+      "single-dashed-threshold": "Ngưỡng nét đứt",
+      "single-few-points": "Một vùng tô",
+      "single-many-points-fill": "Tô dưới đường",
+      "single-many-points-hue": "Sắc màu đường",
+      "single-many-points-scheme": "Bảng màu đường",
+      "single-many-points-threshold-scheme": "Bảng màu ngưỡng",
+      "single-smooth-scheme": "Đường cong theo bảng màu",
+      "single-step-fill": "Tô vùng bậc thang"
+    },
+    "span-nulls-editor": {
+      "gaps-options": {
+        "label-always": "Luôn luôn",
+        "label-never": "Không bao giờ",
+        "label-threshold": "Ngưỡng"
+      }
+    },
+    "suggestions": {
+      "area": "Biểu đồ miền",
+      "area-stacked": "Biểu đồ vùng - xếp chồng",
+      "area-stacked-percentage": "Biểu đồ vùng - xếp chồng theo phần trăm",
+      "bar": "Biểu đồ cột",
+      "bar-stacked": "Biểu đồ cột - xếp chồng",
+      "bar-stacked-percent": "Biểu đồ cột - xếp chồng theo phần trăm",
+      "line": "Biểu đồ đường"
+    },
+    "time-series-panel": {
+      "null-time-value": "Truy vấn trả về trường thời gian có giá trị null; hãy loại bỏ các dòng có dấu thời gian trống",
+      "null-time-value-query": "Truy vấn {{refId}} trả về trường thời gian có giá trị null; hãy loại bỏ các dòng có dấu thời gian trống"
+    },
+    "timezones-editor": {
+      "tooltip-add-timezone": "Thêm múi giờ",
+      "tooltip-remove-timezone": "Xóa múi giờ"
+    }
+  }
+}

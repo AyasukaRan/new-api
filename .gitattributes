@@ -41,3 +41,8 @@ electron/** linguist-vendored
 
 # TanStack Router regenerates this manifest from the route source files.
 web/src/routeTree.gen.ts linguist-generated
+
+# Retained Grafana source is verified byte-for-byte against its upstream lock,
+# including SVG and license files on Windows checkouts.
+experiments/grafana-dashboard/vendor/** -text linguist-vendored
+experiments/grafana-dashboard/patches/** text eol=lf

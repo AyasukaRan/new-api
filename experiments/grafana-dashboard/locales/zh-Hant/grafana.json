@@ -1,0 +1,1748 @@
+{
+  "clipboard-button": {
+    "inline-toast": {
+      "success": "已複製"
+    }
+  },
+  "combobox": {
+    "async": {
+      "error": "載入選項時發生錯誤。"
+    },
+    "clear": {
+      "title": "清除值"
+    },
+    "custom-value": {
+      "description": "使用自訂值"
+    },
+    "options": {
+      "loading": "正在載入選項…",
+      "no-found": "沒有找到選項。"
+    }
+  },
+  "dashboard": {
+    "dynamic-config-value-editor": {
+      "render-label": {
+        "tooltip-remove-property": "移除屬性"
+      }
+    },
+    "edit-actions": {
+      "panel-background": "面板背景變更",
+      "panel-description": "面板描述變更",
+      "panel-edit": "面板變更",
+      "panel-preset": "套用面板預設值",
+      "panel-title": "面板標題變更"
+    },
+    "get-field-override-categories": {
+      "body-matcher-no-editor": "此覆寫已啟用，但此比對器類型僅能在儀表板 JSON 中編輯。",
+      "body-unknown-matcher": "此覆寫不起作用。將其移除，或在儀表板 JSON 中更正比對器 ID。",
+      "label-add-field-override": "新增欄位覆寫",
+      "label-add-override-property": "新增覆寫屬性",
+      "override-name": "覆寫 {{overrideNum}}",
+      "title": {
+        "add-button": "增加按鈕"
+      },
+      "title-matcher-no-editor": "比對器「{{matcherName}}」沒有視覺編輯器",
+      "title-unknown-matcher": "未知的比對器類型「{{matcherId}}」"
+    },
+    "options-pane-category": {
+      "aria-label-collapse": "收闔 {{title}} 類別",
+      "aria-label-expand": "展開 {{title}} 類別"
+    },
+    "options-pane-options": {
+      "title-matched_other": "匹配的 {{count}}/{{totalCount}} 個選項"
+    },
+    "override-category-title": {
+      "aria-label-remove-override": "移除覆寫",
+      "tooltip-remove-override": "移除覆寫"
+    },
+    "panel-edit": {
+      "only-overrides-button-tooltip": "僅顯示覆寫",
+      "placeholder-search-options": "搜尋選項",
+      "visualization-button-tooltip": "搜尋選項"
+    },
+    "viz-panel": {
+      "options": {
+        "description": "描述",
+        "description-as-subtitle": "使用為副標題"
+      }
+    }
+  },
+  "dashboard-scene": {
+    "get-panel-frame-options": {
+      "descriptor": {
+        "title": {
+          "panel-options": "面板選項"
+        }
+      },
+      "title": {
+        "description": "說明",
+        "panel-styles": "面板樣式",
+        "title": "標題",
+        "transparent-background": "透明背景"
+      }
+    },
+    "panel-editor": {
+      "text": {
+        "edit-panel": "編輯面板"
+      }
+    },
+    "panel-editor-renderer": {
+      "aria-label-open-options-pane": "開啟選項窗格",
+      "tooltip-open-options-pane": "開啟選項窗格"
+    },
+    "panel-styles": {
+      "threshold-badge-tooltip": "此預設值將修改臨界值",
+      "title": "面板樣式"
+    },
+    "panel-viz-type-picker": {
+      "button": {
+        "close": "返回"
+      },
+      "placeholder-search-for": "搜尋…",
+      "radio-options": {
+        "label": {
+          "all-visualizations": "所有視覺化呈現"
+        }
+      },
+      "title-close": "關閉"
+    },
+    "visualization-button": {
+      "aria-label-change-visualization": "變更視覺效果",
+      "text": "變更"
+    },
+    "viz-and-data-pane": {
+      "aria-label-open-query-pane": "開啟查詢窗格",
+      "tooltip-open-query-pane": "開啟查詢窗格"
+    }
+  },
+  "dimensions": {
+    "threshold-editor": {
+      "tooltip-remove-threshold": "移除閾值 {{thresholdNumber}}"
+    },
+    "thresholds-editor": {
+      "add-threshold": "新增閾值",
+      "aria-label-threshold": "閾值 {{thresholdNumber}}",
+      "description-percentage-means-thresholds-relative": "百分比表示相對於最小值和最大值的閾值",
+      "modes": {
+        "description": {
+          "threshold-based-percent-between-minmax": "根據最小/最大值之間的百分比選擇臨界值",
+          "thresholds-based-absolute-values": "根據絕對值選擇臨界值"
+        },
+        "label": {
+          "absolute": "絕對值",
+          "percentage": "百分比"
+        }
+      },
+      "thresholds-mode": "閾值模式",
+      "value-base": "基數"
+    },
+    "value-mapping-edit-row": {
+      "drag-handle-label": "重新排序值對應列",
+      "duplicate-value-mapping-aria-label-duplicate-value-mapping": "複製值對應",
+      "duplicate-value-mapping-tooltip-duplicate": "重複",
+      "placeholder-exact-value-to-match": "要匹配的確切值",
+      "placeholder-from": "自",
+      "placeholder-optional-display-text": "可選的顯示文字",
+      "placeholder-regular-expression": "規則表達式",
+      "placeholder-to": "至",
+      "remove-value-mapping-aria-label-delete-value-mapping": "刪除值對應",
+      "remove-value-mapping-tooltip-delete": "刪除",
+      "set-color": "設定顏色",
+      "special-match-options": {
+        "description": {
+          "boolean-false-values": "布林假值",
+          "boolean-true-values": "布林真值",
+          "empty-string": "空字串",
+          "matches-against-number-na-n-not-a-number": "與 Number.NaN（非數字）進行比對",
+          "matches-null-and-undefined-values": "匹配空值和未定義值",
+          "matches-null-undefined-and-na-n": "匹配空值、未定義值和 NaN"
+        },
+        "label": {
+          "empty": "空"
+        }
+      },
+      "tooltip-remove-color": "移除顏色"
+    },
+    "value-mappings-editor": {
+      "add-value-mappings": "新增值對應",
+      "edit-value-mappings": "編輯值對應",
+      "title-value-mappings": "值對應"
+    },
+    "value-mappings-editor-modal": {
+      "cancel": "取消",
+      "color": "顏色",
+      "condition": "條件",
+      "display-text": "顯示文字",
+      "icon": "圖示",
+      "label-add-a-new-mapping": "新增對應",
+      "mapping-types": {
+        "description": {
+          "match-a-numerical-range-of-values": "匹配數值範圍",
+          "match-a-regular-expression-with-replacement": "使用替換匹配正則表達式",
+          "match-a-specific-text-value": "匹配特定文字值",
+          "match-boolean-empty-values": "匹配空值、NaN、布林值和空值"
+        },
+        "label": {
+          "range": "範圍",
+          "regex": "Regex",
+          "special": "特殊",
+          "value": "數值"
+        }
+      },
+      "update": "更新"
+    }
+  },
+  "grafana-data": {
+    "datetime": {
+      "rangeutils": {
+        "fewSecondsFuture": "幾秒後",
+        "fewSecondsPast": "幾秒前",
+        "getBaseRangeOptions": {
+          "dayBeforeYesterday": "前天",
+          "previousFiscalQuarter": "上一個會計季度",
+          "previousFiscalYear": "上一個會計年度",
+          "previousMonth": "上個月",
+          "previousWeek": "上一週",
+          "previousYear": "上一年",
+          "thisDayLastWeek": "上週的這一天",
+          "thisFiscalQuarter": "本會計季度",
+          "thisFiscalQuarterSoFar": "本會計季度迄今",
+          "thisFiscalYear": "本會計年度",
+          "thisFiscalYearSoFar": "本會計年度迄今",
+          "thisMonth": "本月",
+          "thisMonthSoFar": "本月迄今",
+          "thisWeek": "本週",
+          "thisWeekSoFar": "本週迄今",
+          "thisYear": "今年",
+          "thisYearSoFar": "今年迄今",
+          "today": "今天",
+          "todaySoFar": "今天迄今",
+          "yesterday": "昨天"
+        },
+        "lastNDays_other": "過去 {{count}} 天",
+        "lastNHours_other": "過去 {{count}} 小時",
+        "lastNMinutes_other": "過去 {{count}} 分鐘",
+        "lastNMonths_other": "過去 {{count}} 個月",
+        "lastNYears_other": "過去 {{count}} 年",
+        "nextNDays_other": "接下來 {{count}} 天",
+        "nextNHours_other": "接下來 {{count}} 小時",
+        "nextNMinutes_other": "接下來 {{count}} 分鐘",
+        "nextNMonths_other": "接下來 {{count}} 個月",
+        "nextNYears_other": "接下來 {{count}} 年"
+      }
+    },
+    "field": {
+      "fieldColor": {
+        "accessibleGroup": "可存取",
+        "experimentalGroup": "實驗性",
+        "otherGroup": "其他"
+      }
+    },
+    "valueFormats": {
+      "categories": {
+        "acceleration": {
+          "formats": {
+            "name-feet-sec": "英尺/秒²",
+            "name-g-unit": "G 單元",
+            "name-meters-sec": "公尺/秒²"
+          },
+          "name": "加速"
+        },
+        "angle": {
+          "formats": {
+            "name-arc-minutes": "角分",
+            "name-arc-seconds": "角秒",
+            "name-degrees": "度 (°)",
+            "name-gradian": "異分度",
+            "name-radians": "弧度"
+          },
+          "name": "角度"
+        },
+        "area": {
+          "formats": {
+            "name-acres": "英畝 (ac)",
+            "name-hectares": "公頃 (ha)",
+            "name-square-feet": "平方英尺 (ft²)",
+            "name-square-meters": "平方公尺 (m²)",
+            "name-square-miles": "平方英里 (mi²)"
+          },
+          "name": "面積"
+        },
+        "boolean": {
+          "formats": {
+            "name-on-off": "開啟 / 關閉",
+            "name-true-false": "啟用 / 關閉",
+            "name-yes-no": "是／否"
+          },
+          "name": "布林值"
+        },
+        "computation": {
+          "formats": {
+            "name-eflops": "EFLOP/s",
+            "name-flops": "FLOP/s",
+            "name-gflops": "GFLOP/s",
+            "name-mflops": "MFLOP/s",
+            "name-pflops": "PFLOP/s",
+            "name-tflops": "TFLOP/s",
+            "name-yflops": "YFLOP/s",
+            "name-zflops": "ZFLOP/s"
+          },
+          "name": "計算"
+        },
+        "concentration": {
+          "formats": {
+            "name-g-m3": "克每立方公尺 (g/m³)",
+            "name-g-nm3": "克每標準立方公尺 (g/Nm³)",
+            "name-mg-dl": "毫克每分升 (mg/dL)",
+            "name-mg-m3": "毫克每立方公尺 (mg/m³)",
+            "name-mg-nm3": "毫克每標準立方公尺 (mg/Nm³)",
+            "name-mmol-l": "毫摩爾每升 (mmol/L)",
+            "name-ng-m3": "奈克每立方公尺 (ng/m³)",
+            "name-ng-nm3": "奈克每標準立方公尺 (ng/Nm³)",
+            "name-ppb": "十億分率 (ppb)",
+            "name-ppm": "百萬分率 (ppm)",
+            "name-ug-m3": "微克每立方公尺 (μg/m³)",
+            "name-ug-nm3": "微克每標準立方公尺 (μg/Nm³)"
+          },
+          "name": "濃度"
+        },
+        "currency": {
+          "formats": {
+            "name-bgn": "保加利亞列弗 (BGN)",
+            "name-brl": "雷亞爾 (R$)",
+            "name-btc": "比特幣 (฿)",
+            "name-chf": "瑞士法郎 (CHF)",
+            "name-czk": "捷克克朗 (CZK)",
+            "name-dkk": "丹麥克朗 (kr)",
+            "name-eur": "歐元 (€)",
+            "name-gbp": "英鎊 (£)",
+            "name-idr": "印尼盧比 (Rp)",
+            "name-ils": "以色列新錫克爾 (₪)",
+            "name-inr": "印度盧比 (₹)",
+            "name-isk": "冰島克朗 (kr)",
+            "name-jpy": "日元 (¥)",
+            "name-krw": "韓元 (₩)",
+            "name-mbtc": "千分比特幣 (฿)",
+            "name-myr": "馬來西亞林吉特 (RM)",
+            "name-nok": "挪威克朗 (kr)",
+            "name-php": "菲律賓比索 (PHP)",
+            "name-pln": "波蘭茲羅提 (PLN)",
+            "name-pyg": "巴拉圭瓜拉尼 (₲)",
+            "name-rub": "盧布 (₽)",
+            "name-sek": "瑞典克朗 (kr)",
+            "name-try": "新土耳其里拉 (₺)",
+            "name-uah": "烏克蘭格里夫納 (₴)",
+            "name-ubtc": "百萬分比特幣 (฿)",
+            "name-usd": "美元 ($)",
+            "name-uyu": "烏拉圭比索 (UYU)",
+            "name-vnd": "越南盾 (VND)",
+            "name-xpf": "太平洋法郎 (XPF)",
+            "name-zar": "南非蘭特 (R)"
+          },
+          "name": "貨幣"
+        },
+        "data": {
+          "formats": {
+            "name-bits-iec": "位元 (IEC)",
+            "name-bits-si": "位元 (SI)",
+            "name-bytes-iec": "位元組 (IEC)",
+            "name-bytes-si": "位元組 (SI)",
+            "name-gibibytes": "吉比位元組",
+            "name-gigabytes": "吉位元組",
+            "name-kibibytes": "千二進位元組",
+            "name-kilobytes": "千位元組",
+            "name-mebibytes": "兆位元組",
+            "name-megabytes": "百萬位元組",
+            "name-pebibytes": "千兆位元組",
+            "name-petabytes": "拍位元組",
+            "name-tebibytes": "兆二進位元組",
+            "name-terabytes": "兆位元組"
+          },
+          "name": "資料"
+        },
+        "data-rate": {
+          "formats": {
+            "name-bits-sec-iec": "位元/秒 (IEC)",
+            "name-bits-sec-si": "位元/秒 (SI)",
+            "name-bytes-sec-iec": "位元組/秒 (IEC)",
+            "name-bytes-sec-si": "位元組/秒 (SI)",
+            "name-gibibits-sec": "吉比位元/秒",
+            "name-gibibytes-sec": "吉比位元組/秒",
+            "name-gigabits-sec": "吉位元/秒",
+            "name-gigabytes-sec": "吉位元組/秒",
+            "name-kibibits-sec": "千位元/秒",
+            "name-kibibytes-sec": "千二進位元組/秒",
+            "name-kilobits-sec": "千位元/秒",
+            "name-kilobytes-sec": "千位元組/秒",
+            "name-mebibits-sec": "兆二進位元/秒",
+            "name-mebibytes-sec": "兆位元組/秒",
+            "name-megabits-sec": "百萬位元/秒",
+            "name-megabytes-sec": "百萬位元組/秒",
+            "name-packets-sec": "封包數/秒",
+            "name-pebibits-sec": "千兆位元/秒",
+            "name-pebibytes-sec": "千兆位元組/秒",
+            "name-petabits-sec": "千兆位元/秒",
+            "name-petabytes-sec": "千兆位元組/秒",
+            "name-tebibits-sec": "千兆位元/秒",
+            "name-tebibytes-sec": "兆二進位元組/秒",
+            "name-terabits-sec": "兆位元/秒",
+            "name-terabytes-sec": "兆位元組/秒"
+          },
+          "name": "資料速率"
+        },
+        "date-time": {
+          "formats": {
+            "name-datetime-default": "日期時間預設值",
+            "name-datetime-iso": "ISO 標準日期時間",
+            "name-datetime-iso-no-date": "ISO 標準日期時間（如果是今天，則無日期）",
+            "name-datetime-local": "當地日期時間",
+            "name-datetime-local-no-date": "當地日期時間（如果是今天，則無日期）",
+            "name-datetime-us": "美國日期時間",
+            "name-datetime-us-no-date": "美國日期時間（如果是今天，則無日期）",
+            "name-from-now": "現在起"
+          },
+          "name": "日期與時間"
+        },
+        "energy": {
+          "formats": {
+            "name-ampere": "安培 (A)",
+            "name-ampere-hour": "安培時 (Ah)",
+            "name-decibel-milliwatt": "分貝毫瓦 (dBm)",
+            "name-electron-volt": "電子伏特 (eV)",
+            "name-farad": "法拉 (F)",
+            "name-femtofarad": "飛法拉 (fF)",
+            "name-gigawatt": "吉瓦 (GW)",
+            "name-henry": "亨利 (H)",
+            "name-joule": "焦耳 (J)",
+            "name-kiloampere": "千安培 (kA)",
+            "name-kiloampere-hour": "千安培-小時 (kAh)",
+            "name-kiloohm": "千歐姆 (kΩ)",
+            "name-kilovolt": "千伏特 (kV)",
+            "name-kilovolt-ampere": "千伏安 (kVA)",
+            "name-kilovolt-ampere-reactive": "千伏安無功 (kVAr)",
+            "name-kilowatt": "千瓦 (kW)",
+            "name-kilowatt-hour": "千瓦時 (kWh)",
+            "name-kilowatt-min": "千瓦分鐘 (kWm)",
+            "name-lumens": "流明 (Lm)",
+            "name-megaohm": "兆歐姆 (MΩ)",
+            "name-megawatt": "兆瓦 (MW)",
+            "name-megawatt-hour": "兆瓦時 (MWh)",
+            "name-microfarad": "微法拉 (µF)",
+            "name-microhenry": "微亨利 (µH)",
+            "name-milliampere": "毫安培 (mA)",
+            "name-milliampere-hour": "毫安時 (mAh)",
+            "name-millihenry": "毫亨利 (mH)",
+            "name-milliohm": "毫歐姆 (mΩ)",
+            "name-millivolt": "毫伏特 (mV)",
+            "name-milliwatt": "毫瓦特 (mW)",
+            "name-nanofarad": "奈法拉 (nF)",
+            "name-ohm": "歐姆 (Ω)",
+            "name-picofarad": "皮法拉德 (pF)",
+            "name-volt": "伏特 (V)",
+            "name-volt-ampere": "伏安 (VA)",
+            "name-volt-ampere-reactive": "伏安無功 (VAr)",
+            "name-watt": "瓦特 (W)",
+            "name-watt-hour": "瓦特時 (Wh)",
+            "name-watt-hour-per-kg": "瓦特時每公斤 (Wh/kg)",
+            "name-watt-square-meter": "瓦每平方公尺 (W/m²)"
+          },
+          "name": "能量"
+        },
+        "flow": {
+          "formats": {
+            "name-cubic-feet-min": "立方英尺/分鐘 (cfm)",
+            "name-cubic-feet-sec": "立方英尺/秒 (cfs)",
+            "name-cubic-meters-sec": "立方公尺/秒 (cms)",
+            "name-gallons-min": "加侖/分鐘 (gpm)",
+            "name-litre-hour": "公升/小時",
+            "name-litre-min": "公升/分鐘 (L/min)",
+            "name-lux": "勒克斯 (lx)",
+            "name-millilitre-min": "毫升/分鐘 (mL/min)"
+          },
+          "name": "流量"
+        },
+        "force": {
+          "formats": {
+            "name-kilonewton-meters": "千牛頓米 (kNm)",
+            "name-kilonewtons": "千牛頓 (kN)",
+            "name-newton-meters": "牛頓-公尺 (Nm)",
+            "name-newtons": "牛頓 (N)"
+          },
+          "name": "力"
+        },
+        "hash-rate": {
+          "formats": {
+            "name-exahashes-sec": "艾位元組/秒",
+            "name-gigahashes-sec": "吉位元組/秒",
+            "name-hashes-sec": "哈希次數/秒",
+            "name-kilohashes-sec": "千位元組/秒",
+            "name-megahashes-sec": "百萬哈希/秒",
+            "name-petahashes-sec": "千兆位元組/秒",
+            "name-terahashes-sec": "兆哈希/秒"
+          },
+          "name": "哈希率"
+        },
+        "length": {
+          "formats": {
+            "name-centimeter": "公分 (cm)",
+            "name-feet": "英尺 (ft)",
+            "name-inch": "英吋 (in)",
+            "name-kilometer": "公里 (km)",
+            "name-meter": "公尺 (m)",
+            "name-mile": "英里 (mi)",
+            "name-millimeter": "公釐 (mm)"
+          },
+          "name": "長度"
+        },
+        "mass": {
+          "formats": {
+            "name-gram": "克 (g)",
+            "name-kilogram": "公斤 (kg)",
+            "name-metric-ton": "公噸 (t)",
+            "name-milligram": "毫克 (mg)",
+            "name-pound": "磅 (lb)"
+          },
+          "name": "質量"
+        },
+        "misc": {
+          "formats": {
+            "name-candala": "坎德拉 (cd)",
+            "name-decibel": "分貝",
+            "name-hexadecimal": "十六進位",
+            "name-hexadecimal-0x": "十六進位 (0x)",
+            "name-humidity": "濕度 (%H)",
+            "name-locale": "地區格式",
+            "name-number": "次數",
+            "name-ordinal": "序數（第 1、第 2、第 3）",
+            "name-percent-1": "百分比 (0.0-1.0)",
+            "name-percent-100": "百分比 (0-100)",
+            "name-pixels": "像素",
+            "name-scientific": "科學記號標記法",
+            "name-short": "短格式",
+            "name-si-short": "SI 短格式",
+            "name-string": "字串"
+          },
+          "name": "其他項目"
+        },
+        "pressure": {
+          "formats": {
+            "name-bars": "長條",
+            "name-hectopascals": "百帕斯卡",
+            "name-inches-mercury": "英吋汞柱",
+            "name-kilobars": "千巴",
+            "name-kilopascals": "千帕斯卡",
+            "name-millibars": "毫巴",
+            "name-pascals": "帕斯卡",
+            "name-psi": "磅力每平方英吋"
+          },
+          "name": "壓力"
+        },
+        "radiation": {
+          "formats": {
+            "name-becquerel": "貝克勒爾 (Bq)",
+            "name-curie": "居里 (Ci)",
+            "name-exposure": "暴露量 (C/kg)",
+            "name-gray": "灰度 (Gy)",
+            "name-microsievert": "微西弗特 (µSv)",
+            "name-microsievert-hour": "微西弗特/小時 (µSv/h)",
+            "name-millisievert": "毫西弗特 (mSv)",
+            "name-millisievert-hour": "毫西弗特/小時 (mSv/h)",
+            "name-rad": "弳度",
+            "name-rem": "人體輻射當量",
+            "name-roentgen": "倫琴 (R)",
+            "name-sievert": "希沃特 (Sv)",
+            "name-sievert-hour": "希沃特/小時 (Sv/h)"
+          },
+          "name": "輻射"
+        },
+        "rotational-speed": {
+          "formats": {
+            "name-degrees-sec": "每秒度數 (°/s)",
+            "name-gigahertz": "千兆赫 (GHz)",
+            "name-hertz": "赫茲 (Hz)",
+            "name-kilohertz": "千赫茲 (kHz)",
+            "name-megahertz": "兆赫茲 (MHz)",
+            "name-radians-sec": "每秒弧度 (rad/s)",
+            "name-rpm": "每分鐘轉數 (rpm)"
+          },
+          "name": "轉速"
+        },
+        "temperature": {
+          "formats": {
+            "name-celsius": "攝氏度 (°C)",
+            "name-fahrenheit": "華氏度 (°F)",
+            "name-kelvin": "開爾文 (K)"
+          },
+          "name": "溫度"
+        },
+        "throughput": {
+          "formats": {
+            "name-counts-min": "次數/分鐘 (cpm)",
+            "name-counts-sec": "次數/秒 (cps)",
+            "name-events-min": "事件/分鐘 (epm)",
+            "name-events-sec": "事件/秒 (eps)",
+            "name-io-ops-sec": "I/O 操作/秒 (iops)",
+            "name-messages-min": "訊息/分鐘 (mpm)",
+            "name-messages-sec": "訊息/秒 (mps)",
+            "name-ops-min": "操作/分鐘 (opm)",
+            "name-ops-sec": "操作/秒 (ops)",
+            "name-reads-min": "讀取/分鐘 (rpm)",
+            "name-reads-sec": "讀取/秒 (rps)",
+            "name-records-min": "記錄/分鐘 (rpm)",
+            "name-records-sec": "記錄/秒 (rps)",
+            "name-requests-min": "請求/分鐘 (rpm)",
+            "name-requests-sec": "請求/秒 (rps)",
+            "name-rows-min": "列/分鐘 (rpm)",
+            "name-rows-sec": "列/秒 (rps)",
+            "name-writes-min": "寫入/分鐘 (wpm)",
+            "name-writes-sec": "寫入/秒 (wps)"
+          },
+          "name": "輸送量"
+        },
+        "time": {
+          "formats": {
+            "name-clock-ms": "時鐘時間 (ms)",
+            "name-clock-s": "時鐘時間 (s)",
+            "name-days": "天 (d)",
+            "name-duration-dhms": "持續時間 (d hh:mm:ss)",
+            "name-duration-hms": "持續時間 (hh:mm:ss)",
+            "name-duration-ms": "持續時間 (ms)",
+            "name-duration-s": "持續時間 (s)",
+            "name-hertz": "赫茲 (1/s)",
+            "name-hours": "小時 (h)",
+            "name-microseconds": "微秒 (µs)",
+            "name-milliseconds": "毫秒 (ms)",
+            "name-minutes": "分鐘 (m)",
+            "name-nanoseconds": "奈秒 (ns)",
+            "name-seconds": "秒 (s)",
+            "name-timeticks": "時間刻度 (s/100)"
+          },
+          "name": "時間"
+        },
+        "velocity": {
+          "formats": {
+            "name-kilometers-hour": "公里/小時 (km/h)",
+            "name-knot": "節 (kn)",
+            "name-meters-second": "公尺/秒 (m/s)",
+            "name-miles-hour": "英里/小時 (mph)"
+          },
+          "name": "速度"
+        },
+        "volume": {
+          "formats": {
+            "name-cubic-decimeter": "立方分公尺",
+            "name-cubic-meter": "立方公尺",
+            "name-gallons": "加侖",
+            "name-litre": "升 (L)",
+            "name-millilitre": "毫升 (mL)",
+            "name-normal-cubic-meter": "標準立方公尺"
+          },
+          "name": "量"
+        }
+      },
+      "ordinal-suffix_ordinal_other": ""
+    }
+  },
+  "grafana-scenes": {
+    "components": {
+      "adhoc-filter-pill": {
+        "all-values": "全部",
+        "edit-filter-with-key": "使用鍵 {{keyLabel}} 編輯篩選條件",
+        "managed-filter": "{{origin}} 受管理的篩選條件",
+        "non-applicable": "篩選條件不適用",
+        "remove-filter-with-key": "使用鍵 {{keyLabel}} 移除篩選條件"
+      },
+      "adhoc-filters-combobox": {
+        "all-values": "全部",
+        "remove-filter-value": "移除篩選條件值 - {{itemLabel}}",
+        "use-custom-value": "使用自訂值：{{itemLabel}}"
+      },
+      "base-pill": {
+        "remove": "移除{{label}}"
+      },
+      "drilldown-recommendations": {
+        "recent": "最近",
+        "recent-empty": "沒有最近的值",
+        "recommended": "建議",
+        "recommended-empty": "沒有建議值",
+        "tooltip": "顯示建議"
+      },
+      "group-by-pill": {
+        "applied-by-default": "在此儀表板中預設套用。如果編輯，它會轉移到其他儀表板。",
+        "group-by-key": "分組依據：{{keyLabel}}",
+        "remove-group-by-key": "移除分組依據「{{keyLabel}}」"
+      },
+      "layout": {
+        "grid": {
+          "scene-grid-layout": {
+            "move-panel": "移動面板",
+            "resize-panel": "調整面板大小"
+          }
+        }
+      },
+      "scene-grid-row": {
+        "collapse-row": "收合包含標題「{{title}}」的列",
+        "expand-row": "展開包含標題「{{title}}」的列"
+      },
+      "time-picker": {
+        "move-backward-tooltip": "將「{{moveBackwardDuration}}」往後移動",
+        "move-forward-tooltip": "將「{{moveForwardDuration}}」向前移動"
+      },
+      "viz-panel": {
+        "title": {
+          "title": "標題"
+        }
+      },
+      "viz-panel-renderer": {
+        "loading-plugin-panel": "正在載入外掛程式面板…",
+        "outdated-plugin-error": "發生未預期的錯誤。將「{{pluginName}}」外掛程式更新到最新版本可能會解決此問題。",
+        "panel-plugin-has-no-panel-component": "面板外掛程式沒有面板元件"
+      },
+      "viz-panel-series-limit": {
+        "content-rendering-series-single-panel-impact-performance": "在單個面板中呈現太多序列可能會影響效能，並使資料更難讀取。",
+        "warning-message": "僅顯示 {{seriesLimit}} 個序列"
+      }
+    },
+    "utils": {
+      "controls-label": {
+        "tooltip-remove": "移除"
+      },
+      "loading-indicator": {
+        "content-cancel-query": "取消查詢"
+      }
+    },
+    "variables": {
+      "ad-hoc-combobox": {
+        "aria-label-edit-filter-operator": "編輯篩選條件運算子"
+      },
+      "ad-hoc-filter-builder": {
+        "aria-label-add-filter": "新增篩選條件",
+        "title-add-filter": "新增篩選條件"
+      },
+      "ad-hoc-filter-renderer": {
+        "aria-label-remove-filter": "移除篩選條件",
+        "key-select": {
+          "placeholder-select-label": "選擇標籤"
+        },
+        "label-select-label": "選擇標籤",
+        "title-remove-filter": "移除篩選條件",
+        "value-select": {
+          "placeholder-select-value": "選擇值"
+        }
+      },
+      "adhoc-filters-combobox-renderer": {
+        "clear-all": "全部清除",
+        "collapse": "收起",
+        "collapse-filters": "收起篩選條件",
+        "expand-filters": "展開篩選條件",
+        "group-by-label": "分組依據：",
+        "restore-default-group-by": "還原此儀表板設定的分組依據。",
+        "show-more-filters_other": "顯示另外 {{count}} 個篩選條件",
+        "show-more-group-by_other": "顯示另外 {{count}} 個分組依據鍵"
+      },
+      "default-group-by-custom-indicator-container": {
+        "aria-label-clear": "清除",
+        "tooltip": "在此儀表板中預設套用。如果編輯，它會轉移到其他儀表板。",
+        "tooltip-restore-groupby-set-by-this-dashboard": "還原此儀表板設定的分組依據。"
+      },
+      "expression-hint-placeholder": {
+        "press-enter-to-apply": "按 Enter 鍵套用"
+      },
+      "format-registry": {
+        "formats": {
+          "description": {
+            "commaseparated-values": "逗點分隔的值",
+            "double-quoted-values": "帶雙引號的值",
+            "format-date-in-different-ways": "以不同方式格式化日期",
+            "format-multivalued-variables-using-syntax-example": "使用 glob 語法格式化多值變數，例如 {value1,value2}",
+            "html-escaping-of-values": "值的 HTML 轉義",
+            "join-values-with-a-comma": "請使用逗號連接多個值",
+            "json-stringify-value": "JSON 字串化值",
+            "keep-value-as-is": "按原樣保留值",
+            "multiple-values-are-formatted-like-variablevalue": "多個值按「變數=值」的方式格式化",
+            "single-quoted-values": "帶單引號的值",
+            "useful-escaping-values-taking-syntax-characters": "對 URL 轉義值很有用，需考慮 URI 語法字元",
+            "useful-for-url-escaping-values": "對 URL 轉義值很有用",
+            "values-are-separated-by-character": "值以 | 字元分隔"
+          }
+        }
+      },
+      "group-by-variable-renderer": {
+        "aria-label-group-by-selector": "按選取器分組",
+        "placeholder-group-by-label": "按標籤分組"
+      },
+      "interval-variable": {
+        "placeholder-select-value": "選擇值"
+      },
+      "loading-options-placeholder": {
+        "loading-options": "正在載入選項…"
+      },
+      "multi-value-apply-button": {
+        "apply": "套用"
+      },
+      "no-options-placeholder": {
+        "no-options-found": "未找到選項"
+      },
+      "options-error-placeholder": {
+        "error-occurred-fetching-labels-click-retry": "擷取標籤時發生錯誤。點選以重試"
+      },
+      "variable-value-select": {
+        "all-label": "全部",
+        "placeholder-select-value": "選擇值"
+      }
+    }
+  },
+  "grafana-ui": {
+    "alert": {
+      "close-button": "關閉警報"
+    },
+    "axis-builder": {
+      "linear-threshold": {
+        "label": "線性臨界值",
+        "warning": {
+          "nan": "線性臨界值必須為數字",
+          "zero": "線性臨界值不能為零"
+        }
+      },
+      "log-base": "日誌基礎"
+    },
+    "builder": {
+      "axis": {
+        "category-axis": "軸",
+        "color-label": "色彩",
+        "color-options": {
+          "label-series": "序列",
+          "label-text": "文字"
+        },
+        "grid-line-options": {
+          "label-auto": "自動",
+          "label-off": "關閉",
+          "label-on": "開啟"
+        },
+        "name-centered-zero": "置中零",
+        "name-grid-lines": "顯示網格線",
+        "name-label": "標籤",
+        "name-placement": "放置",
+        "name-scale": "縮放",
+        "name-show-border": "顯示邊框",
+        "name-soft-max": "軟最大值",
+        "name-soft-min": "軟最小值",
+        "name-width": "寬度",
+        "placeholder-label": "可選文字",
+        "placeholder-soft-max": "查看：標準選項 > 最大",
+        "placeholder-soft-min": "查看：標準選項 > 最小",
+        "placeholder-width": "自動",
+        "scale-distribution-editor": {
+          "distribution-options": {
+            "label-linear": "線性",
+            "label-log": "對數",
+            "label-symlog": "半對數"
+          }
+        }
+      },
+      "legend": {
+        "category": "圖例",
+        "description-limit": "限制預設顯示的項目數量",
+        "description-values": "選擇要在圖例中顯示的值或計算",
+        "mode-options": {
+          "label-list": "清單",
+          "label-table": "表格"
+        },
+        "name-limit": "限制",
+        "name-mode": "模式",
+        "name-overflow": "溢流",
+        "name-placement": "放置",
+        "name-values": "值",
+        "name-visibility": "可見性",
+        "name-width": "寬度",
+        "overflow-options": {
+          "label-ellipsis": "省略",
+          "label-wrap": "斷行"
+        },
+        "placeholder-width": "自動、像素或 %（例如 220 或 35%）",
+        "placement-options": {
+          "label-bottom": "底部",
+          "label-right": "靠右"
+        }
+      },
+      "stacking": {
+        "name-stack-series": "堆疊序列"
+      },
+      "text": {
+        "category-text-size": "文字大小",
+        "name-percent-change": "百分比變化",
+        "name-title": "標題",
+        "name-value": "值",
+        "placeholder-percent-change": "自動",
+        "placeholder-title": "自動",
+        "placeholder-value": "自動"
+      },
+      "tooltip": {
+        "category": "工具提示",
+        "description-hover-proximity": "游標必須距離某個點多近（以像素為單位）才能觸發工具提示",
+        "modeOptions": {
+          "label-all": "全部",
+          "label-hidden": "隱藏",
+          "label-single": "單一"
+        },
+        "name-hide-zeros": "隱藏零",
+        "name-hover-proximity": "懸停鄰近度",
+        "name-max-height": "最大高度",
+        "name-max-width": "最大寬度",
+        "name-tooltip-mode": "工具提示模式",
+        "name-values-sort-order": "值排序順序",
+        "sortOptions": {
+          "label-ascending": "升序",
+          "label-descending": "降序",
+          "label-none": "無"
+        }
+      }
+    },
+    "cascader": {
+      "clear-button": "清空選項"
+    },
+    "color-picker": {
+      "input-label": "RGBA 值"
+    },
+    "color-picker-popover": {
+      "palette-tab": "顏色",
+      "spectrum-tab": "自訂"
+    },
+    "color-swatch": {
+      "aria-label-default": "挑選顏色",
+      "aria-label-selected-color": "{{colorLabel}} 顏色"
+    },
+    "components": {
+      "sparkline": {
+        "warning": {
+          "too-few-values": "走勢圖需要至少兩個值才能呈現。"
+        }
+      }
+    },
+    "date-time-pickers": {
+      "month-options": {
+        "label-april": "四月",
+        "label-august": "八月",
+        "label-december": "十二月",
+        "label-february": "二月",
+        "label-january": "一月",
+        "label-july": "七月",
+        "label-june": "六月",
+        "label-march": "三月",
+        "label-may": "五月",
+        "label-november": "十一月",
+        "label-october": "十月",
+        "label-september": "九月"
+      },
+      "quick-options": {
+        "day-before-yesterday": "前天",
+        "last-1-hour": "過去 1 小時",
+        "last-1-year": "過去 1 年",
+        "last-12-hours": "過去 12 小時",
+        "last-15-mins": "過去 15 分鐘",
+        "last-2-days": "過去 2 天",
+        "last-2-years": "過去 2 年",
+        "last-24-hours": "過去 24 小時",
+        "last-3-hours": "過去 3 小時",
+        "last-30-days": "過去 30 天",
+        "last-30-mins": "過去 30 分鐘",
+        "last-5-mins": "過去 5 分鐘",
+        "last-5-years": "過去 5 年",
+        "last-6-hours": "過去 6 小時",
+        "last-6-months": "過去 6 個月",
+        "last-7-days": "過去 7 天",
+        "last-90-days": "過去 90 天",
+        "previous-fiscal-quarter": "上一個會計季度",
+        "previous-fiscal-year": "上一個會計年度",
+        "previous-month": "上個月",
+        "previous-week": "上一週",
+        "previous-year": "上一年",
+        "this-day-last-week": "上週的這一天",
+        "this-fiscal-quarter": "本會計季度",
+        "this-fiscal-quarter-so-far": "本會計季度迄今",
+        "this-fiscal-year": "本會計年度",
+        "this-fiscal-year-so-far": "本會計年度迄今",
+        "this-month": "本月",
+        "this-month-so-far": "本月迄今",
+        "this-week": "本週",
+        "this-week-so-far": "本週迄今",
+        "this-year": "今年",
+        "this-year-so-far": "今年迄今",
+        "today": "今天",
+        "today-so-far": "今天迄今",
+        "yesterday": "昨天"
+      }
+    },
+    "drawer": {
+      "close": "關閉"
+    },
+    "error-boundary": {
+      "title": "發生無法預期的錯誤"
+    },
+    "field-name-by-regex-matcher": {
+      "input-placeholder": "輸入規則表達式",
+      "scope": "目標欄位"
+    },
+    "field-value-matcher": {
+      "operator-label": "比較運算子",
+      "reducer-value-label": "歸約函式值",
+      "select-field-placeholder": "選擇欄位還原程式"
+    },
+    "filter-input": {
+      "clear": "清除"
+    },
+    "matchers": {
+      "groups": {
+        "annotation": "註解",
+        "annotation-description": "此面板的註釋數列。",
+        "exemplar": "範例",
+        "exemplar-description": "此面板的追蹤範例。",
+        "nested": "巢狀",
+        "nested-description": "來自巢狀資料框架的欄位。",
+        "series": "資料框架",
+        "series-description": "來自此面板中資料框架的欄位。"
+      },
+      "labels": {
+        "base-field-name": "{{name}}（基礎欄位名稱）",
+        "not-found": "{{name}}（找不到）"
+      }
+    },
+    "matchers-ui": {
+      "description-field-name-by-regex-matcher": "為名稱符合正則運算式的欄位設定屬性",
+      "description-fields-by-query": "為來自特定查詢的欄位設定屬性",
+      "description-fields-with-name": "為特定欄位設定屬性",
+      "description-fields-with-type": "為特定類型（數字、字串、布爾值）的欄位設定屬性",
+      "description-fields-with-value": "為具有縮減條件的欄位設定屬性",
+      "field-name-picker": {
+        "placeholder": "選擇欄位"
+      },
+      "get-all-field-type-icon-options": {
+        "label-boolean": "布林值",
+        "label-enum": "列舉",
+        "label-number": "次數",
+        "label-other": "其他",
+        "label-string": "字串",
+        "label-time": "時間",
+        "label-traces": "追蹤"
+      },
+      "get-list-of-query-ref-ids": {
+        "description": "框架（{{framesCount}}）：{{framesNames}}",
+        "label": "查詢：{{refId}}",
+        "label-missing-ref-id": "查詢：（缺少 refId）"
+      },
+      "name-field-name-by-regex-matcher": "名稱與正則運算式相符的欄位",
+      "name-fields-by-query": "查詢傳回的欄位",
+      "name-fields-with-name": "具有名稱的欄位",
+      "name-fields-with-type": "具有類型的欄位",
+      "name-fields-with-value": "具有值的欄位"
+    },
+    "menu-item": {
+      "keyboard-shortcut-label": "鍵盤捷徑"
+    },
+    "modal": {
+      "close-tooltip": "關閉"
+    },
+    "monaco": {
+      "error-label": "React Monaco 編輯器無法載入",
+      "loading-placeholder": "正在載入編輯器"
+    },
+    "named-colors-palette": {
+      "text-color-swatch": "文字顏色",
+      "transparent-swatch": "透明"
+    },
+    "pagination": {
+      "next-page": "下一頁",
+      "previous-page": "上一頁"
+    },
+    "panel-chrome": {
+      "aria-label-toggle-collapse": "切換收闔面板",
+      "ariaLabel-panel-loading": "面板載入列",
+      "ariaLabel-panel-status": "面板狀態",
+      "explain-with-assistant": "使用助理進行解釋",
+      "fix-with-assistant": "使用助理進行修正",
+      "inspect": "檢測",
+      "tooltip-cancel": "取消查詢",
+      "tooltip-cancel-loading": "取消查詢",
+      "tooltip-stop-streaming": "停止串流",
+      "tooltip-streaming": "串流"
+    },
+    "panel-menu": {
+      "label": "面板「{{ title }}」功能表",
+      "title": "功能表"
+    },
+    "row-expander": {
+      "aria-label-expand": "展開列"
+    },
+    "row-expander-ng": {
+      "aria-label-collapse": "收闔列"
+    },
+    "select": {
+      "clear-value": "清除值",
+      "default-create-label": "按 Enter 鍵新增",
+      "empty-options": "沒有提供選項",
+      "menu-label": "選擇規格功能表",
+      "multi-value-remove": "移除",
+      "no-options-label": "未找到選項",
+      "placeholder": "選擇"
+    },
+    "series-color-picker-popover": {
+      "y-axis-usage": "使用右 y 軸"
+    },
+    "slider": {
+      "drag-handle-aria-label": "使用箭頭鍵變更值"
+    },
+    "spinner": {
+      "aria-label": "正在載入"
+    },
+    "stacking-builder": {
+      "group": "群組",
+      "group-tooltip": "堆疊群組的名稱"
+    },
+    "stats-picker": {
+      "placeholder": "選擇"
+    },
+    "table": {
+      "add-to-assistant": "加入助理",
+      "cell-actions": "儲存格動作",
+      "cell-filter-on": "篩選值",
+      "cell-filter-out": "篩選出值",
+      "cell-inspect-tooltip": "檢查值",
+      "cell-preview": "儲存格預覽",
+      "cell-warnings": "儲存格警告",
+      "close-column-visibility": "關閉欄位顯示面板",
+      "column-menu-filter": "篩選值",
+      "column-menu-hide": "隱藏欄位",
+      "column-menu-label": "{{name}} 的欄位選項",
+      "column-menu-manage-columns": "管理欄位",
+      "column-menu-update-filter": "更新篩選條件",
+      "column-visibility": "欄位顯示",
+      "columns": "欄位",
+      "copy": "複製到剪貼簿",
+      "edit-column-filter": "編輯 {{name}} 的篩選條件",
+      "field-warnings": "欄位警告",
+      "filter": {
+        "add-all": "將所有顯示的值新增至篩選條件",
+        "blanks": "（空白）",
+        "button": "篩選 {{name}}",
+        "operator": {
+          "contains": "包含",
+          "equals": "等於",
+          "expression": "運算式",
+          "expression-description": "布爾運算式（字元 $ 代表運算式中的欄位數值，例如「$ >= 10 && $ <= 12」）",
+          "greater": "大於",
+          "greater-or-equal": "大於或等於",
+          "less": "小於",
+          "less-or-equal": "小於或等於",
+          "not-equals": "不等於"
+        },
+        "remove-all": "從篩選條件中移除所有顯示的值",
+        "select-all": "全選",
+        "selected": "已選取 {{ numSelected }} 個",
+        "selected-some-hidden": "已選取 {{ numSelected }} 個（隱藏 {{ numHidden }} 個）"
+      },
+      "filter-popup-apply": "好的",
+      "filter-popup-aria-label-match-case": "區分大小寫",
+      "filter-popup-cancel": "取消",
+      "filter-popup-clear": "清除篩選條件",
+      "filter-popup-input-placeholder": "篩選值",
+      "footer": {
+        "reducer": {
+          "count": "計數"
+        }
+      },
+      "hide-column-label": "隱藏 {{columnName}}",
+      "hover-expansion-disabled-warning": "內容過長，無法在滑鼠停留時展開。請使用「檢查值」查看完整內容。",
+      "inspect-drawer-title": "檢查值",
+      "nested-table": {
+        "expander-column-name": "展開巢狀列",
+        "no-data": "無資料"
+      },
+      "no-rows": "無列",
+      "no-values-label": "沒有數值",
+      "pagination-summary": "{{itemsRangeStart}} - 第 {{displayedEnd}} 列，共 {{numRows}} 列",
+      "reorder-column-label": "調整 {{columnName}} 的順序",
+      "show-column-label": "顯示 {{columnName}}",
+      "sparkline": {
+        "no-data": "無資料"
+      },
+      "tooltip": {
+        "trigger": "切換工具提示"
+      },
+      "wrapping-disabled-warning": "此欄位有過長的值，已停用自動換行。請使用「檢查值」查看完整內容。"
+    },
+    "time-sync-button": {
+      "aria-label-sync": "同步次數",
+      "aria-label-unsync": "取消同步次數"
+    },
+    "toggletip": {
+      "close": "關閉"
+    },
+    "u-plot": {
+      "config": {
+        "get-graph-field-options": {
+          "axis-placement": {
+            "description-auto": "第一個欄位在左側，其他欄位在右側",
+            "label-auto": "自動",
+            "label-hidden": "隱藏",
+            "label-left": "靠左",
+            "label-right": "靠右"
+          },
+          "bar-alignment": {
+            "description-after": "之後",
+            "description-before": "之前",
+            "description-center": "置中"
+          },
+          "draw-style": {
+            "label-bars": "長條",
+            "label-lines": "線",
+            "label-points": "點"
+          },
+          "fill-gradient": {
+            "description-hue": "微幅色調漸變",
+            "description-opacity": "啟用填充不透明度漸變",
+            "description-scheme": "使用配色方案定義漸變",
+            "label-hue": "色度",
+            "label-none": "無",
+            "label-opacity": "不透明度",
+            "label-scheme": "方案"
+          },
+          "line-interpolation": {
+            "description-linear": "線性",
+            "description-smooth": "平滑",
+            "description-step-after": "後續步驟",
+            "description-step-before": "之前的步驟"
+          },
+          "show-points": {
+            "description-auto": "密度低時顯示點",
+            "label-always": "總是",
+            "label-auto": "自動",
+            "label-never": "從不"
+          },
+          "stacking": {
+            "label-100": "100%",
+            "label-normal": "標準",
+            "label-off": "關閉"
+          },
+          "thresholds-display-mode": {
+            "label-dashed-lines": "作為線條（虛線）",
+            "label-filled-regions": "作為填充的區域",
+            "label-filled-regions-and-dashed-lines": "作為填充的區域和線條（虛線）",
+            "label-filled-regions-and-lines": "作為填充的區域和線條",
+            "label-lines": "作為線條",
+            "label-off": "關閉"
+          }
+        }
+      }
+    },
+    "unit-picker": {
+      "placeholder": "選擇"
+    },
+    "value-pill": {
+      "remove-button": "移除{{children}}"
+    },
+    "viz-legend": {
+      "all-series-selected": "所有序列已選取",
+      "clear-filters": "全部清除",
+      "color-picker": "編輯 {{seriesName}} 的色彩",
+      "faceted-by-labels": "依標籤",
+      "faceted-by-name": "依名稱",
+      "faceted-deselect-all": "全部取消選擇",
+      "faceted-select-all": "全選",
+      "only-this-series-selected": "僅 {{label}} 已選取",
+      "pin-filter": "固定至側邊欄",
+      "right-axis-indicator": "（右 y 軸）",
+      "series-visibility": "序列可見性",
+      "unpin-sidebar": "取消固定"
+    },
+    "viz-tooltip": {
+      "footer-add-annotation": "新增注釋",
+      "footer-apply-series-as-filter": "篩選此值",
+      "footer-apply-series-as-inverse-filter": "篩選出此值",
+      "footer-filter-for-value": "篩選值「{{value}}」",
+      "timestamp": "時間戳記"
+    },
+    "week-start-picker": {
+      "weekStarts-label-default": "預設",
+      "weekStarts-label-monday": "星期一",
+      "weekStarts-label-saturday": "星期六",
+      "weekStarts-label-sunday": "星期日"
+    }
+  },
+  "legend": {
+    "container": {
+      "series-color-and-icon": "序列色彩",
+      "show-all-series": "…顯示所有 {{total}} 個項目"
+    }
+  },
+  "multicombobox": {
+    "all": {
+      "title-deselect": "全部取消選擇",
+      "title-deselect-filtered": "全部取消選擇（已篩選）",
+      "title-select": "全選",
+      "title-select-filtered": "全部選擇（已篩選）"
+    },
+    "clear": {
+      "title": "全部清除"
+    }
+  },
+  "options-ui": {
+    "color": {
+      "clear-tooltip": "清除所有設定",
+      "swatch-aria-label": "挑選顏色，目前選取的是{{color}}",
+      "swatch-placeholder-aria-label": "挑選顏色，{{placeholder}}"
+    },
+    "field-color": {
+      "color-by-label": "系列顏色依據"
+    },
+    "number-input": {
+      "error-out-of-range": "超出範圍。{{range}}",
+      "error-out-of-range-generic": "超出範圍",
+      "range-max": "最大值：{{max}}",
+      "range-min": "最小值：{{min}}",
+      "range-min-max": "範圍：{{min}} 至 {{max}}"
+    },
+    "registry": {
+      "get-all-option-editors": {
+        "description-time-zone": "時區選擇",
+        "name-time-zone": "時區"
+      },
+      "standard-field-configs": {
+        "category": "標準選項",
+        "category-thresholds": "臨界值",
+        "category-value-mappings": "值對應",
+        "description-ad-hoc": "允許檢視者透過此面板更新儀表板篩選條件。",
+        "description-display-name": "變更欄位或序列名稱",
+        "description-field-min-max": "計算每個欄位的最小值和最大值",
+        "description-max": "留空以根據所有值計算",
+        "description-min": "留空以根據所有值計算",
+        "description-no-value": "沒有數值時顯示的內容",
+        "description-value-mappings": "根據輸入值修改顯示文字",
+        "name-ad-hoc": "依值篩選",
+        "name-color-scheme": "配色方案",
+        "name-decimals": "小數位數",
+        "name-display-name": "顯示名稱",
+        "name-field-min-max": "欄位最小/最大值",
+        "name-max": "最大",
+        "name-min": "最小",
+        "name-no-value": "無值",
+        "name-thresholds": "臨界值",
+        "name-unit": "單位",
+        "name-value-mappings": "值對應",
+        "placeholder-decimals": "自動",
+        "placeholder-display-name": "無",
+        "placeholder-max": "自動",
+        "placeholder-min": "自動",
+        "placeholder-unit": "無"
+      }
+    },
+    "units": {
+      "clear-tooltip": "清除單元選擇"
+    }
+  },
+  "panel": {
+    "get-data-links-variable-suggestions": {
+      "value-time-var": {
+        "label": {
+          "time": "時間"
+        }
+      }
+    },
+    "get-field-vars": {
+      "label": {
+        "display-name": "顯示名稱",
+        "name": "名稱（名字）"
+      }
+    },
+    "get-panel-links-variable-suggestions": {
+      "label": {
+        "all-variables": "所有變數"
+      }
+    },
+    "panel-plugin-error": {
+      "text-load-error": "請檢查伺服器啟動記錄，以了解更多資訊。<br/>若此外掛程式載入自 Git，請確認是否已經過編譯。",
+      "title-load-error": "載入時發生錯誤：{{panelId}}",
+      "title-not-found": "找不到面板外掛程式：{{id}}"
+    },
+    "panel-renderer": {
+      "failed-to-load-plugin": "無法載入外掛程式：{{error}}",
+      "loading-plugin-panel": "正在載入外掛程式面板…",
+      "no-panel-component": "您嘗試載入的外掛程式似乎沒有面板元件。",
+      "no-panel-data": "無面板資料"
+    },
+    "panel-type-card": {
+      "aria-label-delete-button-on-panel-type-card": "面板類型卡上的刪除按鈕",
+      "title-click-to-close": "再次點擊以關閉此工作階段",
+      "tooltip-delete": "刪除"
+    },
+    "visualization-suggestions": {
+      "unknown-viz-type": "未知的視覺化類型"
+    },
+    "viz-type-picker": {
+      "could-anything-matching-query": "找不到符合您查詢的內容"
+    }
+  },
+  "plugins": {
+    "get-feature-state-info": {
+      "text": {
+        "alpha": "Alpha",
+        "beta": "Beta",
+        "deprecated": "已取代"
+      }
+    }
+  },
+  "select": {
+    "select-menu": {
+      "selected-count": "已選取"
+    }
+  },
+  "stat": {
+    "add-orientation-option": {
+      "description-orientation": "版面配置方向",
+      "name-orientation": "方向",
+      "orientation-options": {
+        "label-auto": "自動",
+        "label-horizontal": "橫向",
+        "label-vertical": "縱向"
+      }
+    },
+    "add-standard-data-reduce-options": {
+      "category-value-options": "值選項",
+      "description-calculation": "選擇一個歸約函數/計算方式",
+      "description-fields": "選擇應包含在面板中的欄位",
+      "description-limit": "可顯示的最大列數",
+      "description-show": "計算每欄或序列的單一值，或顯示每列",
+      "fields-options": {
+        "label-all-fields": "所有欄位",
+        "label-numeric-fields": "數值欄位"
+      },
+      "name-calculation": "計算",
+      "name-fields": "欄位",
+      "name-limit": "限制",
+      "name-show": "顯示",
+      "show-options": {
+        "label-all-values": "所有值",
+        "label-calculate": "計算"
+      }
+    },
+    "category-stat-styles": "統計樣式",
+    "color-mode-options": {
+      "label-background-gradient": "漸層背景",
+      "label-background-solid": "實體背景",
+      "label-none": "無",
+      "label-value": "值"
+    },
+    "description-graph-mode": "統計面板圖表/迷你趨勢圖模式",
+    "description-text-mode": "控制是否顯示名稱和數值，還是僅顯示名稱",
+    "graph-mode": {
+      "options": {
+        "label-area": "面積",
+        "label-none": "無"
+      }
+    },
+    "name-color-modcolor-mode-options": {
+      "label": "彩色模式"
+    },
+    "name-graph-mode": "圖表模式",
+    "name-show-percent-change": "顯示百分比變化",
+    "name-text-alignment": "文字對齊",
+    "name-text-mode": "文字模式",
+    "name-wide-layout": "寬版面",
+    "percent-change-color-mode": "百分比變化色彩模式",
+    "percent-change-color-mode-options": {
+      "label-inverted": "顛倒",
+      "label-same-as-value": "與值相同",
+      "label-standard": "標準"
+    },
+    "presets": {
+      "horizontal-threshold-value": "水平臨界值",
+      "horizontal-threshold-value-desc": "水平，根據臨界值顯示數值色彩，無迷你圖",
+      "horizontal-threshold-value-sparkline": "水平臨界值，含迷你圖",
+      "horizontal-threshold-value-sparkline-desc": "水平，根據臨界值顯示數值色彩，區域迷你圖",
+      "list": "清單",
+      "list_desc": "精簡水平清單，居中，名稱和數值，迷你圖",
+      "threshold-background": "臨界值背景",
+      "threshold-background-desc": "根據臨界值顯示背景色彩，無迷你圖",
+      "threshold-background-sparkline": "臨界值背景，含迷你圖",
+      "threshold-background-sparkline-desc": "根據臨界值顯示背景色彩，區域迷你圖",
+      "threshold-value": "臨界值",
+      "threshold-value-desc": "根據臨界值顯示數值色彩，無迷你圖",
+      "threshold-value-sparkline": "臨界值，含迷你圖",
+      "threshold-value-sparkline-desc": "根據臨界值顯示數值色彩，區域迷你圖",
+      "wide-list": "寬版清單",
+      "wide-list-desc": "水平，名稱和數值，區域迷你圖，單色"
+    },
+    "suggestions": {
+      "stat": "統計資料",
+      "stat-color-background": "統計資料 - 顏色背景",
+      "stat-discrete-values": "統計資料 - 獨立值",
+      "stat-discrete-values-color-background": "統計資料 - 獨立值 - 顏色背景",
+      "stat-single-string": "統計資料 - 單一字串"
+    },
+    "text-alignment-options": {
+      "label-auto": "自動",
+      "label-center": "置中"
+    },
+    "text-mode-options": {
+      "label-auto": "自動",
+      "label-name": "名稱",
+      "label-none": "無",
+      "label-value": "值",
+      "label-value-and-name": "值和名稱"
+    },
+    "wide-layout-options": {
+      "label-off": "關閉",
+      "label-on": "開啟"
+    }
+  },
+  "table": {
+    "bar-gauge-cell-options-editor": {
+      "label-gauge-display-mode": "儀表顯示模式",
+      "label-value-display": "數值顯示"
+    },
+    "category-cell-options": "儲存格選項",
+    "category-table": "表格",
+    "category-table-footer": "表格頁尾",
+    "cell-height-options": {
+      "label-large": "大",
+      "label-medium": "中",
+      "label-small": "小"
+    },
+    "cell-types": {
+      "auto": "自動",
+      "color-background": "彩色背景",
+      "color-text": "文字顏色",
+      "gauge": "儀表",
+      "json": "JSON 檢視",
+      "pill": "圓角標籤",
+      "sparkline": "走勢圖"
+    },
+    "color-background-cell-options-editor": {
+      "description-apply-to-entire-row": "若選取，整列將以此儲存格的顏色顯示。",
+      "label-apply-to-entire-row": "套用至整列",
+      "label-background-display-mode": "背景顯示模式"
+    },
+    "column-alignment-options": {
+      "label-auto": "自動",
+      "label-center": "置中",
+      "label-left": "靠左",
+      "label-right": "靠右"
+    },
+    "description-calculation": "選擇一個歸約函數/計算方式",
+    "description-cell-value-inspect": "在模式視窗中啟用儲存格值檢查",
+    "description-column-filter": "啟用/停用表格中的欄位篩選條件",
+    "description-frozen-columns": "從表格左側開始凍結欄位",
+    "description-min-column-width": "欄自動調整大小的最小寬度",
+    "description-page-size": "每頁的列數。留空時，頁面大小會依面板高度決定。",
+    "description-show-columns-sidebar": "開啟面板時同時顯示欄位管理側欄",
+    "description-styling-from-field": "包含 JSON 物件與 CSS 屬性的欄位",
+    "description-tooltip-from-field": "在工具提示中從欄位（無論隱藏或顯示）轉譯儲存格",
+    "description-zebra-striping": "每隔一列變更背景色彩",
+    "frame-picker": {
+      "label": "查詢"
+    },
+    "json-cell-options": {
+      "syntax-highlighting": "語法醒目提示"
+    },
+    "link-wrapper": {
+      "menu": "檢視資料連結和動作"
+    },
+    "name-calculation": "計算",
+    "name-cell-height": "儲存格高度",
+    "name-cell-type": "儲存格類型",
+    "name-cell-value-inspect": "儲存格值檢查",
+    "name-column-alignment": "欄對齊方式",
+    "name-column-filter": "欄篩選條件",
+    "name-column-width": "欄寬",
+    "name-enable-pagination": "啟用分頁",
+    "name-frozen-columns": "凍結欄位",
+    "name-hide-in-table": "在表格中隱藏",
+    "name-max-height": "最大列高",
+    "name-min-column-width": "最小欄寬",
+    "name-page-size": "頁面大小",
+    "name-show-columns-sidebar": "顯示欄位管理側欄",
+    "name-show-table-header": "顯示表格頁首",
+    "name-sparkline-show-tooltip": "顯示工具提示",
+    "name-styling-from-field": "欄位的樣式",
+    "name-tooltip-from-field": "提示內容欄位",
+    "name-tooltip-placement": "提示位置",
+    "name-wrap-header-text": "換行標題文字",
+    "name-wrap-text": "自動換行",
+    "name-zebra-striping": "交錯列底色",
+    "no-value-placeholder": "無列",
+    "placeholder-column-width": "自動",
+    "placeholder-frozen-columns": "無",
+    "placeholder-max-height": "無",
+    "placeholder-page-size": "自動",
+    "tooltip-placement-options": {
+      "label-auto": "自動",
+      "label-bottom": "底部",
+      "label-left": "靠左",
+      "label-right": "靠右",
+      "label-top": "頂部"
+    }
+  },
+  "time-picker": {
+    "absolute": {
+      "recent-title": "最近使用的絕對範圍",
+      "title": "絕對時間範圍"
+    },
+    "calendar": {
+      "apply-button": "套用時間範圍",
+      "cancel-button": "取消",
+      "close": "關閉行事曆",
+      "next-month": "下個月",
+      "previous-month": "上個月",
+      "select-time": "選擇時間範圍"
+    },
+    "content": {
+      "empty-recent-list-docs": "<0><0>閱讀文件</0><1>，了解如何輸入自訂時間範圍。</1></0>",
+      "empty-recent-list-info": "您似乎之前沒有使用過此時間選擇器。輸入一些時間間隔後，最近使用的間隔將會顯示在此處。",
+      "filter-placeholder": "搜尋快速範圍"
+    },
+    "copy-paste": {
+      "tooltip-copy": "將時間範圍複製到剪貼簿",
+      "tooltip-paste": "貼上時間範圍"
+    },
+    "footer": {
+      "change-settings-button": "變更時間設定",
+      "fiscal-year-option": "財政年度",
+      "fiscal-year-start": "會計年度開始月份",
+      "time-zone-option": "時區",
+      "time-zone-selection": "時區選擇"
+    },
+    "range-content": {
+      "apply-button": "套用時間範圍",
+      "default-error": "輸入日期 ({{dateExample}}) 或相對時間（{{relativeTimeExample1}}，{{relativeTimeExample2}}）",
+      "fiscal-year": "會計年度：{{from}} - {{to}}",
+      "from-input": "自",
+      "open-input-calendar": "開啟行事曆",
+      "range-error": "「從」日期必須早於「至」日期",
+      "to-input": "至"
+    },
+    "range-picker": {
+      "backwards-time-aria-label": "將時間範圍向後移動",
+      "current-time-selected": "已選取的時間範圍：{{currentTimeRange}}",
+      "dialog-label": "時間範圍選擇器",
+      "forwards-time-aria-label": "將時間範圍向前移動",
+      "to": "至",
+      "zoom-out-button": "縮小時間範圍",
+      "zoom-out-tooltip-new": "時間範圍縮小 <br/> t -"
+    },
+    "time-range": {
+      "aria-role": "時間範圍選取",
+      "default-title": "時間範圍"
+    },
+    "zone": {
+      "select-aria-label": "時區選擇器",
+      "select-search-input": "輸入以搜尋（城市、縮寫）"
+    }
+  },
+  "timeseries": {
+    "category-axis": "軸",
+    "config": {
+      "get-graph-field-config": {
+        "aria-label-bar-width-factor": "長條寬度係數",
+        "aria-label-fill-opacity": "填充不透明度",
+        "aria-label-line-width": "線寬",
+        "aria-label-point-size": "點大小",
+        "category-graph-styles": "圖表樣式",
+        "category-thresholds": "臨界值",
+        "name-bar-alignment": "長條對齊",
+        "name-bar-width-factor": "長條寬度係數",
+        "name-connect-nulls": "連接空值",
+        "name-disconnect-values": "斷開值",
+        "name-fill-below-to": "填滿下方至",
+        "name-fill-opacity": "填充不透明度",
+        "name-gradient-mode": "漸變模式",
+        "name-line-interpolation": "線條插值",
+        "name-line-style": "線條樣式",
+        "name-line-width": "線寬",
+        "name-point-size": "點大小",
+        "name-show-points": "顯示點",
+        "name-show-thresholds": "顯示臨界值",
+        "name-show-values": "顯示值",
+        "name-style": "樣式",
+        "name-transform": "轉變",
+        "transform-options": {
+          "description-constant": "第一個值將顯示為常數線",
+          "description-style": "將結果翻轉為 Y 軸上的負值",
+          "label-constant": "常數",
+          "label-style": "負 Y"
+        }
+      }
+    },
+    "insert-nulls-editor": {
+      "disconnect-options": {
+        "label-never": "從不",
+        "label-threshold": "臨界值"
+      }
+    },
+    "legend": {
+      "category": "圖例",
+      "description-faceted-filter": "啟用篩選條件，以便根據標籤或名稱顯示序列",
+      "name-faceted-filter": "序列可見性"
+    },
+    "line-style-editor": {
+      "description-dash-pattern": "以逗號或空格分隔的長度。例如：10, 20",
+      "label-dash-pattern": "虛線樣式",
+      "line-fill-options": {
+        "label-accessible": "可存取",
+        "label-dash": "虛線",
+        "label-dots": "點",
+        "label-solid": "實體"
+      },
+      "title-the-input-expects-a-segment-list": "輸入欄位預期為區段清單",
+      "tooltip-help": "說明"
+    },
+    "name-time-zone": "時區",
+    "nulls-threshold-input": {
+      "placeholder-never": "從不"
+    },
+    "outside-range-plugin": {
+      "data-outside-time-range": "資料超出時間範圍",
+      "zoom-to-data": "縮放至資料"
+    },
+    "presets": {
+      "multi-many-points": "帶點的線",
+      "multi-many-points-stacked": "堆疊線圖",
+      "multi-many-points-stacked-pct": "100% 堆疊",
+      "multi-points": "帶點的線",
+      "multi-stacked-bars": "堆疊條形圖",
+      "multi-stacked-points": "堆疊線圖",
+      "single-bars": "長條",
+      "single-bars-scheme": "長條方案",
+      "single-dashed-threshold": "虛線閾值",
+      "single-few-points": "單一填充",
+      "single-many-points-fill": "線條填充",
+      "single-many-points-hue": "線條色調",
+      "single-many-points-scheme": "線條方案",
+      "single-many-points-threshold-scheme": "臨界值方案",
+      "single-smooth-scheme": "平滑方案",
+      "single-step-fill": "步驟填充"
+    },
+    "span-nulls-editor": {
+      "gaps-options": {
+        "label-always": "總是",
+        "label-never": "從不",
+        "label-threshold": "臨界值"
+      }
+    },
+    "suggestions": {
+      "area": "區域圖",
+      "area-stacked": "區域圖 - 堆疊",
+      "area-stacked-percentage": "面積圖 - 按百分比堆疊",
+      "bar": "長條圖",
+      "bar-stacked": "長條圖 - 堆疊",
+      "bar-stacked-percent": "長條圖 - 按百分比堆疊",
+      "line": "折線圖"
+    },
+    "time-series-panel": {
+      "null-time-value": "查詢傳回了包含空值的時間欄位；篩選掉具有空時間戳記的列",
+      "null-time-value-query": "查詢 {{refId}} 傳回了包含空值的時間欄位；篩選掉具有空時間戳記的列"
+    },
+    "timezones-editor": {
+      "tooltip-add-timezone": "新增時區",
+      "tooltip-remove-timezone": "移除時區"
+    }
+  }
+}

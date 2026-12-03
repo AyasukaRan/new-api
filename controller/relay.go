@@ -207,6 +207,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	if relayFormat != types.RelayFormatOpenAIRealtime && !relayInfo.IsChannelTest {
 		defer perfmetrics.BeginGatewayRequest(relayInfo.StartTime)()
 	}
+	var finishDashboardObservation func(context.Context, *relaycommon.RelayInfo, *types.NewAPIError)
+	if relayFormat != types.RelayFormatOpenAIRealtime {
+		finishDashboardObservation = perfmetrics.BeginDashboardObservation(relayInfo, common.GetContextKeyString(c, constant.ContextKeyUserName))
+	}
 
 	defer func() {
 		recovered := recover()
@@ -215,6 +219,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			resultErr = types.NewError(fmt.Errorf("relay panic: %v", recovered), types.ErrorCodeBadResponse)
 		}
 		if relayFormat != types.RelayFormatOpenAIRealtime {
+			finishDashboardObservation(c.Request.Context(), relayInfo, resultErr)
 			perfmetrics.RecordRelayResult(c.Request.Context(), relayInfo, resultErr)
 		}
 		if recovered != nil {

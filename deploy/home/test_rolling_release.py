@@ -662,6 +662,55 @@ class RollingReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'observability_environment_too_large'):
                 release.observability_environment(path)
 
+    def test_observability_dashboard_configuration_on_both_nodes(self):
+        token = 'test-token-' * 4
+        source = {'id': 'home-log-db', 'nodes': ['ran-110', 'ran-us2'], 'log_local_node': 'ran-110'}
+        peer = {'node': 'ran-us2', 'url': 'https://us2.example.com', 'token': token}
+        valid = {'METRICS_TOKEN': token, 'DASHBOARD_OBSERVATIONS_ENABLED': 'true',
+                 'DASHBOARD_BUSINESS_SOURCE': json.dumps(source), 'DASHBOARD_METRIC_NODES': json.dumps([peer])}
+        invalid = [
+            {'DASHBOARD_OBSERVATIONS_ENABLED': '1'},
+            {'DASHBOARD_BUSINESS_SOURCE': '[]'},
+            {'DASHBOARD_BUSINESS_SOURCE': json.dumps({**source, 'nodes': ['ran-110', 'ran-110']})},
+            {'DASHBOARD_BUSINESS_SOURCE': json.dumps({**source, 'log_local_node': 'missing'})},
+            {'DASHBOARD_BUSINESS_SOURCE': json.dumps({**source, 'id': '${SOURCE}'})},
+            {'DASHBOARD_METRIC_NODES': '{}'},
+            {'DASHBOARD_METRIC_NODES': json.dumps([peer] * 2)},
+            {'DASHBOARD_METRIC_NODES': json.dumps([{**peer, 'token': 'short'}])},
+            {'DASHBOARD_METRIC_NODES': json.dumps([{**peer, 'business': {'id': 'us2'}}])},
+        ]
+        for name in ('', '127.0.0.1', '::1', 'https://us2.example.com', 'us2.example.com:443', '*.example.com',
+                     'us2.example.com.', '-us2.example.com', 'a' * 64 + '.example.com', 123):
+            invalid.append({'DASHBOARD_METRIC_NODES': json.dumps([{**peer, 'tls_server_name': name}])})
+        invalid.append({'DASHBOARD_METRIC_NODES': json.dumps([
+            {**peer, 'url': 'http://127.0.0.1:19300', 'tls_server_name': 'us2.example.com'}])})
+        for url in ('http://us2.example.com', 'https://user:password@us2.example.com',
+                    'https://us2.example.com/observations', 'https://us2.example.com?',
+                    'https://us2.example.com#', 'https://us2.example.com:${PORT}',
+                    'https://us2.example.com:70000'):
+            invalid.append({'DASHBOARD_METRIC_NODES': json.dumps([{**peer, 'url': url}])})
+        with tempfile.TemporaryDirectory() as directory, root_owned_files():
+            path = Path(directory) / 'observability.env'
+            for changes in [{}, {'DASHBOARD_METRIC_NODES': json.dumps([{**peer, 'url': 'http://127.0.0.1:19300'}])},
+                            {'DASHBOARD_METRIC_NODES': json.dumps([{**peer, 'url': 'http://[::1]:19300'}])},
+                            {'DASHBOARD_METRIC_NODES': json.dumps([
+                                {**peer, 'url': 'https://new-api-ran-native-metrics:443',
+                                 'tls_server_name': 'us2.example.com'}])},
+                            {'DASHBOARD_OBSERVATIONS_ENABLED': 'false', 'DASHBOARD_METRIC_NODES': '[]'}]:
+                expected = {**valid, **changes}
+                path.write_text(''.join(f'{key}={value}\n' for key, value in expected.items()))
+                path.chmod(0o600)
+                for allow_grafana in (False, True):
+                    with self.subTest(changes=changes, main=allow_grafana):
+                        values, binding = release.observability_environment(path, allow_grafana=allow_grafana)
+                        self.assertEqual(values, expected)
+                        self.assertEqual(binding, {'path': str(path), 'sha256': release.digest(path)})
+            for changes in invalid:
+                path.write_text(''.join(f'{key}={value}\n' for key, value in {**valid, **changes}.items()))
+                for allow_grafana in (False, True):
+                    with self.subTest(changes=changes, main=allow_grafana), self.assertRaises((RuntimeError, ValueError)):
+                        release.observability_environment(path, allow_grafana=allow_grafana)
+
     def test_observability_resume_binds_content_path_and_flag_on_both_nodes(self):
         with tempfile.TemporaryDirectory() as directory, root_owned_files():
             path = Path(directory) / 'observability.env'

@@ -16,13 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { createFileRoute, redirect } from '@tanstack/react-router'
+import { createFileRoute, Navigate, redirect } from '@tanstack/react-router'
 
 import { Dashboard } from '@/features/dashboard'
 import {
   DASHBOARD_SECTION_IDS,
   DASHBOARD_DEFAULT_SECTION,
 } from '@/features/dashboard/section-registry'
+import { NativeDashboardPage } from '@/features/native-dashboard'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -41,5 +42,20 @@ export const Route = createFileRoute('/_authenticated/dashboard/$section')({
       })
     }
   },
-  component: Dashboard,
+  component: DashboardRoute,
 })
+
+function DashboardRoute() {
+  const { section } = Route.useParams()
+  const role = useAuthStore((state) => state.auth.user?.role ?? ROLE.GUEST)
+  if (section !== DASHBOARD_DEFAULT_SECTION && role < ROLE.ADMIN) {
+    return (
+      <Navigate
+        to='/dashboard/$section'
+        params={{ section: DASHBOARD_DEFAULT_SECTION }}
+        replace
+      />
+    )
+  }
+  return section === 'custom' ? <NativeDashboardPage /> : <Dashboard />
+}

@@ -1,0 +1,179 @@
+import { metricNames, type MetricName, type MetricTarget } from "./dashboard-config";
+
+export interface MetricPoint {
+  ts: number;
+  value: number | null;
+}
+export interface MetricSeries {
+  refId: string;
+  metric: MetricName;
+  labels: Record<string, string>;
+  points: MetricPoint[];
+}
+export interface MetricCoverage {
+  refId: string;
+  metric: MetricName;
+  source: "logs" | "quota_data" | "perf_metrics" | "request_observations" | "unavailable";
+  status: "ok" | "partial" | "unavailable";
+  reason?: string;
+  effective_interval_ms: number;
+  unit: string;
+  observed_from?: number;
+  observed_until?: number;
+}
+
+export const metricCoverageLabels: Record<string, string> = {
+  completed_log_records_include_retry_attempts: "Historical logs include retry attempts.",
+  request_observation_dimensions_not_recorded: "These dimensions were not recorded.",
+  node_dimension_not_recorded: "These dimensions were not recorded.",
+  performance_dimensions_not_recorded: "These dimensions were not recorded.",
+  hourly_complete_buckets_only: "Only complete hourly buckets are available.",
+  logged_duration_rounded_to_seconds: "Recorded durations have one-second precision.",
+  observed_since_collection_started:
+    "Only data collected after monitoring was enabled is available.",
+  concurrency_sampled_1s: "Concurrency is sampled every second.",
+  observation_queue_dropped: "Some monitoring samples were dropped.",
+  latency_histogram_limit: "Latency exceeds the measurable range.",
+  node_observations_incomplete: "Some node observations are missing.",
+  business_nodes_unavailable: "Some business data sources are unavailable.",
+  business_source_unpartitioned: "This shared data source cannot separate node data.",
+  business_sources_invalid: "Business data source ownership is invalid.",
+  business_currency_units_mismatch: "Business data sources use incompatible billing units.",
+  no_request_observations: "No monitoring samples are available.",
+  no_records: "No data available",
+};
+export interface MetricBatch {
+  from: number;
+  to: number;
+  series: MetricSeries[];
+  coverage: MetricCoverage[];
+  removed_series?: Array<Omit<MetricSeries, "points">>;
+}
+export interface MetricQueryRequest {
+  from: number;
+  to: number;
+  interval_ms: number;
+  queries: MetricTarget[];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function parseSeries(value: unknown, removed = false): MetricSeries {
+  if (
+    !isRecord(value) ||
+    typeof value.refId !== "string" ||
+    !metricNames.includes(value.metric as MetricName) ||
+    !isRecord(value.labels)
+  )
+    throw new Error("Invalid metric series");
+  if (Object.values(value.labels).some((label) => typeof label !== "string"))
+    throw new Error("Invalid metric labels");
+  const points = removed ? [] : value.points;
+  if (!Array.isArray(points) || points.length > 10000) throw new Error("Invalid metric points");
+  const unique = new Map<number, MetricPoint>();
+  for (const point of points) {
+    if (
+      !isRecord(point) ||
+      !Number.isSafeInteger(point.ts) ||
+      Number(point.ts) < 0 ||
+      (point.value !== null && (typeof point.value !== "number" || !Number.isFinite(point.value)))
+    )
+      throw new Error("Invalid metric point");
+    unique.set(Number(point.ts), { ts: Number(point.ts), value: point.value as number | null });
+  }
+  return {
+    refId: value.refId,
+    metric: value.metric as MetricName,
+    labels: value.labels as Record<string, string>,
+    points: [...unique.values()].sort((a, b) => a.ts - b.ts),
+  };
+}
+
+export function parseMetricBatch(value: unknown): MetricBatch {
+  if (
+    !isRecord(value) ||
+    !Number.isSafeInteger(value.from) ||
+    !Number.isSafeInteger(value.to) ||
+    Number(value.from) >= Number(value.to) ||
+    !Array.isArray(value.series) ||
+    value.series.length > 10000 ||
+    !Array.isArray(value.coverage)
+  )
+    throw new Error("Invalid metric response");
+  const coverage: MetricCoverage[] = value.coverage.map((entry) => {
+    if (
+      !isRecord(entry) ||
+      typeof entry.refId !== "string" ||
+      !metricNames.includes(entry.metric as MetricName) ||
+      !["logs", "quota_data", "perf_metrics", "request_observations", "unavailable"].includes(
+        String(entry.source),
+      ) ||
+      !["ok", "partial", "unavailable"].includes(String(entry.status)) ||
+      typeof entry.unit !== "string" ||
+      typeof entry.effective_interval_ms !== "number" ||
+      !Number.isFinite(entry.effective_interval_ms) ||
+      entry.effective_interval_ms < 0 ||
+      (entry.reason !== undefined && typeof entry.reason !== "string")
+    )
+      throw new Error("Invalid metric coverage");
+    if (entry.observed_from !== undefined || entry.observed_until !== undefined) {
+      if (
+        !Number.isSafeInteger(entry.observed_from) ||
+        !Number.isSafeInteger(entry.observed_until) ||
+        Number(entry.observed_from) < Math.max(0, Number(value.from)) ||
+        Number(entry.observed_until) > Math.min(8640000000000000, Number(value.to)) ||
+        Number(entry.observed_from) >= Number(entry.observed_until)
+      )
+        throw new Error("Invalid metric observation window");
+    }
+    return entry as unknown as MetricCoverage;
+  });
+  if (value.removed_series !== undefined && !Array.isArray(value.removed_series))
+    throw new Error("Invalid removed series");
+  return {
+    from: Number(value.from),
+    to: Number(value.to),
+    coverage,
+    series: value.series.map((item) => parseSeries(item)),
+    removed_series: (value.removed_series as unknown[] | undefined)?.map((item) =>
+      parseSeries(item, true),
+    ),
+  };
+}
+
+export function metricSeriesKey(series: Pick<MetricSeries, "refId" | "metric" | "labels">): string {
+  return JSON.stringify([
+    series.refId,
+    series.metric,
+    Object.entries(series.labels).sort(([a], [b]) => a.localeCompare(b)),
+  ]);
+}
+
+// A new snapshot replaces state; deltas replace matching timestamps without inventing values for gaps.
+export function mergeMetricBatch(
+  current: MetricBatch | undefined,
+  incoming: MetricBatch,
+  snapshot: boolean,
+): MetricBatch {
+  const series = new Map(
+    (snapshot ? [] : (current?.series ?? [])).map((entry) => [metricSeriesKey(entry), entry]),
+  );
+  for (const removed of incoming.removed_series ?? []) series.delete(metricSeriesKey(removed));
+  for (const entry of incoming.series) {
+    const key = metricSeriesKey(entry);
+    const points = new Map((series.get(key)?.points ?? []).map((point) => [point.ts, point]));
+    for (const point of entry.points) points.set(point.ts, point);
+    series.set(key, { ...entry, points: [...points.values()].sort((a, b) => a.ts - b.ts) });
+  }
+  return {
+    from: incoming.from,
+    to: incoming.to,
+    coverage: incoming.coverage,
+    series: [...series.values()].map((entry) => ({
+      ...entry,
+      points: entry.points.filter((point) => point.ts >= incoming.from && point.ts < incoming.to),
+    })),
+  };
+}

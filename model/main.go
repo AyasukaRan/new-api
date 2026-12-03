@@ -213,8 +213,14 @@ func InitDB() (err error) {
 		sqlDB.SetConnMaxLifetime(time.Second * time.Duration(common.GetEnvOrDefault("SQL_MAX_LIFETIME", 60)))
 
 		if !common.IsMasterNode && !common.IsSatellite() {
+			// A warming bridge can serve the native dashboard before the new master
+			// starts. Prepare only its independent tables; business/log migrations
+			// remain owned by the master to avoid touching live request data.
+			if err := DB.AutoMigrate(&Dashboard{}, &DashboardObservation{}, &DashboardObservationCheckpoint{}); err != nil {
+				return err
+			}
 			detectSub2APIStorage(DB)
-			// Only the master node migrates. A node that cannot read the deadline
+			// A node that cannot read the legacy token deadline
 			// keeps rejecting legacy access tokens instead of refusing to start.
 			if err := EnsureLegacyAccessTokenRetireAt(common.GetTimestamp()); err != nil {
 				common.SysError(common.LogText("initialize legacy access token deadline: %s", err.Error()))
@@ -363,6 +369,9 @@ func migrateDB() error {
 		&Midjourney{},
 		&TopUp{},
 		&QuotaData{},
+		&Dashboard{},
+		&DashboardObservation{},
+		&DashboardObservationCheckpoint{},
 		&Task{},
 		&TaskPlugin{},
 		&RelayFile{},

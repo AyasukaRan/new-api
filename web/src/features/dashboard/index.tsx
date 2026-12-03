@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { getRouteApi, useNavigate } from '@tanstack/react-router'
+import { getRouteApi } from '@tanstack/react-router'
 import { Eye, EyeOff } from 'lucide-react'
 import { useState, useCallback, useMemo, lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -27,7 +27,6 @@ import { SectionPageLayout } from '@/components/layout'
 import { FadeIn } from '@/components/page-transition'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   Tooltip,
   TooltipContent,
@@ -40,6 +39,7 @@ import { computeTimeRange } from '@/lib/time'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { getUserQuotaDates } from './api'
+import { DashboardSectionTabs } from './components/dashboard-section-tabs'
 import { DashboardMetricSelector } from './components/models/dashboard-metric-selector'
 import { ModelsChartPreferences } from './components/models/models-chart-preferences'
 import { ModelsFilter } from './components/models/models-filter-dialog'
@@ -64,7 +64,7 @@ import { buildChartTimeDomain } from './lib/charts'
 import {
   type DashboardSectionId,
   DASHBOARD_DEFAULT_SECTION,
-  DASHBOARD_SECTION_IDS,
+  getDashboardSectionMeta,
 } from './section-registry'
 import type {
   DashboardChartPreferences,
@@ -144,12 +144,6 @@ const LazyUserCharts = lazy(() =>
   }))
 )
 
-const LazyGrafanaDashboard = lazy(() =>
-  import('./components/grafana-dashboard').then((module) => ({
-    default: module.GrafanaDashboard,
-  }))
-)
-
 const LazyFlowCharts = lazy(() =>
   import('./components/flow/flow-charts').then((m) => ({
     default: m.FlowCharts,
@@ -183,26 +177,9 @@ function ModelChartsFallback() {
   )
 }
 
-const SECTION_META: Record<DashboardSectionId, { titleKey: string }> = {
-  overview: {
-    titleKey: 'Overview',
-  },
-  models: {
-    titleKey: 'Model Call Analytics',
-  },
-  flow: {
-    titleKey: 'Flow',
-  },
-  users: {
-    titleKey: 'User Analytics',
-  },
-}
-
 export function Dashboard() {
   const { t, i18n } = useTranslation()
   const [custom, setCustom] = useState(false)
-  const [grafana, setGrafana] = useState(true)
-  const navigate = useNavigate()
   const params = route.useParams()
   const userId = useAuthStore((state) => state.auth.user?.id)
   const userRole = useAuthStore((state) => state.auth.user?.role)
@@ -211,9 +188,7 @@ export function Dashboard() {
   const activeSection = isAdmin
     ? ((params.section ?? DASHBOARD_DEFAULT_SECTION) as DashboardSectionId)
     : 'overview'
-  const showGrafana = isAdmin && activeSection === 'models' && grafana
-  const showModelAnalytics =
-    !isAdmin || (activeSection === 'models' && !showGrafana)
+  const showModelAnalytics = !isAdmin || activeSection === 'models'
 
   const [metric, setMetric] = useState<ModelDashboardMetric>('requests')
   const [chartPreferences, setChartPreferences] =
@@ -293,7 +268,7 @@ export function Dashboard() {
     []
   )
 
-  const meta = SECTION_META[activeSection] ?? SECTION_META.overview
+  const meta = getDashboardSectionMeta(activeSection)
   const effectiveMetric = isAdmin || metric === 'tokens' ? metric : 'requests'
   const shareMetric =
     effectiveMetric === 'requests' || effectiveMetric === 'tokens'
@@ -310,28 +285,6 @@ export function Dashboard() {
       minute: '2-digit',
     }
   )
-  const visibleSections = useMemo(
-    () =>
-      DASHBOARD_SECTION_IDS.filter(
-        (section) => section !== 'overview' && (section !== 'users' || isAdmin)
-      ),
-    [isAdmin]
-  )
-  const handleSectionChange = useCallback(
-    (section: string) => {
-      setGrafana(section === 'grafana')
-      void navigate({
-        to: '/dashboard/$section',
-        params: {
-          section:
-            section === 'grafana' ? 'models' : (section as DashboardSectionId),
-        },
-      })
-    },
-    [navigate]
-  )
-  const showSectionTabs =
-    activeSection !== 'overview' && visibleSections.length > 1
   const modelActions = showModelAnalytics ? (
     <>
       <ModelsChartPreferences
@@ -547,31 +500,11 @@ export function Dashboard() {
 
   return (
     <SectionPageLayout className='dashboard-workbench'>
-      <SectionPageLayout.Title>
-        {showGrafana ? t('Dashboard') : t(meta.titleKey)}
-      </SectionPageLayout.Title>
+      <SectionPageLayout.Title>{t(meta.titleKey)}</SectionPageLayout.Title>
       <SectionPageLayout.Content>
         <div className='space-y-3 sm:space-y-4'>
           <div className='flex flex-wrap items-center justify-between gap-1.5 sm:gap-2'>
-            {showSectionTabs ? (
-              <Tabs
-                value={showGrafana ? 'grafana' : activeSection}
-                onValueChange={handleSectionChange}
-              >
-                <TabsList className='max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto'>
-                  {isAdmin && (
-                    <TabsTrigger value='grafana'>Grafana</TabsTrigger>
-                  )}
-                  {visibleSections.map((section) => (
-                    <TabsTrigger key={section} value={section}>
-                      {t(SECTION_META[section].titleKey)}
-                    </TabsTrigger>
-                  ))}
-                </TabsList>
-              </Tabs>
-            ) : (
-              <div />
-            )}
+            <DashboardSectionTabs section={activeSection} />
             <Button variant='outline' size='sm' onClick={() => setCustom(true)}>
               {t('My dashboards')}
             </Button>
@@ -581,12 +514,7 @@ export function Dashboard() {
               </div>
             )}
           </div>
-          {showGrafana && (
-            <Suspense fallback={<ModelChartsFallback />}>
-              <LazyGrafanaDashboard />
-            </Suspense>
-          )}
-          {activeSection === 'models' && !showGrafana && modelContent}
+          {activeSection === 'models' && modelContent}
           {activeSection === 'users' && (
             <FadeIn>
               <Suspense fallback={<ModelChartsFallback />}>

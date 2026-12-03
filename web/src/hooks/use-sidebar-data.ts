@@ -81,7 +81,13 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
           },
           {
             title: t('Dashboard'),
-            url: '/dashboard/models',
+            url: '/dashboard/custom',
+            configUrls: ['/dashboard/models'],
+            activeUrls: [
+              '/dashboard/models',
+              '/dashboard/flow',
+              '/dashboard/users',
+            ],
             icon: LayoutDashboard,
             requiredRole: ROLE.ADMIN,
           },

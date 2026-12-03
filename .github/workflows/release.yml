@@ -37,6 +37,10 @@ jobs:
         env:
           CI: ""
         run: |
+          cd experiments/grafana-dashboard
+          bun install --frozen-lockfile
+          bun scripts/sync-upstream.mjs verify
+          cd ../..
           cd web
           bun install --frozen-lockfile
           DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION=$VERSION bun run build
@@ -92,6 +96,10 @@ jobs:
           CI: ""
           NODE_OPTIONS: "--max-old-space-size=4096"
         run: |
+          cd experiments/grafana-dashboard
+          bun install --frozen-lockfile
+          bun scripts/sync-upstream.mjs verify
+          cd ../..
           cd web
           bun install --frozen-lockfile
           DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION=$VERSION bun run build
@@ -143,6 +151,10 @@ jobs:
         env:
           CI: ""
         run: |
+          cd experiments/grafana-dashboard
+          bun install --frozen-lockfile
+          bun scripts/sync-upstream.mjs verify
+          cd ../..
           cd web
           bun install --frozen-lockfile
           DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION=$VERSION bun run build

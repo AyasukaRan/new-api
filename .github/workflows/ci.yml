@@ -81,7 +81,7 @@ jobs:
     name: Frontend typecheck and test
     if: github.event.action != 'closed' || github.event.pull_request.merged == true
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: web
@@ -98,11 +98,32 @@ jobs:
         with:
           bun-version: '1.4.4'
 
+      - name: Set up Node.js
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: '22'
+
+      - name: Verify retained native dashboard source
+        working-directory: experiments/grafana-dashboard
+        run: |
+          bun install --frozen-lockfile
+          bun scripts/sync-upstream.mjs verify
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
+
+      - name: Check native dashboard independently
+        working-directory: experiments/grafana-dashboard
+        run: |
+          bun run typecheck
+          bun run test
+          node --test __tests__/upstream.test.mjs
 
       - name: Typecheck
         run: bun check -b
 
       - name: Test
         run: bun run test
+
+      - name: Build integrated frontend
+        run: bun run build

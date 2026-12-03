@@ -1,0 +1,195 @@
+{
+  "schemaVersion": 1,
+  "repository": "https://github.com/grafana/grafana.git",
+  "ref": "v13.3.2",
+  "commit": "b8e90ef2a99c8629339e7233a7a813456d87c075",
+  "output": "vendor/grafana",
+  "entrypoints": [
+    "public/app/features/dashboard-scene/panel-edit/PanelEditor.tsx",
+    "public/app/features/dashboard-scene/panel-edit/PanelOptionsPane.tsx",
+    "public/app/features/dashboard-scene/panel-edit/PanelOptions.tsx",
+    "public/app/plugins/panel/timeseries/module.tsx",
+    "public/app/plugins/panel/stat/module.tsx",
+    "public/app/plugins/panel/table/module.tsx",
+    "packages/grafana-i18n/src/index.ts",
+    "packages/grafana-i18n/src/internal/index.ts",
+    "packages/grafana-runtime/src/internal/openFeature/openfeature.gen.ts",
+    "packages/grafana-runtime/src/internal/openFeature/index.ts",
+    "packages/grafana-runtime/src/services/pluginMeta/hooks.tsx",
+    "packages/grafana-runtime/src/services/pluginMeta/panels.ts",
+    "packages/grafana-ui/src/components/uPlot/config/UPlotAxisBuilder.ts",
+    "packages/grafana-ui/src/components/uPlot/config/UPlotScaleBuilder.ts",
+    "packages/grafana-ui/src/components/uPlot/config/UPlotConfigBuilder.ts",
+    "packages/grafana-ui/src/components/uPlot/utils.ts",
+    "packages/grafana-ui/src/components/uPlot/internal.ts",
+    "packages/grafana-ui/src/components/uPlot/config/gradientFills.ts",
+    "packages/grafana-ui/src/components/uPlot/PlotLegend.tsx",
+    "packages/grafana-ui/src/components/VizLegend/utils.ts",
+    "packages/grafana-ui/src/components/uPlot/plugins/TooltipPlugin2.tsx",
+    "packages/grafana-ui/src/options/builder/tooltip.tsx",
+    "packages/grafana-ui/src/components/ColorPicker/ColorSwatch.tsx",
+    "packages/grafana-ui/src/components/DragAndDrop/useDragAndDrop.tsx",
+    "packages/grafana-ui/src/components/Table/types.ts",
+    "packages/grafana-ui/src/components/Table/Cells/SparklineCell.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/transformations/columnContext.ts",
+    "packages/grafana-ui/src/components/Table/TableNG/transformations/useColumnTransformations.ts",
+    "packages/grafana-ui/src/components/Table/TableNG/TableNG.tsx",
+    "packages/grafana-ui/src/utils/skeleton.tsx",
+    "packages/grafana-ui/src/components/MatchersUI/types.ts",
+    "packages/grafana-ui/src/components/Forms/Label.tsx",
+    "packages/grafana-ui/src/themes/mixins.ts",
+    "packages/grafana-ui/src/themes/GlobalStyles/dashboardGrid.ts",
+    "packages/grafana-ui/src/themes/GlobalStyles/uPlot.ts",
+    "packages/grafana-ui/src/components/uPlot/Plot.tsx",
+    "packages/grafana-data/src/field/fieldOverrides.ts",
+    "packages/grafana-data/src/transformations/transformers/convertFieldType.ts",
+    "packages/grafana-data/src/transformations/transformers/joinDataFrames.ts",
+    "packages/grafana-data/src/transformations/transformers/nulls/nullToUndefThreshold.ts",
+    "packages/grafana-data/src/transformations/transformers/order.ts",
+    "packages/grafana-data/src/transformations/transformers/reduce.ts",
+    "packages/grafana-data/src/transformations/transformers/organize.ts",
+    "public/app/features/query/state/runRequest.ts",
+    "packages/grafana-ui/src/components/uPlot/plugins/KeyboardPlugin.tsx",
+    "packages/grafana-ui/src/components/uPlot/plugins/EventBusPlugin.tsx",
+    "packages/grafana-ui/src/components/uPlot/plugins/XAxisInteractionAreaPlugin.tsx",
+    "packages/grafana-ui/src/components/MatchersUI/FieldNamePicker.tsx",
+    "packages/grafana-ui/src/components/MatchersUI/fieldMatchersUI.ts"
+  ],
+  "include": [
+    "LICENSE",
+    "LICENSING.md",
+    "package.json",
+    "public/img/grafana_icon.svg",
+    "public/img/icons/unicons/angle-double-left.svg",
+    "public/img/icons/unicons/angle-double-right.svg",
+    "public/img/icons/unicons/angle-left.svg",
+    "public/img/icons/unicons/angle-right.svg",
+    "public/img/icons/unicons/angle-up.svg",
+    "public/img/icons/unicons/angle-down.svg",
+    "public/img/icons/unicons/calendar-alt.svg",
+    "public/img/icons/unicons/clock-nine.svg",
+    "public/img/icons/unicons/exclamation-triangle.svg",
+    "public/img/icons/unicons/info-circle.svg",
+    "public/img/icons/unicons/search-minus.svg",
+    "public/img/icons/unicons/times.svg",
+    "public/img/icons/unicons/copy.svg",
+    "public/img/icons/unicons/clipboard-alt.svg",
+    "public/img/icons/unicons/link.svg",
+    "public/img/icons/unicons/sync.svg",
+    "public/img/icons/unicons/spinner.svg",
+    "public/img/icons/mono/circle-mono.svg",
+    "public/app/plugins/panel/timeseries/plugin.json",
+    "public/app/plugins/panel/timeseries/img/icn-timeseries-panel.svg",
+    "public/app/plugins/panel/stat/plugin.json",
+    "public/app/plugins/panel/stat/img/icn-singlestat-panel.svg",
+    "public/app/plugins/panel/table/plugin.json",
+    "public/app/plugins/panel/table/img/icn-table-panel.svg",
+    "packages/grafana-i18n/package.json",
+    "packages/grafana-i18n/LICENSE_APACHE2",
+    "packages/grafana-runtime/package.json",
+    "packages/grafana-runtime/LICENSE_APACHE2",
+    "packages/grafana-data/package.json",
+    "packages/grafana-data/LICENSE_APACHE2",
+    "packages/grafana-ui/package.json",
+    "packages/grafana-ui/LICENSE_APACHE2",
+    "packages/grafana-e2e-selectors/LICENSE_APACHE2",
+    "packages/grafana-schema/LICENSE_APACHE2",
+    "public/locales/en-US/grafana.json",
+    "public/locales/zh-Hans/grafana.json",
+    "public/locales/zh-Hant/grafana.json",
+    "public/locales/fr-FR/grafana.json",
+    "public/locales/ja-JP/grafana.json",
+    "public/locales/ru-RU/grafana.json"
+  ],
+  "optionalInclude": ["NOTICE", "NOTICE.md"],
+  "adapters": [
+    {
+      "source": "public/app/features/dashboard-scene/saving/DashboardSceneChangeTracker.ts",
+      "target": "src/adapters/persisted-change.ts",
+      "sha256": "1e22eee8bcdb74bf9531b8ac17e477a18d32f4ab1442e6aeb2f5478b4393bf92"
+    },
+    {
+      "source": "public/app/features/dashboard-scene/serialization/transformSceneToSaveModel.ts",
+      "target": "src/adapters/serialization.ts",
+      "sha256": "3b471c20a544bb062fb2191dc4627b3429f3939823910a995b726e8ad3ba6019"
+    },
+    {
+      "source": "public/app/features/dashboard-scene/sidebar/shared.ts",
+      "target": "src/adapters/sidebar-state.ts",
+      "sha256": "7c34cbd33f8694a3546839408381edd2649c6ec14f3be3f9e5c25d51c3cdd0d2"
+    },
+    {
+      "source": "public/app/features/dashboard-scene/utils/utils.ts",
+      "target": "src/adapters/dashboard-context.ts",
+      "sha256": "9cd24dec178cab5b0fbfffb6b78560939499f9ebd56ee08d17547120dc782e58"
+    },
+    {
+      "source": "public/app/features/dashboard-scene/scene/layouts-shared/utils.ts",
+      "target": "src/adapters/input-focus.ts",
+      "sha256": "e839c48b58fbc475df0ab4b7688242da9030a9c71f40cd0b63ecc505d6ff7226"
+    },
+    {
+      "source": "public/app/features/dashboard/api/utils.ts",
+      "target": "src/adapters/dashboard-capabilities.ts",
+      "sha256": "b1a587ba07505a65d711a70fa55026ce28912d869c425865419cb915531e2179"
+    },
+    {
+      "source": "public/app/features/dashboard-scene/panel-edit/PanelDataPane/PanelDataQueriesTab.tsx",
+      "target": "src/adapters/query-tab.tsx",
+      "sha256": "0b35edcd10ca80dbbbd35924a422e5300467b73b22a4ed6cbe45499c89962c24"
+    },
+    {
+      "source": "public/app/features/plugins/importPanelPlugin.ts",
+      "target": "src/adapters/plugin-loader.ts",
+      "sha256": "a58716af525f70b395ecb664f1f5aa8e14079ddd4ec6a2a3b5f1d6e183542598"
+    },
+    {
+      "source": "packages/grafana-runtime/src/config.ts",
+      "target": "src/adapters/runtime-shared.ts",
+      "sha256": "fb407bb0342b0bc4690faccce183f26f62b13601f143c18ca2369d17145b3137"
+    },
+    {
+      "source": "packages/grafana-runtime/src/services/backendSrv.ts",
+      "target": "src/adapters/runtime-shared.ts",
+      "sha256": "0bb5b9f8e2061809d9303250c3b4132f9dec732963584f62f9baa6e57c289ccc"
+    },
+    {
+      "source": "packages/grafana-runtime/src/services/LocationService.tsx",
+      "target": "src/adapters/location-service.ts",
+      "sha256": "49dbd76ea10bbd58d5e5a73a086e515295054e44a0b4de8f4c1cfeb4e63bd65c"
+    },
+    {
+      "source": "packages/grafana-ui/src/index.ts",
+      "target": "src/adapters/ui-public.ts",
+      "sha256": "69b139cf7eede2395819e65a9497f8fb4d31a59a1af2db24719e0a93ee096a72"
+    },
+    {
+      "source": "packages/grafana-ui/src/components/PanelChrome/PanelContext.ts",
+      "target": "src/adapters/ui-public.ts",
+      "sha256": "fc4193101f62b244c440ad011967837a71fc47a4a51223fbb1a7bedb5bb8215d"
+    },
+    {
+      "source": "packages/grafana-ui/src/themes/ThemeContext.tsx",
+      "target": "src/adapters/ui-public.ts",
+      "sha256": "a0223b01901933d3983dee5c73973032fcb3724a239c2f1da5675e7ccd619fe5"
+    }
+  ],
+  "allowedDynamicImports": [],
+  "patches": ["patches/native-panels.patch", "patches/native-editor.patch", "patches/native-table-pruning.patch"],
+  "excludedSourcePrefixes": [
+    "public/app/features/alerting/",
+    "public/app/features/explore/",
+    "public/app/features/admin/",
+    "public/app/features/auth/",
+    "public/app/features/org/",
+    "packages/grafana-ui/src/components/Actions/",
+    "packages/grafana-ui/src/components/Table/geo/",
+    "packages/grafana-ui/src/components/Table/TableNG/Cells/ActionsCell.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/Cells/DataLinksCell.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/Cells/GeoCell.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/Cells/ImageCell.tsx",
+    "packages/grafana-ui/src/components/Table/TableNG/Cells/MarkdownCell.tsx"
+  ],
+  "excludedPackages": ["ol"],
+  "maxSourceFiles": 600
+}

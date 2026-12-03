@@ -1,0 +1,2464 @@
+{
+  "schemaVersion": 1,
+  "repository": "https://github.com/grafana/grafana.git",
+  "ref": "v13.3.2",
+  "commit": "b8e90ef2a99c8629339e7233a7a813456d87c075",
+  "manifestSha256": "9eb88321c373ecc4cb6c9adac30d349ee7026506482e216a32ffee3e2e78a5c4",
+  "files": {
+    "LICENSE": {
+      "upstream": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0",
+      "installed": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
+    },
+    "LICENSING.md": {
+      "upstream": "4393edddf47e6bea89b817a2eb28f99d8a245da390bf6a6ed317e070e018948d",
+      "installed": "4393edddf47e6bea89b817a2eb28f99d8a245da390bf6a6ed317e070e018948d"
+    },
+    "NOTICE.md": {
+      "upstream": "78cf8b70fbfde43dbc26e91f9b9039b52afcbc5ca0b5b3dcdfb226d275849ee4",
+      "installed": "78cf8b70fbfde43dbc26e91f9b9039b52afcbc5ca0b5b3dcdfb226d275849ee4"
+    },
+    "package.json": {
+      "upstream": "198f8661509c4395194de88fda150bcc2881ea51e7930827aa2e55c44581b075",
+      "installed": "198f8661509c4395194de88fda150bcc2881ea51e7930827aa2e55c44581b075"
+    },
+    "packages/grafana-data/LICENSE_APACHE2": {
+      "upstream": "7486ea148c36b1bd8608aeba83584f242acd880d97db00fa657c88a962316777",
+      "installed": "7486ea148c36b1bd8608aeba83584f242acd880d97db00fa657c88a962316777"
+    },
+    "packages/grafana-data/package.json": {
+      "upstream": "3c8238413e07b0d08a8f2ebafead9ca18c4a93488b5fe589bb4339bbede8def8",
+      "installed": "3c8238413e07b0d08a8f2ebafead9ca18c4a93488b5fe589bb4339bbede8def8"
+    },
+    "packages/grafana-data/src/field/fieldOverrides.ts": {
+      "upstream": "cc63fff7747a2573ffd06c9b2255e932b3ce3051d0b07bf589f4068591630541",
+      "installed": "47f78e3298894f13eedd27fac0a3bd3b441853351f44b070561787879d5cc862"
+    },
+    "packages/grafana-data/src/transformations/transformers/convertFieldType.ts": {
+      "upstream": "f7e471118703b57d9731fa7731123e62714bd34b8023cd6ff86236451f36b51a",
+      "installed": "e16337455c67461dc49e7841ae096d86442466048c00840ced726580b2e27cf3"
+    },
+    "packages/grafana-data/src/transformations/transformers/joinDataFrames.ts": {
+      "upstream": "27bd625970c24fd04d0db0a78bbf1fdb15fd3b221826963716f56aa49fe65765",
+      "installed": "1e55aa275e1bf019099349292dcc891f7821717f85da1393f5418292735d658e"
+    },
+    "packages/grafana-data/src/transformations/transformers/nulls/nullToUndefThreshold.ts": {
+      "upstream": "0b756cafd315a4214ea8cb290d73e31d0ba8b35aa6e23f6c3492e3a0b1faa6ef",
+      "installed": "0b756cafd315a4214ea8cb290d73e31d0ba8b35aa6e23f6c3492e3a0b1faa6ef"
+    },
+    "packages/grafana-data/src/transformations/transformers/order.ts": {
+      "upstream": "c1bf0842d922a4843bf15a79b2ee23e423273390e6880ad4f65b09a3c7e07eb9",
+      "installed": "03a71374951d7fd9b28d18ba2a011edb5f9ee83d31a13168105f60dec728fecf"
+    },
+    "packages/grafana-data/src/transformations/transformers/organize.ts": {
+      "upstream": "5a9d97bfbe9763669476bb7c7afe3a4ba6755962dea7c26fd9a119502708c2a2",
+      "installed": "e119653c04b710bc756b5a712db14002c1bc0fd36d3ed7d2b2d0642a1e456e7a"
+    },
+    "packages/grafana-data/src/transformations/transformers/reduce.ts": {
+      "upstream": "96e87e82a05d03f5d33c937958b6fc7a8aad48c851f590a5dd6e221922801924",
+      "installed": "8e6ac9b3b52b696e14e6de6b1999e5a77955d56e7666e939a39b73796f745ec5"
+    },
+    "packages/grafana-data/src/transformations/transformers/rename.ts": {
+      "upstream": "c3aa41c2a4b72159b8234535ad10b9db492005c519e50fed382138209d2a5cd2",
+      "installed": "b40506906ad6f35ffa5938cb45ecfd6ff4c83e172806ce10b599ee6b6f2bb5a6"
+    },
+    "packages/grafana-e2e-selectors/LICENSE_APACHE2": {
+      "upstream": "7486ea148c36b1bd8608aeba83584f242acd880d97db00fa657c88a962316777",
+      "installed": "7486ea148c36b1bd8608aeba83584f242acd880d97db00fa657c88a962316777"
+    },
+    "packages/grafana-i18n/LICENSE_APACHE2": {
+      "upstream": "7486ea148c36b1bd8608aeba83584f242acd880d97db00fa657c88a962316777",
+      "installed": "7486ea148c36b1bd8608aeba83584f242acd880d97db00fa657c88a962316777"
+    },
+    "packages/grafana-i18n/package.json": {
+      "upstream": "94d7bd1347406825fe91aac982d7c63144d4f2cd9172c532c1e4bc9be99d5bf3",
+      "installed": "94d7bd1347406825fe91aac982d7c63144d4f2cd9172c532c1e4bc9be99d5bf3"
+    },
+    "packages/grafana-i18n/src/constants.ts": {
+      "upstream": "6c950d015cbcc1b00d1d536d2f3469e4fcfc245c08b1fb538d55ba46fd74ff95",
+      "installed": "6c950d015cbcc1b00d1d536d2f3469e4fcfc245c08b1fb538d55ba46fd74ff95"
+    },
+    "packages/grafana-i18n/src/dates.ts": {
+      "upstream": "f2e0ab1b55e37461cc4aa4b80ecc31b2cdec889a28192ef9d4c747907c593a87",
+      "installed": "ca302fbf5b398409c9b7563260039d6cd55dd22a288317467f3c49a210075e77"
+    },
+    "packages/grafana-i18n/src/i18n.tsx": {
+      "upstream": "b04b237f5bd088f4b74cb333e7b433d3e3eb5fe0fcc85ca571dfef242c60408a",
+      "installed": "894f559c29ba6df3e2480a6eb29e796950c86f6f273fa9f390bc8af91c991d7b"
+    },
+    "packages/grafana-i18n/src/index.ts": {
+      "upstream": "61640cd62a3e0619571bf961df87dc7d55fc024472cbc9e76ca73f0904058cc8",
+      "installed": "61640cd62a3e0619571bf961df87dc7d55fc024472cbc9e76ca73f0904058cc8"
+    },
+    "packages/grafana-i18n/src/internal/index.ts": {
+      "upstream": "044a2897ee661c6bb671076f1c3aee511d486b1d9af632fe924fc2a9073781b7",
+      "installed": "044a2897ee661c6bb671076f1c3aee511d486b1d9af632fe924fc2a9073781b7"
+    },
+    "packages/grafana-i18n/src/languages.ts": {
+      "upstream": "48c57785f8ef05319bc607863a530b5854de4e13a07fbaa7368278fedf21ed31",
+      "installed": "48c57785f8ef05319bc607863a530b5854de4e13a07fbaa7368278fedf21ed31"
+    },
+    "packages/grafana-i18n/src/types.ts": {
+      "upstream": "9203aec3f282ab97baf69bc87e8f67db4fc390dcac1eadb9358a408dd00fc19b",
+      "installed": "9203aec3f282ab97baf69bc87e8f67db4fc390dcac1eadb9358a408dd00fc19b"
+    },
+    "packages/grafana-runtime/LICENSE_APACHE2": {
+      "upstream": "7486ea148c36b1bd8608aeba83584f242acd880d97db00fa657c88a962316777",
+      "installed": "7486ea148c36b1bd8608aeba83584f242acd880d97db00fa657c88a962316777"
+    },
+    "packages/grafana-runtime/package.json": {
+      "upstream": "9aea761e674c8b986fc68429b731ffd27b19465841f770c7a71dec7a9f6537ee",
+      "installed": "9aea761e674c8b986fc68429b731ffd27b19465841f770c7a71dec7a9f6537ee"
+    },
+    "packages/grafana-runtime/src/internal/openFeature/index.ts": {
+      "upstream": "c271f595774e366c67fe229a6538388212d7c1b7308ad169fc473933aff3df58",
+      "installed": "5dd3bfedd9afcb88a716fc7379f3d898f4a31baf45703be3333fa6cf0818efd5"
+    },
+    "packages/grafana-runtime/src/internal/openFeature/openfeature-types.gen.d.ts": {
+      "upstream": "4f534d7a6fb6e2d4d9ef65ec2cda919389076cc19ff56df297a960f2117361ee",
+      "installed": "4f534d7a6fb6e2d4d9ef65ec2cda919389076cc19ff56df297a960f2117361ee"
+    },
+    "packages/grafana-runtime/src/internal/openFeature/openfeature.gen.ts": {
+      "upstream": "6cee9c179b2ede5444aaf2e0edd6b444fbd863e1b41a0ba1b2ad5cb1c5dad214",
+      "installed": "6cee9c179b2ede5444aaf2e0edd6b444fbd863e1b41a0ba1b2ad5cb1c5dad214"
+    },
+    "packages/grafana-runtime/src/services/pluginMeta/hooks.tsx": {
+      "upstream": "a57c5714e89b18c82e1504b393d96d3fdba48bed37fdc80777d462dbdb470f75",
+      "installed": "596d94193d5e502f592dda8cd814acc1694dab19310f758bbac60f5c9d8698b5"
+    },
+    "packages/grafana-runtime/src/services/pluginMeta/panels.ts": {
+      "upstream": "6b25c7251b266e900db6ea37422142e4f78211ebc1b6c01254dadd74399ff2b7",
+      "installed": "0ebc90902306e7f12a29c1e610e02f00638145cf8ef688993c9c1d6187728fbd"
+    },
+    "packages/grafana-runtime/src/services/pluginMeta/types.ts": {
+      "upstream": "b3c65b528c9e1639cc9ff38482ad9434c0d5307ac2780394fca2865f04c1a84f",
+      "installed": "b3c65b528c9e1639cc9ff38482ad9434c0d5307ac2780394fca2865f04c1a84f"
+    },
+    "packages/grafana-runtime/src/services/pluginMeta/types/meta/meta_object_gen.ts": {
+      "upstream": "aa1c3017aef718b65b3e48ac67a42a9e7f3508abc1391983e71c3f60fb227f87",
+      "installed": "aa1c3017aef718b65b3e48ac67a42a9e7f3508abc1391983e71c3f60fb227f87"
+    },
+    "packages/grafana-runtime/src/services/pluginMeta/types/meta/types.spec.gen.ts": {
+      "upstream": "1667bf2122f4341dd040d0f2191276f534e469985638dd05aeb8f4f6dc2126da",
+      "installed": "1667bf2122f4341dd040d0f2191276f534e469985638dd05aeb8f4f6dc2126da"
+    },
+    "packages/grafana-runtime/src/services/pluginMeta/types/meta/types.status.gen.ts": {
+      "upstream": "b184e3f30a2b804c14eee2734ef606140e529da3a2830042b1f7a1078e2ad68a",
+      "installed": "b184e3f30a2b804c14eee2734ef606140e529da3a2830042b1f7a1078e2ad68a"
+    },
+    "packages/grafana-schema/LICENSE_APACHE2": {
+      "upstream": "7486ea148c36b1bd8608aeba83584f242acd880d97db00fa657c88a962316777",
+      "installed": "7486ea148c36b1bd8608aeba83584f242acd880d97db00fa657c88a962316777"
+    },
+    "packages/grafana-ui/LICENSE_APACHE2": {
+      "upstream": "7486ea148c36b1bd8608aeba83584f242acd880d97db00fa657c88a962316777",
+      "installed": "7486ea148c36b1bd8608aeba83584f242acd880d97db00fa657c88a962316777"
+    },
+    "packages/grafana-ui/package.json": {
+      "upstream": "a5da65606f21b20ac36d53b0608c52fd05b25f7de34812f88ddba5bb56846ae9",
+      "installed": "a5da65606f21b20ac36d53b0608c52fd05b25f7de34812f88ddba5bb56846ae9"
+    },
+    "packages/grafana-ui/src/components/Alert/Alert.tsx": {
+      "upstream": "6244a7e84e42641e9fd5c579842bc5e12e8b4c28a8594ab9066c9b0bd04fa7b7",
+      "installed": "6244a7e84e42641e9fd5c579842bc5e12e8b4c28a8594ab9066c9b0bd04fa7b7"
+    },
+    "packages/grafana-ui/src/components/BarGauge/BarGauge.tsx": {
+      "upstream": "f69de8d4b5d6aa392b3678b81e3d6482bd3f792aeebf076e7a21b92564a2cd5c",
+      "installed": "f69de8d4b5d6aa392b3678b81e3d6482bd3f792aeebf076e7a21b92564a2cd5c"
+    },
+    "packages/grafana-ui/src/components/Button/Button.tsx": {
+      "upstream": "feb0452e46049afd76a3d83c06ca8fcc9ae6f8446e6052ce6b3faea30c8a7bd9",
+      "installed": "feb0452e46049afd76a3d83c06ca8fcc9ae6f8446e6052ce6b3faea30c8a7bd9"
+    },
+    "packages/grafana-ui/src/components/ClipboardButton/ClipboardButton.tsx": {
+      "upstream": "9c2a501fb2636859edc2198714ba0aad92ccdf950541d6e7f86b64d5e539dc36",
+      "installed": "9c2a501fb2636859edc2198714ba0aad92ccdf950541d6e7f86b64d5e539dc36"
+    },
+    "packages/grafana-ui/src/components/ColorPicker/ColorInput.tsx": {
+      "upstream": "363807702c818dfd22fc66369a5339f1a6515c93529d1918a581823e08f50800",
+      "installed": "363807702c818dfd22fc66369a5339f1a6515c93529d1918a581823e08f50800"
+    },
+    "packages/grafana-ui/src/components/ColorPicker/ColorPicker.tsx": {
+      "upstream": "00f59f954d16a4a01217771de9edbf364b056975419a6378cc3f1e5b5487ca82",
+      "installed": "00f59f954d16a4a01217771de9edbf364b056975419a6378cc3f1e5b5487ca82"
+    },
+    "packages/grafana-ui/src/components/ColorPicker/ColorPickerPopover.tsx": {
+      "upstream": "140a538942f50e6e897b338aa6535e873d16df7f220b30dfe7400160e8857d57",
+      "installed": "140a538942f50e6e897b338aa6535e873d16df7f220b30dfe7400160e8857d57"
+    },
+    "packages/grafana-ui/src/components/ColorPicker/ColorSwatch.tsx": {
+      "upstream": "5109089718d7a519c57da58d1241aaed208769231a3695b89206d856fc5c490f",
+      "installed": "5109089718d7a519c57da58d1241aaed208769231a3695b89206d856fc5c490f"
+    },
+    "packages/grafana-ui/src/components/ColorPicker/NamedColorsGroup.tsx": {
+      "upstream": "6efbd09a1b99cfc26903025c551c5df17b6d1f5bd39e57b969b4eccf2e98bf23",
+      "installed": "6efbd09a1b99cfc26903025c551c5df17b6d1f5bd39e57b969b4eccf2e98bf23"
+    },
+    "packages/grafana-ui/src/components/ColorPicker/NamedColorsPalette.tsx": {
+      "upstream": "35cf7ac476c20c6b44a9b56880916b8e1cdc9c8d74a6679e134b9ae01f4d7f15",
+      "installed": "35cf7ac476c20c6b44a9b56880916b8e1cdc9c8d74a6679e134b9ae01f4d7f15"
+    },
+    "packages/grafana-ui/src/components/ColorPicker/SeriesColorPickerPopover.tsx": {
+      "upstream": "c2a08fceef061c86ea839347dbeb681b4ea0c4a025d7ae70fce2d542003d2ab1",
+      "installed": "c2a08fceef061c86ea839347dbeb681b4ea0c4a025d7ae70fce2d542003d2ab1"
+    },
+    "packages/grafana-ui/src/components/ColorPicker/SpectrumPalette.tsx": {
+      "upstream": "6bf31a310693f325b2edf2fd9808acd0da06bacb3368896efd89e6513dffe5c7",
+      "installed": "6bf31a310693f325b2edf2fd9808acd0da06bacb3368896efd89e6513dffe5c7"
+    },
+    "packages/grafana-ui/src/components/Combobox/Combobox.tsx": {
+      "upstream": "8fa5502c364707b5d354e6469c8bce055e1c8db405543bc791af22a2b9f91e76",
+      "installed": "8fa5502c364707b5d354e6469c8bce055e1c8db405543bc791af22a2b9f91e76"
+    },
+    "packages/grafana-ui/src/components/Combobox/ComboboxList.tsx": {
+      "upstream": "5098e56474c93a8be6e2918a733fcd6214572bf6fad72ae5192d07a0e06a7532",
+      "installed": "5098e56474c93a8be6e2918a733fcd6214572bf6fad72ae5192d07a0e06a7532"
+    },
+    "packages/grafana-ui/src/components/Combobox/MessageRows.tsx": {
+      "upstream": "5a4c314ee5605041e314bb2eb10eebe7f0b4c06124c5f7d4cb8dfaadbf71df9c",
+      "installed": "5a4c314ee5605041e314bb2eb10eebe7f0b4c06124c5f7d4cb8dfaadbf71df9c"
+    },
+    "packages/grafana-ui/src/components/Combobox/SuffixIcon.tsx": {
+      "upstream": "0482be9843b3bbb48d1bcf7072b323083e9cfca9836be6c86873d0156108086c",
+      "installed": "0482be9843b3bbb48d1bcf7072b323083e9cfca9836be6c86873d0156108086c"
+    },
+    "packages/grafana-ui/src/components/Combobox/filter.ts": {
+      "upstream": "5782b506e8f26f7f785e5b1668dedafd80f4666192bbab4a70bc96bea6dce4ca",
+      "installed": "5782b506e8f26f7f785e5b1668dedafd80f4666192bbab4a70bc96bea6dce4ca"
+    },
+    "packages/grafana-ui/src/components/Combobox/getComboboxStyles.ts": {
+      "upstream": "db11f0504750e681abad470bc3c0cbf624261777e1a7bfb05778887359cfc1fc",
+      "installed": "db11f0504750e681abad470bc3c0cbf624261777e1a7bfb05778887359cfc1fc"
+    },
+    "packages/grafana-ui/src/components/Combobox/types.ts": {
+      "upstream": "50af9a58b67ef7bcf5887667a0e6a9297484aad5772dee80a2840ee7f0c936ee",
+      "installed": "50af9a58b67ef7bcf5887667a0e6a9297484aad5772dee80a2840ee7f0c936ee"
+    },
+    "packages/grafana-ui/src/components/Combobox/useComboboxFloat.ts": {
+      "upstream": "280d6177364cf56c203ece5ea7757cea12eb5bb33a7b0e0cf56053b2de5781a0",
+      "installed": "280d6177364cf56c203ece5ea7757cea12eb5bb33a7b0e0cf56053b2de5781a0"
+    },
+    "packages/grafana-ui/src/components/Combobox/useLatestAsyncCall.ts": {
+      "upstream": "0c5dfdac2d2e8554aa94895acfe5bcf2bd18d34a6d6a62e51f7b54ecf71befa9",
+      "installed": "0c5dfdac2d2e8554aa94895acfe5bcf2bd18d34a6d6a62e51f7b54ecf71befa9"
+    },
+    "packages/grafana-ui/src/components/Combobox/useOptions.ts": {
+      "upstream": "7f7c07ee9593702e3cfedd5d1540fbe7ce4346c394abbf594a2427df774968e5",
+      "installed": "7f7c07ee9593702e3cfedd5d1540fbe7ce4346c394abbf594a2427df774968e5"
+    },
+    "packages/grafana-ui/src/components/Combobox/utils.ts": {
+      "upstream": "e018769ba20229656d02fe7b86eba506964eb8b09085d73a68a299469c00bca7",
+      "installed": "e018769ba20229656d02fe7b86eba506964eb8b09085d73a68a299469c00bca7"
+    },
+    "packages/grafana-ui/src/components/DateTimePickers/TimeZonePicker/timeZoneUtils.ts": {
+      "upstream": "33dbcd8f7fc0da575ae02591ea4411fff43a5d5e8c7202c0e47d9ce9a11012fb",
+      "installed": "33dbcd8f7fc0da575ae02591ea4411fff43a5d5e8c7202c0e47d9ce9a11012fb"
+    },
+    "packages/grafana-ui/src/components/DragAndDrop/useDragAndDrop.tsx": {
+      "upstream": "a0aa2205910c0643aa96a38e16158f1357eb5ec64835c763396adbe932da1f03",
+      "installed": "a0aa2205910c0643aa96a38e16158f1357eb5ec64835c763396adbe932da1f03"
+    },
+    "packages/grafana-ui/src/components/DragHandle/DragHandle.tsx": {
+      "upstream": "81df589b70ebd2355383e16ea6946b65f030c5f169365fb328af107b2ea07ead",
+      "installed": "81df589b70ebd2355383e16ea6946b65f030c5f169365fb328af107b2ea07ead"
+    },
+    "packages/grafana-ui/src/components/Drawer/Drawer.tsx": {
+      "upstream": "7e988ef65ee3b878717c672911e562b5dfc17bde9f715357c2977fd7ba03bf15",
+      "installed": "7e988ef65ee3b878717c672911e562b5dfc17bde9f715357c2977fd7ba03bf15"
+    },
+    "packages/grafana-ui/src/components/Dropdown/ButtonSelect.tsx": {
+      "upstream": "c95c25267d71ab8c111ff7f910239a95c69aad8a43cdc3854f47108b50d4e0c1",
+      "installed": "c95c25267d71ab8c111ff7f910239a95c69aad8a43cdc3854f47108b50d4e0c1"
+    },
+    "packages/grafana-ui/src/components/Dropdown/Dropdown.tsx": {
+      "upstream": "5dac883e22c1766579485c041c723ad03224521a6f48df3efeb6b411495823a8",
+      "installed": "5dac883e22c1766579485c041c723ad03224521a6f48df3efeb6b411495823a8"
+    },
+    "packages/grafana-ui/src/components/ElementSelectionContext/ElementSelectionContext.tsx": {
+      "upstream": "16e31de1374fb1d19e3a32a29962fb6d6a2d002194493dd5d9fb69c54c4b09c0",
+      "installed": "16e31de1374fb1d19e3a32a29962fb6d6a2d002194493dd5d9fb69c54c4b09c0"
+    },
+    "packages/grafana-ui/src/components/ErrorBoundary/ErrorBoundary.tsx": {
+      "upstream": "b07217179d7d8894c98725eccd0023a293b1eaf8b82a2e9984a32ff4f0e29523",
+      "installed": "b07217179d7d8894c98725eccd0023a293b1eaf8b82a2e9984a32ff4f0e29523"
+    },
+    "packages/grafana-ui/src/components/ErrorBoundary/ErrorWithStack.tsx": {
+      "upstream": "ce9c7a00ff4318f4931a0f44cbb8b836e1d619b09243c47b359d5fa78bd86c5f",
+      "installed": "ce9c7a00ff4318f4931a0f44cbb8b836e1d619b09243c47b359d5fa78bd86c5f"
+    },
+    "packages/grafana-ui/src/components/FilterInput/FilterInput.tsx": {
+      "upstream": "48fcf271c4c4fa7e2349a6d55af464647fc2534d0f6afaddf2134a9590e96feb",
+      "installed": "48fcf271c4c4fa7e2349a6d55af464647fc2534d0f6afaddf2134a9590e96feb"
+    },
+    "packages/grafana-ui/src/components/FormattedValueDisplay/FormattedValueDisplay.tsx": {
+      "upstream": "6ac43d8fcec50b9c37053092350f87f3a1fafb750e98a9ea42b2c009b0039323",
+      "installed": "6ac43d8fcec50b9c37053092350f87f3a1fafb750e98a9ea42b2c009b0039323"
+    },
+    "packages/grafana-ui/src/components/Forms/Checkbox.tsx": {
+      "upstream": "f1397400e49fe3596665f2cccea280c5ecebf0e65c57ca0edd3ad20f3f5d75a4",
+      "installed": "f1397400e49fe3596665f2cccea280c5ecebf0e65c57ca0edd3ad20f3f5d75a4"
+    },
+    "packages/grafana-ui/src/components/Forms/Field.tsx": {
+      "upstream": "76300f5109d2c0dce7e475a740e1e750a33bbc27643ef1f74d776fe26340021d",
+      "installed": "76300f5109d2c0dce7e475a740e1e750a33bbc27643ef1f74d776fe26340021d"
+    },
+    "packages/grafana-ui/src/components/Forms/FieldContext.ts": {
+      "upstream": "45cf7c074647a8cb2aeaeb99737cd14312a9842c4a60cb85825f673673138d88",
+      "installed": "45cf7c074647a8cb2aeaeb99737cd14312a9842c4a60cb85825f673673138d88"
+    },
+    "packages/grafana-ui/src/components/Forms/FieldValidationMessage.tsx": {
+      "upstream": "22a7d49967cc7588e23325f5624ca6f3135d06ff5fb30a6165feeba937bf7fa4",
+      "installed": "22a7d49967cc7588e23325f5624ca6f3135d06ff5fb30a6165feeba937bf7fa4"
+    },
+    "packages/grafana-ui/src/components/Forms/InlineField.tsx": {
+      "upstream": "3ee8c90dbf442d6b4b832ca7f15fef6077c3fa4a65923f4b43b9042811995304",
+      "installed": "3ee8c90dbf442d6b4b832ca7f15fef6077c3fa4a65923f4b43b9042811995304"
+    },
+    "packages/grafana-ui/src/components/Forms/InlineLabel.tsx": {
+      "upstream": "0a4a762ebe54828e923ca7887a42a61d510848ee27754365add8203074caf04d",
+      "installed": "0a4a762ebe54828e923ca7887a42a61d510848ee27754365add8203074caf04d"
+    },
+    "packages/grafana-ui/src/components/Forms/Label.tsx": {
+      "upstream": "e2fb7b5d6cf0dcae17c53a3eaac9b90cd236fffec2cc84ea4c0d0ed9247a288b",
+      "installed": "e2fb7b5d6cf0dcae17c53a3eaac9b90cd236fffec2cc84ea4c0d0ed9247a288b"
+    },
+    "packages/grafana-ui/src/components/Forms/RadioButtonGroup/RadioButton.tsx": {
+      "upstream": "3d4f0faa5a8772d59cfd6a8c67fc168240ed9dbcd0ba22cea72e88567ea74aac",
+      "installed": "3d4f0faa5a8772d59cfd6a8c67fc168240ed9dbcd0ba22cea72e88567ea74aac"
+    },
+    "packages/grafana-ui/src/components/Forms/RadioButtonGroup/RadioButtonGroup.tsx": {
+      "upstream": "161cb6d6df247dd8dd7d7bdc167efefbe4046ef240b6b57f3d279b5d2aa30425",
+      "installed": "161cb6d6df247dd8dd7d7bdc167efefbe4046ef240b6b57f3d279b5d2aa30425"
+    },
+    "packages/grafana-ui/src/components/Forms/commonStyles.ts": {
+      "upstream": "cdf085ef761613de3b965fbd9e7b581462e4724e226d9cc74de5c4b2743aeec4",
+      "installed": "cdf085ef761613de3b965fbd9e7b581462e4724e226d9cc74de5c4b2743aeec4"
+    },
+    "packages/grafana-ui/src/components/Icon/Icon.tsx": {
+      "upstream": "41aa22682b7b055253606b316a7722fdccabbb96170859505111d03ef08c7726",
+      "installed": "41aa22682b7b055253606b316a7722fdccabbb96170859505111d03ef08c7726"
+    },
+    "packages/grafana-ui/src/components/Icon/utils.ts": {
+      "upstream": "d9092b2549374ecb36d78da26a4a88d8194078fbbc542c1a6bcd0dff6f5412f9",
+      "installed": "d9092b2549374ecb36d78da26a4a88d8194078fbbc542c1a6bcd0dff6f5412f9"
+    },
+    "packages/grafana-ui/src/components/IconButton/IconButton.tsx": {
+      "upstream": "04bcc67596baf6ee8185b7e522a3c08c093a786db0773b15d5a1fdc9a48337aa",
+      "installed": "04bcc67596baf6ee8185b7e522a3c08c093a786db0773b15d5a1fdc9a48337aa"
+    },
+    "packages/grafana-ui/src/components/InlineToast/InlineToast.tsx": {
+      "upstream": "c285a92498691e31f897c0059caf7a6f7bad5e96bd0cb3b54b80bb6614b831d6",
+      "installed": "c285a92498691e31f897c0059caf7a6f7bad5e96bd0cb3b54b80bb6614b831d6"
+    },
+    "packages/grafana-ui/src/components/Input/AutoSizeInput.tsx": {
+      "upstream": "64dff08f7a184d6f5ec015241526fcc220507ffb0a49e309abc70a0736fb13d2",
+      "installed": "64dff08f7a184d6f5ec015241526fcc220507ffb0a49e309abc70a0736fb13d2"
+    },
+    "packages/grafana-ui/src/components/Input/AutoSizeInputContext.ts": {
+      "upstream": "ccf3d0b1030d8f604e52a77f358e13f8b0fffe12a3332a33f9d69924085e3917",
+      "installed": "ccf3d0b1030d8f604e52a77f358e13f8b0fffe12a3332a33f9d69924085e3917"
+    },
+    "packages/grafana-ui/src/components/Input/Input.tsx": {
+      "upstream": "6c99855598a77f6135142cf013331b57d8b046f7840445c8ad983974f5cf7570",
+      "installed": "6c99855598a77f6135142cf013331b57d8b046f7840445c8ad983974f5cf7570"
+    },
+    "packages/grafana-ui/src/components/Layout/Box/Box.tsx": {
+      "upstream": "343f623c0bb5374dd1bd21ed131bc9d086bb86c8333eab82728294ab9c58b3bf",
+      "installed": "343f623c0bb5374dd1bd21ed131bc9d086bb86c8333eab82728294ab9c58b3bf"
+    },
+    "packages/grafana-ui/src/components/Layout/Stack/Stack.tsx": {
+      "upstream": "89d62e2f16b20daff568377d24c7c7f442649106a6ad44d34e3cf8b7d1777edc",
+      "installed": "89d62e2f16b20daff568377d24c7c7f442649106a6ad44d34e3cf8b7d1777edc"
+    },
+    "packages/grafana-ui/src/components/Layout/types.ts": {
+      "upstream": "fbf6807aabb879195420a5dd7fec9b6a72bde40c788c38811e0da98795b6386e",
+      "installed": "fbf6807aabb879195420a5dd7fec9b6a72bde40c788c38811e0da98795b6386e"
+    },
+    "packages/grafana-ui/src/components/Layout/utils/responsiveness.tsx": {
+      "upstream": "051987e4fe7ed5991f5c90a401a9183bc8237985c653296a833932b0b1f6e9f2",
+      "installed": "051987e4fe7ed5991f5c90a401a9183bc8237985c653296a833932b0b1f6e9f2"
+    },
+    "packages/grafana-ui/src/components/Layout/utils/styles.ts": {
+      "upstream": "ae53c8a41754c8b76f64c49ff2bdaa6087e74d28ee7a5f3e8fc6a954744f51f0",
+      "installed": "ae53c8a41754c8b76f64c49ff2bdaa6087e74d28ee7a5f3e8fc6a954744f51f0"
+    },
+    "packages/grafana-ui/src/components/List/AbstractList.tsx": {
+      "upstream": "604ec4a7e1605a7143635c5f6ea3d4ce4bc4389a272f88a69cbe043a9faec861",
+      "installed": "604ec4a7e1605a7143635c5f6ea3d4ce4bc4389a272f88a69cbe043a9faec861"
+    },
+    "packages/grafana-ui/src/components/List/InlineList.tsx": {
+      "upstream": "c137aed025338eaecf35e52395288f1ce46aef9eaf389a78bae68797748a6f7b",
+      "installed": "c137aed025338eaecf35e52395288f1ce46aef9eaf389a78bae68797748a6f7b"
+    },
+    "packages/grafana-ui/src/components/List/List.tsx": {
+      "upstream": "0bc52fddfb748a7c75a3fd77818d0106ac2619a5ac7a450ce782f3663a7e644b",
+      "installed": "0bc52fddfb748a7c75a3fd77818d0106ac2619a5ac7a450ce782f3663a7e644b"
+    },
+    "packages/grafana-ui/src/components/List/hooks.ts": {
+      "upstream": "2816cac68552b337b1ffa5346dae3f10aed505f4474a1fd7850723d3e926cdea",
+      "installed": "2816cac68552b337b1ffa5346dae3f10aed505f4474a1fd7850723d3e926cdea"
+    },
+    "packages/grafana-ui/src/components/LoadingBar/LoadingBar.tsx": {
+      "upstream": "c0f9bc8d8b636fbcb2b6f87e7170918a131243b910eef9de4be9898d78565aef",
+      "installed": "c0f9bc8d8b636fbcb2b6f87e7170918a131243b910eef9de4be9898d78565aef"
+    },
+    "packages/grafana-ui/src/components/LoadingPlaceholder/LoadingPlaceholder.tsx": {
+      "upstream": "b6e437bed861a70b500c75d8995b8c672ce62e9becc49a8d302ef5d949249949",
+      "installed": "b6e437bed861a70b500c75d8995b8c672ce62e9becc49a8d302ef5d949249949"
+    },
+    "packages/grafana-ui/src/components/MatchersUI/FieldNameByRegexMatcherEditor.tsx": {
+      "upstream": "60cb1dbd3c5a621ca428489fa7b08bc5cac913e6d44b18ad03a18b8a393eb76b",
+      "installed": "60cb1dbd3c5a621ca428489fa7b08bc5cac913e6d44b18ad03a18b8a393eb76b"
+    },
+    "packages/grafana-ui/src/components/MatchersUI/FieldNameMatcherEditor.tsx": {
+      "upstream": "184560582e59e98337df4c7b84106f7976b8bc149e982b43728083e21dd068c8",
+      "installed": "184560582e59e98337df4c7b84106f7976b8bc149e982b43728083e21dd068c8"
+    },
+    "packages/grafana-ui/src/components/MatchersUI/FieldNamePicker.tsx": {
+      "upstream": "bfea29dad05966fe65727228b226802c2d34e022c15218fb8b84bba56398246b",
+      "installed": "bfea29dad05966fe65727228b226802c2d34e022c15218fb8b84bba56398246b"
+    },
+    "packages/grafana-ui/src/components/MatchersUI/FieldNamesMatcherEditor.tsx": {
+      "upstream": "4cf5e976765740f2116528215cae99ca8782bd778c6132a67ea2216790318fd9",
+      "installed": "4cf5e976765740f2116528215cae99ca8782bd778c6132a67ea2216790318fd9"
+    },
+    "packages/grafana-ui/src/components/MatchersUI/FieldTypeMatcherEditor.tsx": {
+      "upstream": "d0d08ad430ae19760cd74503a1cf6ce591e25e13a0cda0f84143e59b601e17c8",
+      "installed": "d0d08ad430ae19760cd74503a1cf6ce591e25e13a0cda0f84143e59b601e17c8"
+    },
+    "packages/grafana-ui/src/components/MatchersUI/FieldValueMatcher.tsx": {
+      "upstream": "d806e478c4cc37e506c9d34532e94373c4a22af9411dc4a0c4a1dfae8a5907a0",
+      "installed": "d806e478c4cc37e506c9d34532e94373c4a22af9411dc4a0c4a1dfae8a5907a0"
+    },
+    "packages/grafana-ui/src/components/MatchersUI/FieldsByFrameRefIdMatcher.tsx": {
+      "upstream": "9fe1ca0b205f2a393d9500f89f8b6bbc6b946c127e3458018268b16f08cf4e39",
+      "installed": "9fe1ca0b205f2a393d9500f89f8b6bbc6b946c127e3458018268b16f08cf4e39"
+    },
+    "packages/grafana-ui/src/components/MatchersUI/fieldMatchersUI.ts": {
+      "upstream": "0a7b6a8d78c93e0c857b8a18bdbd6339cb878af5770a116ebdb0f43ee2e0602f",
+      "installed": "3c3cff261dc62880f90c345ef442fecd7a6e1d5d7b9a1af79278f9fbc26cbd46"
+    },
+    "packages/grafana-ui/src/components/MatchersUI/types.ts": {
+      "upstream": "8171307a2427ca702c01308086cf906dea0e1ac2f6ae7e8109a3663eaa380bec",
+      "installed": "8171307a2427ca702c01308086cf906dea0e1ac2f6ae7e8109a3663eaa380bec"
+    },
+    "packages/grafana-ui/src/components/MatchersUI/utils.ts": {
+      "upstream": "875dd24c051f430d70ebf3c084d859f018f3c93c8ac3f0b2a6856449fc144fd1",
+      "installed": "875dd24c051f430d70ebf3c084d859f018f3c93c8ac3f0b2a6856449fc144fd1"
+    },
+    "packages/grafana-ui/src/components/Menu/Menu.tsx": {
+      "upstream": "7b73f0464d40bacd83a5207333336e3218bc009ca5272816f2d8fcd18e881289",
+      "installed": "7b73f0464d40bacd83a5207333336e3218bc009ca5272816f2d8fcd18e881289"
+    },
+    "packages/grafana-ui/src/components/Menu/MenuDivider.tsx": {
+      "upstream": "3e14eaf9465945819cd84b07d8ddf72f13c2967c029ccec77176b965a5f7f505",
+      "installed": "3e14eaf9465945819cd84b07d8ddf72f13c2967c029ccec77176b965a5f7f505"
+    },
+    "packages/grafana-ui/src/components/Menu/MenuGroup.tsx": {
+      "upstream": "803b8b23ec8951800ea43fbf1d6bb16b1366198495dba95cd57fc5c036160014",
+      "installed": "803b8b23ec8951800ea43fbf1d6bb16b1366198495dba95cd57fc5c036160014"
+    },
+    "packages/grafana-ui/src/components/Menu/MenuItem.tsx": {
+      "upstream": "fd6ec889c0c629c2402fc565fd2c28c01146b1edb0465c55462f911157c8ffd5",
+      "installed": "fd6ec889c0c629c2402fc565fd2c28c01146b1edb0465c55462f911157c8ffd5"
+    },
+    "packages/grafana-ui/src/components/Menu/SubMenu.tsx": {
+      "upstream": "e8cbd6bf9fbdf60311d39810f3da1fbd6f07148fb2bef02b7362844f0a6f5206",
+      "installed": "e8cbd6bf9fbdf60311d39810f3da1fbd6f07148fb2bef02b7362844f0a6f5206"
+    },
+    "packages/grafana-ui/src/components/Menu/hooks.ts": {
+      "upstream": "60118298d5a2fee7f7cad91a667e040754a5ba583ef3ce94434f2fd04b083dc6",
+      "installed": "60118298d5a2fee7f7cad91a667e040754a5ba583ef3ce94434f2fd04b083dc6"
+    },
+    "packages/grafana-ui/src/components/Monaco/CodeEditor.tsx": {
+      "upstream": "7bdd02c60deebbb3ffa38edb6fc748132fc9a59fe5b6d012eb00b3c3caec00e8",
+      "installed": "7bdd02c60deebbb3ffa38edb6fc748132fc9a59fe5b6d012eb00b3c3caec00e8"
+    },
+    "packages/grafana-ui/src/components/Monaco/ReactMonacoEditor.tsx": {
+      "upstream": "039a64ae41b6dea49e55f51dfae725347f02045aed6f943a1703a31f18796520",
+      "installed": "039a64ae41b6dea49e55f51dfae725347f02045aed6f943a1703a31f18796520"
+    },
+    "packages/grafana-ui/src/components/Monaco/ReactMonacoEditorLazy.tsx": {
+      "upstream": "f3a875198eb879a777a15d6d34ecde6dacbde13008c63d58286554cf7f2cdb83",
+      "installed": "f3a875198eb879a777a15d6d34ecde6dacbde13008c63d58286554cf7f2cdb83"
+    },
+    "packages/grafana-ui/src/components/Monaco/suggestions.ts": {
+      "upstream": "002fbfb9180cd88482146f8c38fc3dba89bfcb08dee7f630bbe6070e5d8edb1f",
+      "installed": "002fbfb9180cd88482146f8c38fc3dba89bfcb08dee7f630bbe6070e5d8edb1f"
+    },
+    "packages/grafana-ui/src/components/Monaco/theme.ts": {
+      "upstream": "861a9e18eaa80ec9d1a20f1d1cd788547c3370d9db06ff02a9f6497d31507c0b",
+      "installed": "861a9e18eaa80ec9d1a20f1d1cd788547c3370d9db06ff02a9f6497d31507c0b"
+    },
+    "packages/grafana-ui/src/components/Monaco/types.ts": {
+      "upstream": "54f1d705bb8cb06d31b9be19c5f64c76b6103fc46e9584f1abb3ab247aac3252",
+      "installed": "54f1d705bb8cb06d31b9be19c5f64c76b6103fc46e9584f1abb3ab247aac3252"
+    },
+    "packages/grafana-ui/src/components/Pagination/Pagination.tsx": {
+      "upstream": "f787d75a69a85d82016cbb8dbb7eb532b05d58ace8ad1ff95ad23bd2c8ea3b8b",
+      "installed": "f787d75a69a85d82016cbb8dbb7eb532b05d58ace8ad1ff95ad23bd2c8ea3b8b"
+    },
+    "packages/grafana-ui/src/components/PanelChrome/HoverWidget.tsx": {
+      "upstream": "6e803e5ec4e1fcbf53d0837d240fe0b8557333bc0256e0c623d9cda6f2e70c8f",
+      "installed": "6e803e5ec4e1fcbf53d0837d240fe0b8557333bc0256e0c623d9cda6f2e70c8f"
+    },
+    "packages/grafana-ui/src/components/PanelChrome/LoadingIndicator.tsx": {
+      "upstream": "974d2541aa7e1ef08c51adc8081bd28ea75ade579140857a80e0e2b050e6afdd",
+      "installed": "974d2541aa7e1ef08c51adc8081bd28ea75ade579140857a80e0e2b050e6afdd"
+    },
+    "packages/grafana-ui/src/components/PanelChrome/PanelChrome.tsx": {
+      "upstream": "35f9cb6cc0e14d8cf1bcf86c6f21f5ac39b69fbaeaa2b812702d3d68362c228a",
+      "installed": "35f9cb6cc0e14d8cf1bcf86c6f21f5ac39b69fbaeaa2b812702d3d68362c228a"
+    },
+    "packages/grafana-ui/src/components/PanelChrome/PanelDescription.tsx": {
+      "upstream": "4ec02ec2aaf519926a897ea630f9a8e5231281647636136f65cce941b6f3dca5",
+      "installed": "4ec02ec2aaf519926a897ea630f9a8e5231281647636136f65cce941b6f3dca5"
+    },
+    "packages/grafana-ui/src/components/PanelChrome/PanelMenu.tsx": {
+      "upstream": "01d0cd0eadc1b7fdf5c8fd07e8a6270f1da7deec2cfb7fcd63de978639ecad03",
+      "installed": "01d0cd0eadc1b7fdf5c8fd07e8a6270f1da7deec2cfb7fcd63de978639ecad03"
+    },
+    "packages/grafana-ui/src/components/PanelChrome/PanelStatus.tsx": {
+      "upstream": "37af286bc26e49b207d1221f4e098dcd8997297154f636938a43a113b1091c69",
+      "installed": "37af286bc26e49b207d1221f4e098dcd8997297154f636938a43a113b1091c69"
+    },
+    "packages/grafana-ui/src/components/PanelChrome/TitleItem.tsx": {
+      "upstream": "ade759fe1947c42170907faf6cbd4c1f3f3fea3a0d78809505b5ca4e67cb1bce",
+      "installed": "ade759fe1947c42170907faf6cbd4c1f3f3fea3a0d78809505b5ca4e67cb1bce"
+    },
+    "packages/grafana-ui/src/components/PanelChrome/index.ts": {
+      "upstream": "5ecc461a80ecd7a3966cab472e9f7119e4f4ec19e0d4364a6151fb239c46708d",
+      "installed": "5ecc461a80ecd7a3966cab472e9f7119e4f4ec19e0d4364a6151fb239c46708d"
+    },
+    "packages/grafana-ui/src/components/PanelChrome/types.ts": {
+      "upstream": "f6f03ad8d19e1810be483febc1836207ccbb82ab93c81e2d6e59382e2536f26b",
+      "installed": "f6f03ad8d19e1810be483febc1836207ccbb82ab93c81e2d6e59382e2536f26b"
+    },
+    "packages/grafana-ui/src/components/PanelChrome/useAdHocTransformations.ts": {
+      "upstream": "902a1fc94c9e09760579f8628146e6c040035226e956771cce5dbc4605d533a3",
+      "installed": "902a1fc94c9e09760579f8628146e6c040035226e956771cce5dbc4605d533a3"
+    },
+    "packages/grafana-ui/src/components/Portal/Portal.tsx": {
+      "upstream": "bfc2d51436e2e0660aed1004efe93ee7ee147b932833dff5d4cba54bc142d180",
+      "installed": "bfc2d51436e2e0660aed1004efe93ee7ee147b932833dff5d4cba54bc142d180"
+    },
+    "packages/grafana-ui/src/components/ScrollContainer/ScrollContainer.tsx": {
+      "upstream": "1dbd0907f86c1c41c2a7ac0b97bc3b9ebd4adbab4db66061c190204f592d2101",
+      "installed": "1dbd0907f86c1c41c2a7ac0b97bc3b9ebd4adbab4db66061c190204f592d2101"
+    },
+    "packages/grafana-ui/src/components/ScrollContainer/ScrollIndicators.tsx": {
+      "upstream": "f4c8aa55cc2af11789659139ab321fe3d2d296983169e8336779e20e9eecade1",
+      "installed": "f4c8aa55cc2af11789659139ab321fe3d2d296983169e8336779e20e9eecade1"
+    },
+    "packages/grafana-ui/src/components/Select/CustomInput.tsx": {
+      "upstream": "c3725418157d2a75bb12d2fde4f7a48be32a5c884c60765307d18448075b8356",
+      "installed": "c3725418157d2a75bb12d2fde4f7a48be32a5c884c60765307d18448075b8356"
+    },
+    "packages/grafana-ui/src/components/Select/DropdownIndicator.tsx": {
+      "upstream": "ed7f2b8090c9c6f80676086fd79cdc391a129330cda0ef79a42555fb70bc6fce",
+      "installed": "ed7f2b8090c9c6f80676086fd79cdc391a129330cda0ef79a42555fb70bc6fce"
+    },
+    "packages/grafana-ui/src/components/Select/IndicatorsContainer.tsx": {
+      "upstream": "754c7439cf275641f268dd38f5bcd1567304ef7b8836a3f61f9ec19cfbfeeedb",
+      "installed": "754c7439cf275641f268dd38f5bcd1567304ef7b8836a3f61f9ec19cfbfeeedb"
+    },
+    "packages/grafana-ui/src/components/Select/InputControl.tsx": {
+      "upstream": "efa44d698ebf98e8c4e77d89d153b47e8b1ca8eae569c3010f6fb4ba3d77901a",
+      "installed": "efa44d698ebf98e8c4e77d89d153b47e8b1ca8eae569c3010f6fb4ba3d77901a"
+    },
+    "packages/grafana-ui/src/components/Select/MultiValue.tsx": {
+      "upstream": "6690e2588b0f2c58a324099e8e70a002039dd69c486cce389dd759fb46fa06a2",
+      "installed": "6690e2588b0f2c58a324099e8e70a002039dd69c486cce389dd759fb46fa06a2"
+    },
+    "packages/grafana-ui/src/components/Select/Select.tsx": {
+      "upstream": "42e3bb81f62daf009b58af3a1f572d9197d55ab9644cce13f184ad3de08fdd81",
+      "installed": "42e3bb81f62daf009b58af3a1f572d9197d55ab9644cce13f184ad3de08fdd81"
+    },
+    "packages/grafana-ui/src/components/Select/SelectBase.tsx": {
+      "upstream": "6655e66373776c631794546b9cfc47d702ce1455950885163221b6e5d3dd2c6f",
+      "installed": "6655e66373776c631794546b9cfc47d702ce1455950885163221b6e5d3dd2c6f"
+    },
+    "packages/grafana-ui/src/components/Select/SelectContainer.tsx": {
+      "upstream": "df4050fed4aaf6deea9d3d15cf2ded53fa85e7a1e09ed86ca65bd8bbb5525876",
+      "installed": "df4050fed4aaf6deea9d3d15cf2ded53fa85e7a1e09ed86ca65bd8bbb5525876"
+    },
+    "packages/grafana-ui/src/components/Select/SelectMenu.tsx": {
+      "upstream": "0324f4bda11ea41ed074f10320f3bc71ee344f8ae2cc2f88a1ace68a7a0886df",
+      "installed": "0324f4bda11ea41ed074f10320f3bc71ee344f8ae2cc2f88a1ace68a7a0886df"
+    },
+    "packages/grafana-ui/src/components/Select/SelectOptionGroup.tsx": {
+      "upstream": "ec664154b2edff58beec0208f6f6c87039ece2286cb78d72699bd85e14276ab5",
+      "installed": "ec664154b2edff58beec0208f6f6c87039ece2286cb78d72699bd85e14276ab5"
+    },
+    "packages/grafana-ui/src/components/Select/SelectOptionGroupHeader.tsx": {
+      "upstream": "b2e5202d9c468e9ae08a462b6e382e7ddf464408b0b9c88320d91cfddabcc3a7",
+      "installed": "b2e5202d9c468e9ae08a462b6e382e7ddf464408b0b9c88320d91cfddabcc3a7"
+    },
+    "packages/grafana-ui/src/components/Select/SingleValue.tsx": {
+      "upstream": "8a8aade0e5c6d6f566c781806e7977a2f9397167105f90caedda74b45c99568c",
+      "installed": "8a8aade0e5c6d6f566c781806e7977a2f9397167105f90caedda74b45c99568c"
+    },
+    "packages/grafana-ui/src/components/Select/ValueContainer.tsx": {
+      "upstream": "68eb37e1e97a70623184954960c067babab1a2da4ab2b9534bfa0bee010b4a13",
+      "installed": "68eb37e1e97a70623184954960c067babab1a2da4ab2b9534bfa0bee010b4a13"
+    },
+    "packages/grafana-ui/src/components/Select/getSelectStyles.ts": {
+      "upstream": "5816d1ff61e7ebb00b63e22cb1f4c59998b20234c2b63f4e19c61218e504b5f0",
+      "installed": "5816d1ff61e7ebb00b63e22cb1f4c59998b20234c2b63f4e19c61218e504b5f0"
+    },
+    "packages/grafana-ui/src/components/Select/resetSelectStyles.ts": {
+      "upstream": "ae7f8f754ebaf9834d2966c7f52f008e6d4f24e311bbb6e595208f644730ae2e",
+      "installed": "ae7f8f754ebaf9834d2966c7f52f008e6d4f24e311bbb6e595208f644730ae2e"
+    },
+    "packages/grafana-ui/src/components/Select/types.ts": {
+      "upstream": "72cdb4bb822582060c0985a302b38f64a9e8b99f8fed1c550fb37a9a1e3e6b01",
+      "installed": "72cdb4bb822582060c0985a302b38f64a9e8b99f8fed1c550fb37a9a1e3e6b01"
+    },
+    "packages/grafana-ui/src/components/Select/utils.ts": {
+      "upstream": "8a441e523d8990cc1469b9e13acec8815ac732b8f0d3bc077ffe9e46a6cafe77",
+      "installed": "8a441e523d8990cc1469b9e13acec8815ac732b8f0d3bc077ffe9e46a6cafe77"
+    },
+    "packages/grafana-ui/src/components/Sparkline/Sparkline.tsx": {
+      "upstream": "3589d9ff9ceed69e2d396904dee80949f57833a9b55ecf656d2509621b400d7a",
+      "installed": "3589d9ff9ceed69e2d396904dee80949f57833a9b55ecf656d2509621b400d7a"
+    },
+    "packages/grafana-ui/src/components/Sparkline/utils.ts": {
+      "upstream": "ae56369c3bb929775b8e7f8db7a74785ce57c53a27ab2e484e1acff7e81577c8",
+      "installed": "ae56369c3bb929775b8e7f8db7a74785ce57c53a27ab2e484e1acff7e81577c8"
+    },
+    "packages/grafana-ui/src/components/Spinner/Spinner.tsx": {
+      "upstream": "1cdc74a2a1fcad3fe0e110b7965eea94dc3b46ff15017dabbfbc1303dd3e493a",
+      "installed": "1cdc74a2a1fcad3fe0e110b7965eea94dc3b46ff15017dabbfbc1303dd3e493a"
+    },
+    "packages/grafana-ui/src/components/Splitter/useSplitter.ts": {
+      "upstream": "7a8b153636bf0a89a6fe440dc67e4d377cb8ef73f765cd46ec6b02fcd11242f8",
+      "installed": "7a8b153636bf0a89a6fe440dc67e4d377cb8ef73f765cd46ec6b02fcd11242f8"
+    },
+    "packages/grafana-ui/src/components/Switch/Switch.tsx": {
+      "upstream": "9b5a90600a30f4a95d954250e9d6d6d6c4589f57b5459cef5fa69fdad4b1da20",
+      "installed": "9b5a90600a30f4a95d954250e9d6d6d6c4589f57b5459cef5fa69fdad4b1da20"
+    },
+    "packages/grafana-ui/src/components/Table/Cells/SparklineCell.tsx": {
+      "upstream": "cd3310bcff8177f3fd9375cc380e7918ed7ffae876ede33abc6993263c243880",
+      "installed": "11cb57664916bd7608c0e40c42d05b7a40fbf7a4bd3b5a3c7583c5f15bd8c3b5"
+    },
+    "packages/grafana-ui/src/components/Table/DataLinksActionsTooltip.tsx": {
+      "upstream": "66ed8c4a74a85cd2c5207f84f0eab137acddafe5738c264a368db00971da8138",
+      "installed": "66ed8c4a74a85cd2c5207f84f0eab137acddafe5738c264a368db00971da8138"
+    },
+    "packages/grafana-ui/src/components/Table/TableCellInspector.tsx": {
+      "upstream": "7a9b3cceb41ce5b5ea456ea898202c6e64a86d49c565007fe08b260c3e7b3be3",
+      "installed": "7a9b3cceb41ce5b5ea456ea898202c6e64a86d49c565007fe08b260c3e7b3be3"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/Cells/AutoCell.tsx": {
+      "upstream": "b22666df0ab789fa8f7ea85e75096c25e3a4012d7b2780958fb96212dd557af3",
+      "installed": "b22666df0ab789fa8f7ea85e75096c25e3a4012d7b2780958fb96212dd557af3"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/Cells/BarGaugeCell.tsx": {
+      "upstream": "04c049c7d8f034bedc8c2e6151aec292a31ca0fefecdaccca058690fdb07005b",
+      "installed": "04c049c7d8f034bedc8c2e6151aec292a31ca0fefecdaccca058690fdb07005b"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/Cells/JsonCell.tsx": {
+      "upstream": "f133bf1e0de4b9abb738b8a323980e608e93858fa356cd8e336a41aef2d13b25",
+      "installed": "f133bf1e0de4b9abb738b8a323980e608e93858fa356cd8e336a41aef2d13b25"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/Cells/JsonSyntaxHighlight.tsx": {
+      "upstream": "bc8a0ef36fbd48ad6bc435e62686b5c4cd8f0cd1877378098fcd7fa5fad984b2",
+      "installed": "bc8a0ef36fbd48ad6bc435e62686b5c4cd8f0cd1877378098fcd7fa5fad984b2"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/Cells/PillCell.tsx": {
+      "upstream": "537b7ecb093e9f0c4fe086ff0869d23f5cbf1f533bc9d0188192d4f19dc21e5c",
+      "installed": "537b7ecb093e9f0c4fe086ff0869d23f5cbf1f533bc9d0188192d4f19dc21e5c"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/Cells/SparklineCell.tsx": {
+      "upstream": "8b0daa26acf4d843e80f54ce65ca0e50cb122064cc6558ce30ec81c3aabd7d5e",
+      "installed": "8b0daa26acf4d843e80f54ce65ca0e50cb122064cc6558ce30ec81c3aabd7d5e"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/Cells/TextCellContents.tsx": {
+      "upstream": "ce2b42a491b97c8d50e8417b677dff27cdc8939c5fa81323126cb462c04c3f88",
+      "installed": "ce2b42a491b97c8d50e8417b677dff27cdc8939c5fa81323126cb462c04c3f88"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/Cells/renderers.tsx": {
+      "upstream": "0fb91cd5169284e2734b65d550e5f627ac5e7cf806a660e340dc56f36d8df97a",
+      "installed": "229bd33fa2531b20339aaeb85a5837acb7f2dc5b2fe3207a125b901fb5b73e98"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/Filter/Filter.tsx": {
+      "upstream": "46558df2a142c6af62da08bc74485cd88785d84db5ca98498c0c8e9d27c40714",
+      "installed": "46558df2a142c6af62da08bc74485cd88785d84db5ca98498c0c8e9d27c40714"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/Filter/FilterList.tsx": {
+      "upstream": "3b3a4b3e4012d68c1d601abfb395322c4d95b17d152eca9ef242280413fb7d62",
+      "installed": "3b3a4b3e4012d68c1d601abfb395322c4d95b17d152eca9ef242280413fb7d62"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/Filter/FilterPopup.tsx": {
+      "upstream": "156c74445afad0f9493cae9707e5eb51de6b93fe3e71dd8a7f1613775a9902ab",
+      "installed": "156c74445afad0f9493cae9707e5eb51de6b93fe3e71dd8a7f1613775a9902ab"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/Filter/useFilterPopupState.ts": {
+      "upstream": "88db121138cfcaa776d087e5a43b915166d3e863a4f62a3223a908ee23d7afbe",
+      "installed": "88db121138cfcaa776d087e5a43b915166d3e863a4f62a3223a908ee23d7afbe"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/Filter/utils.ts": {
+      "upstream": "18b27609cd7d0a6a97eb61ae37e66b0f4dc109e6dc8f67d799dc048e8b3960a1",
+      "installed": "18b27609cd7d0a6a97eb61ae37e66b0f4dc109e6dc8f67d799dc048e8b3960a1"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/TableDataGrid.tsx": {
+      "upstream": "4c9e99721674492eac30754d6a89206034d63c2861bf0cf6c174dc582414ae2d",
+      "installed": "4c9e99721674492eac30754d6a89206034d63c2861bf0cf6c174dc582414ae2d"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/TableFlat.tsx": {
+      "upstream": "69dd346f1bc9deb07dc6ce473aed851c24d63a7d6547033a1eb9e6ca7cb84e59",
+      "installed": "69dd346f1bc9deb07dc6ce473aed851c24d63a7d6547033a1eb9e6ca7cb84e59"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/TableNG.tsx": {
+      "upstream": "7810d95a2f20ef9f4ae5524882ac303df9b174dbd6d7c9a2d3b1de7b4c4d9dc8",
+      "installed": "d19f2839966b89ca0ce92e812c2d968950cdd4f1a21068bd96abc8530bac2629"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/TableNested.tsx": {
+      "upstream": "4eb2b56948e53fb852ddf5656b78330845fb12680ed9a47c0b8b406fd0057081",
+      "installed": "4eb2b56948e53fb852ddf5656b78330845fb12680ed9a47c0b8b406fd0057081"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/cellLinks.ts": {
+      "upstream": "28a19821297c7a196d78843de2ac705493b9f597ef315dc465e1e48c1e3c13bf",
+      "installed": "28a19821297c7a196d78843de2ac705493b9f597ef315dc465e1e48c1e3c13bf"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/cellMenuOptions.ts": {
+      "upstream": "0598d327b5501e2140ccdb977a3681bf0ac787ec3178268cb1502a402aa92417",
+      "installed": "0598d327b5501e2140ccdb977a3681bf0ac787ec3178268cb1502a402aa92417"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/components/EmptyTablePlaceholder.tsx": {
+      "upstream": "ccd705e8def2d89404adfb77b913f729e3a579e45e74cec6fdd618decf3547f2",
+      "installed": "ccd705e8def2d89404adfb77b913f729e3a579e45e74cec6fdd618decf3547f2"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/components/HeaderCell.tsx": {
+      "upstream": "993840856206145c46e5676cc6b72074d4ec5cc6976e3d87cabe3b722efbcbf1",
+      "installed": "993840856206145c46e5676cc6b72074d4ec5cc6976e3d87cabe3b722efbcbf1"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/components/HeaderCellMenu.tsx": {
+      "upstream": "1ee9b078f3c04812f644323d2b0efbdac197beb56dc6e067f57fe46b419af6db",
+      "installed": "1ee9b078f3c04812f644323d2b0efbdac197beb56dc6e067f57fe46b419af6db"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/components/MaybeWrapWithLink.tsx": {
+      "upstream": "a5d10db2dec8e3ea0425c4c40c59453073eda5fed79496bacbf5818895d8d22d",
+      "installed": "a5d10db2dec8e3ea0425c4c40c59453073eda5fed79496bacbf5818895d8d22d"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/components/RowExpander.tsx": {
+      "upstream": "62ff6b40b8d068a798519180f6f2bc57ac58873cdf804d06b6963dba9f72d4a8",
+      "installed": "62ff6b40b8d068a798519180f6f2bc57ac58873cdf804d06b6963dba9f72d4a8"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/components/SummaryCell.tsx": {
+      "upstream": "ec17b2f95ee7ed02da91d465af727800749177168ee9eb3bdb317e7e6ef893ef",
+      "installed": "ec17b2f95ee7ed02da91d465af727800749177168ee9eb3bdb317e7e6ef893ef"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/components/TableCellActions.tsx": {
+      "upstream": "019fb54220fecdbdd851c6d044a6861569411097cabc0c09d746acb7315634ef",
+      "installed": "b6545bfc63051122076bc506953dfa0e37e3153936976d2fb7e9d2d02c869c67"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/components/TableCellTooltip.tsx": {
+      "upstream": "fc68b89dd176e49504f4ff6cacf63db1b75366cbf8f7c1fa9d49a2299546f514",
+      "installed": "fc68b89dd176e49504f4ff6cacf63db1b75366cbf8f7c1fa9d49a2299546f514"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/components/TableSidebar.tsx": {
+      "upstream": "38ab7aae23724fc9470cc9224986147433b1bea67655509a4412801739bb1df8",
+      "installed": "38ab7aae23724fc9470cc9224986147433b1bea67655509a4412801739bb1df8"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/components/TableWarnings.tsx": {
+      "upstream": "13d8c1cff198523e8691f6d4724f27bb021ec78b9331284c5c985a308fdfb926",
+      "installed": "13d8c1cff198523e8691f6d4724f27bb021ec78b9331284c5c985a308fdfb926"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/constants.ts": {
+      "upstream": "307c97e1ea16ae4d4ceabe8fc294b4bd56a6fbd5aa03b4eec56ffa518fa0b1bd",
+      "installed": "307c97e1ea16ae4d4ceabe8fc294b4bd56a6fbd5aa03b4eec56ffa518fa0b1bd"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/hooks.ts": {
+      "upstream": "1ca0cf5bfbbad93fcf1f409dc67b6727ed76fb29234879ff95ef7d84c61e9260",
+      "installed": "1ca0cf5bfbbad93fcf1f409dc67b6727ed76fb29234879ff95ef7d84c61e9260"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/menuOptions.ts": {
+      "upstream": "3e48a5609a221f5644e206d9943a5dfe4aedbab493aab4a846e2a27cd543fb86",
+      "installed": "3e48a5609a221f5644e206d9943a5dfe4aedbab493aab4a846e2a27cd543fb86"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/render-hooks.tsx": {
+      "upstream": "408639921089632a2c5da624f54c247238a1bf496ea975b689668f0c7cbe136f",
+      "installed": "408639921089632a2c5da624f54c247238a1bf496ea975b689668f0c7cbe136f"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/scrollbar.ts": {
+      "upstream": "5f2edb6f1d3dde429a3309b1f48a6aa10c80903200c6102a6932821490e59737",
+      "installed": "5f2edb6f1d3dde429a3309b1f48a6aa10c80903200c6102a6932821490e59737"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/styles.ts": {
+      "upstream": "9025adf240d9537167d754e840f824c5e45c68bf5e24b826a07a89dfb978301f",
+      "installed": "9025adf240d9537167d754e840f824c5e45c68bf5e24b826a07a89dfb978301f"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/transformations/columnContext.ts": {
+      "upstream": "a681fbe8f2386d8c2622fca89d409f56171ac966ff7ce88f127e80e80128b466",
+      "installed": "a681fbe8f2386d8c2622fca89d409f56171ac966ff7ce88f127e80e80128b466"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/transformations/columnOrder.ts": {
+      "upstream": "fe8949de4fcedf61649eda1f980cc19bbbdd5463e938774d7b8c00628cb09c6a",
+      "installed": "fe8949de4fcedf61649eda1f980cc19bbbdd5463e938774d7b8c00628cb09c6a"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/transformations/columnVisibility.ts": {
+      "upstream": "bd31978b9c702280d1232c9668998a0e5731ced2647995189112190872453884",
+      "installed": "bd31978b9c702280d1232c9668998a0e5731ced2647995189112190872453884"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/transformations/organizeFields.ts": {
+      "upstream": "6a48b1d5bd68a8b0ba7b6f0399e2b28f4d17c5625d637e74140954b531f5cc56",
+      "installed": "6a48b1d5bd68a8b0ba7b6f0399e2b28f4d17c5625d637e74140954b531f5cc56"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/transformations/registry.ts": {
+      "upstream": "f8ee8575f0f63c8afe81ed93f65323684a27baca341ce04711eb27e5834e7d7d",
+      "installed": "f8ee8575f0f63c8afe81ed93f65323684a27baca341ce04711eb27e5834e7d7d"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/transformations/types.ts": {
+      "upstream": "728096c62bde41e727a66d94e116c778838ced035f0124ef70d30947cba38604",
+      "installed": "728096c62bde41e727a66d94e116c778838ced035f0124ef70d30947cba38604"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/transformations/useColumnTransformations.ts": {
+      "upstream": "ad5640363a05a7118815ca7ec24400b9fb1d8f9be42794203af5efee45afd5f7",
+      "installed": "ad5640363a05a7118815ca7ec24400b9fb1d8f9be42794203af5efee45afd5f7"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/transformations/useTableTransformations.ts": {
+      "upstream": "834d52c5be238ccf4193b764c3a8c4f9b8f40f87a7481f9334175e4a3a095c34",
+      "installed": "834d52c5be238ccf4193b764c3a8c4f9b8f40f87a7481f9334175e4a3a095c34"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/types.ts": {
+      "upstream": "347b64bc428d4ddc109084c27849412bf82d89e2f31c9b7e33c0e97ead7b57f8",
+      "installed": "347b64bc428d4ddc109084c27849412bf82d89e2f31c9b7e33c0e97ead7b57f8"
+    },
+    "packages/grafana-ui/src/components/Table/TableNG/utils.ts": {
+      "upstream": "3ad1d590ecbea333bb72860ca788981119677190edb4ed067c7a32d4a5be8bd1",
+      "installed": "cd131324fd8c7a7be1a83236b610fec4cc10de8fb9d718ed400f006f7d0daf38"
+    },
+    "packages/grafana-ui/src/components/Table/TableRT/styles.ts": {
+      "upstream": "bfd0d8e4480a690c4672b2e71f6c480580dfc76adc35033b06f1964cba007504",
+      "installed": "bfd0d8e4480a690c4672b2e71f6c480580dfc76adc35033b06f1964cba007504"
+    },
+    "packages/grafana-ui/src/components/Table/cellUtils.ts": {
+      "upstream": "e5446b668f5157cf187d7ac3e278518562a9f41b2bf982f2bbbff76dfb6fe504",
+      "installed": "e5446b668f5157cf187d7ac3e278518562a9f41b2bf982f2bbbff76dfb6fe504"
+    },
+    "packages/grafana-ui/src/components/Table/filterExpression.ts": {
+      "upstream": "869e310d2df24e692785516dc2714987b35165a5e221face35a49100cbdc5058",
+      "installed": "869e310d2df24e692785516dc2714987b35165a5e221face35a49100cbdc5058"
+    },
+    "packages/grafana-ui/src/components/Table/types.ts": {
+      "upstream": "0ae92c3116598a9979072067a99d7a56eaee9ee1bca44a54c0227440f422906d",
+      "installed": "0ae92c3116598a9979072067a99d7a56eaee9ee1bca44a54c0227440f422906d"
+    },
+    "packages/grafana-ui/src/components/Tabs/Counter.tsx": {
+      "upstream": "c2f5a69e1ef20cf41ca49425a7e24ed0dd290f78e0626f93fe7bbe5ea3797ed0",
+      "installed": "c2f5a69e1ef20cf41ca49425a7e24ed0dd290f78e0626f93fe7bbe5ea3797ed0"
+    },
+    "packages/grafana-ui/src/components/Tabs/Tab.tsx": {
+      "upstream": "bddf52f795acddec3fa64cfc3bc19fefc88a6565353403fa13ad252486970ddc",
+      "installed": "bddf52f795acddec3fa64cfc3bc19fefc88a6565353403fa13ad252486970ddc"
+    },
+    "packages/grafana-ui/src/components/Tabs/TabsBar.tsx": {
+      "upstream": "db311bd1ff9ff35a37b9dc125f041dc16dac92071b732c483182b80b71988457",
+      "installed": "db311bd1ff9ff35a37b9dc125f041dc16dac92071b732c483182b80b71988457"
+    },
+    "packages/grafana-ui/src/components/Tags/Tag.tsx": {
+      "upstream": "201ab784386780092e430237b98a36ab4d9c1ac207123ef9f0701ca90a4d6f0f",
+      "installed": "201ab784386780092e430237b98a36ab4d9c1ac207123ef9f0701ca90a4d6f0f"
+    },
+    "packages/grafana-ui/src/components/Text/Text.tsx": {
+      "upstream": "8324a89412ac4211ca30dd195a0dadee9f84daf3de0167b2c045e3eb8eaba6d3",
+      "installed": "8324a89412ac4211ca30dd195a0dadee9f84daf3de0167b2c045e3eb8eaba6d3"
+    },
+    "packages/grafana-ui/src/components/Text/TruncatedText.tsx": {
+      "upstream": "a782662c1ef34329e646d67cfb9439ec6718fc2006d98bd4749952edaf8daa46",
+      "installed": "a782662c1ef34329e646d67cfb9439ec6718fc2006d98bd4749952edaf8daa46"
+    },
+    "packages/grafana-ui/src/components/Text/utils.ts": {
+      "upstream": "a49741ba505b1ec80e7d235b80d893f2620b5597a16d2470db4e117cedf185da",
+      "installed": "a49741ba505b1ec80e7d235b80d893f2620b5597a16d2470db4e117cedf185da"
+    },
+    "packages/grafana-ui/src/components/Toggletip/Toggletip.tsx": {
+      "upstream": "924ddda2a8b271f8f2a85faacfffce81ffc1b55e6afa35cea272dd3414640f02",
+      "installed": "924ddda2a8b271f8f2a85faacfffce81ffc1b55e6afa35cea272dd3414640f02"
+    },
+    "packages/grafana-ui/src/components/Toggletip/types.ts": {
+      "upstream": "b4c42839155b209104d718cfe6138cc64444123220b35b2a209f75463cf1f981",
+      "installed": "b4c42839155b209104d718cfe6138cc64444123220b35b2a209f75463cf1f981"
+    },
+    "packages/grafana-ui/src/components/ToolbarButton/ToolbarButton.tsx": {
+      "upstream": "c7680fe7ea89a259029689d2b950dd4b8ff115cbcd3ae656a150670f48ac3a1f",
+      "installed": "c7680fe7ea89a259029689d2b950dd4b8ff115cbcd3ae656a150670f48ac3a1f"
+    },
+    "packages/grafana-ui/src/components/Tooltip/Popover.tsx": {
+      "upstream": "0529c1ba55c1bd005f6efeb741d5ec23dd09a40804c842772e1a5aa9999eb778",
+      "installed": "0529c1ba55c1bd005f6efeb741d5ec23dd09a40804c842772e1a5aa9999eb778"
+    },
+    "packages/grafana-ui/src/components/Tooltip/PopoverController.tsx": {
+      "upstream": "c21f401afc510dacdd61533c83002add4ec27850a506126577197ea0653c318d",
+      "installed": "c21f401afc510dacdd61533c83002add4ec27850a506126577197ea0653c318d"
+    },
+    "packages/grafana-ui/src/components/Tooltip/Tooltip.tsx": {
+      "upstream": "3d758fa2342c8eda753a0f1aab3d4443ca31e445e84e389b4339e87fea070b61",
+      "installed": "3d758fa2342c8eda753a0f1aab3d4443ca31e445e84e389b4339e87fea070b61"
+    },
+    "packages/grafana-ui/src/components/Tooltip/types.ts": {
+      "upstream": "96c82192b75c69f4172b0a02e605a181b8a480f7a360946dbf9061673bdb2f75",
+      "installed": "96c82192b75c69f4172b0a02e605a181b8a480f7a360946dbf9061673bdb2f75"
+    },
+    "packages/grafana-ui/src/components/VizLayout/VizLayout.tsx": {
+      "upstream": "19b3328b2fd715e368ddbbb62ea0e1d30e260305efc651511f757ff98a0a184f",
+      "installed": "19b3328b2fd715e368ddbbb62ea0e1d30e260305efc651511f757ff98a0a184f"
+    },
+    "packages/grafana-ui/src/components/VizLegend/FacetedLabelsFilter.tsx": {
+      "upstream": "809004a667aeb862e004996495a2ce3377dee0ae3d1132194a68c33b8de0ff38",
+      "installed": "809004a667aeb862e004996495a2ce3377dee0ae3d1132194a68c33b8de0ff38"
+    },
+    "packages/grafana-ui/src/components/VizLegend/SeriesIcon.tsx": {
+      "upstream": "cb4e79bdbc107eb65f78691ed17692d023e9135d4c36b948459da6f229176982",
+      "installed": "cb4e79bdbc107eb65f78691ed17692d023e9135d4c36b948459da6f229176982"
+    },
+    "packages/grafana-ui/src/components/VizLegend/VizLegend.tsx": {
+      "upstream": "37cb1bf2bffb21af408da15798d2d939f85c3d21531cc545fa6e72a36c148649",
+      "installed": "37cb1bf2bffb21af408da15798d2d939f85c3d21531cc545fa6e72a36c148649"
+    },
+    "packages/grafana-ui/src/components/VizLegend/VizLegendList.tsx": {
+      "upstream": "25e0512448ac4f9bcdb6cbc7f55d4c07eb0a21d9c40acfe4bacc1678d372db96",
+      "installed": "25e0512448ac4f9bcdb6cbc7f55d4c07eb0a21d9c40acfe4bacc1678d372db96"
+    },
+    "packages/grafana-ui/src/components/VizLegend/VizLegendListItem.tsx": {
+      "upstream": "b09bb0f1740f3c33dba5665d2f99fc9bcb93be22998b2fbd5edb109b0423eaa6",
+      "installed": "b09bb0f1740f3c33dba5665d2f99fc9bcb93be22998b2fbd5edb109b0423eaa6"
+    },
+    "packages/grafana-ui/src/components/VizLegend/VizLegendSeriesIcon.tsx": {
+      "upstream": "399fe174945c6a8ab9bcf54139c6629d09432d205793d8d5b93c49ba961de55c",
+      "installed": "399fe174945c6a8ab9bcf54139c6629d09432d205793d8d5b93c49ba961de55c"
+    },
+    "packages/grafana-ui/src/components/VizLegend/VizLegendStatsList.tsx": {
+      "upstream": "5a4ca6615b2c7fd42a2c8833bf092d6ab0cdacd2665f1fe56ef45d1c1ea7af37",
+      "installed": "5a4ca6615b2c7fd42a2c8833bf092d6ab0cdacd2665f1fe56ef45d1c1ea7af37"
+    },
+    "packages/grafana-ui/src/components/VizLegend/VizLegendTable.tsx": {
+      "upstream": "fdd2f11f8927f06bbfce0eaee381fea5ca47e22c2ddd10f145a8e5a91b125007",
+      "installed": "fdd2f11f8927f06bbfce0eaee381fea5ca47e22c2ddd10f145a8e5a91b125007"
+    },
+    "packages/grafana-ui/src/components/VizLegend/VizLegendTableItem.tsx": {
+      "upstream": "08d17d8606d16c26939700442c7badb7e675c01994bae5bdd5b64a7660530686",
+      "installed": "08d17d8606d16c26939700442c7badb7e675c01994bae5bdd5b64a7660530686"
+    },
+    "packages/grafana-ui/src/components/VizLegend/types.ts": {
+      "upstream": "f82742bf3569c3ee95391379ff241223aae35d421624738579f24fb7f3762d7e",
+      "installed": "f82742bf3569c3ee95391379ff241223aae35d421624738579f24fb7f3762d7e"
+    },
+    "packages/grafana-ui/src/components/VizLegend/utils.ts": {
+      "upstream": "2adc13a26231dccb04a4976cf5102d66b7c9fdece017a2e27184fb701e2a23ce",
+      "installed": "2adc13a26231dccb04a4976cf5102d66b7c9fdece017a2e27184fb701e2a23ce"
+    },
+    "packages/grafana-ui/src/components/VizTooltip/SeriesTable.tsx": {
+      "upstream": "3c281908e635ebf89277e116e9d336912960fcb95f37682f625dd080a58323d9",
+      "installed": "3c281908e635ebf89277e116e9d336912960fcb95f37682f625dd080a58323d9"
+    },
+    "packages/grafana-ui/src/components/VizTooltip/VizTooltip.tsx": {
+      "upstream": "2c7427246bc258d1f629a871fff767db1b1e7360fa7b26a0360374118efb6578",
+      "installed": "2c7427246bc258d1f629a871fff767db1b1e7360fa7b26a0360374118efb6578"
+    },
+    "packages/grafana-ui/src/components/VizTooltip/VizTooltipColorIndicator.tsx": {
+      "upstream": "fbf434b1033a748ef35f3a95700c23c89316c113188325a396b5cd3f7db441dc",
+      "installed": "fbf434b1033a748ef35f3a95700c23c89316c113188325a396b5cd3f7db441dc"
+    },
+    "packages/grafana-ui/src/components/VizTooltip/VizTooltipContainer.tsx": {
+      "upstream": "ba54f6cb58de8d8026eff81f60b806656ab3533653b56730217f05225fb9252c",
+      "installed": "ba54f6cb58de8d8026eff81f60b806656ab3533653b56730217f05225fb9252c"
+    },
+    "packages/grafana-ui/src/components/VizTooltip/VizTooltipContent.tsx": {
+      "upstream": "865205f2c54aace1dcbbb8c15c0b0ca86b277745fc021baa085f13d99bb738b1",
+      "installed": "865205f2c54aace1dcbbb8c15c0b0ca86b277745fc021baa085f13d99bb738b1"
+    },
+    "packages/grafana-ui/src/components/VizTooltip/VizTooltipFooter.tsx": {
+      "upstream": "0e9818b4f8addc2a2ebbd9395c5f17764fc952ed34aa2b7f57a4ccc3e4af1991",
+      "installed": "4ec709c894f40bf0b9ce427f7a822b4ce02fbb78c70ddb60e4e5c4ccbdbdd7f4"
+    },
+    "packages/grafana-ui/src/components/VizTooltip/VizTooltipHeader.tsx": {
+      "upstream": "ea0d7ffaaf11c50cd646e5e110625e84282e986d7abf91e2261e36be6be9388f",
+      "installed": "ea0d7ffaaf11c50cd646e5e110625e84282e986d7abf91e2261e36be6be9388f"
+    },
+    "packages/grafana-ui/src/components/VizTooltip/VizTooltipRow.tsx": {
+      "upstream": "4abf34f5d083b7439a34733897bdc16d341b90f33275ec2fa8f5a35bda769e6d",
+      "installed": "4abf34f5d083b7439a34733897bdc16d341b90f33275ec2fa8f5a35bda769e6d"
+    },
+    "packages/grafana-ui/src/components/VizTooltip/VizTooltipWrapper.tsx": {
+      "upstream": "f333194c7fb1135aa7246bea6632e8368893d05541dcd9bc61f8a8278968f71a",
+      "installed": "f333194c7fb1135aa7246bea6632e8368893d05541dcd9bc61f8a8278968f71a"
+    },
+    "packages/grafana-ui/src/components/VizTooltip/index.tsx": {
+      "upstream": "b21b16a59b71237616edd9e282087990ad682c415dc2d678b0839d5a576b0aa9",
+      "installed": "b21b16a59b71237616edd9e282087990ad682c415dc2d678b0839d5a576b0aa9"
+    },
+    "packages/grafana-ui/src/components/VizTooltip/types.ts": {
+      "upstream": "34d1d75b207fe434b10be3836c385ecf4182162dac6169733db86e0df134f93a",
+      "installed": "34d1d75b207fe434b10be3836c385ecf4182162dac6169733db86e0df134f93a"
+    },
+    "packages/grafana-ui/src/components/VizTooltip/utils.ts": {
+      "upstream": "efa5b87c8e524681773864a3773c295fe56c01b9af12cdb80beccfe2fe317691",
+      "installed": "efa5b87c8e524681773864a3773c295fe56c01b9af12cdb80beccfe2fe317691"
+    },
+    "packages/grafana-ui/src/components/transitions/FadeTransition.tsx": {
+      "upstream": "6a9ff079369886328efdec3a1a3085655d5a2f065be8c7569083e02c5a43b1a4",
+      "installed": "6a9ff079369886328efdec3a1a3085655d5a2f065be8c7569083e02c5a43b1a4"
+    },
+    "packages/grafana-ui/src/components/transitions/SlideOutTransition.tsx": {
+      "upstream": "3694f7037e78635cf781fd7c1641fe1222d699ccf2c979fe52b8163d48ba32e2",
+      "installed": "3694f7037e78635cf781fd7c1641fe1222d699ccf2c979fe52b8163d48ba32e2"
+    },
+    "packages/grafana-ui/src/components/uPlot/Plot.tsx": {
+      "upstream": "8ad54e08f6a0c4782bc90cfa8338354dd6cc0f91bc33e5bddf2dfb9a22de756b",
+      "installed": "8ad54e08f6a0c4782bc90cfa8338354dd6cc0f91bc33e5bddf2dfb9a22de756b"
+    },
+    "packages/grafana-ui/src/components/uPlot/PlotLegend.tsx": {
+      "upstream": "46cb539a5b3e3e392b1ca9d57078672dd2fc9c04fa58cec67ca3c35a2c1103e1",
+      "installed": "46cb539a5b3e3e392b1ca9d57078672dd2fc9c04fa58cec67ca3c35a2c1103e1"
+    },
+    "packages/grafana-ui/src/components/uPlot/config/UPlotAxisBuilder.ts": {
+      "upstream": "1363de7f90bb07e286a832c56a281047462b87344c8491211515e78f5baf2d5a",
+      "installed": "1363de7f90bb07e286a832c56a281047462b87344c8491211515e78f5baf2d5a"
+    },
+    "packages/grafana-ui/src/components/uPlot/config/UPlotConfigBuilder.ts": {
+      "upstream": "af121eabeed6be6a7d1dffb2bcb7cd8899cf2cf495770d8594d0b60e10d89dca",
+      "installed": "af121eabeed6be6a7d1dffb2bcb7cd8899cf2cf495770d8594d0b60e10d89dca"
+    },
+    "packages/grafana-ui/src/components/uPlot/config/UPlotScaleBuilder.ts": {
+      "upstream": "e71c463083376b3cf12bc4c4b190d8b9703b0e1218f526df3ffc9988d8b659a2",
+      "installed": "e71c463083376b3cf12bc4c4b190d8b9703b0e1218f526df3ffc9988d8b659a2"
+    },
+    "packages/grafana-ui/src/components/uPlot/config/UPlotSeriesBuilder.ts": {
+      "upstream": "ac0b8fdc16a06d5a89fb0d33928e64f05d3a8804f8b2a0a13fa6aaee22537f87",
+      "installed": "ac0b8fdc16a06d5a89fb0d33928e64f05d3a8804f8b2a0a13fa6aaee22537f87"
+    },
+    "packages/grafana-ui/src/components/uPlot/config/UPlotThresholds.ts": {
+      "upstream": "db9db2684a78c8f974e300f179665b82bcb8c37547d501890f3669c47ea64332",
+      "installed": "db9db2684a78c8f974e300f179665b82bcb8c37547d501890f3669c47ea64332"
+    },
+    "packages/grafana-ui/src/components/uPlot/config/gradientFills.ts": {
+      "upstream": "0a5e3aa972aacb0704d1d7f1904f32d5a4e8caf5ada656f78bbfa13e00c84c6e",
+      "installed": "0a5e3aa972aacb0704d1d7f1904f32d5a4e8caf5ada656f78bbfa13e00c84c6e"
+    },
+    "packages/grafana-ui/src/components/uPlot/internal.ts": {
+      "upstream": "43b1dac550747afcd0250bd57ecf61c9827611350d2a0913f13bcb12b33c1ac1",
+      "installed": "43b1dac550747afcd0250bd57ecf61c9827611350d2a0913f13bcb12b33c1ac1"
+    },
+    "packages/grafana-ui/src/components/uPlot/plugins/CloseButton.tsx": {
+      "upstream": "080cfd3932fd31db6f55bfd1811c81eaf65237aa5898410ecdd11b2dee42a3ca",
+      "installed": "080cfd3932fd31db6f55bfd1811c81eaf65237aa5898410ecdd11b2dee42a3ca"
+    },
+    "packages/grafana-ui/src/components/uPlot/plugins/EventBusPlugin.tsx": {
+      "upstream": "35ce0e9325961f238805533a2f5751488ca9bd4f87377cce1b7d9a1ccce1bd5d",
+      "installed": "35ce0e9325961f238805533a2f5751488ca9bd4f87377cce1b7d9a1ccce1bd5d"
+    },
+    "packages/grafana-ui/src/components/uPlot/plugins/KeyboardPlugin.tsx": {
+      "upstream": "e384c1a4c0f8b11ca10119a5cb6d0c350e3816309f8ccee235b8b7846364b064",
+      "installed": "e384c1a4c0f8b11ca10119a5cb6d0c350e3816309f8ccee235b8b7846364b064"
+    },
+    "packages/grafana-ui/src/components/uPlot/plugins/TooltipPlugin2.tsx": {
+      "upstream": "c2fd62cd19356603a85d21ce1cbb3828a82e474b2bfdbc73594155e232045548",
+      "installed": "c2fd62cd19356603a85d21ce1cbb3828a82e474b2bfdbc73594155e232045548"
+    },
+    "packages/grafana-ui/src/components/uPlot/plugins/XAxisInteractionAreaPlugin.tsx": {
+      "upstream": "de1658be5c35f8cbdff8dbcf193e4df6cf44545543a81cadaa80244fd33377d0",
+      "installed": "de1658be5c35f8cbdff8dbcf193e4df6cf44545543a81cadaa80244fd33377d0"
+    },
+    "packages/grafana-ui/src/components/uPlot/types.ts": {
+      "upstream": "3e7dff647e5d216b45b40f31cb8aa4dd2faca3ffe7ed9b98c1408405a3524308",
+      "installed": "3e7dff647e5d216b45b40f31cb8aa4dd2faca3ffe7ed9b98c1408405a3524308"
+    },
+    "packages/grafana-ui/src/components/uPlot/utils.ts": {
+      "upstream": "ef8b25e4cfa6a36e95600de011cfef7b87157e72e16ace2dda0348688549ff0a",
+      "installed": "ef8b25e4cfa6a36e95600de011cfef7b87157e72e16ace2dda0348688549ff0a"
+    },
+    "packages/grafana-ui/src/options/builder/tooltip.tsx": {
+      "upstream": "f729698e054514fbc1215a12696c5b10f1b385688f5902f0c576d17fb8977585",
+      "installed": "f729698e054514fbc1215a12696c5b10f1b385688f5902f0c576d17fb8977585"
+    },
+    "packages/grafana-ui/src/themes/GlobalStyles/dashboardGrid.ts": {
+      "upstream": "9225866456368e5d1d8761075efda61e969a0cc21da7104a8ddc0196d2135eda",
+      "installed": "9225866456368e5d1d8761075efda61e969a0cc21da7104a8ddc0196d2135eda"
+    },
+    "packages/grafana-ui/src/themes/GlobalStyles/uPlot.ts": {
+      "upstream": "5b1a532f49bbd20e388d224f1b4fd9f8443f8cc3db20e35f4f0d4f11f609045a",
+      "installed": "5b1a532f49bbd20e388d224f1b4fd9f8443f8cc3db20e35f4f0d4f11f609045a"
+    },
+    "packages/grafana-ui/src/themes/mixins.ts": {
+      "upstream": "0356455148054393ef6efbfde4f8c16b1c55c2fb0f20c96c4bf03d6ae66eb7ec",
+      "installed": "0356455148054393ef6efbfde4f8c16b1c55c2fb0f20c96c4bf03d6ae66eb7ec"
+    },
+    "packages/grafana-ui/src/themes/stylesFactory.ts": {
+      "upstream": "f30e16e8d2533b6c24dd3b02d36290662f9d2eab1e7f8f0fdca73ca2de3aaece",
+      "installed": "f30e16e8d2533b6c24dd3b02d36290662f9d2eab1e7f8f0fdca73ca2de3aaece"
+    },
+    "packages/grafana-ui/src/types/icon.ts": {
+      "upstream": "1814a6cf0e340c6da2530e6b425c3e70483a29681eeb9bdf6bf757cc8fb90b74",
+      "installed": "1814a6cf0e340c6da2530e6b425c3e70483a29681eeb9bdf6bf757cc8fb90b74"
+    },
+    "packages/grafana-ui/src/types/size.ts": {
+      "upstream": "801d96aeed6bb4a665177e48be491b8673e13e946f7969aa6928ca7c5cac5526",
+      "installed": "801d96aeed6bb4a665177e48be491b8673e13e946f7969aa6928ca7c5cac5526"
+    },
+    "packages/grafana-ui/src/types/theme.ts": {
+      "upstream": "928c1c56996ff776ea8db63dcb6cf67759d64b97ca6bba461198e016a03f5b89",
+      "installed": "928c1c56996ff776ea8db63dcb6cf67759d64b97ca6bba461198e016a03f5b89"
+    },
+    "packages/grafana-ui/src/utils/DelayRender.tsx": {
+      "upstream": "fd43f65006903206553c4cf865ec60f0f5535978ac380f3e40efde1b8dc21b4d",
+      "installed": "fd43f65006903206553c4cf865ec60f0f5535978ac380f3e40efde1b8dc21b4d"
+    },
+    "packages/grafana-ui/src/utils/clamp.ts": {
+      "upstream": "25f8602247fce72ce5fc8dec83e5693002613f2118e827b1714a1a55bb1ab0c9",
+      "installed": "25f8602247fce72ce5fc8dec83e5693002613f2118e827b1714a1a55bb1ab0c9"
+    },
+    "packages/grafana-ui/src/utils/closePopover.ts": {
+      "upstream": "41d107be31955417bed33a1ddec91bcde152117d3b3e458ef6c2ec4c73e9fabf",
+      "installed": "41d107be31955417bed33a1ddec91bcde152117d3b3e458ef6c2ec4c73e9fabf"
+    },
+    "packages/grafana-ui/src/utils/colors.ts": {
+      "upstream": "fc4876616ef8b24f2fbcb5ce57ddf97b9029136c4e581fb3e22dffcd6418d799",
+      "installed": "fc4876616ef8b24f2fbcb5ce57ddf97b9029136c4e581fb3e22dffcd6418d799"
+    },
+    "packages/grafana-ui/src/utils/copyToClipboard.ts": {
+      "upstream": "87d125f31958e67997e835d7b09e90552bebbfe869c51f5cf067418617fa26b7",
+      "installed": "87d125f31958e67997e835d7b09e90552bebbfe869c51f5cf067418617fa26b7"
+    },
+    "packages/grafana-ui/src/utils/debug.ts": {
+      "upstream": "19f3978bced073794dd122d6434530eac73337103523e0d22b5e8f33c6ed6ed9",
+      "installed": "19f3978bced073794dd122d6434530eac73337103523e0d22b5e8f33c6ed6ed9"
+    },
+    "packages/grafana-ui/src/utils/floating.ts": {
+      "upstream": "8f7f9a963de374f30c1b6e945a5bee2dccba1c1610fe66ff903fff6ce5a0820e",
+      "installed": "8f7f9a963de374f30c1b6e945a5bee2dccba1c1610fe66ff903fff6ce5a0820e"
+    },
+    "packages/grafana-ui/src/utils/keyframes.ts": {
+      "upstream": "154b971d2631124ffb2aac5dae1bdd0fa76f8b38a3acdf3a04d5fbc3a752d569",
+      "installed": "154b971d2631124ffb2aac5dae1bdd0fa76f8b38a3acdf3a04d5fbc3a752d569"
+    },
+    "packages/grafana-ui/src/utils/logger.ts": {
+      "upstream": "6079987cdb40b27f30b0eb40a4f3b630c7dad22dca094887ab4c010a6397cf57",
+      "installed": "6079987cdb40b27f30b0eb40a4f3b630c7dad22dca094887ab4c010a6397cf57"
+    },
+    "packages/grafana-ui/src/utils/measureText.ts": {
+      "upstream": "05ce6cf2e76db3462d4b32fa9d8309885e57cbe5cbd98855db7512e8dc023482",
+      "installed": "05ce6cf2e76db3462d4b32fa9d8309885e57cbe5cbd98855db7512e8dc023482"
+    },
+    "packages/grafana-ui/src/utils/reactUtils.ts": {
+      "upstream": "b3b512501c05f4db87e0f0a8cab1c62bceb8a51d5269a762153829259fcff04a",
+      "installed": "b3b512501c05f4db87e0f0a8cab1c62bceb8a51d5269a762153829259fcff04a"
+    },
+    "packages/grafana-ui/src/utils/skeleton.tsx": {
+      "upstream": "aa3f8cfe91be0d64217a918e9782fa74960fb7f25303938d8aaef3389a75b924",
+      "installed": "aa3f8cfe91be0d64217a918e9782fa74960fb7f25303938d8aaef3389a75b924"
+    },
+    "packages/grafana-ui/src/utils/tags.ts": {
+      "upstream": "f558fb63faae1be8a2277e4c4a23e6ba76b4499c1767b054875f6e2f1956d00e",
+      "installed": "f558fb63faae1be8a2277e4c4a23e6ba76b4499c1767b054875f6e2f1956d00e"
+    },
+    "packages/grafana-ui/src/utils/tooltipUtils.ts": {
+      "upstream": "b7776d79f6b04361504e0847ce508e38746e8f800d534e4b46a9fa60824739ee",
+      "installed": "b7776d79f6b04361504e0847ce508e38746e8f800d534e4b46a9fa60824739ee"
+    },
+    "packages/grafana-ui/src/utils/useAsyncDependency.ts": {
+      "upstream": "82fbd9117386c386d638ccccd94e4d8e4e29d534509c7c4509f03032facb9c9d",
+      "installed": "82fbd9117386c386d638ccccd94e4d8e4e29d534509c7c4509f03032facb9c9d"
+    },
+    "packages/grafana-ui/src/utils/useCombinedRefs.ts": {
+      "upstream": "161a7755dd3af72db6c017401e975e53fad3346e3abb713a889df8b21e58f27c",
+      "installed": "161a7755dd3af72db6c017401e975e53fad3346e3abb713a889df8b21e58f27c"
+    },
+    "packages/grafana-ui/src/utils/useDelayedSwitch.ts": {
+      "upstream": "bee43919c625682fd93a603bef38356f044413c7457588b5ed59e240251b63bc",
+      "installed": "bee43919c625682fd93a603bef38356f044413c7457588b5ed59e240251b63bc"
+    },
+    "packages/grafana-ui/src/utils/usePointerDistance.ts": {
+      "upstream": "903e0dd8af2dfdaa30ad5c0d45dc3d980c140f0adb7e7f2d173b78406611e18a",
+      "installed": "903e0dd8af2dfdaa30ad5c0d45dc3d980c140f0adb7e7f2d173b78406611e18a"
+    },
+    "packages/grafana-ui/src/utils/useStableCallback.ts": {
+      "upstream": "3c3f908f1accc9ae7ea60f4e2eaab4e8931a864c534d1e4d7dcd25bbd37bbf58",
+      "installed": "3c3f908f1accc9ae7ea60f4e2eaab4e8931a864c534d1e4d7dcd25bbd37bbf58"
+    },
+    "public/app/core/app_events.ts": {
+      "upstream": "a4f01b17a1c7ce5cc2bbe2061653d8c009429c1bdf629b4bd55a6ee163e31499",
+      "installed": "a4f01b17a1c7ce5cc2bbe2061653d8c009429c1bdf629b4bd55a6ee163e31499"
+    },
+    "public/app/core/components/GraphNG/GraphNG.tsx": {
+      "upstream": "a0110fa8c04175a28074673b5feb1159393f3703db0e5b2869d0ba45333c66c5",
+      "installed": "a0110fa8c04175a28074673b5feb1159393f3703db0e5b2869d0ba45333c66c5"
+    },
+    "public/app/core/components/GraphNG/types.ts": {
+      "upstream": "51f3c703e1c473c4dc41e3d083b2ea447b764e0d6ee70b3707e0e19aefae66e0",
+      "installed": "51f3c703e1c473c4dc41e3d083b2ea447b764e0d6ee70b3707e0e19aefae66e0"
+    },
+    "public/app/core/components/GraphNG/utils.ts": {
+      "upstream": "cd0d1d4ff6fc0bba3e3046871555ba007249f44f033b332436052a9552f9fd02",
+      "installed": "cd0d1d4ff6fc0bba3e3046871555ba007249f44f033b332436052a9552f9fd02"
+    },
+    "public/app/core/components/OptionsUI/NumberInput.tsx": {
+      "upstream": "c176613946d6c676c8c36063003a056766e9a0e0f6f26bb56b69c5aebca1863e",
+      "installed": "c176613946d6c676c8c36063003a056766e9a0e0f6f26bb56b69c5aebca1863e"
+    },
+    "public/app/core/components/OptionsUI/color.tsx": {
+      "upstream": "0f3f13b36b1d39caf46d8d9577b5ec62f81e61aceaafa471c65da5785b9f4e21",
+      "installed": "0f3f13b36b1d39caf46d8d9577b5ec62f81e61aceaafa471c65da5785b9f4e21"
+    },
+    "public/app/core/components/OptionsUI/fieldColor.tsx": {
+      "upstream": "1a238448fb91ad86329282a78dedeed9d4d845212013b3ecc6902478e5a86b5f",
+      "installed": "1a238448fb91ad86329282a78dedeed9d4d845212013b3ecc6902478e5a86b5f"
+    },
+    "public/app/core/components/OptionsUI/multiSelect.tsx": {
+      "upstream": "19b6bc461c1a1661e35837c3c3c08e3ecd35810e1eba68d0898ad4a6cf582b4a",
+      "installed": "19b6bc461c1a1661e35837c3c3c08e3ecd35810e1eba68d0898ad4a6cf582b4a"
+    },
+    "public/app/core/components/OptionsUI/number.tsx": {
+      "upstream": "107ea5974eab2ccfa5010c8b735de36fcdb19042425bd846568e28206e4cf8c1",
+      "installed": "107ea5974eab2ccfa5010c8b735de36fcdb19042425bd846568e28206e4cf8c1"
+    },
+    "public/app/core/components/OptionsUI/registry.tsx": {
+      "upstream": "845f97e558151fc9b118563bb80c73cdfa80be7404666d4ce983eeb0976a589b",
+      "installed": "5f60078009a81b3e09f1743067966f06c4eb55620124b443bcfcaedf61c6a496"
+    },
+    "public/app/core/components/OptionsUI/select.tsx": {
+      "upstream": "cadac4ca522342390443e9313c1089d4e358f571b63304fda60ed5c643e96ee2",
+      "installed": "cadac4ca522342390443e9313c1089d4e358f571b63304fda60ed5c643e96ee2"
+    },
+    "public/app/core/components/OptionsUI/slider.tsx": {
+      "upstream": "80a1aa65ffc2acdf05e753d3b0c7ea058d80ac5d1cb0e933c5bbbe99be6315a1",
+      "installed": "80a1aa65ffc2acdf05e753d3b0c7ea058d80ac5d1cb0e933c5bbbe99be6315a1"
+    },
+    "public/app/core/components/OptionsUI/stats.tsx": {
+      "upstream": "af9322ceb6a234af91e0721cfa71c4923cc5a26c08bc18bc5a8b5c14d710b4a6",
+      "installed": "af9322ceb6a234af91e0721cfa71c4923cc5a26c08bc18bc5a8b5c14d710b4a6"
+    },
+    "public/app/core/components/OptionsUI/string.tsx": {
+      "upstream": "84c79b66feed078fb9a97aec2e4c5645f29cf9356b33f5a70fd3aaeb6a8c9b28",
+      "installed": "84c79b66feed078fb9a97aec2e4c5645f29cf9356b33f5a70fd3aaeb6a8c9b28"
+    },
+    "public/app/core/components/OptionsUI/strings.tsx": {
+      "upstream": "014338c26505422d15f1b16befe48f668dbf6a76d575f7db8259df40d5fda6f1",
+      "installed": "014338c26505422d15f1b16befe48f668dbf6a76d575f7db8259df40d5fda6f1"
+    },
+    "public/app/core/components/OptionsUI/units.tsx": {
+      "upstream": "ad94ddf19a8a94b6e91e171be3d4f8f1c8378be2a6d28cadf402e7aa10f19420",
+      "installed": "ad94ddf19a8a94b6e91e171be3d4f8f1c8378be2a6d28cadf402e7aa10f19420"
+    },
+    "public/app/core/components/TimeSeries/TimeSeries.tsx": {
+      "upstream": "1e6d838fcced277f65f3f12fe6ee3f1d6c11dcabb34d0099c0ea2adc06899313",
+      "installed": "1e6d838fcced277f65f3f12fe6ee3f1d6c11dcabb34d0099c0ea2adc06899313"
+    },
+    "public/app/core/components/TimeSeries/utils.ts": {
+      "upstream": "d5ba546e2965872bf937a229bb74b5bdb0d00a05a901a72dd0f1d83d6cc0f099",
+      "installed": "d5ba546e2965872bf937a229bb74b5bdb0d00a05a901a72dd0f1d83d6cc0f099"
+    },
+    "public/app/core/config.ts": {
+      "upstream": "1d6180154ac42042e14e741cf5377833217dfa4747b451cb59ce47032da5e76f",
+      "installed": "1d6180154ac42042e14e741cf5377833217dfa4747b451cb59ce47032da5e76f"
+    },
+    "public/app/core/constants.ts": {
+      "upstream": "59a43c97b83d4b688281a2635702ab78d4a74f74389fc9080118c1442fdbdafd",
+      "installed": "59a43c97b83d4b688281a2635702ab78d4a74f74389fc9080118c1442fdbdafd"
+    },
+    "public/app/core/hooks/useQueryParams.ts": {
+      "upstream": "426202ab2069ba172bbc67e2db5c54ef603da6c074c05941f9d69dd022921add",
+      "installed": "ff4185f9e47e96258257abbf198347cb2dfcdbdaa4257b02a46676ea8322e6d6"
+    },
+    "public/app/core/utils/query.ts": {
+      "upstream": "90b2b038f6b445368762f2c9a94cb5cb60e36b7ab9d2f94d840275548aacd6ce",
+      "installed": "90b2b038f6b445368762f2c9a94cb5cb60e36b7ab9d2f94d840275548aacd6ce"
+    },
+    "public/app/features/dashboard-scene/actions/utils/edit.ts": {
+      "upstream": "10a4ffed3134bc37b0bb7d90247f5844c6297ac11ad823024832a097bd955178",
+      "installed": "10a4ffed3134bc37b0bb7d90247f5844c6297ac11ad823024832a097bd955178"
+    },
+    "public/app/features/dashboard-scene/panel-edit/PanelDataPane/DataProviderSharer.tsx": {
+      "upstream": "77d3d6ef0324c96bee5abfbd43d151f815eeeb67cf852d7d700eee7a3f4dd18c",
+      "installed": "77d3d6ef0324c96bee5abfbd43d151f815eeeb67cf852d7d700eee7a3f4dd18c"
+    },
+    "public/app/features/dashboard-scene/panel-edit/PanelDataPane/PanelDataPane.tsx": {
+      "upstream": "9f6668348efa46d943f16e903d8825b470e17158c25631c03a602b49950d5ff3",
+      "installed": "9fe273166ca6a8802716b45347403a44f328e6004cafe5fe5141e69fc40ae54f"
+    },
+    "public/app/features/dashboard-scene/panel-edit/PanelDataPane/PanelDataPaneFactory.ts": {
+      "upstream": "a3ebedaacf5f1137b7f92ed24eaba45c1e0f83e6a829032bebf9bf18793497ce",
+      "installed": "1fa9c2e6ef113fc80fac8ccac7862c08db0bae084f77383b781c20349d6f6718"
+    },
+    "public/app/features/dashboard-scene/panel-edit/PanelDataPane/types.ts": {
+      "upstream": "ecab1ddc9e4b3f641c5f17599d81dd6f2a8b093032183839c2919db731d4e4b8",
+      "installed": "ecab1ddc9e4b3f641c5f17599d81dd6f2a8b093032183839c2919db731d4e4b8"
+    },
+    "public/app/features/dashboard-scene/panel-edit/PanelEditPanelWrapper.tsx": {
+      "upstream": "26d08b5326749efe919320b85a51085eff971a4cab4ff65cdc432ef4b0fed8ee",
+      "installed": "6cefe2fbb36a6814cd64060af7125604be3e6e9ad74e05ddb72864b124db5a15"
+    },
+    "public/app/features/dashboard-scene/panel-edit/PanelEditor.tsx": {
+      "upstream": "d2aa859355587fa2c6067e1f3f49672c85a77152695770c9e5b1e7350e2c2c0a",
+      "installed": "f7bf198b2bc3c99564a7600ac53722606a4058cd219f31a3a3468470922ef73f"
+    },
+    "public/app/features/dashboard-scene/panel-edit/PanelEditorRenderer.tsx": {
+      "upstream": "d6512559c5e5461a2da58afc63dac3418ded9514fb13b9c9680e95e426012077",
+      "installed": "dc2c7f8fcc05103cd78b8c2167d864e1fcbed104bfdca169571d7afc8ee138eb"
+    },
+    "public/app/features/dashboard-scene/panel-edit/PanelOptions.tsx": {
+      "upstream": "4c18463b261b57b00ca5b5cda7794c456801907df734987aa6cf2689a5a64200",
+      "installed": "8fdeb8952b4a58fbe1bebcb92c5d44d067e4c7283c16d536df5a5af9825b8e1c"
+    },
+    "public/app/features/dashboard-scene/panel-edit/PanelOptionsPane.tsx": {
+      "upstream": "028b96aaea81e389fe9a60f4a6f76d35e1993b6aaeecd4ab11d7b8ffca7f9d94",
+      "installed": "c6964651534b7059782370309a9535e1707fc7233fd03257d734161991be7371"
+    },
+    "public/app/features/dashboard-scene/panel-edit/PanelStylesSection.tsx": {
+      "upstream": "b8ab3ff86ce0b198bdf02f8854e66c673ecbff986e7b43ed56acd0e11e6ac92b",
+      "installed": "b8ab3ff86ce0b198bdf02f8854e66c673ecbff986e7b43ed56acd0e11e6ac92b"
+    },
+    "public/app/features/dashboard-scene/panel-edit/PanelVizTypePicker.tsx": {
+      "upstream": "50e687f059524b5a42f5a740fb5de68a9a2982f9413527042f94e9cb174ebf6c",
+      "installed": "e4f053009d546a58f2dd917f2f44ce4417bb4fc5821325d9b1391c40510d1ea5"
+    },
+    "public/app/features/dashboard-scene/panel-edit/getPanelFrameOptions.tsx": {
+      "upstream": "267d6e65b5b586a277673047eb64d1368737a2b17342a5dc1b7a4d07c7874189",
+      "installed": "f185ca60cce9f768f118b665a8f0b4ace85e8dca4b0c3da0dddc009c8f69a69d"
+    },
+    "public/app/features/dashboard-scene/panel-edit/interaction.ts": {
+      "upstream": "48415bf4a6f5ca12ddb189ded1b03a0a235e9545bd3d9853c31b981e0ecab3d4",
+      "installed": "48415bf4a6f5ca12ddb189ded1b03a0a235e9545bd3d9853c31b981e0ecab3d4"
+    },
+    "public/app/features/dashboard-scene/panel-edit/splitter/useSnappingSplitter.ts": {
+      "upstream": "d9ddb0c6390ce406a34125ec85ccfe251c8d60c9994ff392824bb6b0c85e08d3",
+      "installed": "d9ddb0c6390ce406a34125ec85ccfe251c8d60c9994ff392824bb6b0c85e08d3"
+    },
+    "public/app/features/dashboard-scene/panel-edit/useScrollReflowLimit.ts": {
+      "upstream": "c4342a9955a08b264bb110e90d6bdf9227be6a7713a23a15e89ab098eda95ed9",
+      "installed": "c4342a9955a08b264bb110e90d6bdf9227be6a7713a23a15e89ab098eda95ed9"
+    },
+    "public/app/features/dashboard-scene/scene/types/DashboardLayoutItem.ts": {
+      "upstream": "1a9f6d872eada6be889eef9dc177586c1b4f52907015760403cdac3205f4c7f3",
+      "installed": "1a9f6d872eada6be889eef9dc177586c1b4f52907015760403cdac3205f4c7f3"
+    },
+    "public/app/features/dashboard-scene/sidebar/events.ts": {
+      "upstream": "0c709abc370b12c7be69199bb5917fc74831cf09fd66b216c4b0d0c14cbf958e",
+      "installed": "0c709abc370b12c7be69199bb5917fc74831cf09fd66b216c4b0d0c14cbf958e"
+    },
+    "public/app/features/dashboard-scene/utils/findVizPanel.ts": {
+      "upstream": "8d6de12d8370dc9eca1e00eafe778a4e3596bf6e8535910ddc783158e76062b4",
+      "installed": "8d6de12d8370dc9eca1e00eafe778a4e3596bf6e8535910ddc783158e76062b4"
+    },
+    "public/app/features/dashboard-scene/utils/utils-panels.ts": {
+      "upstream": "3272797432a12a5e69712860f29534498e39a2fd4cd409bd597a98a455254725",
+      "installed": "3272797432a12a5e69712860f29534498e39a2fd4cd409bd597a98a455254725"
+    },
+    "public/app/features/dashboard/components/PanelEditor/DynamicConfigValueEditor.tsx": {
+      "upstream": "dc2e294cc2801e5ca3ce1ccb2d2818205bd7d8974c4712dea43d0402c2e642d0",
+      "installed": "dc2e294cc2801e5ca3ce1ccb2d2818205bd7d8974c4712dea43d0402c2e642d0"
+    },
+    "public/app/features/dashboard/components/PanelEditor/OptionsPaneCategory.tsx": {
+      "upstream": "818c335be6e6b34fce83b3e8d46339b2ef701d0e6f1c9e78e9ab9f1bfe8fe210",
+      "installed": "f24196ca58f56fac5516dc94d84677364cd4a669424dd75c104f3fc4a51bde1a"
+    },
+    "public/app/features/dashboard/components/PanelEditor/OptionsPaneCategoryDescriptor.tsx": {
+      "upstream": "cdd68b1a615aa4295c89f54e2dcb22362657bd0992b45b8cfac73b47bb7b280e",
+      "installed": "cdd68b1a615aa4295c89f54e2dcb22362657bd0992b45b8cfac73b47bb7b280e"
+    },
+    "public/app/features/dashboard/components/PanelEditor/OptionsPaneItemDescriptor.tsx": {
+      "upstream": "06539b25f65fb58b2378a7359f7dcea54e358234b6d065386e5c942fe94bdcc0",
+      "installed": "06539b25f65fb58b2378a7359f7dcea54e358234b6d065386e5c942fe94bdcc0"
+    },
+    "public/app/features/dashboard/components/PanelEditor/OptionsPaneItemOverrides.tsx": {
+      "upstream": "26288c7a22a338f2174a3624e64229c82c6c3a4fee4b47d16860e3a43f36b772",
+      "installed": "26288c7a22a338f2174a3624e64229c82c6c3a4fee4b47d16860e3a43f36b772"
+    },
+    "public/app/features/dashboard/components/PanelEditor/OptionsPaneOptions.tsx": {
+      "upstream": "1785e284c5bacd918c009995bde91f465bd11311f5978008f085e9224df19a14",
+      "installed": "cca82c2217ba03a4bef930a9ca98fae49d096aaa15a7b2ef6aeb729193909c49"
+    },
+    "public/app/features/dashboard/components/PanelEditor/OptionsPaneReadOnlyContext.tsx": {
+      "upstream": "55d5c7618d548d269fd84472e370d76d15e0fe10bfa9a2844850c2de4596b4ab",
+      "installed": "55d5c7618d548d269fd84472e370d76d15e0fe10bfa9a2844850c2de4596b4ab"
+    },
+    "public/app/features/dashboard/components/PanelEditor/OverrideCategoryTitle.tsx": {
+      "upstream": "2041f56890fd96106714c04c205a5b4b59afda9c1fbf314c6155da5d1a8fd63a",
+      "installed": "2041f56890fd96106714c04c205a5b4b59afda9c1fbf314c6155da5d1a8fd63a"
+    },
+    "public/app/features/dashboard/components/PanelEditor/getFieldOverrideElements.tsx": {
+      "upstream": "932bff9d1184eff5f66e20051a6bcc7bbd07eb2969d9dfda7cc7e6f223d86ba9",
+      "installed": "932bff9d1184eff5f66e20051a6bcc7bbd07eb2969d9dfda7cc7e6f223d86ba9"
+    },
+    "public/app/features/dashboard/components/PanelEditor/getVisualizationOptions.tsx": {
+      "upstream": "9587dddd15cd2e7801358c0b2759ddd695026c918f6076d7e96e5c7cef665136",
+      "installed": "4c5687549dc3e561db111594aa7e0b60e3d98f48e0f0f6e25200e4fb00f9e620"
+    },
+    "public/app/features/dashboard/components/PanelEditor/state/OptionSearchEngine.ts": {
+      "upstream": "9e730c7281f247f8eccd483ffec0d65d991d6d10ec12528717e96a53ccb6a13d",
+      "installed": "9e730c7281f247f8eccd483ffec0d65d991d6d10ec12528717e96a53ccb6a13d"
+    },
+    "public/app/features/dashboard/components/PanelEditor/state/getOptionOverrides.ts": {
+      "upstream": "9c9592edbc258e072edfc6138271d7b0f27698a97a8482c9e5e9885ddcac7ea0",
+      "installed": "9c9592edbc258e072edfc6138271d7b0f27698a97a8482c9e5e9885ddcac7ea0"
+    },
+    "public/app/features/dashboard/components/PanelEditor/types.ts": {
+      "upstream": "c3368af3191f0c9c801fec3a4e27b184dc8105ffbbba0313dffe80149ed789af",
+      "installed": "7476a6d00489d808e85a141469d318b3392f09e311dda1949d6184100fee24e2"
+    },
+    "public/app/features/dashboard/components/PanelEditor/utils.ts": {
+      "upstream": "af2e40cd9a733d0c428704b18e25b2b0af1a6df6a7d1577506f38340ab81d455",
+      "installed": "af2e40cd9a733d0c428704b18e25b2b0af1a6df6a7d1577506f38340ab81d455"
+    },
+    "public/app/features/dimensions/editors/ThresholdsEditor/ThresholdsEditor.tsx": {
+      "upstream": "b0efede91aaaad4b24484ff4c976665220faf5865c69107068747e8b7a013061",
+      "installed": "b0efede91aaaad4b24484ff4c976665220faf5865c69107068747e8b7a013061"
+    },
+    "public/app/features/dimensions/editors/ThresholdsEditor/thresholds.tsx": {
+      "upstream": "ebc268a79c5016230e22d8fa08ded88ece4b74bb484830784da44da1d94af295",
+      "installed": "ebc268a79c5016230e22d8fa08ded88ece4b74bb484830784da44da1d94af295"
+    },
+    "public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingEditRow.tsx": {
+      "upstream": "5a8b9414eff99ef7c9ae572a2db797c13ecebea3eb66810ee115141e96b50bb0",
+      "installed": "7f127e12a6e74af6f456a1aee8e734081403c601c60fca67b50d5e70a22d5f81"
+    },
+    "public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingsEditor.tsx": {
+      "upstream": "72f2810c4041e57286e9ec11f6efb2dd03b12ace2f04714ed05753dfdb4a877d",
+      "installed": "3ffa64e480210fe47b6b3155a49036f3b3e1d6a374fa5e6123b2dccad12e64ba"
+    },
+    "public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingsEditorModal.tsx": {
+      "upstream": "a3845f5c0d5f5a7748422061f613770f346d546d28f7486ff40695b35af7566f",
+      "installed": "a3845f5c0d5f5a7748422061f613770f346d546d28f7486ff40695b35af7566f"
+    },
+    "public/app/features/dimensions/editors/ValueMappingsEditor/editRowModels.ts": {
+      "upstream": "ade576855d8690eb6f6085ec8cc6da44e02f48b74d8b5b41bfd88114432bdbad",
+      "installed": "ade576855d8690eb6f6085ec8cc6da44e02f48b74d8b5b41bfd88114432bdbad"
+    },
+    "public/app/features/panel/components/PanelPluginError.tsx": {
+      "upstream": "0d06811b7abc4edafbefa65d532c54f49acc5806e6b402ebdfd251f7dd55e72a",
+      "installed": "0d06811b7abc4edafbefa65d532c54f49acc5806e6b402ebdfd251f7dd55e72a"
+    },
+    "public/app/features/panel/components/PanelRenderer.tsx": {
+      "upstream": "9d3abce86b0bd3fbbea0ad69e6f218e98fd8e7470fe84d9a50c751cc1b33634b",
+      "installed": "9d3abce86b0bd3fbbea0ad69e6f218e98fd8e7470fe84d9a50c751cc1b33634b"
+    },
+    "public/app/features/panel/components/VizTypePicker/PanelTypeCard.tsx": {
+      "upstream": "487e5a31c7e8195c3336c495ab3cf0774d551230953e91c81f94600eb1c37f6e",
+      "installed": "487e5a31c7e8195c3336c495ab3cf0774d551230953e91c81f94600eb1c37f6e"
+    },
+    "public/app/features/panel/components/VizTypePicker/VisualizationCardGrid.tsx": {
+      "upstream": "1329353ba6a61468bae1631e7d81a944cdc0fa46282563e45a32f93b1404f1a5",
+      "installed": "1329353ba6a61468bae1631e7d81a944cdc0fa46282563e45a32f93b1404f1a5"
+    },
+    "public/app/features/panel/components/VizTypePicker/VisualizationSuggestionCard.tsx": {
+      "upstream": "18ec46016cc6bfda168856ec4d4d2339578c32a14e49bf8e08963068c715bbae",
+      "installed": "18ec46016cc6bfda168856ec4d4d2339578c32a14e49bf8e08963068c715bbae"
+    },
+    "public/app/features/panel/components/VizTypePicker/VizTypePicker.tsx": {
+      "upstream": "3a52ccf8971c46aaa5b4be0628332b43ef71ed6c102775a214f521c3d9f7ee52",
+      "installed": "3a52ccf8971c46aaa5b4be0628332b43ef71ed6c102775a214f521c3d9f7ee52"
+    },
+    "public/app/features/panel/components/VizTypePicker/VizTypePickerPlugin.tsx": {
+      "upstream": "6c32161d093ddd3c6e842ab3dc5a032ea0b387ff7af3b9bad55759ba8eb24110",
+      "installed": "6c32161d093ddd3c6e842ab3dc5a032ea0b387ff7af3b9bad55759ba8eb24110"
+    },
+    "public/app/features/panel/components/VizTypePicker/interactions.ts": {
+      "upstream": "1028d74bc5b0a09d25119904d918fd38eca1be2523cb31d386f96ea713e07a42",
+      "installed": "bc1ead397a139b6e125aa73052c8138fb0bbdc04716fe284ad8e3aef2a45a4a4"
+    },
+    "public/app/features/panel/components/VizTypePicker/types.ts": {
+      "upstream": "cb5f191a677f810c9f9e35ab6d1a2e36dfbb21ecb1f40348e56864c3114336a4",
+      "installed": "cb5f191a677f810c9f9e35ab6d1a2e36dfbb21ecb1f40348e56864c3114336a4"
+    },
+    "public/app/features/panel/filters/adhoc.ts": {
+      "upstream": "bbabbdbffddf22d82f7d8204545ac60133b4332d548f40583a43dcc20cfeb2f6",
+      "installed": "bbabbdbffddf22d82f7d8204545ac60133b4332d548f40583a43dcc20cfeb2f6"
+    },
+    "public/app/features/panel/frames/validation.ts": {
+      "upstream": "fe3015449a45e24cd2d21ddb342b1c9f996793266e53b75db39fd49f8e677bf2",
+      "installed": "fe3015449a45e24cd2d21ddb342b1c9f996793266e53b75db39fd49f8e677bf2"
+    },
+    "public/app/features/panel/panellinks/link_srv.ts": {
+      "upstream": "c4203063dea02712dca6dee4d2e6230a2415097b07e7e7c551210486b6879799",
+      "installed": "c4203063dea02712dca6dee4d2e6230a2415097b07e7e7c551210486b6879799"
+    },
+    "public/app/features/panel/presets/getPresets.ts": {
+      "upstream": "9453173eb9e8315f082c1a89dcf21952a285e2a91e8beb8621479221c6166652",
+      "installed": "9453173eb9e8315f082c1a89dcf21952a285e2a91e8beb8621479221c6166652"
+    },
+    "public/app/features/panel/state/util.ts": {
+      "upstream": "69430e1a6c5cc3ca6e86dd25089b5ef6336e67eb97617860718c34ad9d9f660e",
+      "installed": "69430e1a6c5cc3ca6e86dd25089b5ef6336e67eb97617860718c34ad9d9f660e"
+    },
+    "public/app/features/panel/suggestions/constants.ts": {
+      "upstream": "37bb6e5ae33e9bd32f7b2f68510f807b8969feebb6211710e2b465c936809b49",
+      "installed": "37bb6e5ae33e9bd32f7b2f68510f807b8969feebb6211710e2b465c936809b49"
+    },
+    "public/app/features/panel/suggestions/utils.ts": {
+      "upstream": "16ba4316920b9b53ca5418bc4c4ba875a70572eefa59f78a9b6e3717d03daecb",
+      "installed": "16ba4316920b9b53ca5418bc4c4ba875a70572eefa59f78a9b6e3717d03daecb"
+    },
+    "public/app/features/panel/table/PaginationEditor.tsx": {
+      "upstream": "dde55369af9212fdf9e3a12cde83ee1214a4e304a8615a0a3a07b12ae5a7e864",
+      "installed": "dde55369af9212fdf9e3a12cde83ee1214a4e304a8615a0a3a07b12ae5a7e864"
+    },
+    "public/app/features/panel/table/addTableCustomConfig.ts": {
+      "upstream": "df2be103af60a8ac2925d87190ec6ce80749e58d0ed4108646b41af06e5e9175",
+      "installed": "df2be103af60a8ac2925d87190ec6ce80749e58d0ed4108646b41af06e5e9175"
+    },
+    "public/app/features/panel/table/addTableCustomPanelOptions.ts": {
+      "upstream": "e658ca3bb8a610b7f74d1bfe2e7bdc492cb14b0d5c1d824950c3b6914c5f18db",
+      "installed": "e658ca3bb8a610b7f74d1bfe2e7bdc492cb14b0d5c1d824950c3b6914c5f18db"
+    },
+    "public/app/features/plugins/components/PluginStateInfo.tsx": {
+      "upstream": "023cef9567f6b13590d2a5f2f25d920c67b15ca872fb49cb3674a0b8be4ef3d3",
+      "installed": "023cef9567f6b13590d2a5f2f25d920c67b15ca872fb49cb3674a0b8be4ef3d3"
+    },
+    "public/app/features/query/state/runRequest.ts": {
+      "upstream": "c2d1b2814b7ba1788f718490c042871f94da2fdc070d4908740259f7755db192",
+      "installed": "f218aac93f86110856c713d089eeed40ac661b76ad07c32b771d8d87c7b4d629"
+    },
+    "public/app/features/table/hooks.ts": {
+      "upstream": "2259b92b99380fc97971871d1d1ec74fe2498c69c47ac0c15f9a87c97183357c",
+      "installed": "2259b92b99380fc97971871d1d1ec74fe2498c69c47ac0c15f9a87c97183357c"
+    },
+    "public/app/features/table/tableCapabilities.ts": {
+      "upstream": "a14cfb1bfd6b5dc2ac208ece35806a330f2fbe8c7737034c71ae9a4e8d234e08",
+      "installed": "a14cfb1bfd6b5dc2ac208ece35806a330f2fbe8c7737034c71ae9a4e8d234e08"
+    },
+    "public/app/features/table/utils.ts": {
+      "upstream": "4296a58f02c0951b5ca0ed4d3a1e09305686c2aba1954553cefde047fa8e904a",
+      "installed": "9d46c9575aa3d70e057a69765868785d84762fb623a93b47796b23bea475d06a"
+    },
+    "public/app/plugins/panel/stat/StatMigrations.ts": {
+      "upstream": "14a5407a2073fe42dbc2ea9e8dc7748922fc060e6b29130a714c2d725c428cd3",
+      "installed": "14a5407a2073fe42dbc2ea9e8dc7748922fc060e6b29130a714c2d725c428cd3"
+    },
+    "public/app/plugins/panel/stat/StatPanel.tsx": {
+      "upstream": "2f193767cf7938873575eb4c598d69cd8d71b027e9afa1196fc9c9b184390946",
+      "installed": "2f193767cf7938873575eb4c598d69cd8d71b027e9afa1196fc9c9b184390946"
+    },
+    "public/app/plugins/panel/stat/common.ts": {
+      "upstream": "9f8ec1bc048fb9eb61a324786419f3ffebd22c310080e320fe2cd04dcd723ce4",
+      "installed": "9f8ec1bc048fb9eb61a324786419f3ffebd22c310080e320fe2cd04dcd723ce4"
+    },
+    "public/app/plugins/panel/stat/img/icn-singlestat-panel.svg": {
+      "upstream": "7a65602995960d5fb0d0c3caa973e1bee1fe8954c2bb5afff1847fd2687154a5",
+      "installed": "7a65602995960d5fb0d0c3caa973e1bee1fe8954c2bb5afff1847fd2687154a5"
+    },
+    "public/app/plugins/panel/stat/module.tsx": {
+      "upstream": "4707db8883151ceb6ed183ade21db942d1761840b17aa61fe0f50429fe5be660",
+      "installed": "dce2813b967ce430c6c55054d97b9979237c07bdc548c4d56f4ba815ed886c36"
+    },
+    "public/app/plugins/panel/stat/panelcfg.gen.ts": {
+      "upstream": "8bafddda83d93f773244874086b6df152d0115e320f0f87bc8865d70f1d0b35a",
+      "installed": "8bafddda83d93f773244874086b6df152d0115e320f0f87bc8865d70f1d0b35a"
+    },
+    "public/app/plugins/panel/stat/plugin.json": {
+      "upstream": "27927626411a91cee33c59073dcdac60d785ee45f114de6689d5b911ede3c48c",
+      "installed": "27927626411a91cee33c59073dcdac60d785ee45f114de6689d5b911ede3c48c"
+    },
+    "public/app/plugins/panel/stat/presets.ts": {
+      "upstream": "a0d7d131d1ddc77afd803d960b846697cf39651cbeda7ef0ec9002266fe8c516",
+      "installed": "a0d7d131d1ddc77afd803d960b846697cf39651cbeda7ef0ec9002266fe8c516"
+    },
+    "public/app/plugins/panel/stat/suggestions.ts": {
+      "upstream": "8d10abcb054c0f3d373ef826bbe51df2da307f65cf747c0e2f2628e84e79b39f",
+      "installed": "8d10abcb054c0f3d373ef826bbe51df2da307f65cf747c0e2f2628e84e79b39f"
+    },
+    "public/app/plugins/panel/table/TableCellOptionEditor.tsx": {
+      "upstream": "24b561f8ae0b2ee3b56185134dc4ad7eb193510509e7bde8c675de5df3887356",
+      "installed": "eb38f50ad8856e267098724d4fbed5744cf99173c14d7bdd4c6b06173b21c2e9"
+    },
+    "public/app/plugins/panel/table/TablePanel.tsx": {
+      "upstream": "d0ac310d300e48dca7170fd340e6fd1e1db30ac8a9c517b8289e4a01d42fb311",
+      "installed": "90f6f8b9fe9a3fd6fd2be047d73ccf2bcb56fee6358b2022b5b84ca54f281423"
+    },
+    "public/app/plugins/panel/table/cells/BarGaugeCellOptionsEditor.tsx": {
+      "upstream": "e05f9b58ec93f8754954394f88e34bafd6ff112a4c7094e5507d296a751e4738",
+      "installed": "e05f9b58ec93f8754954394f88e34bafd6ff112a4c7094e5507d296a751e4738"
+    },
+    "public/app/plugins/panel/table/cells/ColorBackgroundCellOptionsEditor.tsx": {
+      "upstream": "22dfb5713345f69b2b0efc135541b0478e64bd525631189ab0ccab070ec69af5",
+      "installed": "22dfb5713345f69b2b0efc135541b0478e64bd525631189ab0ccab070ec69af5"
+    },
+    "public/app/plugins/panel/table/cells/SparklineCellOptionsEditor.tsx": {
+      "upstream": "693097420d580098eb14dc4ecef130ad09602d6deb91277464b00ece321410de",
+      "installed": "693097420d580098eb14dc4ecef130ad09602d6deb91277464b00ece321410de"
+    },
+    "public/app/plugins/panel/table/img/icn-table-panel.svg": {
+      "upstream": "be924a3aedeb2c4c57528ceddec0b728f9f9f60adaf825c87215dc7457dc7afa",
+      "installed": "be924a3aedeb2c4c57528ceddec0b728f9f9f60adaf825c87215dc7457dc7afa"
+    },
+    "public/app/plugins/panel/table/migrations.ts": {
+      "upstream": "1f9ad8a4989eb4be47d896656f9b762ea1a708479074fe942aded74cee1301b1",
+      "installed": "1f9ad8a4989eb4be47d896656f9b762ea1a708479074fe942aded74cee1301b1"
+    },
+    "public/app/plugins/panel/table/module.tsx": {
+      "upstream": "d8a9c37ba37cb628d4a7db5112dbb4fad77a2332be47dc1a6de250e836de1df7",
+      "installed": "1752a31bb4dbdd226b7f8fb787c86e49393d2c9f5000cb1416c5128fa926379e"
+    },
+    "public/app/plugins/panel/table/panelcfg.gen.ts": {
+      "upstream": "44dcf60b2104feea1dc2df942036761c5c6e1c22c4f6edfeb7ce5d89730f9a9f",
+      "installed": "44dcf60b2104feea1dc2df942036761c5c6e1c22c4f6edfeb7ce5d89730f9a9f"
+    },
+    "public/app/plugins/panel/table/plugin.json": {
+      "upstream": "7916fb5e09e7a3418b45e325387360c536c3183d06767477a9830732f3f2470d",
+      "installed": "7916fb5e09e7a3418b45e325387360c536c3183d06767477a9830732f3f2470d"
+    },
+    "public/app/plugins/panel/table/suggestions.ts": {
+      "upstream": "fdfe849544ffb2ddd22e3e01e796cd9d0809d81b7d4c39b9ad7d06b610917f76",
+      "installed": "fdfe849544ffb2ddd22e3e01e796cd9d0809d81b7d4c39b9ad7d06b610917f76"
+    },
+    "public/app/plugins/panel/timeseries/InsertNullsEditor.tsx": {
+      "upstream": "c6c72ca89a758d90c429a7661766319c9d9455424a18dad498262d6e2d056916",
+      "installed": "c6c72ca89a758d90c429a7661766319c9d9455424a18dad498262d6e2d056916"
+    },
+    "public/app/plugins/panel/timeseries/LineStyleEditor.tsx": {
+      "upstream": "a2bce49bf1fa783a9fc043e1d0a85ee3f736526ae64651592803933c299e0b0d",
+      "installed": "a2bce49bf1fa783a9fc043e1d0a85ee3f736526ae64651592803933c299e0b0d"
+    },
+    "public/app/plugins/panel/timeseries/NullsThresholdInput.tsx": {
+      "upstream": "bbd2b5771475e4fb8ea6bf453a1865b6085950486116d32005b5451333efcca0",
+      "installed": "bbd2b5771475e4fb8ea6bf453a1865b6085950486116d32005b5451333efcca0"
+    },
+    "public/app/plugins/panel/timeseries/SpanNullsEditor.tsx": {
+      "upstream": "aeca4131e7fd77778fa50357f12a698e3a085e012436796c53bd39be9f1da3af",
+      "installed": "aeca4131e7fd77778fa50357f12a698e3a085e012436796c53bd39be9f1da3af"
+    },
+    "public/app/plugins/panel/timeseries/ThresholdsStyleEditor.tsx": {
+      "upstream": "21f63e7be427a22e2ce592aadc5e318fed8d699cda488e74d97dd20ef19ad5fb",
+      "installed": "21f63e7be427a22e2ce592aadc5e318fed8d699cda488e74d97dd20ef19ad5fb"
+    },
+    "public/app/plugins/panel/timeseries/TimeSeriesPanel.tsx": {
+      "upstream": "df27371962062009f29e498f585da67db7b7f70fba434658c965cc0d52b57476",
+      "installed": "8f0b2ae617dbee21e0d5b4f9c0f926cd32e5528c5bce227c5a2af199605da393"
+    },
+    "public/app/plugins/panel/timeseries/TimeSeriesTooltip.tsx": {
+      "upstream": "0742438da11e5f4861c4c5e8254587b0e181cdcc53f63f543c5f9ad1e2dcd436",
+      "installed": "f4ccf64249a71782db27340a365b4465aa540c5935f2cf7aafbca2a92850514b"
+    },
+    "public/app/plugins/panel/timeseries/TimezonesEditor.tsx": {
+      "upstream": "a64d4d7605e83075ed5599df6d81a53e3d9def6bd8cf2e1304ef5d9dc5d32916",
+      "installed": "a64d4d7605e83075ed5599df6d81a53e3d9def6bd8cf2e1304ef5d9dc5d32916"
+    },
+    "public/app/plugins/panel/timeseries/config.ts": {
+      "upstream": "b2ac55ef1a84da1bdde0ccac8e920f9c84a65d900a0d50ad00909b7cd8010d55",
+      "installed": "4eac0b20f0d1c5ec07339cd89de41a93cdb168358201ecfc6b70e1651265f8a0"
+    },
+    "public/app/plugins/panel/timeseries/img/icn-timeseries-panel.svg": {
+      "upstream": "7b008deaca0e5bcfc65e118767dec04599c8a841399e40e0bd5a6cbb6ba8131f",
+      "installed": "7b008deaca0e5bcfc65e118767dec04599c8a841399e40e0bd5a6cbb6ba8131f"
+    },
+    "public/app/plugins/panel/timeseries/migrations.ts": {
+      "upstream": "26fc0bfe7ca6a124dde7417d873f4b9de15accd9608333b2ff3a457d7a25907c",
+      "installed": "191afc110b2ae2847dfcdd9e5341b02d61cbb29fa8470aae5cb5152358239446"
+    },
+    "public/app/plugins/panel/timeseries/module.tsx": {
+      "upstream": "5379e5cf5bee12940c19e92a329506fc15ade06be2111e7b541e1b3ecb33fa34",
+      "installed": "6385d77062aad0b23d6d5f803a9a2115198d8df7cd8199f08d4cc84fbcbd328e"
+    },
+    "public/app/plugins/panel/timeseries/panelcfg.gen.ts": {
+      "upstream": "e023dda0a1b1bfe6a597a3012848205cec971a99bf77f81dce6f7df107e7fdc7",
+      "installed": "e023dda0a1b1bfe6a597a3012848205cec971a99bf77f81dce6f7df107e7fdc7"
+    },
+    "public/app/plugins/panel/timeseries/plugin.json": {
+      "upstream": "0a3cfcbbe76f6403e42a30884519f72dcc6b4e98261b44d216ff791f2398c21b",
+      "installed": "0a3cfcbbe76f6403e42a30884519f72dcc6b4e98261b44d216ff791f2398c21b"
+    },
+    "public/app/plugins/panel/timeseries/plugins/OutsideRangePlugin.tsx": {
+      "upstream": "83f7a5784a041bd83de99dd66aaf56772bbf812d7512a87fa6bb1e3d5ba97cc1",
+      "installed": "1210bef1eae0e4d72576d71b458772c503d185fce158b6313749f195f370011b"
+    },
+    "public/app/plugins/panel/timeseries/plugins/utils.ts": {
+      "upstream": "bc26b650885696d50edf768129c27c1db03cba2997bbe4c5319025a6866b67d3",
+      "installed": "bc26b650885696d50edf768129c27c1db03cba2997bbe4c5319025a6866b67d3"
+    },
+    "public/app/plugins/panel/timeseries/presets.ts": {
+      "upstream": "53e54befef952c184eed33a64afb9bb9020650a0f27b2a9e12e23ff2beae6d84",
+      "installed": "53e54befef952c184eed33a64afb9bb9020650a0f27b2a9e12e23ff2beae6d84"
+    },
+    "public/app/plugins/panel/timeseries/suggestions.ts": {
+      "upstream": "d839c40762d476f1b1e71dad3d2fe611b89597c3f604bf64f7354eaa3c38be24",
+      "installed": "ea827f8a33e058dba86c605d59b85ecd94ce6ee0a255febd3ce12c6e5bcc34db"
+    },
+    "public/app/plugins/panel/timeseries/utils.ts": {
+      "upstream": "8858cabfc4f24243e5c9614a03af79d9eb75a71143ad0a94b49e1c936f92ed84",
+      "installed": "8858cabfc4f24243e5c9614a03af79d9eb75a71143ad0a94b49e1c936f92ed84"
+    },
+    "public/app/types/appNotifications.ts": {
+      "upstream": "0eb27e337086766be1c0dd871ea3c74b92f09de7fe77cbd12e4c0418ae6af3cf",
+      "installed": "0eb27e337086766be1c0dd871ea3c74b92f09de7fe77cbd12e4c0418ae6af3cf"
+    },
+    "public/img/grafana_icon.svg": {
+      "upstream": "50806d5a65779e79f746398570e0fc322d5de55e19f0be87a275963f0947bb5e",
+      "installed": "50806d5a65779e79f746398570e0fc322d5de55e19f0be87a275963f0947bb5e"
+    },
+    "public/img/icons/mono/circle-mono.svg": {
+      "upstream": "191ef540c6ba1d78e399017bee81cb875ed9da63b7b1cd120718d2ec1654b06c",
+      "installed": "191ef540c6ba1d78e399017bee81cb875ed9da63b7b1cd120718d2ec1654b06c"
+    },
+    "public/img/icons/unicons/angle-double-left.svg": {
+      "upstream": "9ae0d835b924522e847ea10aee68c156b8455eac117ce3c3783bcc68c768cfde",
+      "installed": "9ae0d835b924522e847ea10aee68c156b8455eac117ce3c3783bcc68c768cfde"
+    },
+    "public/img/icons/unicons/angle-double-right.svg": {
+      "upstream": "f57a0b7937ced0e3fa0d417d645f2a6f56a0052e46aba1f3c2420f726054303a",
+      "installed": "f57a0b7937ced0e3fa0d417d645f2a6f56a0052e46aba1f3c2420f726054303a"
+    },
+    "public/img/icons/unicons/angle-down.svg": {
+      "upstream": "3c3f9f2eb4778eeadc506319d5914d1316fd64719c094a2c1b239879152d105d",
+      "installed": "3c3f9f2eb4778eeadc506319d5914d1316fd64719c094a2c1b239879152d105d"
+    },
+    "public/img/icons/unicons/angle-left.svg": {
+      "upstream": "1b79e36b4be44bdc5e4684ca57562b39956ede9086470a4ed1638a595736c7c9",
+      "installed": "1b79e36b4be44bdc5e4684ca57562b39956ede9086470a4ed1638a595736c7c9"
+    },
+    "public/img/icons/unicons/angle-right.svg": {
+      "upstream": "db3cafac5ca5dc65955383c96f7b74dc2e1b3ee9eb608f1ee8d9f89c78c1a839",
+      "installed": "db3cafac5ca5dc65955383c96f7b74dc2e1b3ee9eb608f1ee8d9f89c78c1a839"
+    },
+    "public/img/icons/unicons/angle-up.svg": {
+      "upstream": "f1142b61df58e83d04fb8b11ef1ed6be2aaeb5768dc25f6a18fc837211b8685d",
+      "installed": "f1142b61df58e83d04fb8b11ef1ed6be2aaeb5768dc25f6a18fc837211b8685d"
+    },
+    "public/img/icons/unicons/calendar-alt.svg": {
+      "upstream": "f9388595b6324cc88cbe6eee350c7c3354a8e243fcdfca29b01454713e94dc6b",
+      "installed": "f9388595b6324cc88cbe6eee350c7c3354a8e243fcdfca29b01454713e94dc6b"
+    },
+    "public/img/icons/unicons/clipboard-alt.svg": {
+      "upstream": "f7133d1d53f0c0ce9a4cd7f20715d729fa6b01fe022af4fceaefb6c05d0abe42",
+      "installed": "f7133d1d53f0c0ce9a4cd7f20715d729fa6b01fe022af4fceaefb6c05d0abe42"
+    },
+    "public/img/icons/unicons/clock-nine.svg": {
+      "upstream": "9ce3f3752f00cdfc8e1ffe7b4d1e84f24c10e4e59953f5978e06a5a6a2d33c8b",
+      "installed": "9ce3f3752f00cdfc8e1ffe7b4d1e84f24c10e4e59953f5978e06a5a6a2d33c8b"
+    },
+    "public/img/icons/unicons/copy.svg": {
+      "upstream": "f8abe6245b4b8d205e7d18de58f1abeab4e4c6e9af99472989ad8a38af3a4f34",
+      "installed": "f8abe6245b4b8d205e7d18de58f1abeab4e4c6e9af99472989ad8a38af3a4f34"
+    },
+    "public/img/icons/unicons/exclamation-triangle.svg": {
+      "upstream": "52be2783b31754cee5a61ebe39874c607d10ff30c53fb94a15e0cce8b250a0f7",
+      "installed": "52be2783b31754cee5a61ebe39874c607d10ff30c53fb94a15e0cce8b250a0f7"
+    },
+    "public/img/icons/unicons/info-circle.svg": {
+      "upstream": "d4ec07119b57abedbbd9842251ccf684cfba391d79bde68ed7f2f682582fabf5",
+      "installed": "d4ec07119b57abedbbd9842251ccf684cfba391d79bde68ed7f2f682582fabf5"
+    },
+    "public/img/icons/unicons/link.svg": {
+      "upstream": "720f1cb754181bc5e3028e62bf5cc0d8da2718807699b5fb693efd1b2a4ae241",
+      "installed": "720f1cb754181bc5e3028e62bf5cc0d8da2718807699b5fb693efd1b2a4ae241"
+    },
+    "public/img/icons/unicons/search-minus.svg": {
+      "upstream": "5378dfddf926a4c97f8aca48a8188a7ee473bcf7a66fe72da320601e31f1a28c",
+      "installed": "5378dfddf926a4c97f8aca48a8188a7ee473bcf7a66fe72da320601e31f1a28c"
+    },
+    "public/img/icons/unicons/spinner.svg": {
+      "upstream": "8d95891f54193c3cfaad12e862ed95b06b047dd78a64790fca4cebd432ecbcd3",
+      "installed": "8d95891f54193c3cfaad12e862ed95b06b047dd78a64790fca4cebd432ecbcd3"
+    },
+    "public/img/icons/unicons/sync.svg": {
+      "upstream": "ecf2969cfa65f3aa0ef71097eb344d3313705264795c77926c2c9cdb6713bdf9",
+      "installed": "ecf2969cfa65f3aa0ef71097eb344d3313705264795c77926c2c9cdb6713bdf9"
+    },
+    "public/img/icons/unicons/times.svg": {
+      "upstream": "ef212fb287617446776c03debe22b02b784bfef44e45cf1cb40651c3e023a4da",
+      "installed": "ef212fb287617446776c03debe22b02b784bfef44e45cf1cb40651c3e023a4da"
+    },
+    "public/locales/en-US/grafana.json": {
+      "upstream": "36e27cb7ad1efd0b0e7f4ab24b06225ef31553a3424ee5242c5462b7dffaddcd",
+      "installed": "36e27cb7ad1efd0b0e7f4ab24b06225ef31553a3424ee5242c5462b7dffaddcd"
+    },
+    "public/locales/fr-FR/grafana.json": {
+      "upstream": "59f5a43482e6e12a48b6bea6cece374c017a46ad359085b0047cadf7937c0891",
+      "installed": "59f5a43482e6e12a48b6bea6cece374c017a46ad359085b0047cadf7937c0891"
+    },
+    "public/locales/ja-JP/grafana.json": {
+      "upstream": "15902da9f827d96ff50964b3fb4057a02e2c9ef30672722cbdbe22005ba0dd02",
+      "installed": "15902da9f827d96ff50964b3fb4057a02e2c9ef30672722cbdbe22005ba0dd02"
+    },
+    "public/locales/ru-RU/grafana.json": {
+      "upstream": "3d8dce4ddeaa2e42cf0e5c34d01056cd8f5714ac7748ca78426a8f49ed991d3b",
+      "installed": "3d8dce4ddeaa2e42cf0e5c34d01056cd8f5714ac7748ca78426a8f49ed991d3b"
+    },
+    "public/locales/zh-Hans/grafana.json": {
+      "upstream": "d1b9d63b97ab602bff4eaba5cfb38497521eb89c3b8b5c75ce8d128c665923f2",
+      "installed": "d1b9d63b97ab602bff4eaba5cfb38497521eb89c3b8b5c75ce8d128c665923f2"
+    },
+    "public/locales/zh-Hant/grafana.json": {
+      "upstream": "fce823af35397fcd69154527a2a40859ddb4082301807a2319be257176eaecc4",
+      "installed": "fce823af35397fcd69154527a2a40859ddb4082301807a2319be257176eaecc4"
+    },
+    "packages/grafana-runtime/src/config.ts": {
+      "kind": "adapter-generated",
+      "target": "src/adapters/runtime-shared.ts",
+      "upstream": "fb407bb0342b0bc4690faccce183f26f62b13601f143c18ca2369d17145b3137",
+      "installed": "3ea571e4570f062e420d76a69e6564f4c0394f2ab39267400ca7dfcece05c98f"
+    },
+    "packages/grafana-runtime/src/services/LocationService.tsx": {
+      "kind": "adapter-generated",
+      "target": "src/adapters/location-service.ts",
+      "upstream": "49dbd76ea10bbd58d5e5a73a086e515295054e44a0b4de8f4c1cfeb4e63bd65c",
+      "installed": "8c224ba058e5a3ea80e786b9faffb6c7e1a84e1f471ee3a37e8f793465c9c634"
+    },
+    "packages/grafana-ui/src/components/PanelChrome/PanelContext.ts": {
+      "kind": "adapter-generated",
+      "target": "src/adapters/ui-public.ts",
+      "upstream": "fc4193101f62b244c440ad011967837a71fc47a4a51223fbb1a7bedb5bb8215d",
+      "installed": "dd4d536b253188fa38448aa610d2001360b06e4d07e4d06c0718683c7fb84d2a"
+    },
+    "packages/grafana-ui/src/themes/ThemeContext.tsx": {
+      "kind": "adapter-generated",
+      "target": "src/adapters/ui-public.ts",
+      "upstream": "a0223b01901933d3983dee5c73973032fcb3724a239c2f1da5675e7ccd619fe5",
+      "installed": "d99169491202249a96a7968bbe3f02d801e012cbc26eb36b45d3657ffd41110d"
+    },
+    "public/app/features/dashboard-scene/panel-edit/PanelDataPane/PanelDataQueriesTab.tsx": {
+      "kind": "adapter-generated",
+      "target": "src/adapters/query-tab.tsx",
+      "upstream": "0b35edcd10ca80dbbbd35924a422e5300467b73b22a4ed6cbe45499c89962c24",
+      "installed": "55356a65f20aadd9190330d8c3d4297621e4abd9d1ecd834b50ef62f43d2088a"
+    },
+    "public/app/features/dashboard-scene/saving/DashboardSceneChangeTracker.ts": {
+      "kind": "adapter-generated",
+      "target": "src/adapters/persisted-change.ts",
+      "upstream": "1e22eee8bcdb74bf9531b8ac17e477a18d32f4ab1442e6aeb2f5478b4393bf92",
+      "installed": "aeba747c3a40ec848315b9b86f1021b1ed25a48967354b1e3ed86016ab44398b"
+    },
+    "public/app/features/dashboard-scene/scene/layouts-shared/utils.ts": {
+      "kind": "adapter-generated",
+      "target": "src/adapters/input-focus.ts",
+      "upstream": "e839c48b58fbc475df0ab4b7688242da9030a9c71f40cd0b63ecc505d6ff7226",
+      "installed": "0e58ea26c33a390b1864a86c51d7e003cba745482b75d9213fdf57c32d37745d"
+    },
+    "public/app/features/dashboard-scene/serialization/transformSceneToSaveModel.ts": {
+      "kind": "adapter-generated",
+      "target": "src/adapters/serialization.ts",
+      "upstream": "3b471c20a544bb062fb2191dc4627b3429f3939823910a995b726e8ad3ba6019",
+      "installed": "9916954d39d56c906a4d63991ab5ad39d6a2510b31a37413c1dbe3c44549f0fc"
+    },
+    "public/app/features/dashboard-scene/sidebar/shared.ts": {
+      "kind": "adapter-generated",
+      "target": "src/adapters/sidebar-state.ts",
+      "upstream": "7c34cbd33f8694a3546839408381edd2649c6ec14f3be3f9e5c25d51c3cdd0d2",
+      "installed": "8ae2a73d164a25f41169af12dca45329b5c4e563e3cf6c33e3bd9bf2a7678b7e"
+    },
+    "public/app/features/dashboard-scene/utils/utils.ts": {
+      "kind": "adapter-generated",
+      "target": "src/adapters/dashboard-context.ts",
+      "upstream": "9cd24dec178cab5b0fbfffb6b78560939499f9ebd56ee08d17547120dc782e58",
+      "installed": "f71d67bac94ca09be4542472d4a0db96dc13c16a446627d554de03b9981b2578"
+    },
+    "public/app/features/plugins/importPanelPlugin.ts": {
+      "kind": "adapter-generated",
+      "target": "src/adapters/plugin-loader.ts",
+      "upstream": "a58716af525f70b395ecb664f1f5aa8e14079ddd4ec6a2a3b5f1d6e183542598",
+      "installed": "43ef3fa46c7625eb9801606c4730fd9b48aaaf901f1e94f23b75e851c1ccbe5c"
+    }
+  },
+  "adapters": [
+    {
+      "source": "packages/grafana-runtime/src/config.ts",
+      "target": "src/adapters/runtime-shared.ts",
+      "sha256": "fb407bb0342b0bc4690faccce183f26f62b13601f143c18ca2369d17145b3137",
+      "imports": [
+        {
+          "file": "packages/grafana-runtime/src/services/pluginMeta/panels.ts",
+          "specifier": "../../config"
+        }
+      ]
+    },
+    {
+      "source": "packages/grafana-runtime/src/services/LocationService.tsx",
+      "target": "src/adapters/location-service.ts",
+      "sha256": "49dbd76ea10bbd58d5e5a73a086e515295054e44a0b4de8f4c1cfeb4e63bd65c",
+      "imports": [
+        {
+          "file": "public/app/features/dashboard-scene/panel-edit/PanelEditor.tsx",
+          "specifier": "../../../../../packages/grafana-runtime/src/services/LocationService"
+        },
+        {
+          "file": "public/app/features/dashboard-scene/panel-edit/PanelOptionsPane.tsx",
+          "specifier": "../../../../../packages/grafana-runtime/src/services/LocationService"
+        },
+        {
+          "file": "public/app/core/hooks/useQueryParams.ts",
+          "specifier": "../../../../packages/grafana-runtime/src/services/LocationService"
+        }
+      ]
+    },
+    {
+      "source": "packages/grafana-ui/src/components/PanelChrome/PanelContext.ts",
+      "target": "src/adapters/ui-public.ts",
+      "sha256": "fc4193101f62b244c440ad011967837a71fc47a4a51223fbb1a7bedb5bb8215d",
+      "imports": [
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/transformations/useColumnTransformations.ts",
+          "specifier": "../../../PanelChrome/PanelContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/PanelChrome/index.ts",
+          "specifier": "./PanelContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/transformations/useTableTransformations.ts",
+          "specifier": "../../../PanelChrome/PanelContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/PanelChrome/useAdHocTransformations.ts",
+          "specifier": "./PanelContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/PanelChrome/PanelStatus.tsx",
+          "specifier": "./PanelContext"
+        }
+      ]
+    },
+    {
+      "source": "packages/grafana-ui/src/themes/ThemeContext.tsx",
+      "target": "src/adapters/ui-public.ts",
+      "sha256": "a0223b01901933d3983dee5c73973032fcb3724a239c2f1da5675e7ccd619fe5",
+      "imports": [
+        {
+          "file": "packages/grafana-ui/src/components/uPlot/PlotLegend.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/uPlot/plugins/TooltipPlugin2.tsx",
+          "specifier": "../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/ColorPicker/ColorSwatch.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/TableNG.tsx",
+          "specifier": "../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Forms/Label.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizTooltip/VizTooltipFooter.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Button/Button.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/IconButton/IconButton.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Toggletip/Toggletip.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizLayout/VizLayout.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizLegend/FacetedLabelsFilter.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Portal/Portal.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/uPlot/plugins/CloseButton.tsx",
+          "specifier": "../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableCellInspector.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/TableFlat.tsx",
+          "specifier": "../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/TableNested.tsx",
+          "specifier": "../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Icon/Icon.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Combobox/Combobox.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Dropdown/Dropdown.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Menu/Menu.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Menu/MenuItem.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Layout/Stack/Stack.tsx",
+          "specifier": "../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Tooltip/Tooltip.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/PanelChrome/LoadingIndicator.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/PanelChrome/PanelChrome.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/PanelChrome/TitleItem.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/ScrollContainer/ScrollContainer.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Forms/Checkbox.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizLegend/VizLegendList.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizLegend/VizLegendTable.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizTooltip/SeriesTable.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizTooltip/VizTooltip.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizTooltip/VizTooltipContainer.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizTooltip/VizTooltipContent.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizTooltip/VizTooltipHeader.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizTooltip/VizTooltipRow.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizTooltip/VizTooltipWrapper.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/ClipboardButton/ClipboardButton.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Drawer/Drawer.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Monaco/CodeEditor.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Tabs/Tab.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Tabs/TabsBar.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Splitter/useSplitter.ts",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/TableDataGrid.tsx",
+          "specifier": "../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/components/TableSidebar.tsx",
+          "specifier": "../../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/hooks.ts",
+          "specifier": "../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/components/EmptyTablePlaceholder.tsx",
+          "specifier": "../../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/components/RowExpander.tsx",
+          "specifier": "../../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Input/Input.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Combobox/ComboboxList.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Tags/Tag.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Layout/Box/Box.tsx",
+          "specifier": "../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Menu/MenuDivider.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Menu/MenuGroup.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Menu/SubMenu.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/LoadingBar/LoadingBar.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Text/Text.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/PanelChrome/HoverWidget.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/PanelChrome/PanelDescription.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/PanelChrome/PanelStatus.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/ScrollContainer/ScrollIndicators.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizLegend/VizLegendListItem.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizLegend/VizLegendTableItem.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizLegend/SeriesIcon.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/InlineToast/InlineToast.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizTooltip/VizTooltipColorIndicator.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Monaco/ReactMonacoEditorLazy.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Tabs/Counter.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Pagination/Pagination.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/DataLinksActionsTooltip.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/components/HeaderCell.tsx",
+          "specifier": "../../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/components/SummaryCell.tsx",
+          "specifier": "../../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/components/TableCellTooltip.tsx",
+          "specifier": "../../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Spinner/Spinner.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Select/SelectBase.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Select/SelectContainer.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/VizLegend/VizLegendStatsList.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/ErrorBoundary/ErrorWithStack.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/LoadingPlaceholder/LoadingPlaceholder.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Monaco/ReactMonacoEditor.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Tooltip/Popover.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/Filter/Filter.tsx",
+          "specifier": "../../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/Filter/FilterPopup.tsx",
+          "specifier": "../../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/components/HeaderCellMenu.tsx",
+          "specifier": "../../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/components/TableWarnings.tsx",
+          "specifier": "../../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Select/IndicatorsContainer.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Select/InputControl.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Select/MultiValue.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Select/SelectMenu.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Select/SelectOptionGroup.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Select/SelectOptionGroupHeader.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Select/SingleValue.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Select/ValueContainer.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/ColorPicker/ColorPicker.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Table/TableNG/Filter/FilterList.tsx",
+          "specifier": "../../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/transitions/FadeTransition.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/transitions/SlideOutTransition.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/ColorPicker/ColorPickerPopover.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Alert/Alert.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/ToolbarButton/ToolbarButton.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/ColorPicker/NamedColorsPalette.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/ColorPicker/SpectrumPalette.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Forms/InlineField.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Switch/Switch.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/ColorPicker/NamedColorsGroup.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Forms/Field.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/ColorPicker/ColorInput.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Forms/FieldValidationMessage.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Forms/InlineLabel.tsx",
+          "specifier": "../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Forms/RadioButtonGroup/RadioButtonGroup.tsx",
+          "specifier": "../../../themes/ThemeContext"
+        },
+        {
+          "file": "packages/grafana-ui/src/components/Forms/RadioButtonGroup/RadioButton.tsx",
+          "specifier": "../../../themes/ThemeContext"
+        }
+      ]
+    },
+    {
+      "source": "public/app/features/dashboard-scene/panel-edit/PanelDataPane/PanelDataQueriesTab.tsx",
+      "target": "src/adapters/query-tab.tsx",
+      "sha256": "0b35edcd10ca80dbbbd35924a422e5300467b73b22a4ed6cbe45499c89962c24",
+      "imports": [
+        {
+          "file": "public/app/features/dashboard-scene/panel-edit/PanelDataPane/PanelDataPaneFactory.ts",
+          "specifier": "./PanelDataQueriesTab"
+        }
+      ]
+    },
+    {
+      "source": "public/app/features/dashboard-scene/saving/DashboardSceneChangeTracker.ts",
+      "target": "src/adapters/persisted-change.ts",
+      "sha256": "1e22eee8bcdb74bf9531b8ac17e477a18d32f4ab1442e6aeb2f5478b4393bf92",
+      "imports": [
+        {
+          "file": "public/app/features/dashboard-scene/panel-edit/PanelEditor.tsx",
+          "specifier": "../saving/DashboardSceneChangeTracker"
+        }
+      ]
+    },
+    {
+      "source": "public/app/features/dashboard-scene/scene/layouts-shared/utils.ts",
+      "target": "src/adapters/input-focus.ts",
+      "sha256": "e839c48b58fbc475df0ab4b7688242da9030a9c71f40cd0b63ecc505d6ff7226",
+      "imports": [
+        {
+          "file": "public/app/features/dashboard-scene/panel-edit/getPanelFrameOptions.tsx",
+          "specifier": "../scene/layouts-shared/utils"
+        }
+      ]
+    },
+    {
+      "source": "public/app/features/dashboard-scene/serialization/transformSceneToSaveModel.ts",
+      "target": "src/adapters/serialization.ts",
+      "sha256": "3b471c20a544bb062fb2191dc4627b3429f3939823910a995b726e8ad3ba6019",
+      "imports": [
+        {
+          "file": "public/app/features/dashboard-scene/panel-edit/PanelEditor.tsx",
+          "specifier": "../serialization/transformSceneToSaveModel"
+        }
+      ]
+    },
+    {
+      "source": "public/app/features/dashboard-scene/sidebar/shared.ts",
+      "target": "src/adapters/sidebar-state.ts",
+      "sha256": "7c34cbd33f8694a3546839408381edd2649c6ec14f3be3f9e5c25d51c3cdd0d2",
+      "imports": [
+        {
+          "file": "public/app/features/dashboard-scene/panel-edit/PanelEditorRenderer.tsx",
+          "specifier": "../sidebar/shared"
+        }
+      ]
+    },
+    {
+      "source": "public/app/features/dashboard-scene/utils/utils.ts",
+      "target": "src/adapters/dashboard-context.ts",
+      "sha256": "9cd24dec178cab5b0fbfffb6b78560939499f9ebd56ee08d17547120dc782e58",
+      "imports": [
+        {
+          "file": "public/app/features/dashboard-scene/panel-edit/PanelEditor.tsx",
+          "specifier": "../utils/utils"
+        },
+        {
+          "file": "public/app/features/dashboard-scene/panel-edit/PanelEditorRenderer.tsx",
+          "specifier": "../utils/utils"
+        },
+        {
+          "file": "public/app/features/dashboard-scene/panel-edit/getPanelFrameOptions.tsx",
+          "specifier": "../utils/utils"
+        }
+      ]
+    },
+    {
+      "source": "public/app/features/plugins/importPanelPlugin.ts",
+      "target": "src/adapters/plugin-loader.ts",
+      "sha256": "a58716af525f70b395ecb664f1f5aa8e14079ddd4ec6a2a3b5f1d6e183542598",
+      "imports": [
+        {
+          "file": "public/app/features/panel/presets/getPresets.ts",
+          "specifier": "app/features/plugins/importPanelPlugin"
+        },
+        {
+          "file": "public/app/features/panel/components/PanelRenderer.tsx",
+          "specifier": "../../plugins/importPanelPlugin"
+        }
+      ]
+    }
+  ],
+  "patches": [
+    {
+      "file": "patches/native-panels.patch",
+      "sha256": "a9fae75d3fe8865e545ceff75ac7045425cd08db321e8ff813e1cc8f78c6c913"
+    },
+    {
+      "file": "patches/native-editor.patch",
+      "sha256": "e0a251abb4d2c6a42e44a1811112e8d8339c8a9010396012513c0cb9f373f4c7"
+    },
+    {
+      "file": "patches/native-table-pruning.patch",
+      "sha256": "71592318431e5b7fc4e5e2b89a3c55519fa590c6f7eaeda4735aa987cead4b56"
+    }
+  ]
+}

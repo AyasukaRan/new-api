@@ -1,0 +1,1682 @@
+diff --git a/packages/grafana-ui/src/components/MatchersUI/fieldMatchersUI.ts b/packages/grafana-ui/src/components/MatchersUI/fieldMatchersUI.ts
+index fd82e78..62e52d7 100644
+--- a/packages/grafana-ui/src/components/MatchersUI/fieldMatchersUI.ts
++++ b/packages/grafana-ui/src/components/MatchersUI/fieldMatchersUI.ts
+@@ -13,14 +13,16 @@ import { getFieldValueMatcherItem } from './FieldValueMatcher';
+ import { getFieldsByFrameRefIdItem } from './FieldsByFrameRefIdMatcher';
+ import { type FieldMatcherUIRegistryItem } from './types';
+ 
+-export const fieldMatchersUI = new Registry<FieldMatcherUIRegistryItem<any>>(() => [
++export const getFieldMatcherItems = () => [
+   getFieldNameMatcherItem(),
+   getFieldNameByRegexMatcherItem(),
+   getFieldTypeMatcherItem(),
+   getFieldsByFrameRefIdItem(),
+   getFieldNamesMatcherItem(),
+   getFieldValueMatcherItem(),
+-]);
++];
++
++export const fieldMatchersUI = new Registry<FieldMatcherUIRegistryItem<any>>(getFieldMatcherItems);
+ 
+ export function useFieldMatchersOptions(asComboboxOptions: true): Array<ComboboxOption<string>>;
+ export function useFieldMatchersOptions(asComboboxOptions: false): Array<SelectableValue<string>>;
+diff --git a/public/app/core/components/OptionsUI/registry.tsx b/public/app/core/components/OptionsUI/registry.tsx
+index e1e5426..4812d34 100644
+--- a/public/app/core/components/OptionsUI/registry.tsx
++++ b/public/app/core/components/OptionsUI/registry.tsx
+@@ -1,4 +1,3 @@
+-import type { BooleanFieldSettings } from '@react-awesome-query-builder/ui';
+ import { type ComponentType, lazy, Suspense } from 'react';
+ 
+ import {
+@@ -13,8 +12,6 @@ import {
+   type ValueMapping,
+   type ValueMappingFieldConfigSettings,
+   valueMappingsOverrideProcessor,
+-  type DataLink,
+-  dataLinksOverrideProcessor,
+   type NumberFieldConfigSettings,
+   numberOverrideProcessor,
+   type StringFieldConfigSettings,
+@@ -27,15 +24,11 @@ import {
+   displayNameOverrideProcessor,
+   type FieldNamePickerConfigSettings,
+   booleanOverrideProcessor,
+-  type Action,
+-  type DataLinksFieldConfigSettings,
+ } from '@grafana/data';
+-import { actionsOverrideProcessor } from '@grafana/data/internal';
+ import { t } from '@grafana/i18n';
+ import { type FieldConfig } from '@grafana/schema';
+ import { RadioButtonGroup, Switch, TimeZonePicker } from '@grafana/ui';
+ 
+-import type { DashboardPickerOptions } from './DashboardPicker';
+ import type { ColorValueEditorSettings } from './color';
+ 
+ // Wraps lazily-loaded editor components in a Suspense fallback so they can be used as standard editors
+@@ -64,21 +57,12 @@ const ValueMappingsEditor = lazyEditor(() =>
+     /* webpackChunkName: "options-ui-editors-mappings" */ 'app/features/dimensions/editors/ValueMappingsEditor/ValueMappingsEditor'
+   ).then((m) => m.ValueMappingsEditor)
+ );
+-const DashboardPicker = lazyEditor(() =>
+-  import(/* webpackChunkName: "options-ui-editors-core" */ './DashboardPicker').then((m) => m.DashboardPicker)
+-);
+-const ActionsValueEditor = lazyEditor(() =>
+-  import(/* webpackChunkName: "options-ui-editors-links" */ './actions').then((m) => m.ActionsValueEditor)
+-);
+ const ColorValueEditor = lazyEditor(() =>
+   import(/* webpackChunkName: "options-ui-editors-core" */ './color').then((m) => m.ColorValueEditor)
+ );
+ const FieldColorEditor = lazyEditor(() =>
+   import(/* webpackChunkName: "options-ui-editors-core" */ './fieldColor').then((m) => m.FieldColorEditor)
+ );
+-const DataLinksValueEditor = lazyEditor(() =>
+-  import(/* webpackChunkName: "options-ui-editors-links" */ './links').then((m) => m.DataLinksValueEditor)
+-);
+ const MultiSelectValueEditor = lazyEditor(() =>
+   import(/* webpackChunkName: "options-ui-editors-core" */ './multiSelect').then((m) => m.MultiSelectValueEditor)
+ );
+@@ -196,20 +180,6 @@ export const getAllOptionEditors = () => {
+     editor: FieldColorEditor,
+   };
+ 
+-  const links: StandardEditorsRegistryItem<DataLink[]> = {
+-    id: 'links',
+-    name: 'Links',
+-    description: 'Allows defining data links',
+-    editor: DataLinksValueEditor,
+-  };
+-
+-  const actions: StandardEditorsRegistryItem<Action[]> = {
+-    id: 'actions',
+-    name: 'Actions',
+-    description: 'Allows defining actions',
+-    editor: ActionsValueEditor,
+-  };
+-
+   const statsPicker: StandardEditorsRegistryItem<string[], StatsPickerConfigSettings> = {
+     id: 'stats-picker',
+     name: 'Stats Picker',
+@@ -231,13 +201,6 @@ export const getAllOptionEditors = () => {
+     editor: FieldNamePicker,
+   };
+ 
+-  const dashboardPicker: StandardEditorsRegistryItem<string, DashboardPickerOptions> = {
+-    id: 'dashboard-uid',
+-    name: 'Dashboard',
+-    description: 'Select dashboard',
+-    editor: DashboardPicker,
+-  };
+-
+   const mappings: StandardEditorsRegistryItem<ValueMapping[]> = {
+     id: 'mappings',
+     name: 'Mappings',
+@@ -260,8 +223,6 @@ export const getAllOptionEditors = () => {
+     radio,
+     select,
+     unit,
+-    links,
+-    actions,
+     statsPicker,
+     strings,
+     timeZone,
+@@ -269,7 +230,6 @@ export const getAllOptionEditors = () => {
+     color,
+     multiSelect,
+     fieldName,
+-    dashboardPicker,
+     mappings,
+     thresholds,
+   ];
+@@ -317,7 +277,7 @@ export const getAllStandardFieldConfigs = () => {
+     category,
+   };
+ 
+-  const fieldMinMax: FieldConfigPropertyItem<FieldConfig, boolean, BooleanFieldSettings> = {
++  const fieldMinMax: FieldConfigPropertyItem<FieldConfig, boolean> = {
+     id: 'fieldMinMax',
+     path: 'fieldMinMax',
+     name: t('options-ui.registry.standard-field-configs.name-field-min-max', 'Field min/max'),
+@@ -419,42 +379,6 @@ export const getAllStandardFieldConfigs = () => {
+     category,
+   };
+ 
+-  const dataLinksCategory = t(
+-    'options-ui.registry.standard-field-condigs.category-data-links',
+-    'Data links and actions'
+-  );
+-
+-  const links: FieldConfigPropertyItem<FieldConfig, DataLink[], DataLinksFieldConfigSettings> = {
+-    id: 'links',
+-    path: 'links',
+-    name: t('options-ui.registry.standard-field-configs.name-data-links', 'Data links'),
+-    editor: standardEditorsRegistry.get('links').editor,
+-    override: standardEditorsRegistry.get('links').editor,
+-    process: dataLinksOverrideProcessor,
+-    settings: {
+-      showOneClick: false,
+-    },
+-    shouldApply: () => true,
+-    category: [dataLinksCategory],
+-    getItemsCount: (value) => (value ? value.length : 0),
+-  };
+-
+-  const actions: FieldConfigPropertyItem<FieldConfig, Action[], DataLinksFieldConfigSettings> = {
+-    id: 'actions',
+-    path: 'actions',
+-    name: t('options-ui.registry.standard-field-configs.name-actions', 'Actions'),
+-    editor: standardEditorsRegistry.get('actions').editor,
+-    override: standardEditorsRegistry.get('actions').editor,
+-    process: actionsOverrideProcessor,
+-    settings: {
+-      showOneClick: false,
+-    },
+-    shouldApply: () => true,
+-    category: [dataLinksCategory],
+-    getItemsCount: (value) => (value ? value.length : 0),
+-    hideFromDefaults: true,
+-  };
+-
+   const color: FieldConfigPropertyItem<FieldConfig, FieldColor | undefined, FieldColorConfigSettings> = {
+     id: 'color',
+     path: 'color',
+@@ -535,8 +459,6 @@ export const getAllStandardFieldConfigs = () => {
+     displayName,
+     color,
+     noValue,
+-    links,
+-    actions,
+     mappings,
+     thresholds,
+     filterable,
+diff --git a/public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingEditRow.tsx b/public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingEditRow.tsx
+index 9d7ecac..d804c55 100644
+--- a/public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingEditRow.tsx
++++ b/public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingEditRow.tsx
+@@ -13,8 +13,6 @@ import { Trans, t } from '@grafana/i18n';
+ import { useStyles2, Icon, Select, ColorPicker, IconButton, Input, Button, Stack } from '@grafana/ui';
+ import { useDragAndDrop } from '@grafana/ui/internal';
+ 
+-import { ResourcePickerSize, ResourceFolderName, MediaType } from '../../types';
+-import { ResourcePicker } from '../ResourcePicker';
+ 
+ export interface ValueMappingEditRowModel {
+   type: MappingType;
+@@ -37,7 +35,7 @@ interface Props {
+   showIconPicker?: boolean;
+ }
+ 
+-export function ValueMappingEditRow({ mapping, index, onChange, onRemove, onDuplicate, showIconPicker }: Props) {
++export function ValueMappingEditRow({ mapping, index, onChange, onRemove, onDuplicate }: Props) {
+   const { Draggable } = useDragAndDrop();
+   const { key, result, id } = mapping;
+   const styles = useStyles2(getStyles);
+@@ -78,18 +76,6 @@ export function ValueMappingEditRow({ mapping, index, onChange, onRemove, onDupl
+     });
+   };
+ 
+-  const onChangeIcon = (icon?: string) => {
+-    update((mapping) => {
+-      mapping.result.icon = icon;
+-    });
+-  };
+-
+-  const onClearIcon = () => {
+-    update((mapping) => {
+-      mapping.result.icon = undefined;
+-    });
+-  };
+-
+   const onUpdateMatchValue = (event: React.FormEvent<HTMLInputElement>) => {
+     update((mapping) => {
+       mapping.key = event.currentTarget.value;
+@@ -277,29 +263,6 @@ export function ValueMappingEditRow({ mapping, index, onChange, onRemove, onDupl
+               </ColorPicker>
+             )}
+           </td>
+-          {showIconPicker && (
+-            <td className={styles.textAlignCenter}>
+-              <Stack gap={1} justifyContent="center">
+-                <ResourcePicker
+-                  onChange={onChangeIcon}
+-                  onClear={onClearIcon}
+-                  value={result.icon}
+-                  size={ResourcePickerSize.SMALL}
+-                  folderName={ResourceFolderName.Icon}
+-                  mediaType={MediaType.Icon}
+-                  color={result.color}
+-                />
+-                {result.icon && (
+-                  <IconButton
+-                    name="times"
+-                    onClick={onClearIcon}
+-                    tooltip={t('dimensions.value-mapping-edit-row.tooltip-remove-icon', 'Remove icon')}
+-                    tooltipPlacement="top"
+-                  />
+-                )}
+-              </Stack>
+-            </td>
+-          )}
+           <td className={styles.textAlignCenter}>
+             <Stack gap={1}>
+               <IconButton
+diff --git a/public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingsEditor.tsx b/public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingsEditor.tsx
+index 7921d16..dd86c61 100644
+--- a/public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingsEditor.tsx
++++ b/public/app/features/dimensions/editors/ValueMappingsEditor/ValueMappingsEditor.tsx
+@@ -5,8 +5,6 @@ import { type GrafanaTheme2, MappingType, type StandardEditorProps, type ValueMa
+ import { Trans, t } from '@grafana/i18n';
+ import { useStyles2, Stack, Icon, ColorPicker, Button, Modal } from '@grafana/ui';
+ 
+-import { MediaType, ResourceFolderName, ResourcePickerSize } from '../../types';
+-import { ResourcePicker } from '../ResourcePicker';
+ 
+ import { buildEditRowModels, editModelToSaveModel } from './editRowModels';
+ 
+@@ -31,10 +29,9 @@ export interface Props extends StandardEditorProps<ValueMapping[]> {
+ }
+ 
+ export const ValueMappingsEditor = memo((props: Props) => {
+-  const { value, onChange, item } = props;
++  const { value, onChange } = props;
+ 
+   const styles = useStyles2(getStyles);
+-  const showIconPicker = item.settings?.icon;
+   const [isEditorOpen, setIsEditorOpen] = useState(false);
+   const onCloseEditor = useCallback(() => {
+     setIsEditorOpen(false);
+@@ -50,14 +47,6 @@ export const ValueMappingsEditor = memo((props: Props) => {
+     [rows, onChange]
+   );
+ 
+-  const onChangeIcon = useCallback(
+-    (icon: string | undefined, index: number) => {
+-      rows[index].result.icon = icon;
+-      onChange(editModelToSaveModel(rows));
+-    },
+-    [rows, onChange]
+-  );
+-
+   return (
+     <Stack direction="column">
+       <table className={styles.compactTable}>
+@@ -87,18 +76,6 @@ export const ValueMappingsEditor = memo((props: Props) => {
+                   />
+                 </td>
+               )}
+-              {showIconPicker && row.result.icon && (
+-                <td data-testid="iconPicker">
+-                  <ResourcePicker
+-                    onChange={(icon) => onChangeIcon(icon, rowIndex)}
+-                    value={row.result.icon}
+-                    size={ResourcePickerSize.SMALL}
+-                    folderName={ResourceFolderName.Icon}
+-                    mediaType={MediaType.Icon}
+-                    color={row.result.color}
+-                  />
+-                </td>
+-              )}
+             </tr>
+           ))}
+         </tbody>
+@@ -127,7 +104,6 @@ export const ValueMappingsEditor = memo((props: Props) => {
+           value={value}
+           onChange={onChange}
+           onClose={onCloseEditor}
+-          showIconPicker={showIconPicker}
+         />
+       </Modal>
+     </Stack>
+diff --git a/public/app/features/table/utils.ts b/public/app/features/table/utils.ts
+index c17c866..c524672 100644
+--- a/public/app/features/table/utils.ts
++++ b/public/app/features/table/utils.ts
+@@ -8,7 +8,6 @@ import {
+ } from '@grafana/data';
+ import { type MatcherScope } from '@grafana/schema';
+ import { type TableSortByFieldState } from '@grafana/ui/internal';
+-import { getActions } from 'app/features/actions/utils';
+ 
+ /**
+  * Returns the index of the frame to display, clamped to the range of available frames.
+@@ -76,49 +75,14 @@ export function onSortByChange<TOptions extends { sortBy?: TableSortByFieldState
+   });
+ }
+ 
+-// placeholder function; assuming the values are already interpolated
+-const replaceVars: InterpolateFunction = (value: string) => value;
+-
+ /**
+- * Resolves the actions configured on a field for a given row, de-duplicating by title.
++ * Network actions are not part of the embedded host's panel capabilities.
+  */
+ export const getCellActions = (
+-  dataFrame: DataFrame,
+-  field: Field,
+-  rowIndex: number,
+-  replaceVariables: InterpolateFunction | undefined
++  _dataFrame: DataFrame,
++  _field: Field,
++  _rowIndex: number,
++  _replaceVariables: InterpolateFunction | undefined
+ ): Array<ActionModel<Field>> => {
+-  const numActions = field.config.actions?.length ?? 0;
+-
+-  if (numActions > 0) {
+-    const actions = getActions(
+-      dataFrame,
+-      field,
+-      field.state!.scopedVars!,
+-      replaceVariables ?? replaceVars,
+-      field.config.actions ?? [],
+-      { valueRowIndex: rowIndex },
+-      'table'
+-    );
+-
+-    if (actions.length === 1) {
+-      return actions;
+-    } else {
+-      const actionsOut: Array<ActionModel<Field>> = [];
+-      const actionLookup = new Set<string>();
+-
+-      actions.forEach((action) => {
+-        const key = action.title;
+-
+-        if (!actionLookup.has(key)) {
+-          actionsOut.push(action);
+-          actionLookup.add(key);
+-        }
+-      });
+-
+-      return actionsOut;
+-    }
+-  }
+-
+   return [];
+ };
+diff --git a/public/app/plugins/panel/stat/module.tsx b/public/app/plugins/panel/stat/module.tsx
+index 471e5f9..3f3fc0b 100644
+--- a/public/app/plugins/panel/stat/module.tsx
++++ b/public/app/plugins/panel/stat/module.tsx
+@@ -1,4 +1,4 @@
+-import { PanelPlugin } from '@grafana/data';
++import { FieldConfigProperty, PanelPlugin } from '@grafana/data';
+ import { t } from '@grafana/i18n';
+ import {
+   BigValueColorMode,
+@@ -16,8 +16,8 @@ import { defaultOptions, type Options } from './panelcfg.gen';
+ import { statPresetsSupplier } from './presets';
+ import { statSuggestionsSupplier } from './suggestions';
+ 
+-export const plugin = new PanelPlugin<Options>(StatPanel)
+-  .useFieldConfig()
++export const createPlugin = () => new PanelPlugin<Options>(StatPanel)
++  .useFieldConfig({ disableStandardOptions: [FieldConfigProperty.Links, FieldConfigProperty.Actions] })
+   .setPanelOptions((builder) => {
+     const mainCategory = [t('stat.category-stat-styles', 'Stat styles')];
+ 
+@@ -141,3 +141,5 @@ export const plugin = new PanelPlugin<Options>(StatPanel)
+   .setSuggestionsSupplier(statSuggestionsSupplier)
+   .setPresetsSupplier(statPresetsSupplier)
+   .setMigrationHandler(sharedSingleStatMigrationHandler);
++
++export const plugin = createPlugin();
+diff --git a/public/app/plugins/panel/table/TableCellOptionEditor.tsx b/public/app/plugins/panel/table/TableCellOptionEditor.tsx
+index e097974..707f271 100644
+--- a/public/app/plugins/panel/table/TableCellOptionEditor.tsx
++++ b/public/app/plugins/panel/table/TableCellOptionEditor.tsx
+@@ -8,8 +8,6 @@ import { Combobox, type ComboboxOption, Field, Stack, Switch, TableCellDisplayMo
+ 
+ import { BarGaugeCellOptionsEditor } from './cells/BarGaugeCellOptionsEditor';
+ import { ColorBackgroundCellOptionsEditor } from './cells/ColorBackgroundCellOptionsEditor';
+-import { ImageCellOptionsEditor } from './cells/ImageCellOptionsEditor';
+-import { MarkdownCellOptionsEditor } from './cells/MarkdownCellOptionsEditor';
+ import { SparklineCellOptionsEditor } from './cells/SparklineCellOptionsEditor';
+ 
+ // The props that any cell type editor are expected
+@@ -36,14 +34,10 @@ export const TableCellOptionEditor = ({ value, onChange, id }: Props) => {
+       value: TableCellDisplayMode.ColorBackground,
+       label: t('table.cell-types.color-background', 'Colored background'),
+     },
+-    { value: TableCellDisplayMode.DataLinks, label: t('table.cell-types.data-links', 'Data links') },
+     { value: TableCellDisplayMode.Gauge, label: t('table.cell-types.gauge', 'Gauge') },
+     { value: TableCellDisplayMode.Sparkline, label: t('table.cell-types.sparkline', 'Sparkline') },
+     { value: TableCellDisplayMode.JSONView, label: t('table.cell-types.json', 'JSON View') },
+     { value: TableCellDisplayMode.Pill, label: t('table.cell-types.pill', 'Pill') },
+-    { value: TableCellDisplayMode.Markdown, label: t('table.cell-types.markdown', 'Markdown + HTML') },
+-    { value: TableCellDisplayMode.Image, label: t('table.cell-types.image', 'Image') },
+-    { value: TableCellDisplayMode.Actions, label: t('table.cell-types.actions', 'Actions') },
+   ];
+   const currentMode = cellDisplayModeOptions.find((o) => o.value === cellType)!;
+ 
+@@ -89,12 +83,6 @@ export const TableCellOptionEditor = ({ value, onChange, id }: Props) => {
+       {cellType === TableCellDisplayMode.Sparkline && (
+         <SparklineCellOptionsEditor cellOptions={value} onChange={onCellOptionsChange} />
+       )}
+-      {cellType === TableCellDisplayMode.Image && (
+-        <ImageCellOptionsEditor cellOptions={value} onChange={onCellOptionsChange} />
+-      )}
+-      {cellType === TableCellDisplayMode.Markdown && (
+-        <MarkdownCellOptionsEditor cellOptions={value} onChange={onCellOptionsChange} />
+-      )}
+       {value.type === TableCellDisplayMode.JSONView && jsonSyntaxHighlightingEnabled && (
+         <Field noMargin label={t('table.json-cell-options.syntax-highlighting', 'Syntax highlighting')}>
+           <Switch
+diff --git a/public/app/plugins/panel/table/TablePanel.tsx b/public/app/plugins/panel/table/TablePanel.tsx
+index 0f6d04c..bc308aa 100644
+--- a/public/app/plugins/panel/table/TablePanel.tsx
++++ b/public/app/plugins/panel/table/TablePanel.tsx
+@@ -28,8 +28,6 @@ import { supportsColumnManagement, withAdHocTransformCapabilities } from 'app/fe
+ import { getCurrentFrameIndex, onColumnResize, onSortByChange } from 'app/features/table/utils';
+ 
+ import { hasDeprecatedParentRowIndex, migrateFromParentRowIndexToNestedFrames } from './migrations';
+-import { useTableCellAssistant } from './useTableCellAssistant';
+-import { useTableFieldAssistant } from './useTableFieldAssistant';
+ 
+ interface Props extends PanelProps<TableOptions> {
+   initialRowIndex?: number;
+@@ -60,8 +58,6 @@ export function TablePanel(props: Props) {
+   const getActions = useCellActions(replaceVariables);
+   const commonTableProps = useCommonTableProps(options, fieldConfig);
+   const noPanelPadding = commonTableProps.tableRefreshEnabled;
+-  const onFieldAddToAssistant = useTableFieldAssistant(props);
+-  const onCellAddToAssistant = useTableCellAssistant(props);
+   const enableSharedCrosshair = useTableSharedCrosshair();
+   const frames = hasDeprecatedParentRowIndex(data.series)
+     ? migrateFromParentRowIndexToNestedFrames(data.series)
+@@ -143,8 +139,6 @@ export function TablePanel(props: Props) {
+         onColumnResize(displayName, resizedWidth, fieldScope, props)
+       }
+       onCellFilterAdded={panelContext.onAddAdHocFilter}
+-      onFieldAddToAssistant={onFieldAddToAssistant}
+-      onCellAddToAssistant={onCellAddToAssistant}
+       timeRange={timeRange}
+       enableSharedCrosshair={enableSharedCrosshair}
+       fieldConfig={fieldConfig}
+diff --git a/public/app/plugins/panel/table/module.tsx b/public/app/plugins/panel/table/module.tsx
+index 4aea685..db2c83f 100644
+--- a/public/app/plugins/panel/table/module.tsx
++++ b/public/app/plugins/panel/table/module.tsx
+@@ -20,15 +20,14 @@ function getTableNoValuePlaceholder(): string {
+   return t('table.no-value-placeholder', 'No rows');
+ }
+ 
+-export const plugin = new PanelPlugin<Options, FieldConfig>(TablePanel)
++export function createPlugin() {
++const plugin = new PanelPlugin<Options, FieldConfig>(TablePanel)
+   .setPanelChangeHandler(tablePanelChangedHandler)
+   .setMigrationHandler(tableMigrationHandler)
+   .setFitContentSupport()
+   .useFieldConfig({
++    disableStandardOptions: [FieldConfigProperty.Links, FieldConfigProperty.Actions],
+     standardOptions: {
+-      [FieldConfigProperty.Actions]: {
+-        hideFromDefaults: false,
+-      },
+       [FieldConfigProperty.DisplayName]: {
+         // A defaults-level display name renames every column to the same thing, which breaks the
+         // table. Panels that already have one keep the editor so the value stays visible and can be
+@@ -154,3 +153,7 @@ export const plugin = new PanelPlugin<Options, FieldConfig>(TablePanel)
+ if (getFeatureFlagClient().getBooleanValue(FlagKeys.TableRefresh, false)) {
+   plugin.setNoPadding();
+ }
++return plugin;
++}
++
++export const plugin = createPlugin();
+diff --git a/public/app/plugins/panel/timeseries/TimeSeriesPanel.tsx b/public/app/plugins/panel/timeseries/TimeSeriesPanel.tsx
+index 71f48b5..04946cb 100644
+--- a/public/app/plugins/panel/timeseries/TimeSeriesPanel.tsx
++++ b/public/app/plugins/panel/timeseries/TimeSeriesPanel.tsx
+@@ -1,4 +1,4 @@
+-import { useCallback, useMemo, useState } from 'react';
++import { useCallback, useMemo } from 'react';
+ 
+ import {
+   alignTimeRangeCompareData,
+@@ -13,25 +13,16 @@ import {
+ import { PanelDataErrorView } from '@grafana/runtime';
+ import { TooltipDisplayMode, VizOrientation } from '@grafana/schema';
+ import {
+-  EventBusPlugin,
+-  KeyboardPlugin,
+-  TooltipPlugin2,
+   usePanelContext,
+   useTheme2,
+-  XAxisInteractionAreaPlugin,
+ } from '@grafana/ui';
+-import { type TimeRange2, TooltipHoverMode } from '@grafana/ui/internal';
+-import { getAssistantTooltipContext } from 'app/core/components/AssistantTooltip/buildAssistantContext';
++import { EventBusPlugin, KeyboardPlugin, TooltipPlugin2, XAxisInteractionAreaPlugin, TooltipHoverMode } from '@grafana/ui/internal';
+ import { TimeSeries } from 'app/core/components/TimeSeries/TimeSeries';
+ import { getFilterByGroupedLabels } from 'app/features/panel/filters/adhoc';
+ 
+ import { TimeSeriesTooltip } from './TimeSeriesTooltip';
+ import { type Options } from './panelcfg.gen';
+-import { AnnotationsPlugin } from './plugins/AnnotationsPlugin';
+-import { ExemplarsPlugin, getVisibleLabels } from './plugins/ExemplarsPlugin';
+ import { OutsideRangePlugin } from './plugins/OutsideRangePlugin';
+-import { getXAnnotationFrames } from './plugins/utils';
+-import { getPrepareTimeseriesSuggestion } from './suggestions';
+ import { getComparisonFieldPairs, getTimezones, prepareGraphableFields } from './utils';
+ 
+ interface TimeSeriesPanelProps extends PanelProps<Options> {}
+@@ -53,7 +44,6 @@ export const TimeSeriesPanel = ({
+   const {
+     sync,
+     eventsScope,
+-    canAddAnnotations,
+     eventBus,
+     canExecuteActions,
+     getFiltersBasedOnGrouping,
+@@ -107,17 +97,13 @@ export const TimeSeriesPanel = ({
+   const timezones = useMemo(() => getTimezones(options.timezone, timeZone), [options.timezone, timeZone]);
+   const suggestions = useMemo(() => {
+     if (frames?.length && frames.every((df) => df.meta?.type === DataFrameType.TimeSeriesLong)) {
+-      const s = getPrepareTimeseriesSuggestion(id);
+       return {
+         message: 'Long data must be converted to wide',
+-        suggestions: s ? [s] : undefined,
+       };
+     }
+     return undefined;
+   }, [frames, id]);
+ 
+-  const enableAnnotationCreation = Boolean(canAddAnnotations && canAddAnnotations());
+-  const [newAnnotationRange, setNewAnnotationRange] = useState<TimeRange2 | null>(null);
+   const cursorSync = sync?.() ?? DashboardCursorSync.Off;
+ 
+   const onPinnedToSidebarChange = useCallback(
+@@ -144,7 +130,6 @@ export const TimeSeriesPanel = ({
+         data={data}
+         needsTimeField={true}
+         needsNumberField={true}
+-        suggestions={suggestions?.suggestions}
+       />
+     );
+   }
+@@ -162,7 +147,6 @@ export const TimeSeriesPanel = ({
+       replaceVariables={replaceVariables}
+       dataLinkPostProcessor={dataLinkPostProcessor}
+       cursorSync={cursorSync}
+-      annotationLanes={options.annotations?.multiLane ? getXAnnotationFrames(data.annotations).length : undefined}
+       onPinnedToSidebarChange={onPinnedToSidebarChange}
+     >
+       {(uplotConfig, alignedFrame) => {
+@@ -184,23 +168,7 @@ export const TimeSeriesPanel = ({
+                 clientZoom={true}
+                 syncMode={cursorSync}
+                 syncScope={eventsScope}
+-                getDataLinks={(seriesIdx, dataIdx) =>
+-                  alignedFrame.fields[seriesIdx].getLinks?.({ valueRowIndex: dataIdx }) ?? []
+-                }
+                 render={(u, dataIdxs, seriesIdx, isPinned = false, dismiss, timeRange2, viaSync, dataLinks) => {
+-                  if (enableAnnotationCreation && timeRange2 != null) {
+-                    setNewAnnotationRange(timeRange2);
+-                    dismiss();
+-                    return;
+-                  }
+-
+-                  const annotate = () => {
+-                    let xVal = u.posToVal(u.cursor.left!, 'x');
+-
+-                    setNewAnnotationRange({ from: xVal, to: xVal });
+-                    dismiss();
+-                  };
+-
+                   return (
+                     // not sure it header time here works for annotations, since it's taken from nearest datapoint index
+                     <TimeSeriesTooltip
+@@ -211,7 +179,6 @@ export const TimeSeriesPanel = ({
+                       sortOrder={options.tooltip.sort}
+                       hideZeros={options.tooltip.hideZeros}
+                       isPinned={isPinned}
+-                      annotate={enableAnnotationCreation ? annotate : undefined}
+                       maxHeight={options.tooltip.maxHeight}
+                       replaceVariables={replaceVariables}
+                       dataLinks={dataLinks}
+@@ -222,7 +189,6 @@ export const TimeSeriesPanel = ({
+                         fieldPairs: compFieldPairs,
+                         colorMode: options.timeCompare?.colorMode,
+                       }}
+-                      assistantContext={getAssistantTooltipContext({ id, title, timeRange, data }, frames)}
+                     />
+                   );
+                 }}
+@@ -230,28 +196,7 @@ export const TimeSeriesPanel = ({
+               />
+             )}
+             {!isVerticallyOriented && (
+-              <>
+-                <AnnotationsPlugin
+-                  replaceVariables={replaceVariables}
+-                  options={options.annotations}
+-                  annotations={data.annotations}
+-                  config={uplotConfig}
+-                  timeZone={timeZone}
+-                  newRange={newAnnotationRange}
+-                  setNewRange={setNewAnnotationRange}
+-                />
+                 <OutsideRangePlugin config={uplotConfig} onChangeTimeRange={onChangeTimeRange} />
+-                {data.annotations && (
+-                  <ExemplarsPlugin
+-                    visibleSeries={getVisibleLabels(uplotConfig, frames)}
+-                    config={uplotConfig}
+-                    exemplars={data.annotations}
+-                    timeZone={timeZone}
+-                    maxHeight={options.tooltip.maxHeight}
+-                    maxWidth={options.tooltip.maxWidth}
+-                  />
+-                )}
+-              </>
+             )}
+           </>
+         );
+diff --git a/public/app/plugins/panel/timeseries/TimeSeriesTooltip.tsx b/public/app/plugins/panel/timeseries/TimeSeriesTooltip.tsx
+index 51df41c..abfabf4 100644
+--- a/public/app/plugins/panel/timeseries/TimeSeriesTooltip.tsx
++++ b/public/app/plugins/panel/timeseries/TimeSeriesTooltip.tsx
+@@ -7,7 +7,6 @@ import {
+   formattedValueToString,
+   type InterpolateFunction,
+   type LinkModel,
+-  usePluginContext,
+ } from '@grafana/data';
+ import { SortOrder, type TimeCompareColorMode, TooltipDisplayMode } from '@grafana/schema';
+ import {
+@@ -21,10 +20,6 @@ import {
+   getFieldDisplayItems,
+   isTooltipScrollable,
+ } from '@grafana/ui';
+-import { AssistantTooltipButton } from 'app/core/components/AssistantTooltip/AssistantTooltipButton';
+-import { type AssistantTooltipContext } from 'app/core/components/AssistantTooltip/buildAssistantContext';
+-
+-import { getFieldActions } from '../status-history/utils';
+ 
+ // exemplar / annotation / time region hovering?
+ // add annotation UI / alert dismiss UI?
+@@ -63,8 +58,6 @@ export interface TimeSeriesTooltipProps {
+     /** How the delta is colored. Defaults to `TimeCompareColorMode.Standard`. */
+     colorMode?: TimeCompareColorMode;
+   };
+-  /** When provided, renders an "Add to Assistant" button in the pinned tooltip footer. */
+-  assistantContext?: AssistantTooltipContext;
+ }
+ 
+ export const TimeSeriesTooltip = ({
+@@ -83,11 +76,8 @@ export const TimeSeriesTooltip = ({
+   adHocFilters,
+   canExecuteActions,
+   filterByGroupedLabels,
+-  assistantContext,
+   timeCompare,
+ }: TimeSeriesTooltipProps) => {
+-  const pluginContext = usePluginContext();
+-
+   const { diffMs: compareDiffMs, fieldPairs: comparisonFieldPairs, colorMode: deltaColorMode } = timeCompare ?? {};
+ 
+   const xField = series.fields[0];
+@@ -127,35 +117,13 @@ export const TimeSeriesTooltip = ({
+   let footer: ReactNode;
+ 
+   if (seriesIdx != null) {
+-    const field = series.fields[seriesIdx];
+-    const hasOneClickLink = dataLinks.some((dataLink) => dataLink.oneClick === true);
+-
+-    if (isPinned || hasOneClickLink) {
+-      const visualizationType = pluginContext?.meta?.id ?? 'timeseries';
+-      const dataIdx = dataIdxs[seriesIdx]!;
+-      const actions = canExecuteActions
+-        ? getFieldActions(series, field, replaceVariables, dataIdx, visualizationType)
+-        : [];
+-
++    if (isPinned && (adHocFilters?.length || filterByGroupedLabels)) {
+       footer = (
+         <VizTooltipFooter
+-          dataLinks={dataLinks}
+-          actions={actions}
+-          annotate={annotate}
++          dataLinks={[]}
++          actions={[]}
+           adHocFilters={adHocFilters}
+           filterByGroupedLabels={filterByGroupedLabels}
+-          additionalContent={
+-            isPinned && assistantContext != null ? (
+-              <AssistantTooltipButton
+-                series={series}
+-                seriesIdx={seriesIdx}
+-                dataIdxs={dataIdxs}
+-                replaceVariables={replaceVariables}
+-                context={assistantContext}
+-                xVal={xVal}
+-              />
+-            ) : undefined
+-          }
+         />
+       );
+     }
+diff --git a/public/app/plugins/panel/timeseries/config.ts b/public/app/plugins/panel/timeseries/config.ts
+index ac7baee..3826e28 100644
+--- a/public/app/plugins/panel/timeseries/config.ts
++++ b/public/app/plugins/panel/timeseries/config.ts
+@@ -50,6 +50,7 @@ export function getGraphFieldConfig(cfg: GraphFieldConfig, isTime = true): SetFi
+   const graphFieldOptions = getGraphFieldOptions();
+   const categoryStyles = [t('timeseries.config.get-graph-field-config.category-graph-styles', 'Graph styles')];
+   return {
++    disableStandardOptions: [FieldConfigProperty.Links, FieldConfigProperty.Actions],
+     standardOptions: {
+       [FieldConfigProperty.Color]: {
+         settings: {
+@@ -61,14 +62,6 @@ export function getGraphFieldConfig(cfg: GraphFieldConfig, isTime = true): SetFi
+           mode: FieldColorModeId.PaletteClassic,
+         },
+       },
+-      [FieldConfigProperty.Links]: {
+-        settings: {
+-          showOneClick: true,
+-        },
+-      },
+-      [FieldConfigProperty.Actions]: {
+-        hideFromDefaults: false,
+-      },
+     },
+     useCustomConfig: (builder) => {
+       builder
+diff --git a/public/app/plugins/panel/timeseries/migrations.ts b/public/app/plugins/panel/timeseries/migrations.ts
+index c959b5f..77f55ab 100644
+--- a/public/app/plugins/panel/timeseries/migrations.ts
++++ b/public/app/plugins/panel/timeseries/migrations.ts
+@@ -1,720 +1,13 @@
+-import { omitBy, pickBy, isNil, isNumber, isString } from 'lodash';
+-
+-import {
+-  type ConfigOverrideRule,
+-  type DynamicConfigValue,
+-  FieldColorModeId,
+-  type FieldConfig,
+-  FieldConfigProperty,
+-  type FieldConfigSource,
+-  FieldMatcherID,
+-  fieldReducers,
+-  FieldType,
+-  NullValueMode,
+-  type PanelTypeChangedHandler,
+-  ReducerID,
+-  type Threshold,
+-  ThresholdsMode,
+-} from '@grafana/data';
+-import {
+-  LegendDisplayMode,
+-  TooltipDisplayMode,
+-  AxisPlacement,
+-  GraphDrawStyle,
+-  type GraphFieldConfig,
+-  GraphGradientMode,
+-  GraphThresholdsStyleMode,
+-  LineInterpolation,
+-  type LineStyle,
+-  VisibilityMode,
+-  ScaleDistribution,
+-  StackingMode,
+-  SortOrder,
+-  GraphTransform,
+-  type AnnotationQuery,
+-  ComparisonOperation,
+-} from '@grafana/schema';
+-import { type TimeRegionConfig } from 'app/core/utils/timeRegions';
+-import { getDashboardSrv } from 'app/features/dashboard/services/DashboardSrv';
+-import { getTimeSrv } from 'app/features/dashboard/services/TimeSrv';
+-import { DashboardAnnotationsDataLayer } from 'app/features/dashboard-scene/scene/DashboardAnnotationsDataLayer';
+-import { DashboardScene } from 'app/features/dashboard-scene/scene/DashboardScene';
+-import { dashboardSceneGraph } from 'app/features/dashboard-scene/utils/dashboardSceneGraph';
+-import { type GrafanaQuery, GrafanaQueryType } from 'app/plugins/datasource/grafana/types';
+-
+-import { defaultGraphConfig } from './config';
+-import { type Options } from './panelcfg.gen';
+-
+-let dashboardRefreshDebouncer: ReturnType<typeof setTimeout> | null = null;
+-
+-/**
+- * This is called when the panel changes from another panel
+- */
+-export const graphPanelChangedHandler: PanelTypeChangedHandler = (
+-  panel,
+-  prevPluginId,
+-  prevOptions,
+-  prevFieldConfig
+-) => {
+-  // Changing from angular/flot panel to react/uPlot
+-  if (prevPluginId === 'graph' && prevOptions.angular) {
+-    const { fieldConfig, options, annotations } = graphToTimeseriesOptions({
+-      ...prevOptions.angular,
+-      fieldConfig: prevFieldConfig,
+-      panel: panel,
+-    });
+-
+-    if (annotations?.length > 0) {
+-      addAnnotationsToDashboard(annotations);
+-    }
+-
+-    panel.fieldConfig = fieldConfig; // Mutates the incoming panel
+-    panel.alert = prevOptions.angular.alert;
+-    return options;
+-  }
++import { type ConfigOverrideRule, type PanelTypeChangedHandler } from '@grafana/data';
+ 
++// Retain Grafana's normal field migration; the Angular graph/annotation importer is outside this host.
++export const graphPanelChangedHandler: PanelTypeChangedHandler = (panel) => {
+   //fixes graph -> viz renaming in custom.hideFrom field config by mutation.
+   migrateHideFrom(panel);
+ 
+   return {};
+ };
+ 
+-function graphToTimeseriesOptions(angular: any): {
+-  fieldConfig: FieldConfigSource;
+-  options: Options;
+-  annotations: AnnotationQuery[];
+-} {
+-  let annotations: AnnotationQuery[] = [];
+-
+-  const overrides: ConfigOverrideRule[] = angular.fieldConfig?.overrides ?? [];
+-  const yaxes = angular.yaxes ?? [];
+-  let y1 = getFieldConfigFromOldAxis(yaxes[0]);
+-  if (angular.fieldConfig?.defaults) {
+-    y1 = {
+-      ...angular.fieldConfig?.defaults,
+-      ...y1, // Keep the y-axis unit and custom
+-    };
+-  }
+-
+-  // Dashes
+-  const dash: LineStyle = {
+-    fill: angular.dashes ? 'dash' : 'solid',
+-    dash: [angular.dashLength ?? 10, angular.spaceLength ?? 10],
+-  };
+-
+-  // "seriesOverrides": [
+-  //   {
+-  //     "$$hashKey": "object:183",
+-  //     "alias": "B-series",
+-  //     "fill": 3,
+-  //     "nullPointMode": "null as zero",
+-  //     "lines": true,
+-  //     "linewidth": 2
+-  //   }
+-  // ],
+-
+-  if (angular.aliasColors) {
+-    for (const alias of Object.keys(angular.aliasColors)) {
+-      const color = angular.aliasColors[alias];
+-      if (color) {
+-        overrides.push({
+-          matcher: {
+-            id: FieldMatcherID.byName,
+-            options: alias,
+-          },
+-          properties: [
+-            {
+-              id: FieldConfigProperty.Color,
+-              value: {
+-                mode: FieldColorModeId.Fixed,
+-                fixedColor: color,
+-              },
+-            },
+-          ],
+-        });
+-      }
+-    }
+-  }
+-
+-  let hasFillBelowTo = false;
+-
+-  if (angular.seriesOverrides?.length) {
+-    for (const seriesOverride of angular.seriesOverrides) {
+-      if (!seriesOverride.alias) {
+-        continue; // the matcher config
+-      }
+-      const aliasIsRegex = /^([/~@;%#'])(.*?)\1([gimsuy]*)$/.test(seriesOverride.alias);
+-      const rule: ConfigOverrideRule = {
+-        matcher: {
+-          id: aliasIsRegex ? FieldMatcherID.byRegexp : FieldMatcherID.byName,
+-          options: seriesOverride.alias,
+-        },
+-        properties: [],
+-      };
+-      let dashOverride: LineStyle | undefined = undefined;
+-
+-      for (const p of Object.keys(seriesOverride)) {
+-        const v = seriesOverride[p];
+-        switch (p) {
+-          // Ignore
+-          case 'alias':
+-          case '$$hashKey':
+-            break;
+-          // Link to y axis settings
+-          case 'yaxis':
+-            if (2 === v) {
+-              const y2 = getFieldConfigFromOldAxis(yaxes[1]);
+-              fillY2DynamicValues(y1, y2, rule.properties);
+-            }
+-            break;
+-          case 'fill':
+-            rule.properties.push({
+-              id: 'custom.fillOpacity',
+-              value: v * 10, // was 0-10, new graph is 0 - 100
+-            });
+-            break;
+-          case 'fillBelowTo':
+-            hasFillBelowTo = true;
+-            rule.properties.push({
+-              id: 'custom.fillBelowTo',
+-              value: v,
+-            });
+-            break;
+-          case 'fillGradient':
+-            if (v) {
+-              rule.properties.push({
+-                id: 'custom.fillGradient',
+-                value: 'opacity', // was 0-10
+-              });
+-              rule.properties.push({
+-                id: 'custom.fillOpacity',
+-                value: v * 10, // was 0-10, new graph is 0 - 100
+-              });
+-            }
+-            break;
+-          case 'points':
+-            rule.properties.push({
+-              id: 'custom.showPoints',
+-              value: v ? VisibilityMode.Always : VisibilityMode.Never,
+-            });
+-            break;
+-          case 'bars':
+-            if (v) {
+-              rule.properties.push({
+-                id: 'custom.drawStyle',
+-                value: GraphDrawStyle.Bars,
+-              });
+-              rule.properties.push({
+-                id: 'custom.fillOpacity',
+-                value: 100, // solid bars
+-              });
+-            } else {
+-              rule.properties.push({
+-                id: 'custom.drawStyle',
+-                value: GraphDrawStyle.Line, // Change from bars
+-              });
+-            }
+-            break;
+-          case 'lines':
+-            if (v) {
+-              rule.properties.push({
+-                id: 'custom.drawStyle',
+-                value: 'line',
+-              });
+-            } else {
+-              rule.properties.push({
+-                id: 'custom.lineWidth',
+-                value: 0,
+-              });
+-            }
+-            break;
+-          case 'linewidth':
+-            rule.properties.push({
+-              id: 'custom.lineWidth',
+-              value: v,
+-            });
+-            break;
+-          case 'pointradius':
+-            rule.properties.push({
+-              id: 'custom.pointSize',
+-              value: 2 + v * 2,
+-            });
+-            break;
+-          case 'dashLength':
+-          case 'spaceLength':
+-          case 'dashes':
+-            if (!dashOverride) {
+-              dashOverride = {
+-                fill: dash.fill,
+-                dash: [...dash.dash!],
+-              };
+-            }
+-            switch (p) {
+-              case 'dashLength':
+-                dashOverride.dash![0] = v;
+-                break;
+-              case 'spaceLength':
+-                dashOverride.dash![1] = v;
+-                break;
+-              case 'dashes':
+-                dashOverride.fill = v ? 'dash' : 'solid';
+-                break;
+-            }
+-            break;
+-          case 'stack':
+-            rule.properties.push({
+-              id: 'custom.stacking',
+-              value: getStackingFromOverrides(v),
+-            });
+-            break;
+-          case 'color':
+-            rule.properties.push({
+-              id: 'color',
+-              value: {
+-                fixedColor: v,
+-                mode: FieldColorModeId.Fixed,
+-              },
+-            });
+-            break;
+-          case 'transform':
+-            rule.properties.push({
+-              id: 'custom.transform',
+-              value: v === 'negative-Y' ? GraphTransform.NegativeY : GraphTransform.Constant,
+-            });
+-            break;
+-          default:
+-            console.log('Ignore override migration:', seriesOverride.alias, p, v);
+-        }
+-      }
+-      if (dashOverride) {
+-        rule.properties.push({
+-          id: 'custom.lineStyle',
+-          value: dashOverride,
+-        });
+-      }
+-      if (rule.properties.length) {
+-        overrides.push(rule);
+-      }
+-    }
+-  }
+-
+-  const graph: GraphFieldConfig = y1.custom ?? {};
+-  graph.drawStyle = angular.bars ? GraphDrawStyle.Bars : angular.lines ? GraphDrawStyle.Line : GraphDrawStyle.Points;
+-
+-  if (angular.points) {
+-    graph.showPoints = VisibilityMode.Always;
+-
+-    if (isNumber(angular.pointradius)) {
+-      graph.pointSize = 2 + angular.pointradius * 2;
+-    }
+-  } else if (graph.drawStyle !== GraphDrawStyle.Points) {
+-    graph.showPoints = VisibilityMode.Never;
+-  }
+-
+-  graph.lineWidth = angular.linewidth;
+-  if (dash.fill !== 'solid') {
+-    graph.lineStyle = dash;
+-  }
+-
+-  if (hasFillBelowTo) {
+-    graph.fillOpacity = 35; // bands are hardcoded in flot
+-  } else if (isNumber(angular.fill)) {
+-    graph.fillOpacity = angular.fill * 10; // fill was 0 - 10, new is 0 to 100
+-  }
+-
+-  if (isNumber(angular.fillGradient) && angular.fillGradient > 0) {
+-    graph.gradientMode = GraphGradientMode.Opacity;
+-    graph.fillOpacity = angular.fillGradient * 10; // fill is 0-10
+-  }
+-
+-  graph.spanNulls = angular.nullPointMode === NullValueMode.Ignore;
+-
+-  if (angular.steppedLine) {
+-    graph.lineInterpolation = LineInterpolation.StepAfter;
+-  }
+-
+-  if (graph.drawStyle === GraphDrawStyle.Bars) {
+-    graph.fillOpacity = 100; // bars were always
+-  }
+-
+-  if (angular.stack) {
+-    graph.stacking = {
+-      mode: angular.percentage ? StackingMode.Percent : StackingMode.Normal,
+-      group: defaultGraphConfig.stacking!.group,
+-    };
+-
+-    if (angular.percentage) {
+-      if (angular.yaxis) {
+-        delete y1.min;
+-        delete y1.max;
+-
+-        // TimeSeries currently uses 0-1 for percent, so allowing zero leaves only top and bottom ticks.
+-        // removing it feels better. probably should fix in TimeSeries, but let's kick it down the road
+-        if (y1.decimals === 0) {
+-          delete y1.decimals;
+-        }
+-      }
+-    }
+-  }
+-
+-  y1.custom = omitBy(graph, isNil);
+-  y1.nullValueMode = angular.nullPointMode;
+-
+-  const options: Options = {
+-    legend: {
+-      displayMode: LegendDisplayMode.List,
+-      showLegend: true,
+-      placement: 'bottom',
+-      calcs: [],
+-    },
+-    tooltip: {
+-      mode: TooltipDisplayMode.Single,
+-      sort: SortOrder.None,
+-    },
+-  };
+-
+-  // Legend config migration
+-  const legendConfig = angular.legend;
+-  if (legendConfig) {
+-    if (legendConfig.show) {
+-      options.legend.displayMode = legendConfig.alignAsTable ? LegendDisplayMode.Table : LegendDisplayMode.List;
+-    } else {
+-      options.legend.showLegend = false;
+-    }
+-
+-    if (legendConfig.rightSide) {
+-      options.legend.placement = 'right';
+-    }
+-
+-    if (angular.legend.values) {
+-      const enabledLegendValues = pickBy(angular.legend);
+-      options.legend.calcs = getReducersFromLegend(enabledLegendValues);
+-    }
+-
+-    if (angular.legend.sideWidth) {
+-      options.legend.width = angular.legend.sideWidth;
+-    }
+-
+-    if (legendConfig.hideZero) {
+-      overrides.push(getLegendHideFromOverride(ReducerID.allIsZero));
+-    }
+-
+-    if (legendConfig.hideEmpty) {
+-      overrides.push(getLegendHideFromOverride(ReducerID.allIsNull));
+-    }
+-  }
+-
+-  // timeRegions migration
+-  if (angular.timeRegions?.length) {
+-    let regions: MigratedGraphTimeRegion[] = angular.timeRegions.map((old: GraphTimeRegionConfig, idx: number) => ({
+-      name: `T${idx}`,
+-      color: old.colorMode !== 'custom' ? old.colorMode : old.fillColor,
+-      line: old.line,
+-      fill: old.fill,
+-      fromDayOfWeek: old.fromDayOfWeek,
+-      toDayOfWeek: old.toDayOfWeek,
+-      from: old.from,
+-      to: old.to,
+-    }));
+-
+-    regions.forEach((region, idx) => {
+-      const anno: AnnotationQuery<GrafanaQuery> = {
+-        datasource: {
+-          type: 'datasource',
+-          uid: 'grafana',
+-        },
+-        enable: true,
+-        hide: true, // don't show the toggle at the top of the dashboard
+-        filter: {
+-          exclude: false,
+-          ids: [angular.panel.id],
+-        },
+-        iconColor: region.fillColor ?? region.color,
+-        name: `Time region for panel ${angular.panel.title}${idx > 0 ? ` ${idx}` : ''}`,
+-        target: {
+-          queryType: GrafanaQueryType.TimeRegions,
+-          refId: 'Anno',
+-          timeRegion: {
+-            fromDayOfWeek: region.fromDayOfWeek,
+-            toDayOfWeek: region.toDayOfWeek,
+-            from: region.from,
+-            to: region.to,
+-            timezone: 'utc', // graph panel was always UTC
+-          },
+-        },
+-      };
+-
+-      if (region.fill) {
+-        annotations.push(anno);
+-      } else if (region.line) {
+-        anno.iconColor = region.lineColor ?? 'white';
+-        annotations.push(anno);
+-      }
+-    });
+-  }
+-
+-  const tooltipConfig = angular.tooltip;
+-  if (tooltipConfig) {
+-    if (tooltipConfig.shared !== undefined) {
+-      options.tooltip.mode = tooltipConfig.shared ? TooltipDisplayMode.Multi : TooltipDisplayMode.Single;
+-    }
+-
+-    if (tooltipConfig.sort !== undefined && tooltipConfig.shared) {
+-      switch (tooltipConfig.sort) {
+-        case 1:
+-          options.tooltip.sort = SortOrder.Ascending;
+-          break;
+-        case 2:
+-          options.tooltip.sort = SortOrder.Descending;
+-          break;
+-        default:
+-          options.tooltip.sort = SortOrder.None;
+-      }
+-    }
+-  }
+-
+-  if (angular.thresholds && angular.thresholds.length > 0) {
+-    let steps: Threshold[] = [];
+-    let area = false;
+-    let line = false;
+-
+-    const sorted: AngularThreshold[] = angular.thresholds.sort((a: AngularThreshold, b: AngularThreshold) =>
+-      a.value > b.value ? 1 : -1
+-    );
+-
+-    for (let idx = 0; idx < sorted.length; idx++) {
+-      const threshold = sorted[idx];
+-      const next = sorted.length > idx + 1 ? sorted[idx + 1] : null;
+-
+-      if (threshold.fill) {
+-        area = true;
+-      }
+-
+-      if (threshold.line) {
+-        line = true;
+-      }
+-
+-      if (threshold.op === 'gt') {
+-        steps.push({
+-          value: threshold.value,
+-          color: getThresholdColor(threshold),
+-        });
+-      }
+-
+-      if (threshold.op === 'lt') {
+-        if (steps.length === 0) {
+-          steps.push({
+-            value: -Infinity,
+-            color: getThresholdColor(threshold),
+-          });
+-        }
+-
+-        // next op is gt and there is a gap set color to transparent
+-        if (next && next.op === 'gt' && next.value > threshold.value) {
+-          steps.push({
+-            value: threshold.value,
+-            color: 'transparent',
+-          });
+-          // if next is a lt we need to use its color
+-        } else if (next && next.op === 'lt') {
+-          steps.push({
+-            value: threshold.value,
+-            color: getThresholdColor(next),
+-          });
+-        } else {
+-          steps.push({
+-            value: threshold.value,
+-            color: 'transparent',
+-          });
+-        }
+-      }
+-    }
+-
+-    // if now less then threshold add an -Infinity base that is transparent
+-    if (steps.length > 0 && steps[0].value !== -Infinity) {
+-      steps.unshift({
+-        color: 'transparent',
+-        value: -Infinity,
+-      });
+-    }
+-
+-    let displayMode = area ? GraphThresholdsStyleMode.Area : GraphThresholdsStyleMode.Line;
+-    if (line && area) {
+-      displayMode = GraphThresholdsStyleMode.LineAndArea;
+-    }
+-
+-    // TODO move into standard ThresholdConfig ?
+-    y1.custom.thresholdsStyle = { mode: displayMode };
+-
+-    y1.thresholds = {
+-      mode: ThresholdsMode.Absolute,
+-      steps,
+-    };
+-  }
+-
+-  if (angular.xaxis && angular.xaxis.show === false && angular.xaxis.mode === 'time') {
+-    overrides.push({
+-      matcher: {
+-        id: FieldMatcherID.byType,
+-        options: FieldType.time,
+-      },
+-      properties: [
+-        {
+-          id: 'custom.axisPlacement',
+-          value: AxisPlacement.Hidden,
+-        },
+-      ],
+-    });
+-  }
+-  return {
+-    fieldConfig: {
+-      defaults: omitBy(y1, isNil),
+-      overrides,
+-    },
+-    options,
+-    annotations,
+-  };
+-}
+-
+-interface GraphTimeRegionConfig extends TimeRegionConfig {
+-  colorMode: string;
+-  fill: boolean;
+-  fillColor: string;
+-  line: boolean;
+-  lineColor: string;
+-}
+-
+-type MigratedGraphTimeRegion = Omit<GraphTimeRegionConfig, 'colorMode' | 'fillColor' | 'lineColor'> & {
+-  color: string;
+-  fillColor?: GraphTimeRegionConfig['fillColor'];
+-  lineColor?: GraphTimeRegionConfig['lineColor'];
+-};
+-
+-function getThresholdColor(threshold: AngularThreshold): string {
+-  if (threshold.colorMode === 'critical') {
+-    return 'red';
+-  }
+-
+-  if (threshold.colorMode === 'warning') {
+-    return 'orange';
+-  }
+-
+-  if (threshold.colorMode === 'custom') {
+-    return threshold.fillColor || threshold.lineColor;
+-  }
+-
+-  return 'red';
+-}
+-
+-interface AngularThreshold {
+-  op: string;
+-  fill: boolean;
+-  line: boolean;
+-  value: number;
+-  colorMode: 'critical' | 'warning' | 'custom';
+-  yaxis?: 'left' | 'right';
+-  fillColor: string;
+-  lineColor: string;
+-}
+-
+-// {
+-//   "label": "Y111",
+-//   "show": true,
+-//   "logBase": 10,
+-//   "min": "0",
+-//   "max": "1000",
+-//   "format": "areaMI2",
+-//   "$$hashKey": "object:19",
+-//   "decimals": 3
+-// },
+-function getFieldConfigFromOldAxis(obj: any): FieldConfig<GraphFieldConfig> {
+-  if (!obj) {
+-    return {};
+-  }
+-  const graph: GraphFieldConfig = {
+-    axisPlacement: obj.show ? AxisPlacement.Auto : AxisPlacement.Hidden,
+-  };
+-  if (obj.label) {
+-    graph.axisLabel = obj.label;
+-  }
+-  if (obj.logBase) {
+-    const log: number = obj.logBase;
+-    if (log === 2 || log === 10) {
+-      graph.scaleDistribution = {
+-        type: ScaleDistribution.Log,
+-        log,
+-      };
+-    }
+-  }
+-  return omitBy(
+-    {
+-      unit: obj.format,
+-      decimals: validNumber(obj.decimals),
+-      min: validNumber(obj.min),
+-      max: validNumber(obj.max),
+-      custom: graph,
+-    },
+-    isNil
+-  );
+-}
+-
+-function fillY2DynamicValues(
+-  y1: FieldConfig<GraphFieldConfig>,
+-  y2: FieldConfig<GraphFieldConfig>,
+-  props: DynamicConfigValue[]
+-) {
+-  // The standard properties
+-  for (const [key, value] of Object.entries(y2)) {
+-    if (key !== 'custom' && value !== (y1 as any)[key]) {
+-      props.push({
+-        id: key,
+-        value,
+-      });
+-    }
+-  }
+-
+-  props.push({
+-    id: `custom.axisPlacement`,
+-    value: AxisPlacement.Right,
+-  });
+-
+-  // Add any custom property
+-  const y1G = y1.custom ?? {};
+-  const y2G = y2.custom ?? {};
+-  for (const [key, value] of Object.entries(y2G)) {
+-    if (value !== (y1G as any)[key]) {
+-      props.push({
+-        id: `custom.${key}`,
+-        value,
+-      });
+-    }
+-  }
+-}
+-
+-function validNumber(val: unknown): number | undefined {
+-  if (isNumber(val)) {
+-    return val;
+-  }
+-  if (isString(val)) {
+-    const num = Number(val);
+-    if (!isNaN(num)) {
+-      return num;
+-    }
+-  }
+-  return undefined;
+-}
+-
+-function getReducersFromLegend(obj: Record<string, unknown>): string[] {
+-  const ids: string[] = [];
+-  for (const key in obj) {
+-    const r = fieldReducers.getIfExists(key);
+-    if (r) {
+-      ids.push(r.id);
+-    }
+-  }
+-  return ids;
+-}
+-
+ function migrateHideFrom(panel: {
+   fieldConfig?: { defaults?: { custom?: { hideFrom?: any } }; overrides: ConfigOverrideRule[] };
+ }) {
+@@ -735,71 +28,3 @@ function migrateHideFrom(panel: {
+     });
+   }
+ }
+-
+-function getLegendHideFromOverride(reducer: ReducerID.allIsZero | ReducerID.allIsNull) {
+-  return {
+-    matcher: {
+-      id: FieldMatcherID.byValue,
+-      options: {
+-        reducer: reducer,
+-        op: ComparisonOperation.GTE,
+-        value: 0,
+-      },
+-    },
+-    properties: [
+-      {
+-        id: 'custom.hideFrom',
+-        value: {
+-          tooltip: true,
+-          viz: false,
+-          legend: true,
+-        },
+-      },
+-    ],
+-  };
+-}
+-
+-function getStackingFromOverrides(value: Boolean | string) {
+-  const defaultGroupName = defaultGraphConfig.stacking?.group;
+-  return {
+-    mode: value ? StackingMode.Normal : StackingMode.None,
+-    group: isString(value) ? value : defaultGroupName,
+-  };
+-}
+-
+-function addAnnotationsToDashboard(annotations: AnnotationQuery[]) {
+-  const scene = window.__grafanaSceneContext;
+-
+-  if (scene instanceof DashboardScene) {
+-    const dataLayers = dashboardSceneGraph.getDataLayers(scene);
+-    const annotationLayers = [...dataLayers.state.annotationLayers];
+-
+-    for (let annotation of annotations) {
+-      const newAnnotation = new DashboardAnnotationsDataLayer({
+-        key: `annotations-${annotation.name}`,
+-        query: annotation,
+-        name: annotation.name,
+-        isEnabled: annotation.enable,
+-        isHidden: annotation.hide,
+-      });
+-
+-      annotationLayers.push(newAnnotation);
+-    }
+-
+-    dataLayers.setState({ annotationLayers });
+-    return;
+-  }
+-
+-  const dashboard = getDashboardSrv().getCurrent();
+-  if (dashboard) {
+-    dashboard.annotations.list = [...dashboard.annotations.list, ...annotations];
+-
+-    // Trigger a full dashboard refresh when annotations change
+-    if (dashboardRefreshDebouncer == null) {
+-      dashboardRefreshDebouncer = setTimeout(() => {
+-        dashboardRefreshDebouncer = null;
+-        getTimeSrv().refreshTimeModel();
+-      });
+-    }
+-  }
+-}
+diff --git a/public/app/plugins/panel/timeseries/module.tsx b/public/app/plugins/panel/timeseries/module.tsx
+index 94b2378..96cc8c5 100644
+--- a/public/app/plugins/panel/timeseries/module.tsx
++++ b/public/app/plugins/panel/timeseries/module.tsx
+@@ -2,7 +2,6 @@ import { PanelPlugin } from '@grafana/data';
+ import { t } from '@grafana/i18n';
+ import { commonOptionsBuilder } from '@grafana/ui';
+ import { optsWithHideZeros } from '@grafana/ui/internal';
+-import { addAnnotationOptions } from 'app/features/panel/options/builder/annotations';
+ 
+ import { TimeSeriesPanel } from './TimeSeriesPanel';
+ import { TimezonesEditor } from './TimezonesEditor';
+@@ -12,7 +11,7 @@ import { type FieldConfig, type Options } from './panelcfg.gen';
+ import { timeseriesPresetsSupplier } from './presets';
+ import { timeseriesSuggestionsSupplier } from './suggestions';
+ 
+-export const plugin = new PanelPlugin<Options, FieldConfig>(TimeSeriesPanel)
++export const createPlugin = () => new PanelPlugin<Options, FieldConfig>(TimeSeriesPanel)
+   .setPanelChangeHandler(graphPanelChangedHandler)
+   .useFieldConfig(getGraphFieldConfig(defaultGraphConfig))
+   .setPanelOptions((builder) => {
+@@ -41,7 +40,6 @@ export const plugin = new PanelPlugin<Options, FieldConfig>(TimeSeriesPanel)
+       defaultValue: undefined,
+     });
+ 
+-    addAnnotationOptions(builder);
+   })
+   .setSuggestionsSupplier(timeseriesSuggestionsSupplier)
+   .setPresetsSupplier(timeseriesPresetsSupplier)
+@@ -52,4 +50,6 @@ export const plugin = new PanelPlugin<Options, FieldConfig>(TimeSeriesPanel)
+       fieldConfigProperties: ['custom.stacking', 'custom.scaleDistribution'],
+     },
+   })
+-  .setDataSupport({ annotations: true, alertStates: true });
++  .setDataSupport({ annotations: false, alertStates: false });
++
++export const plugin = createPlugin();
+diff --git a/public/app/plugins/panel/timeseries/plugins/OutsideRangePlugin.tsx b/public/app/plugins/panel/timeseries/plugins/OutsideRangePlugin.tsx
+index 57b714c..2824979 100644
+--- a/public/app/plugins/panel/timeseries/plugins/OutsideRangePlugin.tsx
++++ b/public/app/plugins/panel/timeseries/plugins/OutsideRangePlugin.tsx
+@@ -3,7 +3,8 @@ import type uPlot from 'uplot';
+ 
+ import { type AbsoluteTimeRange } from '@grafana/data';
+ import { Trans } from '@grafana/i18n';
+-import { type UPlotConfigBuilder, Button } from '@grafana/ui';
++import { Button } from '@grafana/ui';
++import { type UPlotConfigBuilder } from '@grafana/ui/internal';
+ 
+ interface ThresholdControlsPluginProps {
+   config: UPlotConfigBuilder;
+diff --git a/public/app/plugins/panel/timeseries/suggestions.ts b/public/app/plugins/panel/timeseries/suggestions.ts
+index 6fbe080..43662dd 100644
+--- a/public/app/plugins/panel/timeseries/suggestions.ts
++++ b/public/app/plugins/panel/timeseries/suggestions.ts
+@@ -2,16 +2,13 @@ import { defaultsDeep } from 'lodash';
+ 
+ import {
+   DataFrameType,
+-  DataTransformerID,
+   FieldType,
+-  type PanelPluginVisualizationSuggestion,
+   type VisualizationSuggestion,
+   VisualizationSuggestionScore,
+   type VisualizationSuggestionsSupplier,
+ } from '@grafana/data';
+ import { t } from '@grafana/i18n';
+ import { GraphDrawStyle, type GraphFieldConfig, GraphGradientMode, StackingMode } from '@grafana/schema';
+-import { getDashboardSrv } from 'app/features/dashboard/services/DashboardSrv';
+ import { SUGGESTIONS_LEGEND_OPTIONS } from 'app/features/panel/suggestions/utils';
+ 
+ import { type Options } from './panelcfg.gen';
+@@ -143,24 +140,3 @@ export const timeseriesSuggestionsSupplier: VisualizationSuggestionsSupplier<Opt
+   });
+ };
+ 
+-// This will try to get a suggestion that will add a long to wide conversion
+-export function getPrepareTimeseriesSuggestion(panelId: number): PanelPluginVisualizationSuggestion | undefined {
+-  const panel = getDashboardSrv().getCurrent()?.getPanelById(panelId);
+-  if (panel) {
+-    const transformations = panel.transformations ? [...panel.transformations] : [];
+-    transformations.push({
+-      id: DataTransformerID.prepareTimeSeries,
+-      options: {
+-        format: 'wide',
+-      },
+-    });
+-
+-    return {
+-      name: 'Transform to wide time series format',
+-      hash: 'timeseries-transform-prepare-wide',
+-      pluginId: 'timeseries',
+-      transformations,
+-    };
+-  }
+-  return undefined;
+-}

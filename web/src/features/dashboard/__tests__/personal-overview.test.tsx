@@ -313,7 +313,7 @@ it('combines personal model, cache and flow analysis in Overview without a separ
   ).not.toBeInTheDocument()
 })
 
-it.each(['models', 'flow', 'users'])(
+it.each(['custom', 'models', 'flow', 'users'])(
   'redirects a regular user opening the old %s URL to Overview',
   async (section) => {
     const router = await renderDashboard(section)
@@ -400,7 +400,7 @@ it('returns from the administrator editor to personal analytics when the session
   ).not.toBeInTheDocument()
 })
 
-it('opens Grafana for administrators and keeps the original business analytics available in the same route', async () => {
+it('keeps administrator business analytics and saved dashboard access without embedding Grafana', async () => {
   useAuthStore
     .getState()
     .auth.setUser({ id: 1, username: 'admin', role: ROLE.ADMIN })
@@ -413,15 +413,18 @@ it('opens Grafana for administrators and keeps the original business analytics a
     screen.getByRole('button', { name: 'My dashboards' })
   ).toBeInTheDocument()
   expect(router.state.location.pathname).toBe('/dashboard/models')
-  expect(await screen.findByTitle('Grafana')).toBeInTheDocument()
-  expect(requests).not.toContain('/api/data/')
+  await waitFor(() => expect(requests).toContain('/api/data/'))
+  expect(screen.queryByTitle('Grafana')).not.toBeInTheDocument()
+  expect(api.post).not.toHaveBeenCalled()
   expect(
     await screen.findByRole('tab', { name: 'User Analytics' })
   ).toBeInTheDocument()
-  await userEvent.click(
-    screen.getByRole('tab', { name: 'Model Call Analytics' })
+  await userEvent.click(screen.getByRole('tab', { name: 'Flow' }))
+  await waitFor(() =>
+    expect(router.state.location.pathname).toBe('/dashboard/flow')
   )
-  await waitFor(() => expect(requests).toContain('/api/data/'))
+  await waitFor(() => expect(requests).toContain('/api/data/flow'))
+  expect(screen.getByRole('tab', { name: 'Dashboard' })).toBeInTheDocument()
   expect(screen.queryByTitle('Grafana')).not.toBeInTheDocument()
   expect(requests).not.toContain('/api/data/self')
   expect(requests).not.toContain('/api/data/flow/self')

@@ -30,6 +30,12 @@ const DASHBOARD_SECTIONS = [
     build: () => null,
   },
   {
+    id: 'custom',
+    titleKey: 'Dashboard',
+    adminOnly: true,
+    build: () => null,
+  },
+  {
     id: 'models',
     titleKey: 'Model Call Analytics',
     build: () => null,
@@ -62,6 +68,7 @@ const dashboardRegistry = createSectionRegistry<
 
 export const DASHBOARD_SECTION_IDS = dashboardRegistry.sectionIds
 export const DASHBOARD_DEFAULT_SECTION = dashboardRegistry.defaultSection
+export const getDashboardSectionMeta = dashboardRegistry.getSectionMeta
 
 export function getDashboardSectionNavItems(
   t: TFunction,
