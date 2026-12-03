@@ -289,13 +289,13 @@ test('shows separate configuration, model-log and trace backlogs and a 43-minute
   renderPanel()
   const row = await screen.findByRole('row', { name: /node-satellite/ })
   const trigger = within(row).getByRole('button', { name: 'Sync progress' })
-  expect(trigger).toHaveTextContent('Pending model logs5,610')
-  expect(trigger).toHaveTextContent('Pending request traces159,329')
+  expect(row).toHaveTextContent('Model Logs5.6K')
+  expect(row).toHaveTextContent('Request Trace159.3K')
   expect(trigger).toHaveTextContent('Sync failed')
   await user.click(trigger)
   const dialog = screen.getByRole('dialog', { name: 'Sync progress' })
   const configuration = within(dialog).getByRole('region', {
-    name: 'Configuration and billing sync',
+    name: 'Configuration sync',
   })
   const logs = within(dialog).getByRole('region', { name: 'Model Logs' })
   const traces = within(dialog).getByRole('region', { name: 'Request Trace' })
@@ -308,7 +308,9 @@ test('shows separate configuration, model-log and trace backlogs and a 43-minute
   expect(traces).toHaveTextContent('159,329')
   expect(traces).toHaveTextContent('Trace records and chunks')
   expect(within(traces).getByRole('alert')).toHaveTextContent('Sync failed')
-  expect(within(dialog).queryByRole('progressbar')).not.toBeInTheDocument()
+  for (const progress of within(dialog).getAllByRole('progressbar')) {
+    expect(progress).not.toHaveAttribute('aria-valuenow')
+  }
 })
 
 test.each(['stale', 'expired'] as const)(
@@ -421,4 +423,178 @@ test('keeps missing queue counts unknown and translates safe queue errors', asyn
   )
   expect(logs).not.toHaveTextContent('queue_unavailable')
   expect(logs).not.toHaveTextContent('Synced')
+})
+
+test('shows live transfer activity without inventing completion and separates local usage initialization', async () => {
+  const lane: SatelliteSyncLane = {
+    active: true,
+    updated_at: 1730650000,
+    pending_count: 200,
+    oldest_pending_at: 1730649940,
+    last_success_at: 1730649999,
+    last_failure_at: 0,
+    duration_ms: 100,
+    last_ack_count: 12,
+    acknowledged_count: 800,
+    rate_per_second: 20,
+    bytes_per_second: 24000,
+    rate_window_seconds: 60,
+  }
+  const satellite = instance('node-satellite', 'online')
+  satellite.info = {
+    role: { is_satellite: true },
+    satellite_sync: {
+      updated_at: 1730650000,
+      config: { ...lane, active: false, pending_count: undefined },
+      logs: { ...lane, pending_count: 0, active: false },
+      traces: lane,
+      daily_quota: {
+        updated_at: 1730650000,
+        ready: false,
+        processed_count: 750,
+        remaining_count: 250,
+        total_count: 1000,
+        pending_sync_count: 3,
+        snapshot_at: 1730649998,
+      },
+    },
+  }
+  responseInstances = [satellite]
+  renderPanel()
+  const row = await screen.findByRole('row', { name: /node-satellite/ })
+  const transfer = within(row).getByRole('progressbar', {
+    name: 'Sync activity: Request Trace',
+  })
+  expect(transfer).not.toHaveAttribute('aria-valuenow')
+  expect(
+    within(row).getByRole('progressbar', {
+      name: 'Local usage initialization',
+    })
+  ).toHaveAttribute('aria-valuenow', '75')
+
+  await userEvent.click(
+    within(row).getByRole('button', { name: 'Sync progress' })
+  )
+  const dialog = screen.getByRole('dialog', { name: 'Sync progress' })
+  const traces = within(dialog).getByRole('region', { name: 'Request Trace' })
+  expect(traces).toHaveTextContent('Confirmed since start800')
+  expect(traces).toHaveTextContent('20 records/s')
+  expect(traces).toHaveTextContent('24 KB/s')
+  expect(traces).not.toHaveTextContent('80%')
+  const daily = within(dialog).getByRole('region', {
+    name: 'Local usage initialization',
+  })
+  expect(daily).toHaveTextContent('750 / 1K')
+  expect(daily).toHaveTextContent('Daily usage awaiting sync3')
+  expect(daily).not.toHaveTextContent('Synced')
+})
+
+test.each(['missing', 'unavailable'] as const)(
+  'does not treat %s initialization counts or a stale report as completed or current throughput',
+  async (state) => {
+    const lane: SatelliteSyncLane = {
+      active: true,
+      updated_at: 1730649700,
+      pending_count: 0,
+      last_success_at: 1730649700,
+      last_failure_at: 0,
+      duration_ms: 100,
+      last_ack_count: 12,
+      rate_per_second: 20,
+      bytes_per_second: 24000,
+    }
+    const satellite = instance('node-satellite', 'online')
+    satellite.info = {
+      role: { is_satellite: true },
+      satellite_sync: {
+        updated_at: 1730650000,
+        config: lane,
+        logs: lane,
+        traces: lane,
+        daily_quota:
+          state === 'missing'
+            ? { updated_at: 1730650000, ready: false }
+            : {
+                updated_at: 1730650000,
+                ready: false,
+                processed_count: 0,
+                total_count: 0,
+                remaining_count: 0,
+                pending_sync_count: 0,
+                error_code: 'queue_unavailable',
+              },
+      },
+    }
+    responseInstances = [satellite]
+    renderPanel()
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Sync progress' })
+    )
+    const dialog = screen.getByRole('dialog', { name: 'Sync progress' })
+    const traces = within(dialog).getByRole('region', { name: 'Request Trace' })
+    expect(traces).not.toHaveTextContent('20 records/s')
+    expect(traces).not.toHaveTextContent('24 KB/s')
+    expect(within(traces).getByRole('progressbar')).not.toHaveAttribute(
+      'aria-valuenow',
+      '100'
+    )
+    const daily = within(dialog).getByRole('region', {
+      name: 'Local usage initialization',
+    })
+    expect(daily).toHaveTextContent('Unknown')
+    expect(within(daily).getByRole('progressbar')).not.toHaveAttribute(
+      'aria-valuenow'
+    )
+    expect(daily).not.toHaveTextContent('100%')
+    expect(daily).not.toHaveTextContent('0 / 0')
+  }
+)
+
+test('a completed local initialization stays compact in the table while its confirmed details remain available', async () => {
+  const lane: SatelliteSyncLane = {
+    active: false,
+    updated_at: 1730650000,
+    pending_count: 0,
+    last_success_at: 1730650000,
+    last_failure_at: 0,
+    duration_ms: 100,
+    last_ack_count: 0,
+  }
+  const satellite = instance('node-satellite', 'online')
+  satellite.info = {
+    role: { is_satellite: true },
+    satellite_sync: {
+      updated_at: 1730650000,
+      config: lane,
+      logs: lane,
+      traces: lane,
+      daily_quota: {
+        updated_at: 1730650000,
+        ready: true,
+        processed_count: 0,
+        total_count: 0,
+        remaining_count: 0,
+        pending_sync_count: 0,
+      },
+    },
+  }
+  responseInstances = [satellite]
+  renderPanel()
+  const row = await screen.findByRole('row', { name: /node-satellite/ })
+  const summary = within(row).getByRole('region', {
+    name: 'Local usage initialization',
+  })
+  expect(summary).toHaveTextContent('Ready')
+  expect(within(summary).queryByRole('progressbar')).not.toBeInTheDocument()
+  await userEvent.click(
+    within(row).getByRole('button', { name: 'Sync progress' })
+  )
+  const detail = within(screen.getByRole('dialog')).getByRole('region', {
+    name: 'Local usage initialization',
+  })
+  expect(within(detail).getByRole('progressbar')).toHaveAttribute(
+    'aria-valuenow',
+    '100'
+  )
+  expect(detail).toHaveTextContent('Daily usage awaiting sync0')
 })

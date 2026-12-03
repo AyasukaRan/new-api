@@ -43,6 +43,10 @@ func GetChannelMonitoring(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	if err := model.PopulateChannelBalanceHistoryIdentities(channel, dailyHistory); err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	history := make([]model.ChannelBalanceSample, 0)
 	start := end - int64(hours)*3600
 	segment := 0

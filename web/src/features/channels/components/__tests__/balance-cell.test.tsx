@@ -867,12 +867,14 @@ test('24h monitoring uses older balance readings for daily averages without expa
       series: [],
     },
   }
-  render(<ChannelMonitoringContent data={data} />)
+  const { rerender } = render(<ChannelMonitoringContent data={data} />)
   const daily = screen.getAllByRole('button', {
     name: /Daily balance decrease:/,
   })
   expect(daily[0]).toHaveTextContent('CN¥12')
-  expect(daily[1]).toHaveTextContent('—')
+  expect(
+    screen.getByRole('button', { name: 'Waiting for balance observations' })
+  ).toBeVisible()
   const chartHistory = screen.getByRole('region', { name: 'Balance history' })
   expect(within(chartHistory).getByText('CN¥37.5')).toBeVisible()
   expect(within(chartHistory).getByText('CN¥26.5')).toBeVisible()
@@ -884,5 +886,51 @@ test('24h monitoring uses older balance readings for daily averages without expa
     await screen.findByText(
       /Shared balances do not measure individual key spending/
     )
+  ).toBeVisible()
+  rerender(
+    <ChannelMonitoringContent
+      data={{ ...data, balance: { ...complete, configuration_changed: true } }}
+    />
+  )
+  expect(
+    screen.queryByRole('combobox', { name: 'Balance history key' })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: /Daily balance decrease:/ })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.getByText('Key numbers reflect the configuration at query time.')
+  ).toBeVisible()
+  expect(
+    within(screen.getByRole('region', { name: 'Balance history' })).getByText(
+      'CN¥26.5'
+    )
+  ).toBeVisible()
+})
+
+test('short balance history displays an estimate and observed hours instead of an unexplained dash', () => {
+  const history = [100, 90].map((balance, index) => ({
+    ...complete,
+    id: index + 1,
+    channel_id: 1,
+    checked_at: 100 + index * 3600,
+    used_quota: 0,
+    configuration_segment: 1,
+    key_balances: [{ index: 0, balance, history_identity: 'same-account' }],
+  }))
+  render(
+    <ChannelBalanceSummary
+      monitor={complete}
+      history={history}
+      storedCurrency='CNY'
+    />
+  )
+  expect(
+    screen.getByRole('button', {
+      name: /Estimated daily balance decrease: CN¥240/,
+    })
+  ).toHaveTextContent('Observed: 1 h')
+  expect(
+    screen.getByRole('button', { name: 'Waiting for balance observations' })
   ).toBeVisible()
 })

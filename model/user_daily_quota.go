@@ -94,6 +94,42 @@ type DailyQuotaHistoryState struct {
 	ProjectionReady bool
 }
 
+type DailyQuotaInitializationProgress struct {
+	UpdatedAt        int64  `json:"updated_at"`
+	Ready            bool   `json:"ready"`
+	ProcessedCount   int64  `json:"processed_count"`
+	RemainingCount   int64  `json:"remaining_count"`
+	TotalCount       int64  `json:"total_count"`
+	PendingSyncCount int64  `json:"pending_sync_count"`
+	SnapshotAt       int64  `json:"snapshot_at"`
+	ErrorCode        string `json:"error_code,omitempty"`
+}
+
+// Called by background accounting, never admission or settlement. Counts come
+// from durable markers so restarting the process cannot reset visible progress.
+func GetSatelliteDailyQuotaProgress(ctx context.Context) (*DailyQuotaInitializationProgress, error) {
+	progress := &DailyQuotaInitializationProgress{}
+	today := DailyQuotaDay(time.Now().Unix())
+	if err := DB.WithContext(ctx).Model(&DailyQuotaOutbox{}).
+		Where("started_at >= ? OR pending = ?", today, true).
+		Select("COUNT(*) AS total_count, COALESCE(SUM(CASE WHEN local_revision < revision OR local_revision IS NULL THEN 1 ELSE 0 END), 0) AS remaining_count, COALESCE(SUM(CASE WHEN pending = ? THEN 1 ELSE 0 END), 0) AS pending_sync_count", true).
+		Scan(progress).Error; err != nil {
+		return nil, err
+	}
+	var state DailyQuotaHistoryState
+	if err := DB.WithContext(ctx).Where("node_id = ?", DailyQuotaNodeID()).Find(&state).Error; err != nil {
+		return nil, err
+	}
+	if err := DB.WithContext(ctx).Model(&UserDailyQuota{}).Where("day = ?", today).
+		Select("COALESCE(MAX(synced_at), 0)").Scan(&progress.SnapshotAt).Error; err != nil {
+		return nil, err
+	}
+	progress.Ready = state.ProjectionReady && progress.RemainingCount == 0
+	progress.ProcessedCount = progress.TotalCount - progress.RemainingCount
+	progress.UpdatedAt = time.Now().Unix()
+	return progress, nil
+}
+
 func DailyQuotaDay(timestamp int64) int64 { return (timestamp+8*3600)/86400*86400 - 8*3600 }
 
 func DailyQuotaNodeID() string {
@@ -531,7 +567,8 @@ func PrepareDailyQuotaProjections(ctx context.Context) (bool, error) {
 				if err := applyDailyQuotaOperation(tx, DailyQuotaNodeID(), op, true, true); err != nil && !errors.Is(err, ErrDailyQuotaUserDeleted) {
 					return err
 				}
-				return tx.Model(&DailyQuotaOutbox{}).Where("request_id = ? AND revision = ?", current.RequestID, current.Revision).Updates(map[string]any{"local_revision": current.Revision, "pending": true}).Error
+				// Rebuilding the local view does not invalidate the primary's ACK.
+				return tx.Model(&DailyQuotaOutbox{}).Where("request_id = ? AND revision = ?", current.RequestID, current.Revision).Update("local_revision", current.Revision).Error
 			})
 			if err != nil {
 				return false, err

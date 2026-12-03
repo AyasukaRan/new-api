@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { ChevronRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
@@ -31,6 +32,10 @@ import {
 import { cn } from '@/lib/utils'
 
 import type { SatelliteSyncLane, SystemInstance } from '../types'
+import {
+  SatelliteDailyQuotaProgressView,
+  SatelliteLaneProgress,
+} from './satellite-sync-progress'
 
 function SyncLaneDetails(props: {
   title: string
@@ -86,6 +91,9 @@ function SyncLaneDetails(props: {
         <p className='text-muted-foreground text-xs'>
           {t('Trace records and chunks')}
         </p>
+      )}
+      {!props.configuration && (
+        <SatelliteLaneProgress lane={lane} title={props.title} stale={stale} />
       )}
       <dl className='grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-2 text-xs'>
         {!props.configuration && (
@@ -179,8 +187,7 @@ function SyncLaneDetails(props: {
 }
 
 export function SatelliteSyncDialog(props: { instance: SystemInstance }) {
-  const { t, i18n } = useTranslation()
-  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const { t } = useTranslation()
   const progress = props.instance.info?.satellite_sync
   const reported = Boolean(progress?.updated_at)
   const stale =
@@ -192,88 +199,90 @@ export function SatelliteSyncDialog(props: { instance: SystemInstance }) {
     (lane) => Boolean(lane?.error_code)
   )
   return (
-    <Dialog
-      title={t('Sync progress')}
-      description={props.instance.node_name}
-      trigger={
-        <Button
-          variant='ghost'
-          size='sm'
-          className='h-auto min-h-7 flex-col items-stretch gap-0.5 px-1.5 py-1 text-xs font-normal'
-          aria-label={t('Sync progress')}
-        >
+    <div className='w-64 space-y-2 whitespace-normal'>
+      <Dialog
+        title={t('Sync progress')}
+        description={props.instance.node_name}
+        trigger={
+          <Button
+            variant='ghost'
+            size='sm'
+            className='h-6 w-full justify-between px-0 text-xs font-normal'
+            aria-label={t('Sync progress')}
+          >
+            {!reported && (
+              <span className='text-muted-foreground'>{t('Not reported')}</span>
+            )}
+            {reported && stale && (
+              <span className='text-amber-600 dark:text-amber-400'>
+                {t('Sync report is stale.')}
+              </span>
+            )}
+            {reported && !stale && (
+              <span className={cn(failed && 'text-destructive')}>
+                {failed ? t('Sync failed') : t('Sync progress')}
+              </span>
+            )}
+            <ChevronRight className='size-3.5' aria-hidden='true' />
+          </Button>
+        }
+        contentClassName='sm:max-w-2xl'
+      >
+        <div className='space-y-3'>
           {!reported && (
-            <span className='text-muted-foreground'>{t('Not reported')}</span>
+            <p className='text-muted-foreground text-xs'>{t('Not reported')}</p>
           )}
-          {reported && stale && (
-            <span className='text-amber-600 dark:text-amber-400'>
-              {t('Sync report is stale.')}
-            </span>
-          )}
-          {reported && !stale && (
-            <>
-              <span className='flex justify-between gap-3'>
-                <span>{t('Pending model logs')}</span>
-                <span
-                  className={cn(
-                    'font-mono tabular-nums',
-                    (progress?.logs.pending_count ?? 0) > 0 &&
-                      'text-amber-600 dark:text-amber-400'
-                  )}
-                >
-                  {progress?.logs.pending_count === undefined
-                    ? '-'
-                    : formatNumber(progress.logs.pending_count, locale)}
-                </span>
-              </span>
-              <span className='flex justify-between gap-3'>
-                <span>{t('Pending request traces')}</span>
-                <span
-                  className={cn(
-                    'font-mono tabular-nums',
-                    (progress?.traces.pending_count ?? 0) > 0 &&
-                      'text-amber-600 dark:text-amber-400'
-                  )}
-                >
-                  {progress?.traces.pending_count === undefined
-                    ? '-'
-                    : formatNumber(progress.traces.pending_count, locale)}
-                </span>
-              </span>
-              {failed && (
-                <span className='text-destructive'>{t('Sync failed')}</span>
-              )}
-            </>
-          )}
-        </Button>
-      }
-      contentClassName='sm:max-w-2xl'
-    >
-      <div className='space-y-3'>
-        {!reported && (
-          <p className='text-muted-foreground text-xs'>{t('Not reported')}</p>
-        )}
-        <SyncLaneDetails
-          title={t('Configuration and billing sync')}
-          lane={progress?.config}
-          configuration
-          stale={stale}
-          staleAfterSeconds={props.instance.stale_after_seconds}
-        />
-        <SyncLaneDetails
-          title={t('Model Logs')}
-          lane={progress?.logs}
-          stale={stale}
-          staleAfterSeconds={props.instance.stale_after_seconds}
-        />
-        <SyncLaneDetails
-          title={t('Request Trace')}
-          lane={progress?.traces}
-          stale={stale}
-          staleAfterSeconds={props.instance.stale_after_seconds}
-          traces
-        />
-      </div>
-    </Dialog>
+          <SyncLaneDetails
+            title={t('Configuration sync')}
+            lane={progress?.config}
+            configuration
+            stale={stale}
+            staleAfterSeconds={props.instance.stale_after_seconds}
+          />
+          <SyncLaneDetails
+            title={t('Model Logs')}
+            lane={progress?.logs}
+            stale={stale}
+            staleAfterSeconds={props.instance.stale_after_seconds}
+          />
+          <SyncLaneDetails
+            title={t('Request Trace')}
+            lane={progress?.traces}
+            stale={stale}
+            staleAfterSeconds={props.instance.stale_after_seconds}
+            traces
+          />
+          <SatelliteDailyQuotaProgressView
+            progress={progress?.daily_quota}
+            stale={stale}
+            staleAfterSeconds={props.instance.stale_after_seconds}
+          />
+        </div>
+      </Dialog>
+      {reported && (
+        <div className='grid grid-cols-2 gap-4'>
+          {(['logs', 'traces'] as const).map((kind) => (
+            <SatelliteLaneProgress
+              key={kind}
+              title={kind === 'logs' ? t('Model Logs') : t('Request Trace')}
+              lane={progress?.[kind]}
+              stale={
+                stale ||
+                Date.now() / 1000 -
+                  (progress?.[kind].updated_at ?? progress?.updated_at ?? 0) >
+                  props.instance.stale_after_seconds
+              }
+              compact
+            />
+          ))}
+        </div>
+      )}
+      <SatelliteDailyQuotaProgressView
+        progress={progress?.daily_quota}
+        stale={stale}
+        staleAfterSeconds={props.instance.stale_after_seconds}
+        compact
+      />
+    </div>
   )
 }

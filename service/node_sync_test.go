@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -437,6 +438,7 @@ func TestSatelliteInstanceHeartbeatPreservesIdentityAndNewestProcess(t *testing.
 	assert.Empty(t, received.Extra)
 	require.NotNil(t, received.SatelliteSync)
 	assert.Equal(t, 64, received.SatelliteSync.Logs.LastAckCount)
+	assert.Nil(t, received.SatelliteSync.DailyQuota, "old nodes remain readable without initialization telemetry")
 	assert.Equal(t, "old", received.Runtime.Version)
 	assert.Equal(t, 12.5, received.Resources.CPU.UsagePercent)
 	assert.NotEmpty(t, info.Extra, "receipt sanitization must not mutate the caller's snapshot")
@@ -458,6 +460,15 @@ func TestSatelliteInstanceHeartbeatPreservesIdentityAndNewestProcess(t *testing.
 	require.NoError(t, common.UnmarshalJsonStr(stored.Info, &received))
 	assert.Equal(t, "new", received.Runtime.Version)
 	assert.Equal(t, 3.0, received.Resources.CPU.UsagePercent)
+	newer.SatelliteSync = &SatelliteSyncProgress{
+		UpdatedAt:  now,
+		Logs:       SatelliteSyncLaneProgress{AcknowledgedCount: 120, RatePerSecond: 2, BytesPerSecond: 4096, RateWindowSeconds: 60},
+		DailyQuota: &model.DailyQuotaInitializationProgress{UpdatedAt: now, ProcessedCount: 40, RemainingCount: 60, TotalCount: 100, PendingSyncCount: 3, SnapshotAt: now - 1},
+	}
+	require.NoError(t, RecordSatelliteSystemInstance(ctx, "test-us2", &newer, now+21))
+	require.NoError(t, database.First(&stored, "node_name = ?", "test-us2").Error)
+	require.NoError(t, common.UnmarshalJsonStr(stored.Info, &received))
+	assert.Equal(t, newer.SatelliteSync, received.SatelliteSync, "independent transfer and local-initialization progress survive heartbeat storage")
 
 	for _, invalid := range []SystemInstanceInfo{
 		{SchemaVersion: 1, Node: common.NodeIdentity{Name: "home"}, Role: info.Role, Runtime: info.Runtime},
@@ -472,8 +483,18 @@ func TestSatelliteInstanceHeartbeatPreservesIdentityAndNewestProcess(t *testing.
 	for _, lane := range []SatelliteSyncLaneProgress{
 		{UpdatedAt: now + 91}, {LastStartedAtMS: (now + 91) * 1000},
 		{LastTransferAtMS: (now + 91) * 1000}, {LastTransferAtMS: -1},
+		{AcknowledgedCount: -1}, {RateWindowSeconds: 61}, {RatePerSecond: -1},
+		{RatePerSecond: math.NaN()}, {BytesPerSecond: math.Inf(1)},
 	} {
 		invalidProgress.SatelliteSync = &SatelliteSyncProgress{UpdatedAt: now, Logs: lane}
+		require.ErrorIs(t, RecordSatelliteSystemInstance(ctx, "test-us2", &invalidProgress, now), ErrInvalidSatelliteInstance)
+	}
+	for _, daily := range []model.DailyQuotaInitializationProgress{
+		{UpdatedAt: now + 91}, {SnapshotAt: now + 91}, {ProcessedCount: -1},
+		{ProcessedCount: 2, RemainingCount: 1, TotalCount: 2}, {PendingSyncCount: 1},
+		{ErrorCode: "private-error"},
+	} {
+		invalidProgress.SatelliteSync = &SatelliteSyncProgress{DailyQuota: &daily}
 		require.ErrorIs(t, RecordSatelliteSystemInstance(ctx, "test-us2", &invalidProgress, now), ErrInvalidSatelliteInstance)
 	}
 	self := *info
@@ -738,6 +759,24 @@ func TestSatelliteSyncProgressKeepsLaneOutcomesIndependent(t *testing.T) {
 	assert.Equal(t, logs.LastTransferAtMS, satelliteProgress.Logs.LastTransferAtMS, "empty queues cannot replay the last acknowledged batch")
 	recordSatelliteSyncProgress(SatelliteSyncModeConfig, false, started, 1, nil)
 	assert.Positive(t, satelliteProgress.Config.LastTransferAtMS, "only an applied change produces configuration activity")
+	previousStart := common.StartTime
+	common.StartTime = 1000
+	t.Cleanup(func() { common.StartTime = previousStart })
+	lane := SatelliteSyncLaneProgress{AcknowledgedCount: 100, transfers: []satelliteSyncTransfer{
+		{at: 1000, count: 4, bytes: 400}, {at: 1020, count: 36, bytes: 3600},
+	}}
+	lane.updateTransferRates(1020)
+	assert.EqualValues(t, 20, lane.RateWindowSeconds)
+	assert.Equal(t, 2.0, lane.RatePerSecond, "startup rates use elapsed observation time")
+	assert.Equal(t, 200.0, lane.BytesPerSecond)
+	lane.updateTransferRates(1060)
+	assert.EqualValues(t, 60, lane.RateWindowSeconds)
+	assert.Equal(t, 0.6, lane.RatePerSecond, "only confirmed transfers in the last minute count")
+	assert.Equal(t, 60.0, lane.BytesPerSecond)
+	lane.updateTransferRates(1080)
+	assert.Zero(t, lane.RatePerSecond, "idle lanes do not keep displaying old throughput")
+	assert.Zero(t, lane.BytesPerSecond)
+	assert.EqualValues(t, 100, lane.AcknowledgedCount, "window expiration does not erase confirmed history")
 }
 
 func TestSatelliteTraceDeliveryAdvancesLargeNormalEvents(t *testing.T) {
@@ -816,6 +855,7 @@ func TestSatelliteTraceDeliveryAdvancesLargeNormalEvents(t *testing.T) {
 	require.NoError(t, database.Create(&priority).Error)
 	_, err := syncSatelliteMode(t.Context(), SatelliteSyncModeTraces, true, &traceBatches)
 	require.EqualError(t, err, "satellite primary returned HTTP 503")
+	assert.EqualValues(t, 7, satelliteProgress.Traces.AcknowledgedCount, "failed delivery must not advance confirmed progress")
 	assert.Equal(t, []int64{normal.ID}, <-captured, "the eighth batch lets the large older event use the whole budget")
 	var remaining int64
 	require.NoError(t, database.Model(&model.SatelliteLogOutbox{}).Where("id = ?", normal.ID).Count(&remaining).Error)
@@ -831,9 +871,22 @@ func TestSatelliteTraceDeliveryAdvancesLargeNormalEvents(t *testing.T) {
 	require.NoError(t, database.Model(&model.SatelliteLogOutbox{}).Count(&remaining).Error)
 	assert.Zero(t, remaining)
 	for _, fifo := range []bool{false, true} {
-		events := []model.SatelliteLogOutbox{
+		small := []model.SatelliteLogOutbox{
 			{Kind: "trace", SourceID: "10", CreatedAt: common.GetTimestamp(), Priority: -1, Payload: `{"body":"` + strings.Repeat("a", 160<<10) + `"}`},
 			{Kind: "trace", SourceID: "11", CreatedAt: common.GetTimestamp(), Priority: -1, Payload: `{"body":"` + strings.Repeat("b", 160<<10) + `"}`},
+		}
+		require.NoError(t, database.Create(&small).Error)
+		traceBatches = 0
+		if fifo {
+			traceBatches = 7
+		}
+		count, err = syncSatelliteMode(t.Context(), SatelliteSyncModeTraces, true, &traceBatches)
+		require.NoError(t, err)
+		assert.Equal(t, 2, count, "ordinary bodies share a transfer instead of paying one round trip each")
+		assert.Equal(t, []int64{small[0].ID, small[1].ID}, <-captured)
+		events := []model.SatelliteLogOutbox{
+			{Kind: "trace", SourceID: "12", CreatedAt: common.GetTimestamp(), Priority: -1, Payload: `{"body":"` + strings.Repeat("a", 1200<<10) + `"}`},
+			{Kind: "trace", SourceID: "13", CreatedAt: common.GetTimestamp(), Priority: -1, Payload: `{"body":"` + strings.Repeat("b", 1200<<10) + `"}`},
 		}
 		require.NoError(t, database.Create(&events).Error)
 		for _, event := range events {
@@ -843,7 +896,7 @@ func TestSatelliteTraceDeliveryAdvancesLargeNormalEvents(t *testing.T) {
 			}
 			count, err = syncSatelliteMode(t.Context(), SatelliteSyncModeTraces, true, &traceBatches)
 			require.NoError(t, err)
-			assert.Equal(t, 1, count, "both trace schedulers bound ordinary batches to the smaller transfer target")
+			assert.Equal(t, 1, count, "both trace schedulers still bound total batch bytes")
 			assert.Equal(t, []int64{event.ID}, <-captured)
 		}
 	}

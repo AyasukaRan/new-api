@@ -18,6 +18,10 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { createParser, type EventSourceMessage } from 'eventsource-parser'
 
+import type {
+  SatelliteDailyQuotaProgress,
+  SatelliteSyncLane,
+} from '@/features/system-info/types'
 import { api } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
@@ -90,19 +94,7 @@ export interface RequestOriginsParams {
 
 export type RequestOriginSyncKind = 'config' | 'logs' | 'traces'
 
-export interface RequestOriginSyncLane {
-  active: boolean
-  updated_at?: number
-  last_started_at_ms?: number
-  last_transfer_at_ms?: number
-  pending_count?: number
-  oldest_pending_at?: number
-  last_success_at: number
-  last_failure_at: number
-  duration_ms: number
-  last_ack_count: number
-  error_code?: 'sync_failed' | 'queue_unavailable'
-}
+export type RequestOriginSyncLane = SatelliteSyncLane
 
 export interface RequestOriginSyncNode {
   node_id: string
@@ -111,6 +103,7 @@ export interface RequestOriginSyncNode {
   stale_after_seconds: number
   progress: Record<RequestOriginSyncKind, RequestOriginSyncLane> & {
     updated_at: number
+    daily_quota?: SatelliteDailyQuotaProgress
   }
 }
 
@@ -157,6 +150,29 @@ export function isRequestOriginSyncSnapshot(
       return false
     }
     nodeIds.add(node.node_id)
+    const daily = node.progress.daily_quota
+    if (
+      daily !== undefined &&
+      (!daily ||
+        typeof daily.ready !== 'boolean' ||
+        !Number.isSafeInteger(daily.updated_at) ||
+        daily.updated_at < 0 ||
+        [
+          daily.processed_count,
+          daily.remaining_count,
+          daily.total_count,
+          daily.pending_sync_count,
+          daily.snapshot_at,
+        ].some(
+          (number) =>
+            number !== undefined &&
+            (!Number.isSafeInteger(number) || number < 0)
+        ) ||
+        (daily.error_code !== undefined &&
+          daily.error_code !== 'queue_unavailable'))
+    ) {
+      return false
+    }
     return (['config', 'logs', 'traces'] as const).every((kind) => {
       const lane = node.progress[kind]
       return (
@@ -175,10 +191,19 @@ export function isRequestOriginSyncSnapshot(
           lane.updated_at,
           lane.last_started_at_ms,
           lane.last_transfer_at_ms,
+          lane.acknowledged_count,
         ].every(
           (number) =>
             number === undefined ||
             (Number.isSafeInteger(number) && number >= 0)
+        ) &&
+        [
+          lane.rate_per_second,
+          lane.bytes_per_second,
+          lane.rate_window_seconds,
+        ].every(
+          (number) =>
+            number === undefined || (Number.isFinite(number) && number >= 0)
         ) &&
         (lane.error_code === undefined ||
           lane.error_code === 'sync_failed' ||

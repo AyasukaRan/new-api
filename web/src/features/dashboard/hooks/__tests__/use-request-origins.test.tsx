@@ -391,6 +391,59 @@ test('malformed sync and older envelopes cannot overwrite confirmed telemetry or
   expect(view.result.current.status).toBe('live')
 })
 
+test('accepts confirmed throughput and local initialization without animating local work, and rejects invalid counters', async () => {
+  const view = await liveOrigins()
+  const snapshot = syncSnapshot(now / 1000)
+  snapshot.nodes[0].progress.traces = {
+    ...snapshot.nodes[0].progress.traces,
+    acknowledged_count: 800,
+    rate_per_second: 20.5,
+    bytes_per_second: 24000,
+    rate_window_seconds: 60,
+  }
+  snapshot.nodes[0].progress.daily_quota = {
+    updated_at: now / 1000,
+    ready: false,
+    processed_count: 750,
+    remaining_count: 250,
+    total_count: 1000,
+    pending_sync_count: 3,
+  }
+  await view.emitSync(snapshot)
+  expect(view.result.current.syncNodes[0].progress).toEqual(
+    snapshot.nodes[0].progress
+  )
+  const localUpdate = structuredClone(snapshot)
+  localUpdate.emitted_at += 1
+  localUpdate.nodes[0].progress.daily_quota = {
+    ...snapshot.nodes[0].progress.daily_quota,
+    updated_at: now / 1000 + 1,
+    processed_count: 900,
+    remaining_count: 100,
+  }
+  await view.emitSync(localUpdate)
+  expect(view.result.current.syncPulses).toEqual([])
+  expect(
+    view.result.current.syncNodes[0].progress.daily_quota?.processed_count
+  ).toBe(900)
+  const malformedRate = structuredClone(localUpdate)
+  malformedRate.emitted_at += 1
+  malformedRate.nodes[0].progress.traces.rate_per_second = -1
+  await view.emitSync(malformedRate)
+  const malformedCount = structuredClone(localUpdate)
+  malformedCount.emitted_at += 2
+  malformedCount.nodes[0].progress.daily_quota = {
+    updated_at: now / 1000 + 3,
+    ready: false,
+    processed_count: -1,
+  }
+  await view.emitSync(malformedCount)
+  expect(view.result.current.syncEmittedAt).toBe(now / 1000 + 1)
+  expect(
+    view.result.current.syncNodes[0].progress.daily_quota?.processed_count
+  ).toBe(900)
+})
+
 test('resuming a paused map establishes a new sync baseline and a restarted node does not replay acknowledgements', async () => {
   const view = await liveOrigins()
   await view.emitSync(syncSnapshot(now / 1000))
