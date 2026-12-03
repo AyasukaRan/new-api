@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"runtime"
 	"strings"
@@ -182,6 +183,11 @@ func RecordSatelliteSystemInstance(ctx context.Context, nodeID string, info *Sys
 				lane.PendingCount != nil && *lane.PendingCount < 0 || lane.OldestPendingAt != nil && (*lane.OldestPendingAt < 0 || *lane.OldestPendingAt > receivedAt+90) {
 				return ErrInvalidSatelliteInstance
 			}
+			if lane.AcknowledgedCount < 0 || lane.RateWindowSeconds < 0 || lane.RateWindowSeconds > 60 ||
+				math.IsNaN(lane.RatePerSecond) || math.IsInf(lane.RatePerSecond, 0) || lane.RatePerSecond < 0 ||
+				math.IsNaN(lane.BytesPerSecond) || math.IsInf(lane.BytesPerSecond, 0) || lane.BytesPerSecond < 0 {
+				return ErrInvalidSatelliteInstance
+			}
 			if lane.ErrorCode != "" && lane.ErrorCode != "sync_failed" && lane.ErrorCode != "queue_unavailable" {
 				return ErrInvalidSatelliteInstance
 			}
@@ -190,6 +196,14 @@ func RecordSatelliteSystemInstance(ctx context.Context, nodeID string, info *Sys
 				if err != nil || len(decoded) != 32 {
 					return ErrInvalidSatelliteInstance
 				}
+			}
+		}
+		if daily := progress.DailyQuota; daily != nil {
+			if daily.UpdatedAt < 0 || daily.UpdatedAt > receivedAt+90 || daily.SnapshotAt < 0 || daily.SnapshotAt > receivedAt+90 ||
+				daily.ProcessedCount < 0 || daily.RemainingCount < 0 || daily.TotalCount < daily.RemainingCount ||
+				daily.ProcessedCount != daily.TotalCount-daily.RemainingCount || daily.PendingSyncCount < 0 ||
+				daily.PendingSyncCount > daily.TotalCount || daily.ErrorCode != "" && daily.ErrorCode != "queue_unavailable" {
+				return ErrInvalidSatelliteInstance
 			}
 		}
 		safe.SatelliteSync = progress
@@ -208,29 +222,102 @@ func reportSystemInstanceWithLog() {
 }
 
 type SatelliteSyncLaneProgress struct {
-	Active           bool   `json:"active"`
-	UpdatedAt        int64  `json:"updated_at"`
-	LastStartedAtMS  int64  `json:"last_started_at_ms"`
-	LastTransferAtMS int64  `json:"last_transfer_at_ms"`
-	PendingCount     *int64 `json:"pending_count,omitempty"`
-	OldestPendingAt  *int64 `json:"oldest_pending_at,omitempty"`
-	LastSuccessAt    int64  `json:"last_success_at"`
-	LastFailureAt    int64  `json:"last_failure_at"`
-	DurationMS       int64  `json:"duration_ms"`
-	LastAckCount     int    `json:"last_ack_count"`
-	ErrorCode        string `json:"error_code,omitempty"`
-	Digest           string `json:"digest,omitempty"`
+	Active            bool    `json:"active"`
+	UpdatedAt         int64   `json:"updated_at"`
+	LastStartedAtMS   int64   `json:"last_started_at_ms"`
+	LastTransferAtMS  int64   `json:"last_transfer_at_ms"`
+	PendingCount      *int64  `json:"pending_count,omitempty"`
+	OldestPendingAt   *int64  `json:"oldest_pending_at,omitempty"`
+	LastSuccessAt     int64   `json:"last_success_at"`
+	LastFailureAt     int64   `json:"last_failure_at"`
+	DurationMS        int64   `json:"duration_ms"`
+	LastAckCount      int     `json:"last_ack_count"`
+	ErrorCode         string  `json:"error_code,omitempty"`
+	Digest            string  `json:"digest,omitempty"`
+	AcknowledgedCount int64   `json:"acknowledged_count"`
+	RatePerSecond     float64 `json:"rate_per_second"`
+	BytesPerSecond    float64 `json:"bytes_per_second"`
+	RateWindowSeconds int64   `json:"rate_window_seconds"`
+	transfers         []satelliteSyncTransfer
 }
 
 type SatelliteSyncProgress struct {
-	UpdatedAt int64                     `json:"updated_at"`
-	Config    SatelliteSyncLaneProgress `json:"config"`
-	Logs      SatelliteSyncLaneProgress `json:"logs"`
-	Traces    SatelliteSyncLaneProgress `json:"traces"`
+	UpdatedAt  int64                                   `json:"updated_at"`
+	Config     SatelliteSyncLaneProgress               `json:"config"`
+	Logs       SatelliteSyncLaneProgress               `json:"logs"`
+	Traces     SatelliteSyncLaneProgress               `json:"traces"`
+	DailyQuota *model.DailyQuotaInitializationProgress `json:"daily_quota,omitempty"`
+}
+
+type satelliteSyncTransfer struct {
+	at    int64
+	count int64
+	bytes int64
 }
 
 var satelliteProgressMu sync.Mutex
 var satelliteProgress SatelliteSyncProgress
+
+func recordSatelliteSyncTransfer(mode string, acknowledged int, compressedBytes int64) {
+	satelliteProgressMu.Lock()
+	defer satelliteProgressMu.Unlock()
+	var lane *SatelliteSyncLaneProgress
+	switch mode {
+	case SatelliteSyncModeLogs:
+		lane = &satelliteProgress.Logs
+	case SatelliteSyncModeTraces:
+		lane = &satelliteProgress.Traces
+	default:
+		return
+	}
+	if acknowledged <= 0 {
+		return
+	}
+	lane.AcknowledgedCount += int64(acknowledged)
+	// Workers send at most four batches per second; keep only a bounded minute.
+	if len(lane.transfers) == 256 {
+		copy(lane.transfers, lane.transfers[1:])
+		lane.transfers = lane.transfers[:255]
+	}
+	lane.transfers = append(lane.transfers, satelliteSyncTransfer{at: common.GetTimestamp(), count: int64(acknowledged), bytes: compressedBytes})
+}
+
+func (lane *SatelliteSyncLaneProgress) updateTransferRates(now int64) {
+	lane.RateWindowSeconds = max(1, min(60, now-common.StartTime))
+	var acknowledged, compressedBytes int64
+	first := 0
+	for i, transfer := range lane.transfers {
+		if transfer.at <= now-60 {
+			first = i + 1
+			continue
+		}
+		acknowledged += transfer.count
+		compressedBytes += transfer.bytes
+	}
+	lane.transfers = lane.transfers[first:]
+	lane.RatePerSecond = float64(acknowledged) / float64(lane.RateWindowSeconds)
+	lane.BytesPerSecond = float64(compressedBytes) / float64(lane.RateWindowSeconds)
+}
+
+func recordDailyQuotaInitializationProgress(ctx context.Context) {
+	if !common.IsSatellite() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	progress, err := model.GetSatelliteDailyQuotaProgress(ctx)
+	satelliteProgressMu.Lock()
+	defer satelliteProgressMu.Unlock()
+	if err != nil {
+		progress = &model.DailyQuotaInitializationProgress{}
+		if previous := satelliteProgress.DailyQuota; previous != nil {
+			*progress = *previous
+		}
+		progress.ErrorCode = "queue_unavailable"
+		progress.UpdatedAt = common.GetTimestamp()
+	}
+	satelliteProgress.DailyQuota = progress
+}
 
 func recordSatelliteSyncProgress(mode string, active bool, started time.Time, acknowledged int, err error) {
 	satelliteProgressMu.Lock()
@@ -311,6 +398,8 @@ func currentSatelliteSyncProgress() *SatelliteSyncProgress {
 	} else {
 		satelliteProgress.Logs.ErrorCode, satelliteProgress.Traces.ErrorCode = "queue_unavailable", "queue_unavailable"
 	}
+	satelliteProgress.Logs.updateTransferRates(common.GetTimestamp())
+	satelliteProgress.Traces.updateTransferRates(common.GetTimestamp())
 	progress := satelliteProgress
 	return &progress
 }

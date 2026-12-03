@@ -167,9 +167,9 @@ func syncSatelliteExchange(ctx context.Context, mode string, reload bool, traceF
 		request.Events, err = model.PendingSatelliteLogEvents(ctx, 64, 4<<20, "log")
 	case SatelliteSyncModeTraces:
 		if traceFIFO {
-			request.Events, err = model.PendingSatelliteTraceEventsFIFO(ctx, 128, 256<<10)
+			request.Events, err = model.PendingSatelliteTraceEventsFIFO(ctx, 128, 2<<20)
 		} else {
-			request.Events, err = model.PendingSatelliteLogEvents(ctx, 128, 256<<10, "trace", "trace_chunk")
+			request.Events, err = model.PendingSatelliteLogEvents(ctx, 128, 2<<20, "trace", "trace_chunk")
 		}
 	default:
 		return 0, errors.New("unsupported satellite synchronization mode")
@@ -286,6 +286,7 @@ func syncSatelliteExchange(ctx context.Context, mode string, reload bool, traceF
 		if err := model.AcknowledgeSatelliteLogEvents(ctx, result.Acknowledged); err != nil {
 			return 0, err
 		}
+		recordSatelliteSyncTransfer(mode, len(result.Acknowledged), int64(len(encodedBody)))
 		return len(result.Acknowledged), nil
 	}
 	if result.Config == nil || len(result.Acknowledged) != 0 {

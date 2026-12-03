@@ -34,6 +34,7 @@ func StartDailyQuotaAccounting(ctx context.Context) {
 	go func() {
 		lastCleanup := time.Time{}
 		lastSnapshot := time.Time{}
+		lastProgress := time.Time{}
 		lastReady, lastVersion := int64(0), int64(-1)
 		retryDelay := time.Second
 		for ctx.Err() == nil {
@@ -57,8 +58,13 @@ func StartDailyQuotaAccounting(ctx context.Context) {
 					lastSnapshot = time.Now()
 				}
 			}
-			if deliveryErr := flushDailyQuotaOperations(runCtx); deliveryErr != nil {
+			delivered, deliveryErr := flushDailyQuotaOperations(runCtx)
+			if deliveryErr != nil {
 				err = deliveryErr
+			}
+			if time.Since(lastProgress) >= 5*time.Second {
+				recordDailyQuotaInitializationProgress(runCtx)
+				lastProgress = time.Now()
 			}
 			if err == nil && time.Since(lastCleanup) > time.Minute {
 				err = model.CleanupDailyQuotaRecords(runCtx)
@@ -66,7 +72,7 @@ func StartDailyQuotaAccounting(ctx context.Context) {
 					lastCleanup = time.Now()
 				}
 			}
-			if err == nil && done {
+			if err == nil && done && delivered < 64 {
 				day := model.DailyQuotaDay(time.Now().Unix())
 				if common.IsSatellite() && (day != lastReady || version != lastVersion) {
 					_, err = exchangeDailyQuota(runCtx, nil, day, version)
@@ -86,7 +92,7 @@ func StartDailyQuotaAccounting(ctx context.Context) {
 				retryDelay = min(retryDelay*2, 30*time.Second)
 			} else {
 				retryDelay = time.Second
-				if !done || !projected {
+				if !done || !projected || delivered == 64 {
 					delay = 10 * time.Millisecond
 				}
 			}
@@ -204,22 +210,19 @@ func deliverDailyQuotaOperations(ctx context.Context, operations []model.DailyQu
 	return nil
 }
 
-func flushDailyQuotaOperations(ctx context.Context) error {
+func flushDailyQuotaOperations(ctx context.Context) (int, error) {
 	dailyQuotaDeliveryMu.Lock()
 	defer dailyQuotaDeliveryMu.Unlock()
-	for ctx.Err() == nil {
-		operations, err := model.PendingDailyQuotaOperations(ctx, 64)
-		if err != nil {
-			return err
-		}
-		if len(operations) == 0 {
-			return nil
-		}
-		if err := deliverDailyQuotaOperations(ctx, operations); err != nil {
-			return err
-		}
+	// A live queue may never become empty. Yield between batches so snapshots,
+	// initialization progress and housekeeping still advance under load.
+	operations, err := model.PendingDailyQuotaOperations(ctx, 64)
+	if err != nil {
+		return 0, err
 	}
-	return ctx.Err()
+	if err := deliverDailyQuotaOperations(ctx, operations); err != nil {
+		return 0, err
+	}
+	return len(operations), nil
 }
 
 func reserveDailyQuota(info *relaycommon.RelayInfo, amount int, enforce bool) error {

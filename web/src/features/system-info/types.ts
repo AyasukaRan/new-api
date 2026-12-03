@@ -29,6 +29,21 @@ export type SatelliteSyncLane = {
   last_ack_count: number
   error_code?: string
   digest?: string
+  acknowledged_count?: number
+  rate_per_second?: number
+  bytes_per_second?: number
+  rate_window_seconds?: number
+}
+
+export type SatelliteDailyQuotaProgress = {
+  updated_at: number
+  ready: boolean
+  processed_count?: number
+  remaining_count?: number
+  total_count?: number
+  pending_sync_count?: number
+  snapshot_at?: number
+  error_code?: string
 }
 
 export type SatelliteSyncProgress = {
@@ -36,6 +51,7 @@ export type SatelliteSyncProgress = {
   config: SatelliteSyncLane
   logs: SatelliteSyncLane
   traces: SatelliteSyncLane
+  daily_quota?: SatelliteDailyQuotaProgress
 }
 
 export type SystemInstanceStatus = 'online' | 'stale'

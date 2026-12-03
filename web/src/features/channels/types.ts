@@ -39,6 +39,7 @@ export type ChannelInfo = z.infer<typeof channelInfoSchema>
 
 export const channelKeyBalanceSchema = z.object({
   index: z.number(),
+  history_identity: z.string().optional(),
   balance: z.number().nullable(),
   last_known_balance: z.number().nullable().optional(),
   error: z.string().optional(),

@@ -30,7 +30,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { toIntlLocale } from '@/i18n/languages'
-import { formatTimestampToDate } from '@/lib/format'
+import { formatNumber, formatTimestampToDate } from '@/lib/format'
 
 import {
   getBalanceVariant,
@@ -260,6 +260,19 @@ export function ChannelBalanceSummary(props: {
                       row.index,
                       props.balanceRechargeMultiplier
                     )
+                let dailyLabel = t('Waiting for balance observations')
+                if (dailyDecrease?.amount != null) {
+                  const amount = formatChannelBalanceAmount(
+                    dailyDecrease.amount,
+                    props.storedCurrency,
+                    { locale, digitsSmall: 6, abbreviate: false }
+                  )
+                  dailyLabel = dailyDecrease.estimated
+                    ? t('Estimated daily balance decrease: {{amount}}', {
+                        amount,
+                      })
+                    : t('Daily balance decrease: {{amount}}', { amount })
+                }
                 return (
                   <div className='space-y-1'>
                     {keyResult ? (
@@ -289,24 +302,25 @@ export function ChannelBalanceSummary(props: {
                               />
                             }
                           >
-                            {t('Daily balance decrease: {{amount}}', {
-                              amount:
-                                dailyDecrease === null
-                                  ? '—'
-                                  : formatChannelBalanceAmount(
-                                      dailyDecrease,
-                                      props.storedCurrency,
-                                      {
-                                        locale,
-                                        digitsSmall: 6,
-                                        abbreviate: false,
-                                      }
-                                    ),
-                            })}
+                            {dailyLabel}
+                            {!!dailyDecrease?.observedSeconds && (
+                              <span>
+                                {' · '}
+                                {t('Observed: {{hours}} h', {
+                                  hours:
+                                    dailyDecrease.observedSeconds < 36
+                                      ? `< ${formatNumber(0.01, locale)}`
+                                      : formatNumber(
+                                          dailyDecrease.observedSeconds / 3600,
+                                          locale
+                                        ),
+                                })}
+                              </span>
+                            )}
                           </TooltipTrigger>
                           <TooltipContent>
                             {t(
-                              'Based on up to 30 days of balance history. Positive declines between consecutive successful balance readings, divided by their observed days. Recharges, gaps and account changes are excluded; at least 24 hours are required. Shared balances do not measure individual key spending.'
+                              'Based on up to 30 days of verified account balance history. Readings under 24 hours are estimates. Recharge intervals and failed readings are excluded. Shared balances do not measure individual key spending.'
                             )}
                           </TooltipContent>
                         </Tooltip>

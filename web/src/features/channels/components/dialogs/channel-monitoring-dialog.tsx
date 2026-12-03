@@ -159,64 +159,70 @@ export function ChannelMonitoringContent(props: {
       ) : (
         <section className='space-y-3' aria-label={t('Balance history')}>
           <h3 className='text-sm font-medium'>{t('Balance history')}</h3>
-          {multiKeyHistory ? (
-            <>
-              <p className='text-muted-foreground text-xs'>
-                {t('Key numbers reflect the configuration at query time.')}
-              </p>
-              <ChannelKeyBalanceHistory
-                history={data.balance_history}
-                balanceRechargeMultiplier={multiplier}
-                currency={data.balance_currency}
-              />
-            </>
-          ) : (
-            <ChartContainer
-              className='h-44 w-full'
-              config={{
-                balance: {
-                  label: t('Balance'),
-                  color: 'var(--chart-1)',
-                },
-              }}
-            >
-              <LineChart accessibilityLayer data={chartData}>
-                <CartesianGrid vertical={false} />
-                <XAxis dataKey='time' hide />
-                <YAxis
-                  width={70}
-                  tickFormatter={(value: number) =>
-                    formatChannelBalanceAmount(value, data.balance_currency, {
-                      locale,
-                      compact: true,
-                    })
-                  }
-                />
-                <ChartTooltip
-                  content={
-                    <ChartTooltipContent
-                      formatter={(value) =>
-                        formatChannelBalanceAmount(
-                          Number(value),
-                          data.balance_currency,
-                          { locale }
-                        )
-                      }
-                    />
-                  }
-                />
-                <Line
-                  type='linear'
-                  dataKey='balance'
-                  stroke='var(--color-balance)'
-                  strokeWidth={2}
-                  dot={{ r: 3 }}
-                  connectNulls={false}
-                  isAnimationActive={false}
-                />
-              </LineChart>
-            </ChartContainer>
+          {data.balance?.configuration_changed && (
+            <p className='text-muted-foreground text-xs'>
+              {t('Key numbers reflect the configuration at query time.')}
+            </p>
           )}
+          {!data.balance?.configuration_changed &&
+            (multiKeyHistory ? (
+              <>
+                <p className='text-muted-foreground text-xs'>
+                  {t('Key numbers reflect the configuration at query time.')}
+                </p>
+                <ChannelKeyBalanceHistory
+                  history={data.balance_history}
+                  balanceRechargeMultiplier={multiplier}
+                  currency={data.balance_currency}
+                />
+              </>
+            ) : (
+              <ChartContainer
+                className='h-44 w-full'
+                config={{
+                  balance: {
+                    label: t('Balance'),
+                    color: 'var(--chart-1)',
+                  },
+                }}
+              >
+                <LineChart accessibilityLayer data={chartData}>
+                  <CartesianGrid vertical={false} />
+                  <XAxis dataKey='time' hide />
+                  <YAxis
+                    width={70}
+                    tickFormatter={(value: number) =>
+                      formatChannelBalanceAmount(value, data.balance_currency, {
+                        locale,
+                        compact: true,
+                      })
+                    }
+                  />
+                  <ChartTooltip
+                    content={
+                      <ChartTooltipContent
+                        formatter={(value) =>
+                          formatChannelBalanceAmount(
+                            Number(value),
+                            data.balance_currency,
+                            { locale }
+                          )
+                        }
+                      />
+                    }
+                  />
+                  <Line
+                    type='linear'
+                    dataKey='balance'
+                    stroke='var(--color-balance)'
+                    strokeWidth={2}
+                    dot={{ r: 3 }}
+                    connectNulls={false}
+                    isAnimationActive={false}
+                  />
+                </LineChart>
+              </ChartContainer>
+            ))}
           <StaticDataTable
             data={[...data.balance_history].reverse()}
             getRowKey={(sample) => sample.id}

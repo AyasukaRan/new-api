@@ -218,26 +218,30 @@ test('key weights default to one, round-trip for create and edit, and reject non
   }
 })
 
-test('daily balance decline ignores recharges, failures and previous configurations and requires one observed day', () => {
+test('daily balance decline excludes recharges and reports short observations as estimates', () => {
   const history = [100, 90, 140, 130].map((balance, index) => ({
     ...sample,
     id: index + 1,
     checked_at: 100 + index * 86400,
     key_balances: [{ index: 0, balance }],
   }))
-  expect(getKeyDailyBalanceDecrease(history, 0, 2)).toBeCloseTo(10 / 3)
+  expect(getKeyDailyBalanceDecrease(history, 0, 2)).toEqual({
+    amount: 5,
+    observedSeconds: 172800,
+    estimated: false,
+  })
   expect(
     getKeyDailyBalanceDecrease(
       [history[0], { ...history[1], checked_at: 100 + 3600 }],
       0
     )
-  ).toBeNull()
+  ).toEqual({ amount: 240, observedSeconds: 3600, estimated: true })
   expect(
     getKeyDailyBalanceDecrease(
       [history[0], { ...history[1], configuration_segment: 2 }],
       0
     )
-  ).toBeNull()
+  ).toEqual({ amount: null, observedSeconds: 0, estimated: false })
   expect(
     getKeyDailyBalanceDecrease(
       [
@@ -257,7 +261,7 @@ test('daily balance decline ignores recharges, failures and previous configurati
       ],
       0
     )
-  ).toBeNull()
+  ).toEqual({ amount: null, observedSeconds: 0, estimated: false })
   expect(
     getKeyDailyBalanceDecrease(
       [
@@ -266,7 +270,121 @@ test('daily balance decline ignores recharges, failures and previous configurati
       ],
       0
     )
-  ).toBe(0)
+  ).toEqual({ amount: null, observedSeconds: 0, estimated: false })
+})
+
+test('daily balance history follows a verified key identity across other key additions and reordering', () => {
+  const history = [
+    {
+      ...sample,
+      checked_at: 100,
+      key_balances: [{ index: 0, balance: 100, history_identity: 'account-a' }],
+    },
+    {
+      ...sample,
+      checked_at: 86500,
+      configuration_segment: 2,
+      key_balances: [
+        { index: 1, balance: 90, history_identity: 'account-a' },
+        { index: 0, balance: 900, history_identity: 'account-b' },
+      ],
+    },
+    {
+      ...sample,
+      checked_at: 172900,
+      configuration_segment: 3,
+      key_balances: [{ index: 1, balance: 80, history_identity: 'account-a' }],
+    },
+  ]
+  expect(getKeyDailyBalanceDecrease(history, 1)).toEqual({
+    amount: 10,
+    observedSeconds: 172800,
+    estimated: false,
+  })
+  expect(
+    getKeyBalanceHistory(history, 1).map((point) => point.balance)
+  ).toEqual([100, 90, 80])
+})
+
+test('daily balance history cannot join an unknown legacy account, replacement or failed observation', () => {
+  const history = [
+    { ...sample, checked_at: 100, key_balances: [{ index: 0, balance: 100 }] },
+    {
+      ...sample,
+      checked_at: 86500,
+      key_balances: [
+        { index: 0, balance: 90, history_identity: 'old-account' },
+      ],
+    },
+    {
+      ...sample,
+      checked_at: 172900,
+      key_balances: [
+        { index: 0, balance: 80, history_identity: 'new-account' },
+      ],
+    },
+    {
+      ...sample,
+      checked_at: 259300,
+      key_balances: [
+        {
+          index: 0,
+          balance: null,
+          error: 'failed',
+          history_identity: 'new-account',
+        },
+      ],
+    },
+    {
+      ...sample,
+      checked_at: 345700,
+      key_balances: [
+        { index: 0, balance: 70, history_identity: 'new-account' },
+      ],
+    },
+  ]
+  expect(getKeyDailyBalanceDecrease(history, 0)).toEqual({
+    amount: null,
+    observedSeconds: 0,
+    estimated: false,
+  })
+  expect(
+    getKeyDailyBalanceDecrease(
+      [
+        ...history,
+        {
+          ...sample,
+          checked_at: 349300,
+          key_balances: [
+            { index: 0, balance: 70, history_identity: 'new-account' },
+          ],
+        },
+      ],
+      0
+    )
+  ).toEqual({ amount: 0, observedSeconds: 3600, estimated: true })
+  expect(getKeyDailyBalanceDecrease([], 0)).toEqual({
+    amount: null,
+    observedSeconds: 0,
+    estimated: false,
+  })
+  expect(
+    getKeyDailyBalanceDecrease(
+      [
+        {
+          ...sample,
+          checked_at: 100,
+          key_balances: [{ index: 0, balance: Number.MAX_VALUE }],
+        },
+        {
+          ...sample,
+          checked_at: 101,
+          key_balances: [{ index: 0, balance: 0 }],
+        },
+      ],
+      0
+    ).amount
+  ).toBeNull()
 })
 
 test('daily usage buckets follow browser midnight in Asia/Shanghai rather than UTC midnight', () => {

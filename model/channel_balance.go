@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -14,10 +15,11 @@ import (
 	"gorm.io/gorm"
 )
 
-// ChannelKeyBalance identifies a credential only by its position. Never store
+// ChannelKeyBalance identifies an account by its position and an opaque HMAC. Never store
 // credentials, upstream response bodies, or upstream errors in monitoring data.
 type ChannelKeyBalance struct {
 	Index            int      `json:"index"`
+	HistoryIdentity  string   `json:"history_identity,omitempty"`
 	Balance          *float64 `json:"balance"`
 	Error            string   `json:"error,omitempty"`
 	LastKnownBalance *float64 `json:"last_known_balance,omitempty"`
@@ -166,18 +168,26 @@ func (channel *Channel) CheckBalanceQueryEnabled() error {
 // channelBalanceConfigurationHash ties indexed readings to the exact ordered
 // keys and billing configuration. The HMAC is internal and cannot reveal keys.
 func channelBalanceConfigurationHash(channel *Channel) (string, error) {
+	encoded, err := channelBalanceConfiguration(channel)
+	if err != nil {
+		return "", err
+	}
+	return common.GenerateHMAC(string(encoded)), nil
+}
+
+func channelBalanceConfiguration(channel *Channel) ([]byte, error) {
 	// Only query inputs identify an account snapshot. Background model-list
 	// timestamps and unrelated relay preferences must not invalidate balances.
 	setting := dto.ChannelSettings{}
 	if channel.Setting != nil && *channel.Setting != "" {
 		if err := common.UnmarshalJsonStr(*channel.Setting, &setting); err != nil {
-			return "", err
+			return nil, err
 		}
 	}
 	other := dto.ChannelOtherSettings{}
 	if channel.OtherSettings != "" {
 		if err := common.UnmarshalJsonStr(channel.OtherSettings, &other); err != nil {
-			return "", err
+			return nil, err
 		}
 	}
 	balanceRoute, _ := other.AdvancedCustom.BalanceRoute()
@@ -200,11 +210,85 @@ func channelBalanceConfigurationHash(channel *Channel) (string, error) {
 		configuration.PluginKey = setting.TaskPluginKey
 		configuration.PluginConfig = string(other.PluginConfig)
 	}
-	encoded, err := common.Marshal(configuration)
+	return common.Marshal(configuration)
+}
+
+// Account identities survive edits to other keys, but never join different
+// balance sources. Use the credential-keyed HMAC convention of KeyIdentity.
+func channelBalanceHistoryIdentities(channel *Channel) ([]string, error) {
+	context := *channel
+	context.Key = ""
+	context.ChannelInfo.IsMultiKey = false
+	encoded, err := channelBalanceConfiguration(&context)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	return common.GenerateHMAC(string(encoded)), nil
+	keys := channel.relayKeys()
+	identities := make([]string, len(keys))
+	for index, key := range keys {
+		identities[index] = common.GenerateHMACWithKey([]byte(key), "new-api:channel-balance:v1:"+channel.KeyIdentity(key)+":"+string(encoded))
+	}
+	return identities, nil
+}
+
+// PopulateChannelBalanceHistoryIdentities projects legacy snapshots without
+// changing stored balances. An exact configuration HMAC must prove each mapping.
+func PopulateChannelBalanceHistoryIdentities(channel *Channel, samples []ChannelBalanceSample) error {
+	identities, err := channelBalanceHistoryIdentities(channel)
+	if err != nil {
+		return err
+	}
+	configuration, err := channelBalanceConfigurationHash(channel)
+	if err != nil {
+		return err
+	}
+	known := map[string]map[int]string{configuration: {}}
+	for index, identity := range identities {
+		known[configuration][index] = identity
+	}
+	legacyCounts := make(map[int]bool)
+	for _, sample := range samples {
+		for _, key := range sample.KeyBalances {
+			if key.HistoryIdentity != "" {
+				if known[sample.ConfigurationHash] == nil {
+					known[sample.ConfigurationHash] = make(map[int]string)
+				}
+				known[sample.ConfigurationHash][key.Index] = key.HistoryIdentity
+			}
+		}
+		legacyCounts[len(sample.KeyBalances)] = true
+	}
+	// Appending keys was a common legacy edit. Verify the complete old HMAC;
+	// a matching count, position or balance alone never establishes an account.
+	keys := channel.relayKeys()
+	if channel.ChannelInfo.IsMultiKey && strings.Join(keys, "\n") == channel.Key {
+		for count := range legacyCounts {
+			if count <= 0 || count >= len(keys) {
+				continue
+			}
+			previous := *channel
+			previous.Key = strings.Join(keys[:count], "\n")
+			hash, err := channelBalanceConfigurationHash(&previous)
+			if err != nil {
+				return err
+			}
+			if known[hash] == nil {
+				known[hash] = make(map[int]string, count)
+			}
+			for index := range count {
+				known[hash][index] = identities[index]
+			}
+		}
+	}
+	for index := range samples {
+		for keyIndex := range samples[index].KeyBalances {
+			key := &samples[index].KeyBalances[keyIndex]
+			if key.HistoryIdentity == "" {
+				key.HistoryIdentity = known[samples[index].ConfigurationHash][key.Index]
+			}
+		}
+	}
+	return nil
 }
 
 // RecordChannelBalanceSample merges only balance fields under the channel row
@@ -233,6 +317,17 @@ func RecordChannelBalanceSampleWithDetail(channel *Channel, sample *ChannelBalan
 	}
 	sample.ChannelID = channel.Id
 	sample.ConfigurationHash = configurationHash
+	identities, err := channelBalanceHistoryIdentities(channel)
+	if err != nil {
+		return err
+	}
+	for index := range sample.KeyBalances {
+		key := &sample.KeyBalances[index]
+		key.HistoryIdentity = ""
+		if key.Index >= 0 && key.Index < len(identities) {
+			key.HistoryIdentity = identities[key.Index]
+		}
+	}
 
 	err = DB.Transaction(func(tx *gorm.DB) error {
 		var current Channel

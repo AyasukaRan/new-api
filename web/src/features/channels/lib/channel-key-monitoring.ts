@@ -46,12 +46,18 @@ export function getKeyBalanceHistory(
   multiplier?: number
 ): { timestamp: number; balance: number | null }[] {
   const points: { timestamp: number; balance: number | null }[] = []
+  const identity = history
+    .at(-1)
+    ?.key_balances.find((key) => key.index === keyIndex)?.history_identity
   let previous: ChannelBalanceSample | undefined
   for (const sample of history) {
-    const row = sample.key_balances.find((key) => key.index === keyIndex)
+    const row = sample.key_balances.find((key) =>
+      identity ? key.history_identity === identity : key.index === keyIndex
+    )
     // Without a segment marker old index-only observations cannot be joined safely.
     if (
       previous &&
+      !identity &&
       (sample.configuration_segment == null ||
         previous.configuration_segment == null ||
         previous.configuration_segment !== sample.configuration_segment)
@@ -112,18 +118,26 @@ export function getKeyDailyBalanceDecrease(
   history: ChannelBalanceSample[],
   keyIndex: number,
   multiplier?: number
-): number | null {
-  const segment = history.at(-1)?.configuration_segment
-  if (segment === undefined) return null
+): { amount: number | null; observedSeconds: number; estimated: boolean } {
+  const latest = history.at(-1)
+  const identity = latest?.key_balances.find(
+    (key) => key.index === keyIndex
+  )?.history_identity
+  const segment = latest?.configuration_segment
   let previous: { timestamp: number; balance: number } | null = null
   let decrease = 0
   let seconds = 0
   for (const sample of history) {
-    if (sample.configuration_segment !== segment) {
+    if (
+      !identity &&
+      (segment === undefined || sample.configuration_segment !== segment)
+    ) {
       previous = null
       continue
     }
-    const row = sample.key_balances.find((key) => key.index === keyIndex)
+    const row = sample.key_balances.find((key) =>
+      identity ? key.history_identity === identity : key.index === keyIndex
+    )
     const balance =
       row && !row.error
         ? getChannelDisplayBalance(row.balance, multiplier)
@@ -132,12 +146,21 @@ export function getKeyDailyBalanceDecrease(
       previous = null
       continue
     }
-    if (previous && sample.checked_at > previous.timestamp) {
-      decrease += Math.max(0, previous.balance - balance)
+    // A rising balance marks a recharge; its interval cannot establish spending.
+    if (
+      previous &&
+      sample.checked_at > previous.timestamp &&
+      balance <= previous.balance
+    ) {
+      decrease += previous.balance - balance
       seconds += sample.checked_at - previous.timestamp
     }
     previous = { timestamp: sample.checked_at, balance }
   }
-  if (seconds < 86400 || !Number.isFinite(decrease)) return null
-  return decrease / (seconds / 86400)
+  const amount = seconds > 0 ? decrease / (seconds / 86400) : null
+  return {
+    amount: Number.isFinite(amount) ? amount : null,
+    observedSeconds: seconds,
+    estimated: seconds > 0 && seconds < 86400,
+  }
 }

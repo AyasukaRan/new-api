@@ -26,6 +26,10 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import {
+  SatelliteDailyQuotaProgressView,
+  SatelliteLaneProgress,
+} from '@/features/system-info/components/satellite-sync-progress'
 import { toIntlLocale } from '@/i18n/languages'
 import {
   formatCompactNumber,
@@ -186,6 +190,25 @@ export function RequestOriginSyncSummary(props: {
         const nodeStale =
           props.status === 'stale' ||
           props.emittedAt - node.last_seen_at > node.stale_after_seconds
+        const daily = node.progress.daily_quota
+        let dailyStatus = t('Initializing')
+        if (props.status === 'paused') {
+          dailyStatus = t('Paused')
+        } else if (props.status === 'history') {
+          dailyStatus = t('Historical range')
+        } else if (props.status === 'connecting') {
+          dailyStatus = t('Connecting')
+        } else if (
+          nodeStale ||
+          (daily &&
+            props.emittedAt - daily.updated_at > node.stale_after_seconds)
+        ) {
+          dailyStatus = t('Sync report is stale.')
+        } else if (daily?.error_code) {
+          dailyStatus = t('Unavailable')
+        } else if (daily?.ready) {
+          dailyStatus = t('Ready')
+        }
         return (
           <div
             key={node.node_id}
@@ -305,6 +328,13 @@ export function RequestOriginSyncSummary(props: {
                     {kind === 'traces' && (
                       <p>{t('Trace records and chunks')}</p>
                     )}
+                    {kind !== 'config' && (
+                      <SatelliteLaneProgress
+                        lane={lane}
+                        title={labels[kind]}
+                        stale={stale || props.status !== 'live'}
+                      />
+                    )}
                     <dl className='grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 tabular-nums'>
                       {kind !== 'config' && (
                         <>
@@ -352,6 +382,31 @@ export function RequestOriginSyncSummary(props: {
                 </Tooltip>
               )
             })}
+            {node.progress.daily_quota && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      variant='ghost'
+                      size='sm'
+                      className='h-6 gap-1.5 px-1.5 text-xs font-normal'
+                    />
+                  }
+                >
+                  {t('Local usage initialization')}
+                  <span className='text-muted-foreground text-[10px]'>
+                    {dailyStatus}
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent className='block max-w-sm min-w-64 p-3'>
+                  <SatelliteDailyQuotaProgressView
+                    progress={node.progress.daily_quota}
+                    stale={nodeStale || props.status !== 'live'}
+                    staleAfterSeconds={node.stale_after_seconds}
+                  />
+                </TooltipContent>
+              </Tooltip>
+            )}
           </div>
         )
       })}

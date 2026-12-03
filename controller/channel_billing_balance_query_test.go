@@ -1497,6 +1497,76 @@ func TestChannelBalanceDatabaseMatrix(t *testing.T) {
 	}
 }
 
+func TestChannelBalanceHistoryAccountIdentity(t *testing.T) {
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env + " to run this database")
+			}
+			database := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			require.NoError(t, database.AutoMigrate(&model.ChannelBalanceSample{}))
+			channel := &model.Channel{Type: constant.ChannelTypeOpenAI, Name: "balance identities", Key: "private-account-a\nprivate-account-b", ChannelInfo: model.ChannelInfo{IsMultiKey: true}}
+			require.NoError(t, database.Create(channel).Error)
+			sample := model.ChannelBalanceSample{StartedAt: 1, CheckedAt: 100, Success: true, KeyBalances: []model.ChannelKeyBalance{{Index: 0, Balance: common.GetPointer(100.0)}, {Index: 1, Balance: common.GetPointer(200.0)}}}
+			require.NoError(t, model.RecordChannelBalanceSample(channel, &sample))
+			firstIdentity := sample.KeyBalances[0].HistoryIdentity
+			secondIdentity := sample.KeyBalances[1].HistoryIdentity
+			require.NotEmpty(t, firstIdentity)
+			require.NotEqual(t, firstIdentity, secondIdentity)
+			// The released format has only numeric positions. Retain it unchanged on disk.
+			legacy := `[{"index":0,"balance":100},{"index":1,"balance":200}]`
+			require.NoError(t, database.Model(&sample).Update("key_balances_json", legacy).Error)
+			channel.Key += "\nprivate-account-c"
+			channel.Keys = nil
+			require.NoError(t, database.Model(channel).Update("key", channel.Key).Error)
+			appended := model.ChannelBalanceSample{StartedAt: 2, CheckedAt: 86500, Success: true, KeyBalances: []model.ChannelKeyBalance{{Index: 0, Balance: common.GetPointer(90.0)}, {Index: 1, Balance: common.GetPointer(180.0)}, {Index: 2, Balance: common.GetPointer(300.0)}}}
+			require.NoError(t, model.RecordChannelBalanceSample(channel, &appended))
+			assert.Equal(t, firstIdentity, appended.KeyBalances[0].HistoryIdentity)
+			assert.Equal(t, secondIdentity, appended.KeyBalances[1].HistoryIdentity)
+			history, err := model.ListChannelBalanceSamples(channel.Id, 0, 0, 100)
+			require.NoError(t, err)
+			require.NoError(t, model.PopulateChannelBalanceHistoryIdentities(channel, history))
+			assert.Equal(t, firstIdentity, history[0].KeyBalances[0].HistoryIdentity, "an exact legacy configuration hash verifies the unchanged prefix")
+			var stored model.ChannelBalanceSample
+			require.NoError(t, database.First(&stored, sample.ID).Error)
+			assert.Equal(t, legacy, stored.KeyBalancesJSON, "read projection must not rewrite historical readings")
+			// Once verified identities are recorded, reordering and replacement are independent per key.
+			channel.Key = "private-account-b\nprivate-account-a\nprivate-account-c"
+			channel.Keys = nil
+			require.NoError(t, database.Model(channel).Update("key", channel.Key).Error)
+			reordered := model.ChannelBalanceSample{StartedAt: 3, CheckedAt: 172900, Success: true, KeyBalances: []model.ChannelKeyBalance{{Index: 0, Balance: common.GetPointer(160.0)}, {Index: 1, Balance: common.GetPointer(80.0)}}}
+			require.NoError(t, model.RecordChannelBalanceSample(channel, &reordered))
+			assert.Equal(t, secondIdentity, reordered.KeyBalances[0].HistoryIdentity)
+			assert.Equal(t, firstIdentity, reordered.KeyBalances[1].HistoryIdentity)
+			channel.Key = "private-replacement\nprivate-account-a\nprivate-account-c"
+			channel.Keys = nil
+			require.NoError(t, database.Model(channel).Update("key", channel.Key).Error)
+			replaced := model.ChannelBalanceSample{StartedAt: 4, CheckedAt: 259300, Success: true, KeyBalances: []model.ChannelKeyBalance{{Index: 0, Balance: common.GetPointer(500.0)}, {Index: 1, Balance: common.GetPointer(70.0)}}}
+			require.NoError(t, model.RecordChannelBalanceSample(channel, &replaced))
+			assert.NotEqual(t, secondIdentity, replaced.KeyBalances[0].HistoryIdentity)
+			assert.Equal(t, firstIdentity, replaced.KeyBalances[1].HistoryIdentity)
+			channel.Key = "private-account-a\nprivate-account-c"
+			channel.Keys = nil
+			require.NoError(t, database.Model(channel).Update("key", channel.Key).Error)
+			removed := model.ChannelBalanceSample{StartedAt: 5, CheckedAt: 300000, Success: true, KeyBalances: []model.ChannelKeyBalance{{Index: 0, Balance: common.GetPointer(65.0)}}}
+			require.NoError(t, model.RecordChannelBalanceSample(channel, &removed))
+			assert.Equal(t, firstIdentity, removed.KeyBalances[0].HistoryIdentity, "removing another key preserves this account")
+			channel.BaseURL = common.GetPointer("https://different-account-context.example")
+			require.NoError(t, database.Model(channel).Update("base_url", channel.BaseURL).Error)
+			changedContext := model.ChannelBalanceSample{StartedAt: 6, CheckedAt: 345700, Success: true, KeyBalances: []model.ChannelKeyBalance{{Index: 0, Balance: common.GetPointer(65.0)}}}
+			require.NoError(t, model.RecordChannelBalanceSample(channel, &changedContext))
+			assert.NotEqual(t, firstIdentity, changedContext.KeyBalances[0].HistoryIdentity, "same credential at another balance source must not be joined")
+			unknown := []model.ChannelBalanceSample{{ConfigurationHash: "unverifiable-old-configuration", KeyBalances: []model.ChannelKeyBalance{{Index: 0, Balance: common.GetPointer(100.0)}}}}
+			require.NoError(t, model.PopulateChannelBalanceHistoryIdentities(channel, unknown))
+			assert.Empty(t, unknown[0].KeyBalances[0].HistoryIdentity)
+			encoded, err := common.Marshal(changedContext.KeyBalances)
+			require.NoError(t, err)
+			assert.NotContains(t, string(encoded), "private-")
+			assert.NotContains(t, string(encoded), "different-account-context")
+		})
+	}
+}
+
 func TestChannelMonitoringDailyBalanceHistory(t *testing.T) {
 	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
 		t.Run(dialect.kind, func(t *testing.T) {
