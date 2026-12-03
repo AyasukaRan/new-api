@@ -47,24 +47,29 @@ type requestOriginSnapshot struct {
 
 // The map exposes synchronization activity, not the root-only instance report.
 type requestOriginSyncLane struct {
-	Active           bool   `json:"active"`
-	UpdatedAt        *int64 `json:"updated_at,omitempty"`
-	LastStartedAtMS  *int64 `json:"last_started_at_ms,omitempty"`
-	LastTransferAtMS *int64 `json:"last_transfer_at_ms,omitempty"`
-	PendingCount     *int64 `json:"pending_count,omitempty"`
-	OldestPendingAt  *int64 `json:"oldest_pending_at,omitempty"`
-	LastSuccessAt    int64  `json:"last_success_at"`
-	LastFailureAt    int64  `json:"last_failure_at"`
-	DurationMS       int64  `json:"duration_ms"`
-	LastAckCount     int    `json:"last_ack_count"`
-	ErrorCode        string `json:"error_code,omitempty"`
+	Active            bool     `json:"active"`
+	UpdatedAt         *int64   `json:"updated_at,omitempty"`
+	LastStartedAtMS   *int64   `json:"last_started_at_ms,omitempty"`
+	LastTransferAtMS  *int64   `json:"last_transfer_at_ms,omitempty"`
+	PendingCount      *int64   `json:"pending_count,omitempty"`
+	OldestPendingAt   *int64   `json:"oldest_pending_at,omitempty"`
+	LastSuccessAt     int64    `json:"last_success_at"`
+	LastFailureAt     int64    `json:"last_failure_at"`
+	DurationMS        int64    `json:"duration_ms"`
+	LastAckCount      int      `json:"last_ack_count"`
+	ErrorCode         string   `json:"error_code,omitempty"`
+	AcknowledgedCount *int64   `json:"acknowledged_count,omitempty"`
+	RatePerSecond     *float64 `json:"rate_per_second,omitempty"`
+	BytesPerSecond    *float64 `json:"bytes_per_second,omitempty"`
+	RateWindowSeconds *int64   `json:"rate_window_seconds,omitempty"`
 }
 
 type requestOriginSyncProgress struct {
-	UpdatedAt int64                 `json:"updated_at"`
-	Config    requestOriginSyncLane `json:"config"`
-	Logs      requestOriginSyncLane `json:"logs"`
-	Traces    requestOriginSyncLane `json:"traces"`
+	UpdatedAt  int64                                   `json:"updated_at"`
+	Config     requestOriginSyncLane                   `json:"config"`
+	Logs       requestOriginSyncLane                   `json:"logs"`
+	Traces     requestOriginSyncLane                   `json:"traces"`
+	DailyQuota *model.DailyQuotaInitializationProgress `json:"daily_quota,omitempty"`
 }
 
 type requestOriginSyncNode struct {
@@ -138,6 +143,9 @@ func projectRequestOriginSync(instances []*model.SystemInstance, primaryNodeID s
 			if lane.ErrorCode != "" && lane.ErrorCode != "sync_failed" && lane.ErrorCode != "queue_unavailable" {
 				lane.ErrorCode = "sync_failed"
 			}
+		}
+		if daily := info.Progress.DailyQuota; daily != nil && daily.ErrorCode != "" {
+			daily.ErrorCode = "queue_unavailable"
 		}
 		result.Nodes = append(result.Nodes, requestOriginSyncNode{
 			NodeID: instance.NodeName, StartedAt: instance.StartedAt, LastSeenAt: instance.LastSeenAt,
