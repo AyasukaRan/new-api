@@ -1088,6 +1088,89 @@ class SatelliteReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'trace_spool_compatible_release_required'):
             satellite.candidate_config(compatible, 'different', 'blue', Path('/private/enable.json'), trace_spool='enable')
 
+    def test_satellite_trace_spool_file_cap_preserves_other_settings_and_rollback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            old = self.runtime()
+            old['Config']['Env'] += ['SATELLITE_TRACE_SPOOL_DIR=/data/request-trace-spool',
+                                     'SATELLITE_TRACE_SPOOL_ENABLED=true',
+                                     'SATELLITE_TRACE_SPOOL_MAX_BYTES=1073741824',
+                                     'SATELLITE_TRACE_SPOOL_MAX_FILES=16384']
+            before = release.environment(old['Config']['Env'])
+            original = {'services': {'app': {'environment': before, 'healthcheck': {'test': []},
+                                             'image': old['Image'], 'container_name': 'old'}}}
+            (root / 'app.before.json').write_bytes(release.json_bytes(old))
+            (root / 'compose.before.json').write_bytes(release.json_bytes(original))
+            flow = object.__new__(satellite.SatelliteRollout)
+            flow.private, flow.args = root, argparse.Namespace(state=root / 'state.json', trace_spool_max_files=65536)
+            old_target = {'name': 'old', 'id': 'old-id', 'image_id': old['Image'], 'slot': 'blue', 'version': 'old'}
+            new_target = {'name': 'new', 'id': 'new-id', 'image_id': old['Image'], 'slot': 'green', 'version': 'old'}
+            flow.state = {'old': old_target, 'new': new_target, 'trace_spool_max_files': 65536}
+            config = satellite.candidate_config(old, old['Image'], 'green', flow.args.state,
+                                                trace_spool_max_files=65536)
+            candidate = copy.deepcopy(old)
+            candidate['Id'], candidate['Config']['Env'] = 'new-id', config['Env']
+            flow.item = lambda target: candidate if target['id'] == 'new-id' else old
+            expected = dict(before, PORT='3001', SATELLITE_DIRECT_UPSTREAM='true',
+                            SATELLITE_TRACE_SPOOL_MAX_FILES='65536')
+            self.assertEqual(release.environment(config['Env']), expected)
+            self.assertEqual(config['Image'], old['Image'])
+            self.assertEqual(config['HostConfig'], old['HostConfig'])
+            with patch.object(satellite.edge_switch, 'status', return_value=True), \
+                    patch.object(satellite, 'APP_COMPOSE', root / 'compose.active.json'), \
+                    patch.object(satellite, 'REGISTRY', root / 'active.json'):
+                self.assertTrue(flow.ready(new_target))
+                flow.record_active(new_target)
+                self.assertEqual(release.read_json(root / 'compose.active.json')['services']['app']['environment'], expected)
+                candidate['Config']['Env'] = dict(expected, SATELLITE_TRACE_SPOOL_MAX_FILES='16384')
+                with self.assertRaisesRegex(RuntimeError, 'application_configuration_changed'):
+                    flow.ready(new_target)
+                self.assertTrue(flow.ready(old_target))
+                flow.record_active(old_target)
+                self.assertEqual(release.read_json(root / 'compose.active.json')['services']['app']['environment'], before)
+            self.assertEqual(release.read_json(root / 'app.before.json'), old)
+            self.assertEqual(release.read_json(root / 'compose.before.json'), original)
+
+    def test_satellite_trace_spool_file_cap_rejects_invalid_or_unprepared_release(self):
+        for value in (0, -1, 65537, '16384', True, 1.5):
+            with self.subTest(value=value), self.assertRaisesRegex(RuntimeError, 'invalid_trace_spool_max_files'):
+                satellite.trace_spool_environment(None, value)
+        self.assertEqual(satellite.trace_spool_environment(None, 1), {'SATELLITE_TRACE_SPOOL_MAX_FILES': '1'})
+        for mode in ('prepare', 'enable'):
+            with self.subTest(mode=mode), self.assertRaisesRegex(RuntimeError, 'trace_spool_capacity_requires_enabled_release'):
+                satellite.trace_spool_environment(mode, 65536)
+        for enabled, directory, image in ((None, None, 'old'),
+                                          ('false', '/data/request-trace-spool', 'old'),
+                                          ('true', '/other', 'old'),
+                                          ('true', '/data/request-trace-spool', 'different')):
+            with self.subTest(enabled=enabled, directory=directory, image=image):
+                old = self.runtime()
+                if enabled is not None:
+                    old['Config']['Env'] += ['SATELLITE_TRACE_SPOOL_ENABLED=' + enabled,
+                                             'SATELLITE_TRACE_SPOOL_DIR=' + directory]
+                with self.assertRaisesRegex(RuntimeError, 'trace_spool_capacity_requires_enabled_release'):
+                    satellite.candidate_config(old, image, 'green', Path('/private/state.json'), trace_spool_max_files=65536)
+        with patch.object(satellite, 'inspect') as inspect, patch.object(satellite, 'private_write') as write:
+            with self.assertRaisesRegex(RuntimeError, 'trace_spool_capacity_requires_managed_release'):
+                satellite.prepare(argparse.Namespace(bootstrap=True, trace_spool_max_files=65536))
+            inspect.assert_not_called()
+            write.assert_not_called()
+
+    def test_satellite_trace_spool_file_cap_is_pinned_on_resume(self):
+        flow = object.__new__(satellite.SatelliteRollout)
+        flow.state = {'trace_spool_max_files': 65536}
+        for value in (None, 16384):
+            flow.args = argparse.Namespace(trace_spool_max_files=value)
+            with self.subTest(value=value), self.assertRaisesRegex(RuntimeError, 'trace_spool_max_files_changed'):
+                flow.guard()
+        flow.args.trace_spool_max_files = 65536
+        self.assertEqual(flow.trace_spool_values(), {'SATELLITE_TRACE_SPOOL_MAX_FILES': '65536'})
+        flow.state = {}
+        with self.assertRaisesRegex(RuntimeError, 'trace_spool_max_files_changed'):
+            flow.guard()
+        flow.args = argparse.Namespace()
+        self.assertEqual(flow.trace_spool_values(), {})
+
     def test_satellite_trace_spool_latch_blocks_older_journal_after_compatible_rollback(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
