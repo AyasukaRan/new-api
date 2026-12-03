@@ -10,6 +10,7 @@ import (
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -90,7 +91,8 @@ func deepSeekOfficialLogCost(log *model.Log, currency string, historical bool) (
 			Upstream string `json:"upstream_model"`
 		} `json:"response_model"`
 		Stream struct {
-			Status string `json:"status"`
+			Status         string `json:"status"`
+			ResponseStatus string `json:"response_status"`
 		} `json:"stream_status"`
 		Metered          json.RawMessage     `json:"metered_usage"`
 		MeteredEstimated bool                `json:"metered_usage_estimated"`
@@ -134,9 +136,26 @@ func deepSeekOfficialLogCost(log *model.Log, currency string, historical bool) (
 	if !(historical && log.Type == model.LogTypeError) && ((log.IsStream && other.Stream.Status != "ok") || (other.Stream.Status != "" && other.Stream.Status != "ok")) {
 		return decimal.Zero, quote, errors.New("DeepSeek upstream completion is unconfirmed")
 	}
+	// The direct Tools handler writes consumption only for HTTP 200 with
+	// non-empty Search results or Fetch content; model-response tools are free.
+	directEndpoint := other.Path == "/v1/tools/search" || other.Path == "/v1/tools/fetch"
+	directRequest := directEndpoint && !log.IsStream && log.Type != model.LogTypeError &&
+		log.PromptTokens == 0 && log.CompletionTokens == 0 && other.Cache != nil && *other.Cache == 0 &&
+		(other.InputTotal == nil || *other.InputTotal == 0) && other.Semantic == "" &&
+		other.Admin.Path == usageBillingPathUpstream && !other.Admin.Unconfirmed &&
+		(other.Admin.UpstreamStatus == 0 || other.Admin.UpstreamStatus == 200) &&
+		(other.Stream.ResponseStatus == "" || other.Stream.ResponseStatus == "completed") &&
+		!other.Mapped && (other.UpstreamModel == "" || other.UpstreamModel == log.ModelName) &&
+		(other.ResponseModel.Upstream == "" || other.ResponseModel.Upstream == log.ModelName) &&
+		len(other.Tools) == 0 &&
+		((other.Path == "/v1/tools/search" && log.ModelName == constant.DeepSeekSearchModel) ||
+			(other.Path == "/v1/tools/fetch" && log.ModelName == constant.DeepSeekFetchModel))
+	if directEndpoint && !directRequest {
+		return decimal.Zero, quote, errors.New("DeepSeek direct tool usage is incomplete or inconsistent")
+	}
 	switch other.Admin.Path {
 	case usageBillingPathUpstream:
-		if !log.IsStream && !other.Admin.Verified && !historical {
+		if !log.IsStream && !other.Admin.Verified && !historical && !directRequest {
 			return decimal.Zero, quote, errors.New("DeepSeek non-stream upstream usage provenance is missing")
 		}
 	case usageBillingPathOpenAI:
@@ -196,7 +215,7 @@ func deepSeekOfficialLogCost(log *model.Log, currency string, historical bool) (
 	}
 	var known bool
 	quote, known = billing_setting.GetDeepSeekOfficialQuote(upstream, currency, time.Unix(log.CreatedAt, 0))
-	if !known || (quote.Tier != "peak" && quote.Tier != "off_peak") {
+	if !known || (quote.Tier != "peak" && quote.Tier != "off_peak" && !(directRequest && quote.Tier == "request")) {
 		return decimal.Zero, quote, errors.New("DeepSeek official token price is unknown for this model, currency or date")
 	}
 	usage := &dto.Usage{
