@@ -624,6 +624,18 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		routingUsage = measuredUsage[0]
 	}
 	observeKeyRoutingUsage(ctx, relayInfo, routingUsage, routingBaseQuota)
+	if !common.GetContextKeyBool(ctx, constant.ContextKeyLocalCountTokens) && !ctx.GetBool(keyRoutingEstimatedTokensContext) {
+		performanceUsage := billingUsage
+		if routingUsage == nil || len(measuredUsage) > 0 {
+			performanceUsage = effectiveBillingUsage(routingUsage)
+		}
+		exclusiveInput := usageSemanticFromUsage(relayInfo, performanceUsage) == "anthropic" || isLegacyClaudeDerivedOpenAIUsage(relayInfo, performanceUsage)
+		if performanceUsage != nil && performanceUsage.UsageSemantic == "" && relayInfo.ChannelMeta != nil && relayInfo.ChannelType == constant.ChannelTypeOpenRouter {
+			// Legacy OpenRouter prompt_tokens includes cache even on the Claude route.
+			exclusiveInput = false
+		}
+		perfmetrics.RecordRequestUsage(relayInfo, performanceUsage, exclusiveInput)
+	}
 
 	attachQuotaSaturation(ctx, relayInfo, other)
 

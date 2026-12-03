@@ -17,12 +17,19 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
-import { useAuthStore } from '@/stores/auth-store'
+import { useAuthStore, type UserDailyQuota } from '@/stores/auth-store'
 import {
   DEFAULT_CURRENCY_CONFIG,
   useSystemConfigStore,
@@ -51,7 +58,8 @@ function renderPermissions(
   viewerRole: number,
   allowed?: boolean,
   dailyQuotaLimit?: number,
-  groupAccess?: UserGroupAccess
+  groupAccess?: UserGroupAccess,
+  dailyQuota?: UserDailyQuota | null
 ) {
   useAuthStore
     .getState()
@@ -102,6 +110,7 @@ function renderPermissions(
         data: {
           ...target,
           daily_quota_limit: dailyQuotaLimit,
+          daily_quota: dailyQuota,
           group_access: groupAccess,
           admin_permissions:
             allowed === undefined ? {} : { audit: { read: allowed } },
@@ -128,9 +137,109 @@ function renderPermissions(
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.restoreAllMocks()
   useAuthStore.getState().auth.reset()
   useSystemConfigStore.setState(useSystemConfigStore.getInitialState(), true)
+})
+
+it('shows the target daily usage under its limit field without applying unsaved limits to the progress', async () => {
+  renderPermissions(100, undefined, 1000000, undefined, {
+    day: 20261203,
+    reset_at: 1796313600,
+    limit: 1000000,
+    used: 500000,
+    reserved: 0,
+    remaining: 500000,
+    ready: true,
+  })
+  expect(screen.getByText('Loading...')).toBeVisible()
+  const progress = await screen.findByRole('progressbar', {
+    name: 'Daily limit usage',
+  })
+  expect(progress).toHaveAttribute('aria-valuenow', '50')
+  const input = screen.getByRole('spinbutton', { name: /Daily billing limit/ })
+  await userEvent.clear(input)
+  await userEvent.type(input, '10')
+  expect(progress).toHaveAttribute('aria-valuenow', '50')
+})
+
+it('retries unavailable daily usage without resetting other edits', async () => {
+  const get = renderPermissions(100, undefined, 1000000, undefined, null)
+  const input = await screen.findByRole('textbox', { name: 'Display Name' })
+  await screen.findByText('Unavailable')
+  await userEvent.clear(input)
+  await userEvent.type(input, 'Keep this edit')
+  const before = get.mock.calls.filter(([url]) => url === '/api/user/2').length
+  await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  await waitFor(() =>
+    expect(
+      get.mock.calls.filter(([url]) => url === '/api/user/2').length
+    ).toBeGreaterThan(before)
+  )
+  expect(input).toHaveValue('Keep this edit')
+})
+
+it('refreshes daily usage across Beijing midnight without resetting unsaved edits or duplicating the initial read', async () => {
+  vi.useFakeTimers()
+  const midnight = Date.parse('2026-12-04T00:00:00+08:00') / 1000
+  vi.setSystemTime(new Date((midnight - 30) * 1000))
+  const daily: UserDailyQuota = {
+    day: midnight - 86400,
+    reset_at: midnight,
+    limit: 1000000,
+    used: 500000,
+    reserved: 0,
+    remaining: 500000,
+    ready: true,
+  }
+  const get = renderPermissions(100, undefined, daily.limit, undefined, daily)
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0)
+  })
+  expect(
+    screen.getByRole('progressbar', { name: 'Daily limit usage' })
+  ).toHaveAttribute('aria-valuenow', '50')
+  expect(get.mock.calls.filter(([url]) => url === '/api/user/2')).toHaveLength(
+    1
+  )
+  const name = screen.getByRole('textbox', { name: 'Display Name' })
+  const limit = screen.getByRole('spinbutton', { name: /Daily billing limit/ })
+  fireEvent.change(name, { target: { value: 'Keep this edit' } })
+  fireEvent.change(limit, { target: { value: '10' } })
+  get.mockResolvedValueOnce({
+    data: {
+      success: true,
+      data: {
+        ...target,
+        daily_quota_limit: daily.limit,
+        daily_quota: {
+          ...daily,
+          day: midnight,
+          reset_at: midnight + 86400,
+          used: 0,
+          remaining: daily.limit,
+        },
+      },
+    },
+  })
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(60_000)
+    // The interval queues React Query's zero-delay observer notification.
+    // Fake timers run a timer queued at the clock boundary on the next tick.
+    await vi.advanceTimersByTimeAsync(1)
+  })
+  expect(get.mock.calls.filter(([url]) => url === '/api/user/2')).toHaveLength(
+    2
+  )
+  expect(
+    screen.getByRole('progressbar', { name: 'Daily limit usage' })
+  ).toHaveAttribute('aria-valuenow', '0')
+  expect(
+    screen.getByRole('button', { name: 'Used today $0 / Daily limit $2' })
+  ).toBeVisible()
+  expect(name).toHaveValue('Keep this edit')
+  expect(limit).toHaveValue(10)
 })
 
 it('waits for the current account detail before enabling edits to group access', async () => {

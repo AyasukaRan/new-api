@@ -468,6 +468,9 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 		routingCostBase = &costBase
 	}
 	observeKeyRoutingUsage(ctx, relayInfo, originUsage, routingCostBase)
+	if !common.GetContextKeyBool(ctx, constant.ContextKeyLocalCountTokens) && !ctx.GetBool(keyRoutingEstimatedTokensContext) {
+		perfmetrics.RecordRequestUsage(relayInfo, effectiveBillingUsage(originUsage), false)
+	}
 	attachQuotaSaturation(ctx, relayInfo, other)
 	model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{
 		ChannelId:        relayInfo.ChannelId,

@@ -280,6 +280,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		relayInfo.StreamStatus = nil
 		relayInfo.PerformanceBusinessRejection = false
 		relayInfo.PerformanceOutputTokens = 0
+		relayInfo.PerformanceTokenUsage = relaycommon.PerformanceTokenUsage{}
 		relayInfo.RetryIndex = service.RequestPolicy(c).Attempts
 		retryingSameChannel := sameChannelRetry != nil
 		channel, channelErr := getChannel(c, relayInfo, retryParam, sameChannelRetry)

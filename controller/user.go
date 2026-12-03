@@ -339,9 +339,10 @@ func Register(c *gin.Context) {
 type userListItem struct {
 	*model.User
 	Subscriptions []model.UserSubscriptionUsage `json:"subscriptions"`
+	DailyQuota    *model.UserDailyQuotaUsage    `json:"daily_quota"`
 }
 
-func buildUserListItems(users []*model.User) ([]userListItem, error) {
+func buildUserListItems(c *gin.Context, users []*model.User) ([]userListItem, error) {
 	userIDs := make([]int, 0, len(users))
 	for _, user := range users {
 		userIDs = append(userIDs, user.Id)
@@ -350,13 +351,21 @@ func buildUserListItems(users []*model.User) ([]userListItem, error) {
 	if err != nil {
 		return nil, err
 	}
+	daily, dailyErr := model.GetUsersDailyQuotaUsage(c.Request.Context(), users, time.Now().Unix())
+	if dailyErr != nil {
+		logger.LogWarn(c, common.LogText("Failed to read daily quota usage for user page: %v", dailyErr))
+	}
 	items := make([]userListItem, 0, len(users))
 	for _, user := range users {
 		usage := subscriptions[user.Id]
 		if usage == nil {
 			usage = []model.UserSubscriptionUsage{}
 		}
-		items = append(items, userListItem{User: user, Subscriptions: usage})
+		item := userListItem{User: user, Subscriptions: usage}
+		if value, ok := daily[user.Id]; ok {
+			item.DailyQuota = &value
+		}
+		items = append(items, item)
 	}
 	return items, nil
 }
@@ -369,7 +378,7 @@ func GetAllUsers(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	items, err := buildUserListItems(users)
+	items, err := buildUserListItems(c, users)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -404,7 +413,7 @@ func SearchUsers(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	items, err := buildUserListItems(users)
+	items, err := buildUserListItems(c, users)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -446,10 +455,18 @@ func GetUser(c *gin.Context) {
 			slices.Sort(access.Groups)
 		}
 	}
+	var dailyQuota *model.UserDailyQuotaUsage
+	if usages, usageErr := model.GetUsersDailyQuotaUsage(c.Request.Context(), []*model.User{user}, time.Now().Unix()); usageErr == nil {
+		usage := usages[id]
+		dailyQuota = &usage
+	} else {
+		logger.LogWarn(c, common.LogText("Failed to read daily quota usage for user %d: %v", id, usageErr))
+	}
 	common.ApiSuccess(c, struct {
 		*model.User
-		GroupAccess *model.UserGroupAccess `json:"group_access,omitempty"`
-	}{user, access})
+		GroupAccess *model.UserGroupAccess     `json:"group_access,omitempty"`
+		DailyQuota  *model.UserDailyQuotaUsage `json:"daily_quota"`
+	}{user, access, dailyQuota})
 	return
 }
 

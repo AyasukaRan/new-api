@@ -46,7 +46,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import zh from '@/i18n/locales/zh.json'
 import { api } from '@/lib/api'
 import { formatTimestampToDate } from '@/lib/format'
-import { useAuthStore } from '@/stores/auth-store'
+import { useAuthStore, type UserDailyQuota } from '@/stores/auth-store'
 import {
   DEFAULT_CURRENCY_CONFIG,
   useSystemConfigStore,
@@ -263,7 +263,17 @@ function UsersPage() {
   )
 }
 
-async function renderUsersList(status = 1) {
+const dailyQuota: UserDailyQuota = {
+  day: 20261203,
+  reset_at: 1796313600,
+  limit: 1000000,
+  used: 500000,
+  reserved: 100000,
+  remaining: 400000,
+  ready: true,
+}
+
+async function renderUsersList(status = 1, daily?: UserDailyQuota | null) {
   useAuthStore.getState().auth.setUser({ id: 1, username: 'admin', role: 100 })
   const usersResponse = {
     data: {
@@ -278,6 +288,7 @@ async function renderUsersList(status = 1) {
             status,
             quota: 1900,
             used_quota: 1100,
+            daily_quota: daily,
             request_count: 0,
             created_at: Math.floor(Date.now() / 1000) - 86400,
             last_login_at: Math.floor(Date.now() / 1000) - 20,
@@ -321,6 +332,82 @@ async function renderUsersList(status = 1) {
   await screen.findByText('long-user-name-for-table-layout')
   return get
 }
+
+it('shows the managed user daily limit in a compact row and uses the list response without per-user reads', async () => {
+  const get = await renderUsersList(1, dailyQuota)
+  const row = screen.getByRole('row', {
+    name: /long-user-name-for-table-layout/,
+  })
+  expect(row).toHaveClass('h-16!')
+  expect(
+    within(row).getByRole('progressbar', { name: 'Daily limit usage' })
+  ).toHaveAttribute('aria-valuenow', '50')
+  expect(get.mock.calls.some(([url]) => url === '/api/user/2')).toBe(false)
+  act(() =>
+    useSystemConfigStore.getState().setConfig({
+      currency: {
+        ...DEFAULT_CURRENCY_CONFIG,
+        quotaDisplayType: 'CNY',
+        usdExchangeRate: 7,
+      },
+    })
+  )
+  await userEvent.click(
+    within(row).getByRole('button', {
+      name: 'Used today ¥7 / Daily limit ¥14',
+    })
+  )
+  const details = await screen.findByRole('dialog', {
+    name: 'Daily billing usage',
+  })
+  expect(within(details).getByText('¥5.6')).toBeVisible()
+  expect(details).toHaveTextContent('Reserved for in-flight requests: ¥1.4')
+  expect(details).toHaveTextContent('Resets daily at 00:00 (UTC+8)')
+})
+
+it.each([
+  [800000, 80, 'bg-warning'],
+  [1100000, 100, 'bg-destructive'],
+] as const)(
+  'shows %s used without hiding amounts above the limit',
+  async (used, progress, color) => {
+    await renderUsersList(1, { ...dailyQuota, used })
+    const bar = screen.getByRole('progressbar', { name: 'Daily limit usage' })
+    expect(bar).toHaveAttribute('aria-valuenow', String(progress))
+    expect(bar.className).toContain(color)
+    if (used > dailyQuota.limit) {
+      expect(
+        screen.getByRole('button', { name: 'Used today $2.2 / Daily limit $2' })
+      ).toBeVisible()
+    }
+  }
+)
+
+it('shows unlimited usage without a misleading percentage', async () => {
+  await renderUsersList(1, { ...dailyQuota, limit: 0, remaining: null })
+  expect(
+    screen.getByRole('button', {
+      name: 'Used today $1 / Daily limit Unlimited',
+    })
+  ).toBeVisible()
+  expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+})
+
+it.each([null, { ...dailyQuota, ready: false }])(
+  'keeps unavailable daily usage distinct from zero and retries the batch read',
+  async (daily) => {
+    const get = await renderUsersList(1, daily)
+    expect(screen.getByText('Unavailable')).toBeVisible()
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    const before = get.mock.calls.filter(([url]) => url === '/api/user/').length
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() =>
+      expect(
+        get.mock.calls.filter(([url]) => url === '/api/user/').length
+      ).toBeGreaterThan(before)
+    )
+  }
+)
 
 it('keeps server balance sorting while removing the invitation column and its view option', async () => {
   const get = await renderUsersList()

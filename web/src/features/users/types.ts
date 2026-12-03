@@ -54,6 +54,17 @@ export const userGroupAccessSchema = z.object({
 })
 export type UserGroupAccess = z.infer<typeof userGroupAccessSchema>
 
+const userDailyQuotaSchema = z.object({
+  day: z.number(),
+  reset_at: z.number(),
+  limit: z.number(),
+  used: z.number(),
+  reserved: z.number(),
+  remaining: z.number().nullable(),
+  ready: z.boolean(),
+  synced_at: z.number().optional(),
+})
+
 export const userSchema = z.object({
   id: z.number(),
   username: z.string(),
@@ -67,6 +78,7 @@ export const userSchema = z.object({
   quota: z.number(),
   used_quota: z.number(),
   daily_quota_limit: z.number().optional(),
+  daily_quota: userDailyQuotaSchema.nullable().optional(),
   subscriptions: z.array(userSubscriptionSummarySchema).optional(),
   request_count: z.number(),
   group: z.string(),

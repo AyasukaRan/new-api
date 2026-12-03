@@ -20,6 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -390,12 +391,98 @@ func TestPrometheusExportUsesLiveEventsAndIsolatedCredentials(t *testing.T) {
 	// Cardinality overflow still counts traffic without retaining attacker names.
 	for i := range 129 {
 		p.recordUsage(fmt.Sprintf("extra-%d", i), 3, 1, 0)
+		p.recordRequestTokens(&relaycommon.RelayInfo{
+			OriginModelName:       fmt.Sprintf("extra-%d", i),
+			ChannelMeta:           &relaycommon.ChannelMeta{ChannelId: 3},
+			PerformanceTokenUsage: relaycommon.PerformanceTokenUsage{Input: 1, Recorded: true},
+		})
 	}
 	assert.Greater(t, metricValue(p.tokens.WithLabelValues("other", "other", "input")), 0.0)
-	t.Setenv("METRICS_TOKEN", "")
 	response := httptest.NewRecorder()
+	p.handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/internal/metrics", nil))
+	assert.Contains(t, response.Body.String(), `new_api_request_tokens_count{channel="other",kind="input",model="other"}`)
+	t.Setenv("METRICS_TOKEN", "")
+	response = httptest.NewRecorder()
 	ServePrometheus(response, httptest.NewRequest(http.MethodGet, "/internal/metrics", nil))
 	assert.Equal(t, http.StatusNotFound, response.Code)
+}
+
+func TestPrometheusRequestTokenDistributions(t *testing.T) {
+	old := exportedMetrics
+	exportedMetrics = newPrometheusMetrics("test-only-token-distribution-secret")
+	t.Cleanup(func() { exportedMetrics = old; hotBuckets.Clear() })
+	for _, tc := range []struct {
+		name                                                      string
+		input, output, read, write, write5m, write1h              int
+		exclusive, missing, empty, channelTest, failed, estimated bool
+		wantInput, wantWrite                                      float64
+	}{
+		{name: "inclusive", input: 1000, output: 50, read: 800, write: 100, write5m: 60, write1h: 40, wantInput: 1000, wantWrite: 100},
+		{name: "exclusive", input: 100, output: 50, read: 800, write: 100, write5m: 60, write1h: 40, exclusive: true, wantInput: 1000, wantWrite: 100},
+		{name: "write durations are parts, not extra tokens", input: 100, read: 800, write: 80, write5m: 40, write1h: 60, exclusive: true, wantInput: 1000, wantWrite: 100},
+		{name: "zero output and cache", input: 80, wantInput: 80},
+		{name: "zero input", output: 15},
+		{name: "empty usage object", empty: true},
+		{name: "negative usage is not a negative observation", input: -1, output: -2, read: -3, write: -4},
+		{name: "missing usage", missing: true, failed: true},
+		{name: "channel tests excluded", input: 1000, output: 50, channelTest: true},
+		{name: "recorded usage survives final error", input: 1000, output: 50, read: 800, failed: true, wantInput: 1000},
+		{name: "estimated usage excluded", input: 1000, output: 50, estimated: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			info := &relaycommon.RelayInfo{OriginModelName: tc.name, StartTime: time.Now(), IsChannelTest: tc.channelTest}
+			// Accounting counters and repeated snapshots are not completed requests.
+			RecordChannelUsage(info, 9999, 99, 0)
+			RecordCacheUsage(info, 9000, 0, 0, 0, 0, false)
+			RecordRequestUsage(info, &dto.Usage{PromptTokens: 9999, CompletionTokens: 99}, false)
+			var usage *dto.Usage
+			if !tc.missing {
+				usage = &dto.Usage{
+					PromptTokens: tc.input, CompletionTokens: tc.output,
+					PromptTokensDetails:         dto.InputTokenDetails{CachedTokens: tc.read, CachedCreationTokens: tc.write},
+					ClaudeCacheCreation5mTokens: tc.write5m, ClaudeCacheCreation1hTokens: tc.write1h,
+				}
+				if tc.estimated {
+					usage.BillingUsage = &dto.BillingUsage{Estimated: true}
+				}
+			}
+			RecordRequestUsage(info, usage, tc.exclusive)
+			families, err := exportedMetrics.registry.Gather()
+			require.NoError(t, err)
+			for _, family := range families {
+				if family.GetName() == "new_api_request_tokens" {
+					for _, metric := range family.Metric {
+						for _, label := range metric.Label {
+							assert.False(t, label.GetName() == "model" && label.GetValue() == tc.name, "settlement alone must not observe a completed request")
+						}
+					}
+				}
+			}
+			var apiErr *types.NewAPIError
+			if tc.failed {
+				apiErr = types.InitOpenAIError("upstream failed", http.StatusBadGateway)
+			}
+			RecordRelayResult(t.Context(), info, apiErr)
+			response := httptest.NewRecorder()
+			exportedMetrics.handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/internal/metrics", nil))
+			if tc.missing || tc.empty || tc.estimated || tc.channelTest {
+				assert.NotContains(t, response.Body.String(), `new_api_request_tokens_count{channel="0",kind="input",model="`+tc.name+`"}`)
+				return
+			}
+			for kind, want := range map[string]float64{"input": tc.wantInput, "output": float64(max(0, tc.output)), "cache_read": float64(max(0, tc.read)), "cache_write": tc.wantWrite} {
+				metric, err := exportedMetrics.requestTokens.GetMetricWithLabelValues(tc.name, "0", kind)
+				require.NoError(t, err)
+				var sample promdto.Metric
+				require.NoError(t, metric.(prometheus.Metric).Write(&sample))
+				require.NotNil(t, sample.Histogram)
+				assert.EqualValues(t, 1, sample.Histogram.GetSampleCount())
+				assert.Equal(t, want, sample.Histogram.GetSampleSum())
+				if want == 0 {
+					assert.EqualValues(t, 1, sample.Histogram.Bucket[0].GetCumulativeCount(), "zero samples need a zero bucket so quantiles remain zero")
+				}
+			}
+		})
+	}
 }
 
 func TestClassifyRelayOutcome(t *testing.T) {

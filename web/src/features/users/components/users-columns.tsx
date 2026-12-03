@@ -46,12 +46,13 @@ import {
 import { getAdminNickname } from '../lib/admin-nickname'
 import type { User } from '../types'
 import { DataTableRowActions } from './data-table-row-actions'
+import { UserDailyQuota } from './user-daily-quota'
 import { UserQuotaCell } from './user-quota-cell'
 import { useUsers } from './users-provider'
 
 export function useUsersColumns(): ColumnDef<User>[] {
   const { t } = useTranslation()
-  const { setOpen, setCurrentRow } = useUsers()
+  const { setOpen, setCurrentRow, triggerRefresh } = useUsers()
   const currencyConfig = useSystemConfigStore((state) => state.config.currency)
   const { meta: currency } = getCurrencyDisplay()
   const quotaUnit = currency.kind === 'tokens' ? t('Tokens') : currency.symbol
@@ -232,6 +233,20 @@ export function useUsersColumns(): ColumnDef<User>[] {
         meta: { mobileOrder: 40 },
       },
       {
+        accessorKey: 'daily_quota',
+        header: t('Daily limit'),
+        cell: ({ row }) => (
+          <UserDailyQuota
+            daily={row.original.daily_quota}
+            onRetry={triggerRefresh}
+          />
+        ),
+        enableSorting: false,
+        size: 190,
+        minSize: 170,
+        meta: { mobileOrder: 45 },
+      },
+      {
         accessorKey: 'group',
         header: t('User Group'),
         cell: ({ row }) => {
@@ -339,6 +354,6 @@ export function useUsersColumns(): ColumnDef<User>[] {
     ],
     // Currency changes can keep the same symbol while updating quota values.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [t, quotaUnit, currencyConfig, setCurrentRow, setOpen]
+    [t, quotaUnit, currencyConfig, setCurrentRow, setOpen, triggerRefresh]
   )
 }
