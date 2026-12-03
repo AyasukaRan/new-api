@@ -27,6 +27,7 @@ import (
 	"github.com/MoeForge/moego/regexp"
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/oauth"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -1119,7 +1120,7 @@ func TestSatelliteSyncCompressedQueues(t *testing.T) {
 
 func TestDailyQuotaManagementAndSignedAdmission(t *testing.T) {
 	user, identity := setupSecurityEnrollmentTest(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.UserDailyQuota{}, &model.DailyQuotaNodeUsage{}, &model.DailyQuotaRequest{}, &model.DailyQuotaOutbox{}, &model.DailyQuotaHistoryState{}, &model.SatelliteSyncNonce{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.SystemTask{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.UserDailyQuota{}, &model.DailyQuotaNodeUsage{}, &model.DailyQuotaRequest{}, &model.DailyQuotaOutbox{}, &model.DailyQuotaHistoryState{}, &model.SatelliteSyncNonce{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.SystemTask{}, &model.UserSubscription{}, &model.SubscriptionPlan{}))
 	require.NoError(t, authz.Init(model.DB))
 	t.Setenv("SATELLITE_ROLE", "primary")
 	secret := strings.Repeat("daily-security-", 4)
@@ -1260,6 +1261,78 @@ func TestDailyQuotaManagementAndSignedAdmission(t *testing.T) {
 			assert.Zero(t, *usage.Remaining, "available daily allowance excludes in-flight reservations")
 		}
 	}
+	t.Run("administrator reads daily usage without exposing other accounts to self", func(t *testing.T) {
+		operator := model.User{Username: "daily-quota-admin", AffCode: "daily-quota-admin", Role: common.RoleRootUser, Status: common.UserStatusEnabled, AuthVersion: 1, Group: "default"}
+		require.NoError(t, model.DB.Create(&operator).Error)
+		require.NoError(t, model.PublishUserAuthCache(operator.Id))
+		adminSession, err := service.CreateLoginSession(operator.Id, "password", "127.0.0.1", "daily-admin-test")
+		require.NoError(t, err)
+		userSession, err := service.CreateLoginSession(user.Id, "password", "127.0.0.1", "daily-user-test")
+		require.NoError(t, err)
+		routes := gin.New()
+		routes.GET("/api/user/", middleware.AdminAuth(), GetAllUsers)
+		routes.GET("/api/user/search", middleware.AdminAuth(), SearchUsers)
+		routes.GET("/api/user/:id", middleware.AdminAuth(), GetUser)
+		type item struct {
+			ID         int                        `json:"id"`
+			DailyQuota *model.UserDailyQuotaUsage `json:"daily_quota"`
+		}
+		paths := []string{"/api/user/?page_size=1&sort_by=id&sort_order=asc", "/api/user/search?keyword=" + user.Username, fmt.Sprintf("/api/user/%d", user.Id)}
+		for _, path := range paths {
+			for _, auth := range []struct {
+				token  string
+				status int
+			}{{"", http.StatusUnauthorized}, {userSession.AccessToken, http.StatusForbidden}, {adminSession.AccessToken, http.StatusOK}} {
+				request := httptest.NewRequest(http.MethodGet, path, nil)
+				if auth.token != "" {
+					request.Header.Set("Authorization", "Bearer "+auth.token)
+				}
+				response := httptest.NewRecorder()
+				routes.ServeHTTP(response, request)
+				require.Equal(t, auth.status, response.Code, response.Body.String())
+				if auth.status != http.StatusOK {
+					assert.NotContains(t, response.Body.String(), `"daily_quota"`)
+					continue
+				}
+				var result struct {
+					Success bool `json:"success"`
+					Data    struct {
+						ID         int                        `json:"id"`
+						DailyQuota *model.UserDailyQuotaUsage `json:"daily_quota"`
+						Items      []item                     `json:"items"`
+					} `json:"data"`
+				}
+				require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+				require.True(t, result.Success, response.Body.String())
+				value := item{ID: result.Data.ID, DailyQuota: result.Data.DailyQuota}
+				if result.Data.Items != nil {
+					require.Len(t, result.Data.Items, 1, "the usage response retains pagination and search scope")
+					value = result.Data.Items[0]
+				}
+				assert.Equal(t, user.Id, value.ID)
+				require.NotNil(t, value.DailyQuota)
+				assert.EqualValues(t, 40, value.DailyQuota.Used)
+				assert.EqualValues(t, 60, value.DailyQuota.Reserved)
+				assert.Zero(t, value.DailyQuota.Limit)
+				assert.Nil(t, value.DailyQuota.Remaining)
+			}
+		}
+		require.NoError(t, model.DB.Callback().Query().Before("gorm:query").Register("test:admin_daily_usage_unavailable", func(tx *gorm.DB) {
+			if tx.Statement.Schema != nil && tx.Statement.Schema.Name == "UserDailyQuota" {
+				tx.AddError(errors.New("daily usage unavailable"))
+			}
+		}))
+		t.Cleanup(func() { require.NoError(t, model.DB.Callback().Query().Remove("test:admin_daily_usage_unavailable")) })
+		for _, path := range paths {
+			request := httptest.NewRequest(http.MethodGet, path, nil)
+			request.Header.Set("Authorization", "Bearer "+adminSession.AccessToken)
+			response := httptest.NewRecorder()
+			routes.ServeHTTP(response, request)
+			assert.Equal(t, http.StatusOK, response.Code)
+			assert.Contains(t, response.Body.String(), `"success":true`)
+			assert.Contains(t, response.Body.String(), `"daily_quota":null`, "unavailable usage never becomes a zero-filled progress bar")
+		}
+	})
 	require.True(t, update(admin, `,"daily_quota_limit":100`))
 	require.NoError(t, model.DB.First(&stored, user.Id).Error)
 	require.NoError(t, model.MarkDailyQuotaHistoryReady(t.Context(), "primary", day, stored.DailyQuotaRevision))

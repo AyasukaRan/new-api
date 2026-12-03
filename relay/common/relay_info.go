@@ -83,6 +83,12 @@ type TokenCountMeta struct {
 	estimatePromptTokens int
 }
 
+// PerformanceTokenUsage is the final attempt's reported usage, never a billing input.
+type PerformanceTokenUsage struct {
+	Input, Output, CacheRead, CacheWrite int64
+	Recorded                             bool
+}
+
 // RequestProgress is an ephemeral display observation. Relay writers only update
 // atomic counters; the existing live-log ticker formats and publishes snapshots.
 // None of these values participate in billing or retain response content.
@@ -363,6 +369,7 @@ type RelayInfo struct {
 	// the request boundary, independently of billing success or failure.
 	PerformanceOutputTokens      int64
 	PerformanceBusinessRejection bool
+	PerformanceTokenUsage        PerformanceTokenUsage
 
 	// convOptions caches the converter settings snapshot (see ConvOptions).
 	convOptions *convmeta.Options

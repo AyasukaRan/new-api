@@ -51,6 +51,7 @@ func RecordRelayResult(ctx context.Context, info *relaycommon.RelayInfo, apiErr 
 	outcome := ClassifyRelayOutcome(ctx, info, apiErr)
 	if exportedMetrics != nil && info != nil && !info.IsChannelTest {
 		exportedMetrics.recordResult(RelaySample(info, outcome == OutcomeSuccess, info.PerformanceOutputTokens), outcome)
+		exportedMetrics.recordRequestTokens(info)
 	}
 	if outcome == OutcomeIgnored {
 		return

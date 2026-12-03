@@ -2477,6 +2477,786 @@
         "graphMode": "none",
         "justifyMode": "auto"
       }
+    },
+    {
+      "id": 28,
+      "type": "stat",
+      "title": "输入 Token · 区间分布",
+      "description": "完整所选区间的平均、P95、P99；无样本留空。仅统计每次请求的上游归一化 usage；输入含缓存，缓存字段缺省按归一化 usage 的 0 计。缺失整个 usage、已标记本地估算、图片旧计费合成 1 不计，不含 Realtime 会话和异步任务。P95/P99 为合并桶估算。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "new-api-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 80,
+        "w": 12,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "new-api-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum(increase(new_api_request_tokens_sum{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"input\"}[$__range])) / (sum(increase(new_api_request_tokens_count{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"input\"}[$__range])) > 0)",
+          "legendFormat": "平均",
+          "range": false,
+          "instant": true,
+          "refId": "A",
+          "interval": "5s"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "new-api-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.95, sum by (le)(increase(new_api_request_tokens_bucket{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"input\"}[$__range]))) and on () (sum(increase(new_api_request_tokens_count{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"input\"}[$__range])) > 0)",
+          "legendFormat": "P95",
+          "range": false,
+          "instant": true,
+          "refId": "B",
+          "interval": "5s"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "new-api-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.99, sum by (le)(increase(new_api_request_tokens_bucket{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"input\"}[$__range]))) and on () (sum(increase(new_api_request_tokens_count{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"input\"}[$__range])) > 0)",
+          "legendFormat": "P99",
+          "range": false,
+          "instant": true,
+          "refId": "C",
+          "interval": "5s"
+        }
+      ],
+      "maxDataPoints": 800,
+      "interval": "$resolution",
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "horizontal",
+        "textMode": "value_and_name",
+        "wideLayout": true,
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 29,
+      "type": "timeseries",
+      "title": "输入 Token · 请求分布",
+      "description": "滚动窗口的平均、P95、P99；无样本留空，完整区间见上方。仅统计每次请求的上游归一化 usage；输入含缓存，缓存字段缺省按归一化 usage 的 0 计。缺失整个 usage、已标记本地估算、图片旧计费合成 1 不计，不含 Realtime 会话和异步任务。P95/P99 为合并桶估算。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "new-api-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 84,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "decimals": 1,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": false,
+            "insertNulls": false,
+            "axisPlacement": "auto",
+            "axisLabel": "Token / 请求",
+            "axisBorderShow": false,
+            "axisColorMode": "text",
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "hideFrom": {
+              "tooltip": false,
+              "viz": false,
+              "legend": false
+            }
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "new-api-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum(rate(new_api_request_tokens_sum{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"input\"}[$__rate_interval])) / (sum(rate(new_api_request_tokens_count{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"input\"}[$__rate_interval])) > 0)",
+          "legendFormat": "平均",
+          "range": true,
+          "instant": false,
+          "refId": "A",
+          "interval": "5s"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "new-api-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.95, sum by (le)(rate(new_api_request_tokens_bucket{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"input\"}[$__rate_interval]))) and on () (sum(rate(new_api_request_tokens_count{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"input\"}[$__rate_interval])) > 0)",
+          "legendFormat": "P95",
+          "range": true,
+          "instant": false,
+          "refId": "B",
+          "interval": "5s"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "new-api-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.99, sum by (le)(rate(new_api_request_tokens_bucket{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"input\"}[$__rate_interval]))) and on () (sum(rate(new_api_request_tokens_count{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"input\"}[$__rate_interval])) > 0)",
+          "legendFormat": "P99",
+          "range": true,
+          "instant": false,
+          "refId": "C",
+          "interval": "5s"
+        }
+      ],
+      "maxDataPoints": 800,
+      "interval": "$resolution",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 30,
+      "type": "stat",
+      "title": "输出 Token · 区间分布",
+      "description": "完整所选区间的平均、P95、P99；无样本留空。仅统计每次请求的上游归一化 usage；输入含缓存，缓存字段缺省按归一化 usage 的 0 计。缺失整个 usage、已标记本地估算、图片旧计费合成 1 不计，不含 Realtime 会话和异步任务。P95/P99 为合并桶估算。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "new-api-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 80,
+        "w": 12,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "new-api-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum(increase(new_api_request_tokens_sum{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"output\"}[$__range])) / (sum(increase(new_api_request_tokens_count{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"output\"}[$__range])) > 0)",
+          "legendFormat": "平均",
+          "range": false,
+          "instant": true,
+          "refId": "A",
+          "interval": "5s"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "new-api-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.95, sum by (le)(increase(new_api_request_tokens_bucket{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"output\"}[$__range]))) and on () (sum(increase(new_api_request_tokens_count{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"output\"}[$__range])) > 0)",
+          "legendFormat": "P95",
+          "range": false,
+          "instant": true,
+          "refId": "B",
+          "interval": "5s"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "new-api-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.99, sum by (le)(increase(new_api_request_tokens_bucket{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"output\"}[$__range]))) and on () (sum(increase(new_api_request_tokens_count{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"output\"}[$__range])) > 0)",
+          "legendFormat": "P99",
+          "range": false,
+          "instant": true,
+          "refId": "C",
+          "interval": "5s"
+        }
+      ],
+      "maxDataPoints": 800,
+      "interval": "$resolution",
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "horizontal",
+        "textMode": "value_and_name",
+        "wideLayout": true,
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 31,
+      "type": "timeseries",
+      "title": "输出 Token · 请求分布",
+      "description": "滚动窗口的平均、P95、P99；无样本留空，完整区间见上方。仅统计每次请求的上游归一化 usage；输入含缓存，缓存字段缺省按归一化 usage 的 0 计。缺失整个 usage、已标记本地估算、图片旧计费合成 1 不计，不含 Realtime 会话和异步任务。P95/P99 为合并桶估算。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "new-api-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 84,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "decimals": 1,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": false,
+            "insertNulls": false,
+            "axisPlacement": "auto",
+            "axisLabel": "Token / 请求",
+            "axisBorderShow": false,
+            "axisColorMode": "text",
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "hideFrom": {
+              "tooltip": false,
+              "viz": false,
+              "legend": false
+            }
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "new-api-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum(rate(new_api_request_tokens_sum{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"output\"}[$__rate_interval])) / (sum(rate(new_api_request_tokens_count{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"output\"}[$__rate_interval])) > 0)",
+          "legendFormat": "平均",
+          "range": true,
+          "instant": false,
+          "refId": "A",
+          "interval": "5s"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "new-api-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.95, sum by (le)(rate(new_api_request_tokens_bucket{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"output\"}[$__rate_interval]))) and on () (sum(rate(new_api_request_tokens_count{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"output\"}[$__rate_interval])) > 0)",
+          "legendFormat": "P95",
+          "range": true,
+          "instant": false,
+          "refId": "B",
+          "interval": "5s"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "new-api-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.99, sum by (le)(rate(new_api_request_tokens_bucket{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"output\"}[$__rate_interval]))) and on () (sum(rate(new_api_request_tokens_count{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"output\"}[$__rate_interval])) > 0)",
+          "legendFormat": "P99",
+          "range": true,
+          "instant": false,
+          "refId": "C",
+          "interval": "5s"
+        }
+      ],
+      "maxDataPoints": 800,
+      "interval": "$resolution",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 32,
+      "type": "stat",
+      "title": "缓存读取 Token · 区间分布",
+      "description": "完整所选区间的平均、P95、P99；无样本留空。仅统计每次请求的上游归一化 usage；输入含缓存，缓存字段缺省按归一化 usage 的 0 计。缺失整个 usage、已标记本地估算、图片旧计费合成 1 不计，不含 Realtime 会话和异步任务。P95/P99 为合并桶估算。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "new-api-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 92,
+        "w": 12,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "new-api-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum(increase(new_api_request_tokens_sum{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"cache_read\"}[$__range])) / (sum(increase(new_api_request_tokens_count{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"cache_read\"}[$__range])) > 0)",
+          "legendFormat": "平均",
+          "range": false,
+          "instant": true,
+          "refId": "A",
+          "interval": "5s"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "new-api-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.95, sum by (le)(increase(new_api_request_tokens_bucket{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"cache_read\"}[$__range]))) and on () (sum(increase(new_api_request_tokens_count{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"cache_read\"}[$__range])) > 0)",
+          "legendFormat": "P95",
+          "range": false,
+          "instant": true,
+          "refId": "B",
+          "interval": "5s"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "new-api-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.99, sum by (le)(increase(new_api_request_tokens_bucket{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"cache_read\"}[$__range]))) and on () (sum(increase(new_api_request_tokens_count{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"cache_read\"}[$__range])) > 0)",
+          "legendFormat": "P99",
+          "range": false,
+          "instant": true,
+          "refId": "C",
+          "interval": "5s"
+        }
+      ],
+      "maxDataPoints": 800,
+      "interval": "$resolution",
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "horizontal",
+        "textMode": "value_and_name",
+        "wideLayout": true,
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 33,
+      "type": "timeseries",
+      "title": "缓存读取 Token · 请求分布",
+      "description": "滚动窗口的平均、P95、P99；无样本留空，完整区间见上方。仅统计每次请求的上游归一化 usage；输入含缓存，缓存字段缺省按归一化 usage 的 0 计。缺失整个 usage、已标记本地估算、图片旧计费合成 1 不计，不含 Realtime 会话和异步任务。P95/P99 为合并桶估算。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "new-api-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 96,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "decimals": 1,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": false,
+            "insertNulls": false,
+            "axisPlacement": "auto",
+            "axisLabel": "Token / 请求",
+            "axisBorderShow": false,
+            "axisColorMode": "text",
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "hideFrom": {
+              "tooltip": false,
+              "viz": false,
+              "legend": false
+            }
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "new-api-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum(rate(new_api_request_tokens_sum{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"cache_read\"}[$__rate_interval])) / (sum(rate(new_api_request_tokens_count{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"cache_read\"}[$__rate_interval])) > 0)",
+          "legendFormat": "平均",
+          "range": true,
+          "instant": false,
+          "refId": "A",
+          "interval": "5s"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "new-api-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.95, sum by (le)(rate(new_api_request_tokens_bucket{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"cache_read\"}[$__rate_interval]))) and on () (sum(rate(new_api_request_tokens_count{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"cache_read\"}[$__rate_interval])) > 0)",
+          "legendFormat": "P95",
+          "range": true,
+          "instant": false,
+          "refId": "B",
+          "interval": "5s"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "new-api-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.99, sum by (le)(rate(new_api_request_tokens_bucket{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"cache_read\"}[$__rate_interval]))) and on () (sum(rate(new_api_request_tokens_count{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"cache_read\"}[$__rate_interval])) > 0)",
+          "legendFormat": "P99",
+          "range": true,
+          "instant": false,
+          "refId": "C",
+          "interval": "5s"
+        }
+      ],
+      "maxDataPoints": 800,
+      "interval": "$resolution",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 34,
+      "type": "stat",
+      "title": "缓存写入 Token · 区间分布",
+      "description": "完整所选区间的平均、P95、P99；无样本留空。仅统计每次请求的上游归一化 usage；输入含缓存，缓存字段缺省按归一化 usage 的 0 计。缺失整个 usage、已标记本地估算、图片旧计费合成 1 不计，不含 Realtime 会话和异步任务。P95/P99 为合并桶估算。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "new-api-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 92,
+        "w": 12,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "new-api-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum(increase(new_api_request_tokens_sum{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"cache_write\"}[$__range])) / (sum(increase(new_api_request_tokens_count{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"cache_write\"}[$__range])) > 0)",
+          "legendFormat": "平均",
+          "range": false,
+          "instant": true,
+          "refId": "A",
+          "interval": "5s"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "new-api-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.95, sum by (le)(increase(new_api_request_tokens_bucket{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"cache_write\"}[$__range]))) and on () (sum(increase(new_api_request_tokens_count{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"cache_write\"}[$__range])) > 0)",
+          "legendFormat": "P95",
+          "range": false,
+          "instant": true,
+          "refId": "B",
+          "interval": "5s"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "new-api-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.99, sum by (le)(increase(new_api_request_tokens_bucket{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"cache_write\"}[$__range]))) and on () (sum(increase(new_api_request_tokens_count{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"cache_write\"}[$__range])) > 0)",
+          "legendFormat": "P99",
+          "range": false,
+          "instant": true,
+          "refId": "C",
+          "interval": "5s"
+        }
+      ],
+      "maxDataPoints": 800,
+      "interval": "$resolution",
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "horizontal",
+        "textMode": "value_and_name",
+        "wideLayout": true,
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 35,
+      "type": "timeseries",
+      "title": "缓存写入 Token · 请求分布",
+      "description": "滚动窗口的平均、P95、P99；无样本留空，完整区间见上方。仅统计每次请求的上游归一化 usage；输入含缓存，缓存字段缺省按归一化 usage 的 0 计。缺失整个 usage、已标记本地估算、图片旧计费合成 1 不计，不含 Realtime 会话和异步任务。P95/P99 为合并桶估算。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "new-api-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 96,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "—",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "decimals": 1,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": false,
+            "insertNulls": false,
+            "axisPlacement": "auto",
+            "axisLabel": "Token / 请求",
+            "axisBorderShow": false,
+            "axisColorMode": "text",
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "hideFrom": {
+              "tooltip": false,
+              "viz": false,
+              "legend": false
+            }
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "new-api-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum(rate(new_api_request_tokens_sum{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"cache_write\"}[$__rate_interval])) / (sum(rate(new_api_request_tokens_count{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"cache_write\"}[$__rate_interval])) > 0)",
+          "legendFormat": "平均",
+          "range": true,
+          "instant": false,
+          "refId": "A",
+          "interval": "5s"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "new-api-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.95, sum by (le)(rate(new_api_request_tokens_bucket{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"cache_write\"}[$__rate_interval]))) and on () (sum(rate(new_api_request_tokens_count{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"cache_write\"}[$__rate_interval])) > 0)",
+          "legendFormat": "P95",
+          "range": true,
+          "instant": false,
+          "refId": "B",
+          "interval": "5s"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "new-api-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.99, sum by (le)(rate(new_api_request_tokens_bucket{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"cache_write\"}[$__rate_interval]))) and on () (sum(rate(new_api_request_tokens_count{node=~\"${node:regex}\",slot=~\"main|bridge|blue|green\",model=~\"${model:regex}\",channel=~\"${channel:regex}\",kind=\"cache_write\"}[$__rate_interval])) > 0)",
+          "legendFormat": "P99",
+          "range": true,
+          "instant": false,
+          "refId": "C",
+          "interval": "5s"
+        }
+      ],
+      "maxDataPoints": 800,
+      "interval": "$resolution",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
     }
   ]
 }

@@ -768,6 +768,75 @@ func TestUserDailyQuotaDatabaseMatrix(t *testing.T) {
 				require.NoError(t, db.Model(&model.DailyQuotaRequest{}).Where("request_id = ?", "old-done").Count(&count).Error)
 				assert.Zero(t, count)
 			})
+			t.Run("administrator page reads current day without per-user queries", func(t *testing.T) {
+				t.Setenv("SATELLITE_ROLE", "primary")
+				t.Setenv("SATELLITE_SYNC_NODES", `{"daily-us2":"test"}`)
+				page := []*model.User{
+					{Username: "daily-page-limited", AffCode: "daily-page-limited", DailyQuotaLimit: 100, DailyQuotaRevision: 7},
+					{Username: "daily-page-unlimited", AffCode: "daily-page-unlimited", DailyQuotaRevision: 7},
+					{Username: "daily-page-over", AffCode: "daily-page-over", DailyQuotaLimit: 10, DailyQuotaRevision: 8},
+				}
+				for _, user := range page {
+					require.NoError(t, db.Create(user).Error)
+				}
+				rows := []model.UserDailyQuota{
+					{UserID: page[0].Id, Day: day, Used: 20, ExternalUsed: 5, Reserved: 2, ExternalReserved: 3, SyncedAt: now},
+					{UserID: page[1].Id, Day: day, Used: 9},
+					{UserID: page[2].Id, Day: day, Used: 12},
+					{UserID: page[0].Id, Day: day - 86400, Used: 999},
+				}
+				require.NoError(t, db.Create(&rows).Error)
+				for _, node := range []string{"primary", "daily-us2"} {
+					require.NoError(t, db.Save(&model.DailyQuotaHistoryState{NodeID: node, ReadyDay: day, ConfigVersion: 7}).Error)
+				}
+				queries := 0
+				require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:daily_page_queries", func(tx *gorm.DB) { queries++ }))
+				t.Cleanup(func() { require.NoError(t, db.Callback().Query().Remove("test:daily_page_queries")) })
+				_, err := model.GetUsersDailyQuotaUsage(ctx, page[:1], now)
+				require.NoError(t, err)
+				oneUserQueries := queries
+				queries = 0
+				usages, err := model.GetUsersDailyQuotaUsage(ctx, page, now)
+				require.NoError(t, err)
+				assert.LessOrEqual(t, queries, oneUserQueries, "a larger page must not add per-user database reads")
+				require.Len(t, usages, len(page))
+				assert.NotContains(t, usages, original.Id)
+				limited := usages[page[0].Id]
+				assert.Equal(t, day, limited.Day)
+				assert.Equal(t, day+86400, limited.ResetAt)
+				assert.EqualValues(t, 25, limited.Used)
+				assert.EqualValues(t, 5, limited.Reserved)
+				require.NotNil(t, limited.Remaining)
+				assert.EqualValues(t, 70, *limited.Remaining)
+				assert.True(t, limited.Ready)
+				assert.Equal(t, now, limited.SyncedAt)
+				assert.Zero(t, usages[page[1].Id].Limit)
+				assert.Nil(t, usages[page[1].Id].Remaining)
+				assert.EqualValues(t, 9, usages[page[1].Id].Used)
+				over := usages[page[2].Id]
+				require.NotNil(t, over.Remaining)
+				assert.Zero(t, *over.Remaining)
+				assert.False(t, over.Ready, "a newer limit revision retains the peer-readiness boundary")
+				self, err := model.GetUserDailyQuotaUsage(ctx, page[0].Id, now)
+				require.NoError(t, err)
+				assert.Equal(t, limited, self, "admin and self use the same accounting projection")
+				require.NoError(t, db.Model(&model.DailyQuotaHistoryState{}).Where("node_id = ?", "daily-us2").Update("ready_day", day-86400).Error)
+				usages, err = model.GetUsersDailyQuotaUsage(ctx, page[:1], now)
+				require.NoError(t, err)
+				assert.False(t, usages[page[0].Id].Ready)
+				require.NoError(t, model.MarkDailyQuotaProjectionReady(ctx))
+				usages, err = model.GetUsersDailyQuotaUsage(ctx, page, day+86400)
+				require.NoError(t, err)
+				assert.Zero(t, usages[page[0].Id].Used, "Beijing midnight reads the next day's ledger")
+				assert.Zero(t, usages[page[0].Id].Reserved)
+				assert.EqualValues(t, 100, *usages[page[0].Id].Remaining)
+				assert.True(t, usages[page[2].Id].Ready, "completed local projection preserves the existing display-readiness rule")
+				cancelled, cancel := context.WithCancel(ctx)
+				cancel()
+				unavailable, err := model.GetUsersDailyQuotaUsage(cancelled, page, now)
+				require.Error(t, err)
+				assert.Empty(t, unavailable, "an unavailable ledger must not become zero usage")
+			})
 			require.NoError(t, db.Migrator().DropTable(tables...))
 		})
 	}

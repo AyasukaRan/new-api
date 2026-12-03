@@ -400,34 +400,82 @@ type UserDailyQuotaUsage struct {
 }
 
 func GetUserDailyQuotaUsage(ctx context.Context, userID int, now int64) (UserDailyQuotaUsage, error) {
-	usage := UserDailyQuotaUsage{Day: DailyQuotaDay(now)}
-	usage.ResetAt = usage.Day + 86400
+	var usage UserDailyQuotaUsage
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var user User
 		if err := tx.Select("id", "daily_quota_limit", "daily_quota_revision").First(&user, userID).Error; err != nil {
 			return err
 		}
-		var row UserDailyQuota
-		if err := tx.Where("user_id = ? AND day = ?", userID, usage.Day).Find(&row).Error; err != nil {
-			return err
+		usages, err := getUsersDailyQuotaUsage(tx, []*User{&user}, now)
+		usage = usages[userID]
+		return err
+	})
+	return usage, err
+}
+
+// Users come from the already authorized page, not from a scan of the log ledger.
+func GetUsersDailyQuotaUsage(ctx context.Context, users []*User, now int64) (map[int]UserDailyQuotaUsage, error) {
+	return getUsersDailyQuotaUsage(DB.WithContext(ctx), users, now)
+}
+
+func getUsersDailyQuotaUsage(tx *gorm.DB, users []*User, now int64) (map[int]UserDailyQuotaUsage, error) {
+	usages := make(map[int]UserDailyQuotaUsage, len(users))
+	if len(users) == 0 {
+		return usages, nil
+	}
+	day := DailyQuotaDay(now)
+	ids := make([]int, 0, len(users))
+	for _, user := range users {
+		ids = append(ids, user.Id)
+	}
+	var rows []UserDailyQuota
+	if err := tx.Where("user_id IN ? AND day = ?", ids, day).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	byUser := make(map[int]UserDailyQuota, len(rows))
+	for _, row := range rows {
+		byUser[row.UserID] = row
+	}
+	node := DailyQuotaNodeID()
+	nodes := []string{node}
+	peersReady := !common.IsSatellite()
+	if peersReady {
+		var peers map[string]string
+		if value := os.Getenv("SATELLITE_SYNC_NODES"); value != "" {
+			peersReady = common.UnmarshalJsonStr(value, &peers) == nil
+			for peer := range peers {
+				nodes = append(nodes, peer)
+			}
 		}
-		var state DailyQuotaHistoryState
-		if err := tx.Where("node_id = ?", DailyQuotaNodeID()).Find(&state).Error; err != nil {
-			return err
+	}
+	var states []DailyQuotaHistoryState
+	if err := tx.Where("node_id IN ?", nodes).Find(&states).Error; err != nil {
+		return nil, err
+	}
+	projectionReady := false
+	minimumVersion := int64(math.MaxInt64)
+	peersReady = peersReady && len(states) == len(nodes)
+	for _, state := range states {
+		if state.NodeID == node {
+			projectionReady = state.ProjectionReady
 		}
-		usage.Used, usage.Reserved = row.Used+row.ExternalUsed, row.Reserved+row.ExternalReserved
-		usage.Limit, usage.SyncedAt = int64(user.DailyQuotaLimit), row.SyncedAt
-		usage.Ready = state.ProjectionReady
-		if !usage.Ready && !common.IsSatellite() {
-			usage.Ready = dailyQuotaReady(tx, usage.Day, user.DailyQuotaRevision) == nil
+		peersReady = peersReady && state.ReadyDay >= day
+		minimumVersion = min(minimumVersion, state.ConfigVersion)
+	}
+	for _, user := range users {
+		row := byUser[user.Id]
+		usage := UserDailyQuotaUsage{
+			Day: day, ResetAt: day + 86400, Limit: int64(user.DailyQuotaLimit),
+			Used: row.Used + row.ExternalUsed, Reserved: row.Reserved + row.ExternalReserved,
+			Ready: projectionReady || (peersReady && minimumVersion >= user.DailyQuotaRevision), SyncedAt: row.SyncedAt,
 		}
 		if usage.Limit > 0 {
 			remaining := max(int64(0), usage.Limit-usage.Used-usage.Reserved)
 			usage.Remaining = &remaining
 		}
-		return nil
-	})
-	return usage, err
+		usages[user.Id] = usage
+	}
+	return usages, nil
 }
 
 type DailyQuotaAnchor struct {

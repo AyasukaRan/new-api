@@ -99,6 +99,7 @@ import {
   transformUserToFormDefaults,
 } from '../lib'
 import type { User, UserGroupAccess } from '../types'
+import { UserDailyQuota } from './user-daily-quota'
 import { UserQuotaDialog } from './user-quota-dialog'
 import { useUsers } from './users-provider'
 
@@ -128,6 +129,26 @@ export function UsersMutateDrawer({
   const [loadedUserId, setLoadedUserId] = useState<number | undefined>(
     undefined
   )
+  const [loadingDailyQuota, setLoadingDailyQuota] = useState(false)
+  // The initial detail read seeds this cache. Retrying usage must not reset
+  // unsaved edits elsewhere in the form or add a second request on opening.
+  const dailyQuotaQuery = useQuery({
+    queryKey: ['users', 'daily-quota', currentUser?.id, currentRow?.id],
+    queryFn: async () => {
+      if (!currentRow) return null
+      const result = requireServerSuccess(await getUser(currentRow.id))
+      return result.data?.daily_quota ?? null
+    },
+    enabled:
+      open &&
+      isUpdate &&
+      loadedUserId === currentRow?.id &&
+      (currentUser?.role ?? 0) >= ROLE.ADMIN,
+    staleTime: 60_000,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+    gcTime: 0,
+  })
 
   // Fetch groups
   const { data: groupsData } = useQuery({
@@ -155,6 +176,7 @@ export function UsersMutateDrawer({
     let cancelled = false
     if (open && isUpdate && currentRow) {
       setLoadedUserId(undefined)
+      setLoadingDailyQuota(true)
       loadedGroupAccess.current = undefined
       // For update, fetch fresh data
       getUser(currentRow.id)
@@ -162,6 +184,11 @@ export function UsersMutateDrawer({
           if (cancelled) {
             return
           }
+          setLoadingDailyQuota(false)
+          queryClient.setQueryData(
+            ['users', 'daily-quota', currentUser?.id, currentRow.id],
+            result.success ? (result.data?.daily_quota ?? null) : null
+          )
           if (result.success && result.data) {
             loadedPermissions.current = result.data.admin_permissions
             loadedGroupAccess.current = result.data.group_access
@@ -173,6 +200,11 @@ export function UsersMutateDrawer({
         })
         .catch((error) => {
           if (!cancelled) {
+            setLoadingDailyQuota(false)
+            queryClient.setQueryData(
+              ['users', 'daily-quota', currentUser?.id, currentRow.id],
+              null
+            )
             handleServerError(error, t('Failed to load'))
           }
         })
@@ -183,7 +215,7 @@ export function UsersMutateDrawer({
     return () => {
       cancelled = true
     }
-  }, [open, isUpdate, currentRow, form, t])
+  }, [open, isUpdate, currentRow, currentUser?.id, form, queryClient, t])
 
   const { meta: currencyMeta } = getCurrencyDisplay()
   const currencyLabel = getCurrencyLabel()
@@ -657,6 +689,19 @@ export function UsersMutateDrawer({
                             )}
                           </FormDescription>
                           <FormMessage />
+                          <UserDailyQuota
+                            daily={
+                              dailyQuotaQuery.isError
+                                ? null
+                                : dailyQuotaQuery.data
+                            }
+                            loading={
+                              loadingDailyQuota ||
+                              (dailyQuotaQuery.isFetching &&
+                                !dailyQuotaQuery.data?.ready)
+                            }
+                            onRetry={() => void dailyQuotaQuery.refetch()}
+                          />
                         </FormItem>
                       )}
                     />

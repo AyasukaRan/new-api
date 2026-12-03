@@ -1175,11 +1175,12 @@ func runUpstreamCostAccountingCases(t *testing.T, db, logDB *gorm.DB) {
 		claude, audio, realtime, stream, tool, small      bool
 		unset, missing, local, probe, unknown, zeroUsage  bool
 		estimated, settlementFailed, interrupted, keyCost bool
-		imagePlaceholder                                  bool
+		imagePlaceholder, openRouterLegacy                bool
 	}{
 		{name: "legacy cache base", group: 2, ratio: 1.3, base: 2865, quota: 5730},
 		{name: "expression cache stream", expression: expression, stream: true, group: 2, ratio: 1.3, base: 2865, quota: 5730},
 		{name: "Claude cache input", expression: expression, claude: true, group: 2, ratio: 1.3, base: 2865, quota: 5730},
+		{name: "legacy OpenRouter keeps inclusive input for monitoring", openRouterLegacy: true, group: 2, ratio: 1.3, base: 2865, quota: 5730},
 		{name: "free group retains upstream cost", expression: expression, group: 0, ratio: 1.3, base: 2865},
 		{name: "legacy free group retains upstream cost", group: 0, ratio: 1.3, base: 2865},
 		{name: "explicit free upstream", expression: expression, group: 2, ratio: 0, base: 2865, quota: 5730},
@@ -1189,6 +1190,9 @@ func runUpstreamCostAccountingCases(t *testing.T, db, logDB *gorm.DB) {
 		{name: "request price and tool surcharge", expression: `tier("request", fixed(0.01))`, group: 2, ratio: 1.3, tool: true, base: 7000, quota: 14000},
 		{name: "free group tool-only request retains cost", group: 0, ratio: 1.3, tool: true, zeroUsage: true, base: 2000},
 		{name: "audio actual usage", group: 2, ratio: 1.3, audio: true, base: 3000, quota: 6000},
+		{name: "audio missing usage is not a zero token sample", group: 2, ratio: 1.3, audio: true, missing: true, unknown: true},
+		{name: "audio local estimate is not provider usage", group: 2, ratio: 1.3, audio: true, local: true, unknown: true, quota: 6000},
+		{name: "audio typed estimate is not provider usage", group: 2, ratio: 1.3, audio: true, estimated: true, unknown: true, quota: 6000},
 		{name: "realtime actual usage", group: 2, ratio: 1.3, realtime: true, base: 3000, quota: 6000},
 		{name: "audio expression", expression: expression, group: 2, ratio: 1.3, audio: true, base: 2865, quota: 5730},
 		{name: "realtime expression", expression: expression, group: 2, ratio: 1.3, realtime: true, base: 2865, quota: 5730},
@@ -1239,6 +1243,10 @@ func runUpstreamCostAccountingCases(t *testing.T, db, logDB *gorm.DB) {
 			}
 			if tc.unset {
 				info.UpstreamCostRatio = nil
+			}
+			if tc.openRouterLegacy {
+				info.ChannelType = constant.ChannelTypeOpenRouter
+				info.FinalRequestRelayFormat = types.RelayFormatClaude
 			}
 			usage := &dto.Usage{PromptTokens: 1000, CompletionTokens: 200, TotalTokens: 1200, PromptTokensDetails: dto.InputTokenDetails{CachedTokens: 100, TextTokens: 1000}, CompletionTokenDetails: dto.OutputTokenDetails{TextTokens: 200}}
 			if tc.claude {
@@ -1303,6 +1311,15 @@ func runUpstreamCostAccountingCases(t *testing.T, db, logDB *gorm.DB) {
 				} else {
 					PostTextConsumeQuota(ctx, info, usage, nil)
 				}
+			}
+			if tc.realtime || tc.probe || tc.missing || tc.local || tc.estimated || tc.imagePlaceholder || tc.zeroUsage {
+				assert.False(t, info.PerformanceTokenUsage.Recorded, "absent, estimated, synthetic, and excluded usage must not lower request-token distributions")
+			} else {
+				want := relaycommon.PerformanceTokenUsage{Input: 1000, Output: 200, CacheRead: 100, Recorded: true}
+				if tc.small {
+					want = relaycommon.PerformanceTokenUsage{Input: 1, Recorded: true}
+				}
+				assert.Equal(t, want, info.PerformanceTokenUsage, "metrics retain physical tokens including cache, independent of billing prices and settlement success")
 			}
 			var log model.Log
 			require.NoError(t, logDB.Where("user_id = ?", user.Id).Take(&log).Error)
