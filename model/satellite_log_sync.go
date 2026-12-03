@@ -218,7 +218,7 @@ func pendingSatelliteLogEvents(ctx context.Context, limit, maxBytes int, priorit
 	if len(kinds) > 0 {
 		query = query.Where("kind IN ?", kinds)
 	}
-	var priorityIDs, ids []int64
+	var priorityIDs, spoolIDs, ids []int64
 	traceDelivery := prioritizeTraces && len(kinds) == 2 && slices.Contains(kinds, "trace") && slices.Contains(kinds, "trace_chunk")
 	if traceDelivery {
 		if err := prioritizeSatelliteTraceEvents(ctx); err != nil {
@@ -232,6 +232,29 @@ func pendingSatelliteLogEvents(ctx context.Context, limit, maxBytes int, priorit
 			return nil, err
 		}
 		query = query.Where("priority <> ?", 1)
+		if limit >= 3 && satelliteTraceSpoolEnabled() {
+			// Published file registrations bypass old inline previews without
+			// reading bodies or casting the indexed outbox source identity.
+			var targets []int
+			spoolErr := satelliteLogStore(LOG_DB).WithContext(ctx).Model(&SatelliteLogReceipt{}).
+				Where("source_node = ? AND kind = ? AND target_id > ?", common.SatelliteNodeID(), satelliteLocalSpoolKind, 0).
+				Order("source_id").Limit(limit).Pluck("target_id", &targets).Error
+			if spoolErr == nil && len(targets) > 0 {
+				sources := make([]string, 0, len(targets))
+				for _, target := range targets {
+					sources = append(sources, strconv.Itoa(target))
+				}
+				spoolErr = query.Session(&gorm.Session{}).Where("kind = ? AND source_id IN ?", "trace", sources).
+					Order("id").Limit(limit).Pluck("id", &spoolIDs).Error
+			}
+			if spoolErr != nil {
+				common.SysError("satellite trace file scheduling failed; using ordinary trace order: " + spoolErr.Error())
+				spoolIDs = nil
+			}
+			if len(spoolIDs) > 0 {
+				query = query.Where("id NOT IN ?", spoolIDs)
+			}
+		}
 	}
 	if err := query.Order("id").Limit(limit).Pluck("id", &ids).Error; err != nil {
 		return nil, err
@@ -248,12 +271,20 @@ func pendingSatelliteLogEvents(ctx context.Context, limit, maxBytes int, priorit
 	case common.UsingLogDatabase(common.DatabaseTypeMySQL), common.UsingLogDatabase(common.DatabaseTypePostgreSQL):
 		payloadLength = "octet_length(payload)"
 	}
-	for group, candidates := range [][]int64{priorityIDs, ids} {
+	for group, candidates := range [][]int64{priorityIDs, spoolIDs, ids} {
 		budget, count := maxBytes, limit
-		if group == 0 && len(ids) > 0 && limit > 1 {
-			// Reserve both bytes and slots so successful traces still advance.
-			budget -= max(1, maxBytes/8)
-			count -= max(1, limit/8)
+		if group == 0 && (len(spoolIDs) > 0 || len(ids) > 0) && limit > 1 {
+			// Keep the ordinary eighth; split it between file-backed bodies
+			// and FIFO when both are pending. Small limits retain an error slot.
+			minimum := 1
+			if len(spoolIDs) > 0 && len(ids) > 0 {
+				minimum = 2
+			}
+			budget = max(1, budget-max(minimum, maxBytes/8))
+			count -= max(minimum, limit/8)
+		} else if group == 1 && len(ids) > 0 {
+			budget = max(1, budget-max(1, maxBytes/16))
+			count -= max(1, limit/16)
 		}
 		var prefetched map[int64]SatelliteLogOutbox
 		for index, id := range candidates {
