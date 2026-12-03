@@ -1574,6 +1574,134 @@ func TestSatelliteTracePriorityDatabaseMatrix(t *testing.T) {
 			require.Len(t, fallback, 2)
 			assert.Equal(t, strconv.Itoa(corrupt.Id), fallback[0].SourceID)
 			assert.Equal(t, strconv.Itoa(following.Id), fallback[1].SourceID)
+
+			t.Run("published files precede old previews without bypassing errors or FIFO", func(t *testing.T) {
+				for _, table := range []any{&SatelliteLogOutbox{}, &SatelliteLogReceipt{}, &RequestTrace{}} {
+					require.NoError(t, db.Where("1 = 1").Delete(table).Error)
+				}
+				directory := t.TempDir()
+				t.Setenv("SATELLITE_TRACE_SPOOL_DIR", directory)
+				t.Setenv("SATELLITE_TRACE_SPOOL_ENABLED", "true")
+				t.Setenv("SATELLITE_TRACE_SPOOL_MAX_FILES", "64")
+				previousSpace := satelliteTraceSpoolDiskSpace
+				satelliteTraceSpoolDiskSpace = func(string) (uint64, uint64, error) { return 32 << 30, 24 << 30, nil }
+				t.Cleanup(func() { satelliteTraceSpoolDiskSpace = previousSpace })
+				previews := []*RequestTrace{
+					{TraceId: "old-preview-1", RequestId: "old-preview-1", CreatedAt: 200, Body: "old preview one"},
+					{TraceId: "old-preview-2", RequestId: "old-preview-2", CreatedAt: 201, Body: "old preview two"},
+					{TraceId: "old-preview-3", RequestId: "old-preview-3", CreatedAt: 202, Body: "old preview three"},
+				}
+				require.NoError(t, SaveRequestTraces(previews))
+				fileBody := strings.Repeat("complete file-backed request\n", 1200)
+				files := []*RequestTrace{
+					{TraceId: "new-error-file", RequestId: "new-error-file", CreatedAt: 203, Status: 500},
+					{TraceId: "new-normal-file", RequestId: "new-normal-file", CreatedAt: 204, Status: 200},
+				}
+				refs := make([]satelliteTraceSpoolRef, len(files))
+				for i, trace := range files {
+					require.NoError(t, StoreRequestTraceBody(trace, fileBody, 88))
+					require.Equal(t, satelliteTraceSpoolEncoding, trace.BodyEncoding)
+					var err error
+					refs[i], err = parseSatelliteTraceSpoolRef(trace.Body)
+					require.NoError(t, err)
+				}
+				require.NoError(t, SaveRequestTraces(files))
+				ignored := []SatelliteLogReceipt{
+					{SourceNode: "other-node", Kind: satelliteLocalSpoolKind, SourceID: strings.Repeat("0", 64), TargetID: previews[0].Id},
+					{SourceNode: "priority-us2", Kind: satelliteLocalSpoolCleanupKind, SourceID: strings.Repeat("1", 64), TargetID: previews[1].Id},
+					{SourceNode: "priority-us2", Kind: satelliteLocalSpoolKind, SourceID: strings.Repeat("2", 64)},
+				}
+				require.NoError(t, db.Create(&ignored).Error)
+				selected, err := PendingSatelliteLogEvents(ctx, 3, 4<<20, "trace", "trace_chunk")
+				require.NoError(t, err)
+				require.Len(t, selected, 3)
+				assert.Equal(t, strconv.Itoa(files[0].Id), selected[0].SourceID)
+				assert.Equal(t, strconv.Itoa(files[1].Id), selected[1].SourceID)
+				assert.Equal(t, strconv.Itoa(previews[0].Id), selected[2].SourceID)
+				var normalRow SatelliteLogOutbox
+				require.NoError(t, db.Where("kind = ? AND source_id = ?", "trace", strconv.Itoa(files[1].Id)).First(&normalRow).Error)
+				assert.NotEqual(t, 1, normalRow.Priority, "file-backed delivery is not an error classification")
+				for _, ref := range refs {
+					require.FileExists(t, filepath.Join(directory, ref.ID+".gz"), "selection never ACKs a file")
+				}
+				complete, err := PendingSatelliteLogEvents(ctx, 128, 4<<20, "trace", "trace_chunk")
+				require.NoError(t, err)
+				require.Len(t, complete, len(previews)+len(files))
+				seen := make(map[int64]bool)
+				for _, event := range complete {
+					assert.False(t, seen[event.ID], "a candidate belongs to exactly one scheduling group")
+					seen[event.ID] = true
+				}
+				require.NoError(t, db.Callback().Query().Before("gorm:query").Register("reject_file_scheduling", func(tx *gorm.DB) {
+					if tx.Statement.Schema != nil && tx.Statement.Schema.Table == db.NamingStrategy.TableName("satellite_log_receipts") {
+						tx.AddError(errors.New("file scheduling unavailable"))
+					}
+				}))
+				withoutFiles, selectionErr := PendingSatelliteLogEvents(ctx, 3, 4<<20, "trace", "trace_chunk")
+				require.NoError(t, db.Callback().Query().Remove("reject_file_scheduling"))
+				require.NoError(t, selectionErr, "optional metadata selection cannot stop durable delivery")
+				require.Len(t, withoutFiles, 3)
+				assert.Equal(t, selected[0].ID, withoutFiles[0].ID)
+				assert.Equal(t, strconv.Itoa(previews[0].Id), withoutFiles[1].SourceID)
+				assert.Equal(t, strconv.Itoa(previews[1].Id), withoutFiles[2].SourceID)
+				fifo, err := PendingSatelliteTraceEventsFIFO(ctx, 3, 4<<20)
+				require.NoError(t, err)
+				require.Len(t, fifo, 3)
+				for i, preview := range previews {
+					assert.Equal(t, strconv.Itoa(preview.Id), fifo[i].SourceID, "the periodic FIFO turn remains unchanged")
+				}
+				for _, limit := range []int{1, 2} {
+					short, err := PendingSatelliteLogEvents(ctx, limit, 4<<20, "trace", "trace_chunk")
+					require.NoError(t, err)
+					require.Len(t, short, limit)
+					assert.Equal(t, selected[0].ID, short[0].ID)
+					if limit == 2 {
+						assert.Equal(t, selected[2].ID, short[1].ID)
+					}
+				}
+				t.Setenv("SATELLITE_TRACE_SPOOL_ENABLED", "false")
+				disabled, err := PendingSatelliteLogEvents(ctx, 3, 4<<20, "trace", "trace_chunk")
+				require.NoError(t, err)
+				require.Len(t, disabled, 3)
+				assert.Equal(t, selected[0].ID, disabled[0].ID)
+				assert.Equal(t, fifo[0].ID, disabled[1].ID)
+				assert.Equal(t, fifo[1].ID, disabled[2].ID)
+				t.Setenv("SATELLITE_TRACE_SPOOL_ENABLED", "true")
+				// Only the exact confirmed error moves to GC; the selected normal
+				// file stays registered and queued when its ACK is missing.
+				require.NoError(t, AcknowledgeSatelliteLogEvents(ctx, []int64{selected[0].ID}))
+				var pending SatelliteLogReceipt
+				require.NoError(t, db.Where("source_node = ? AND kind = ? AND source_id = ?", "priority-us2", satelliteLocalSpoolKind, refs[1].ID).First(&pending).Error)
+				assert.Equal(t, files[1].Id, pending.TargetID)
+				require.NoError(t, db.First(&SatelliteLogOutbox{}, selected[1].ID).Error)
+				require.FileExists(t, filepath.Join(directory, refs[1].ID+".gz"))
+				bounded, err := PendingSatelliteLogEvents(ctx, 3, len(selected[1].Payload)-1, "trace", "trace_chunk")
+				require.NoError(t, err)
+				require.Len(t, bounded, 1, "one large first file remains deliverable without adding an over-budget preview")
+				assert.Equal(t, selected[1].ID, bounded[0].ID)
+				assert.Equal(t, selected[1].Payload, bounded[0].Payload, "scheduling cannot rewrite receipt hashes")
+				failures := make([]*RequestTrace, 15)
+				for i := range failures {
+					failures[i] = &RequestTrace{TraceId: "priority-share-" + strconv.Itoa(i), CreatedAt: 205, Status: 500, Body: "failed"}
+				}
+				require.NoError(t, SaveRequestTraces(failures))
+				shares, err := PendingSatelliteLogEvents(ctx, 16, 4<<20, "trace", "trace_chunk")
+				require.NoError(t, err)
+				require.Len(t, shares, 16)
+				for i := range 14 {
+					assert.Equal(t, strconv.Itoa(failures[i].Id), shares[i].SourceID, "errors retain seven eighths of a full batch")
+				}
+				assert.Equal(t, selected[1].ID, shares[14].ID)
+				assert.Equal(t, selected[2].ID, shares[15].ID)
+				require.NoError(t, SaveRequestTraces([]*RequestTrace{{TraceId: "spool-classification-fallback", CreatedAt: 206,
+					Status: 500, BodyEncoding: requestTraceChunksEncoding, Body: "{"}}))
+				degraded, err := PendingSatelliteLogEvents(ctx, 3, 4<<20, "trace", "trace_chunk")
+				require.NoError(t, err)
+				require.Len(t, degraded, 3)
+				for i, preview := range previews {
+					assert.Equal(t, strconv.Itoa(preview.Id), degraded[i].SourceID, "classification failure still uses pure FIFO with spool enabled")
+				}
+			})
 		})
 	}
 }
