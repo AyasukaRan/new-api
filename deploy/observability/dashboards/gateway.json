@@ -2344,6 +2344,139 @@
           "sort": "desc"
         }
       }
+    },
+    {
+      "id": 26,
+      "type": "timeseries",
+      "title": "节点网络收发速率",
+      "description": "整机出口网卡流量，包含请求、隧道、同步及其他服务。每个节点只采集一层网卡，不叠加 Docker、回环或网桥；仅受节点筛选影响。采集断开时留空。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "new-api-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 72,
+        "w": 16,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "min": 0,
+          "noValue": "—",
+          "color": {"mode": "palette-classic"},
+          "decimals": 1,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": false,
+            "insertNulls": false,
+            "axisPlacement": "auto",
+            "axisBorderShow": false,
+            "axisColorMode": "text",
+            "scaleDistribution": {"type": "linear"},
+            "stacking": {"mode": "none", "group": "A"},
+            "hideFrom": {"tooltip": false, "viz": false, "legend": false}
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "new-api-prometheus"},
+          "editorMode": "code",
+          "expr": "sum by (node)(rate(node_network_receive_bytes_total{job=\"new_api_node_network\",node=~\"${node:regex}\"}[$__rate_interval])) and on (node) (max by (node)(up{job=\"new_api_node_network\",node=~\"${node:regex}\"}) == 1) and on (node) (max by (node)(node_scrape_collector_success{job=\"new_api_node_network\",node=~\"${node:regex}\",collector=\"netdev\"}) == 1)",
+          "legendFormat": "{{node}} · 入站",
+          "range": true,
+          "instant": false,
+          "refId": "A",
+          "interval": "5s"
+        },
+        {
+          "datasource": {"type": "prometheus", "uid": "new-api-prometheus"},
+          "editorMode": "code",
+          "expr": "sum by (node)(rate(node_network_transmit_bytes_total{job=\"new_api_node_network\",node=~\"${node:regex}\"}[$__rate_interval])) and on (node) (max by (node)(up{job=\"new_api_node_network\",node=~\"${node:regex}\"}) == 1) and on (node) (max by (node)(node_scrape_collector_success{job=\"new_api_node_network\",node=~\"${node:regex}\",collector=\"netdev\"}) == 1)",
+          "legendFormat": "{{node}} · 出站",
+          "range": true,
+          "instant": false,
+          "refId": "B",
+          "interval": "5s"
+        }
+      ],
+      "maxDataPoints": 800,
+      "interval": "$resolution",
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": ["lastNotNull", "max"]
+        },
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 27,
+      "type": "stat",
+      "title": "区间网络流量",
+      "description": "所选时间范围内各节点出口网卡的入站与出站字节增量估算，包含所有服务；仅受节点筛选影响。开始采集前无历史数据，跨采集缺口的增量按窗口估算，不是云厂商账单。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "new-api-prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 72,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "decbytes",
+          "min": 0,
+          "noValue": "—",
+          "color": {"mode": "palette-classic"},
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "new-api-prometheus"},
+          "editorMode": "code",
+          "expr": "sum by (node)(increase(node_network_receive_bytes_total{job=\"new_api_node_network\",node=~\"${node:regex}\"}[$__range]))",
+          "legendFormat": "{{node}} · 入站",
+          "range": false,
+          "instant": true,
+          "refId": "A",
+          "interval": "5s"
+        },
+        {
+          "datasource": {"type": "prometheus", "uid": "new-api-prometheus"},
+          "editorMode": "code",
+          "expr": "sum by (node)(increase(node_network_transmit_bytes_total{job=\"new_api_node_network\",node=~\"${node:regex}\"}[$__range]))",
+          "legendFormat": "{{node}} · 出站",
+          "range": false,
+          "instant": true,
+          "refId": "B",
+          "interval": "5s"
+        }
+      ],
+      "interval": "$resolution",
+      "options": {
+        "reduceOptions": {"values": false, "calcs": ["lastNotNull"], "fields": ""},
+        "orientation": "auto",
+        "textMode": "value_and_name",
+        "wideLayout": true,
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
     }
   ]
 }
