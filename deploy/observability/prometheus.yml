@@ -33,7 +33,7 @@ scrape_configs:
   - job_name: new_api_node_network
     metrics_path: /metrics
     sample_limit: 500
-    label_limit: 10
+    label_limit: 16
     body_size_limit: 1MB
     static_configs:
       # One host collector per node, independent of gateway rollout slots.
