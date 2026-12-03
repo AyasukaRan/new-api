@@ -116,8 +116,12 @@ def validate_runtime(item):
     return values
 
 
-def trace_spool_environment(mode):
+def trace_spool_environment(mode, max_files=None):
     check(mode in (None, 'prepare', 'enable'), 'invalid_trace_spool_mode')
+    if max_files is not None:
+        check(type(max_files) is int and 1 <= max_files <= 65536, 'invalid_trace_spool_max_files')
+        check(mode is None, 'trace_spool_capacity_requires_enabled_release')
+        return {'SATELLITE_TRACE_SPOOL_MAX_FILES': str(max_files)}
     if mode is None:
         return {}
     return dict(SATELLITE_TRACE_SPOOL_DIR='/data/request-trace-spool',
@@ -151,14 +155,21 @@ def sync_transport_environment(args):
     return values
 
 
-def candidate_config(old, image, slot, journal, observability=None, trace_spool=None, sync_transport=None):
+def candidate_config(old, image, slot, journal, observability=None, trace_spool=None, sync_transport=None,
+                     trace_spool_max_files=None):
     values = validate_runtime(old)
+    spool_values = trace_spool_environment(trace_spool, trace_spool_max_files)
+    if trace_spool_max_files is not None:
+        check(old['Image'] == image
+              and values.get('SATELLITE_TRACE_SPOOL_DIR') == '/data/request-trace-spool'
+              and values.get('SATELLITE_TRACE_SPOOL_ENABLED') == 'true',
+              'trace_spool_capacity_requires_enabled_release')
     if trace_spool == 'enable':
         check(old['Image'] == image
               and values.get('SATELLITE_TRACE_SPOOL_DIR') == '/data/request-trace-spool'
               and values.get('SATELLITE_TRACE_SPOOL_ENABLED') == 'false',
               'trace_spool_compatible_release_required')
-    values.update(trace_spool_environment(trace_spool))
+    values.update(spool_values)
     values['PORT'] = str(PORTS[slot])
     values['SATELLITE_DIRECT_UPSTREAM'] = 'true'
     values.update(observability or {})
@@ -221,7 +232,9 @@ class SatelliteRollout:
     def trace_spool_values(self):
         mode = getattr(self.args, 'trace_spool', None)
         check(self.state.get('trace_spool') == mode, 'trace_spool_release_changed')
-        return trace_spool_environment(mode)
+        max_files = getattr(self.args, 'trace_spool_max_files', None)
+        check(self.state.get('trace_spool_max_files') == max_files, 'trace_spool_max_files_changed')
+        return trace_spool_environment(mode, max_files)
 
     def sync_transport_values(self):
         values = sync_transport_environment(self.args)
@@ -326,10 +339,10 @@ class SatelliteRollout:
                 probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 probe.bind(('127.0.0.1', PORTS[target['slot']]))
             spool_mode = getattr(self.args, 'trace_spool', None)
-            check(self.state.get('trace_spool') == spool_mode, 'trace_spool_release_changed')
+            self.trace_spool_values()
             config = candidate_config(read_json(self.private / 'app.before.json'), target['image_id'],
                                       target['slot'], self.args.state, self.observability_values(), spool_mode,
-                                      self.sync_transport_values())
+                                      self.sync_transport_values(), getattr(self.args, 'trace_spool_max_files', None))
             response = command('curl', '--fail', '--silent', '--show-error', '--unix-socket', '/var/run/docker.sock',
                                '-H', 'Content-Type: application/json', '--data-binary', '@-',
                                'http://localhost/containers/create?name=' + target['name'], input=json.dumps(config))
@@ -499,6 +512,9 @@ class SatelliteRollout:
 
 
 def prepare(args):
+    max_files = getattr(args, 'trace_spool_max_files', None)
+    trace_spool_environment(getattr(args, 'trace_spool', None), max_files)
+    check(max_files is None or not args.bootstrap, 'trace_spool_capacity_requires_managed_release')
     _, observability_binding = observability_environment(getattr(args, 'observability_env', None))
     sync_transport = sync_transport_environment(args)
     check(re.fullmatch(r'[0-9a-f]{40}', args.commit) and re.fullmatch(r'ran-[0-9a-f]{9}', args.version)
@@ -531,7 +547,7 @@ def prepare(args):
               'legacy_satellite_worker_still_running')
     # Validate the second phase before writing a journal or creating a slot.
     candidate_config(item, image['Id'], slot, args.state, trace_spool=getattr(args, 'trace_spool', None),
-                     sync_transport=sync_transport)
+                     sync_transport=sync_transport, trace_spool_max_files=max_files)
     old_slot = next(key for key, port in PORTS.items() if str(port) == values['PORT'])
     connection = http.client.HTTPConnection('127.0.0.1', PORTS[old_slot], timeout=5)
     try:
@@ -546,6 +562,7 @@ def prepare(args):
     state = {'phase': 'prepared', 'started_at': int(time.time()), 'bootstrap': args.bootstrap,
              'observability_env': observability_binding,
              'trace_spool': getattr(args, 'trace_spool', None),
+             'trace_spool_max_files': max_files,
              'sync_transport': sync_transport,
              'image': args.image, 'commit': args.commit, 'caddy_id': inspect(CADDY)['Id'], 'old': old,
              'new': {'name': f'new-api-us2-{slot}-{args.commit[:9]}-' + hashlib.sha256(str(args.state).encode()).hexdigest()[:8], 'slot': slot,
@@ -573,6 +590,8 @@ def main(argv=None):
     parser.add_argument('--ready-timeout', type=int, default=120)
     parser.add_argument('--trace-spool', choices=('prepare', 'enable'),
                         help='Install the compatible reader first; enable file writes only after the first rollout has drained')
+    parser.add_argument('--trace-spool-max-files', type=int,
+                        help='Set 1..65536 spool files on an already enabled release using the same image')
     parser.add_argument('--observability-env', type=Path,
                         help='Root-owned 0600 file with METRICS_TOKEN and optional dashboard collection settings for the new satellite')
     parser.add_argument('--sync-url', help='Control/log synchronization base URL for the new satellite')
