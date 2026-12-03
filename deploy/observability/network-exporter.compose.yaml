@@ -1,0 +1,24 @@
+name: new-api-node-network
+
+services:
+  network-exporter:
+    image: ${NODE_EXPORTER_IMAGE:?Set the verified node_exporter image digest}
+    container_name: new-api-node-network
+    restart: unless-stopped
+    network_mode: host
+    user: "65534:65534"
+    command:
+      - --web.listen-address=${NODE_NETWORK_LISTEN_ADDRESS:-127.0.0.1:19100}
+      - --web.disable-exporter-metrics
+      - --collector.disable-defaults
+      - --collector.netdev
+      # Select one interface layer only; never combine a bridge/bond with its members.
+      - --collector.netdev.device-include=${NODE_NETWORK_DEVICE_INCLUDE:?Set the verified host interface regex}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 64m
+    cpus: 0.1
+    logging:
+      driver: json-file
+      options: {max-size: 5m, max-file: "2"}

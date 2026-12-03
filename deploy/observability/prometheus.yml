@@ -30,3 +30,15 @@ scrape_configs:
         labels: {node: ran-us2, slot: blue}
       - targets: [127.0.0.1:19301]
         labels: {node: ran-us2, slot: green}
+  - job_name: new_api_node_network
+    metrics_path: /metrics
+    sample_limit: 500
+    label_limit: 10
+    body_size_limit: 1MB
+    static_configs:
+      # One host collector per node, independent of gateway rollout slots.
+      - targets: [172.17.7.1:19100]
+        labels: {node: ran-110}
+      # Private FRP STCP visitor in the Prometheus network namespace.
+      - targets: [127.0.0.1:19302]
+        labels: {node: ran-us2}
