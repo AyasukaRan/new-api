@@ -22,6 +22,8 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/gin-gonic/gin"
 	"golang.org/x/sync/singleflight"
 )
@@ -228,7 +230,7 @@ func QueryDashboard(c *gin.Context) {
 	if !ok {
 		return
 	}
-	data, err := cachedDashboardQuery(c.Request.Context(), query)
+	data, err := authorizedDashboardQuery(c, c.Request.Context(), query)
 	if err != nil {
 		if errors.Is(err, model.ErrDashboardQueryLimit) {
 			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Dashboard query limit exceeded. Reduce the time range, panels, or distinct filters and groups."), gin.H{"code": "dashboard_query_limit", "max_combinations": model.DashboardMaxQueryCombinations})
@@ -238,6 +240,54 @@ func QueryDashboard(c *gin.Context) {
 		return
 	}
 	common.ApiSuccess(c, data)
+}
+
+// Permission checks precede every Key cache read, including SSE updates. Keep
+// denied targets out of the global query cache and never mutate shared results.
+func authorizedDashboardQuery(c *gin.Context, ctx context.Context, query model.DashboardQuery) (*model.DashboardQueryResult, error) {
+	ordinary, keys := query, query
+	ordinary.Queries, keys.Queries = nil, nil
+	for _, target := range query.Queries {
+		if service.IsChannelKeyDashboardMetric(target.Metric) {
+			keys.Queries = append(keys.Queries, target)
+		} else {
+			ordinary.Queries = append(ordinary.Queries, target)
+		}
+	}
+	result := &model.DashboardQueryResult{From: query.From, To: query.To, Series: []model.DashboardSeries{}, Coverage: []model.DashboardCoverage{}}
+	if len(ordinary.Queries) > 0 {
+		cached, err := cachedDashboardQuery(ctx, ordinary)
+		if err != nil {
+			return nil, err
+		}
+		result.Series = append(result.Series, cached.Series...)
+		result.Coverage = append(result.Coverage, cached.Coverage...)
+	}
+	if len(keys.Queries) == 0 {
+		return result, nil
+	}
+	if !authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelRead) {
+		for _, target := range keys.Queries {
+			if !target.Hide {
+				result.Coverage = append(result.Coverage, model.DashboardCoverage{RefID: target.RefID, Metric: target.Metric, Source: "channel_history", Status: "unavailable", Reason: "channel_read_required"})
+			}
+		}
+		return result, nil
+	}
+	data := service.QueryChannelKeyDashboard(keys)
+	points := 0
+	for _, series := range data.Series {
+		points += len(series.Points)
+	}
+	for _, series := range result.Series {
+		points += len(series.Points)
+	}
+	if points > 50000 || len(data.Series)+len(result.Series) > 2048 {
+		return nil, model.ErrDashboardQueryLimit
+	}
+	result.Series = append(result.Series, data.Series...)
+	result.Coverage = append(result.Coverage, data.Coverage...)
+	return result, nil
 }
 
 func DashboardVariables(c *gin.Context) {
@@ -355,7 +405,7 @@ func StreamDashboard(c *gin.Context) {
 	liveLogStreamsMu.Unlock()
 	stopShutdown := context.AfterFunc(generation, cancel)
 	defer stopShutdown()
-	initial, err := cachedDashboardQuery(ctx, query)
+	initial, err := authorizedDashboardQuery(c, ctx, query)
 	if err != nil {
 		if errors.Is(err, model.ErrDashboardQueryLimit) {
 			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Dashboard query limit exceeded. Reduce the time range, panels, or distinct filters and groups."), gin.H{"code": "dashboard_query_limit", "max_combinations": model.DashboardMaxQueryCombinations})
@@ -412,7 +462,7 @@ func StreamDashboard(c *gin.Context) {
 				query.To = time.Now().UnixMilli()
 				query.From = query.To - width
 			}
-			next, err := cachedDashboardQuery(ctx, query)
+			next, err := authorizedDashboardQuery(c, ctx, query)
 			if err != nil {
 				write("error", gin.H{"code": "dashboard_query_unavailable"})
 				return

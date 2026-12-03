@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { Observable, Subject, firstValueFrom } from "rxjs";
+import { Observable, Subject, firstValueFrom, of } from "rxjs";
+import i18n from "i18next";
 import {
   BusEventWithPayload,
   createDataFrame,
@@ -16,6 +17,9 @@ import { getAppEvents } from "@grafana/runtime";
 import { runRequest } from "../../vendor/grafana/public/app/features/query/state/runRequest";
 import { initializeNativeRuntime } from "../runtime";
 import { locationService } from "../adapters/location-service";
+import { NewApiDataSource } from "../metric-datasource";
+import { SharedMetrics } from "../shared-metrics";
+import type { MetricName } from "../dashboard-config";
 
 vi.mock("../adapters/plugin-loader", () => ({
   initializeNativePanelPlugins: vi.fn(async () => {}),
@@ -70,6 +74,86 @@ function frame(refId: string, value: number) {
 }
 
 describe("retained Grafana runRequest", () => {
+  it.each([
+    {
+      metric: "channel_key_tokens" as MetricName,
+      labels: { key: "Key #1 · sk-***abcd", key_identity: "opaque-key-identity" } as Record<
+        string,
+        string
+      >,
+      readable: "Key #1 · sk-***abcd",
+    },
+    {
+      metric: "channel_account_balance_decrease" as MetricName,
+      labels: {
+        account: "Key #1 / Key #3",
+        account_identity: "opaque-account-identity",
+        currency: "CNY",
+      } as Record<string, string>,
+      readable: "Key #1 / Key #3",
+    },
+    {
+      metric: "channel_key_tokens" as MetricName,
+      labels: { key: "Unknown key", key_identity: "unknown" } as Record<string, string>,
+      readable: "未知 Key",
+    },
+  ])(
+    "keeps $metric stable identities out of the legend while retaining them in series metadata",
+    async ({ metric, labels, readable }) => {
+      const previousLanguage = i18n.language;
+      await i18n.init({
+        lng: "zh",
+        resources: { zh: { translation: { "Unknown key": "未知 Key" } } },
+      });
+      const transport = vi.spyOn(SharedMetrics.prototype, "observe").mockReturnValue(
+        of({
+          streaming: false,
+          batch: {
+            from: 0,
+            to: 60_000,
+            series: [
+              {
+                refId: "A",
+                metric,
+                labels,
+                points: [
+                  { ts: 1000, value: 0 },
+                  { ts: 2000, value: null },
+                ],
+              },
+            ],
+            coverage: [
+              {
+                refId: "A",
+                metric,
+                source: "channel_history",
+                status: "partial",
+                effective_interval_ms: 1000,
+                unit: "short",
+              },
+            ],
+          },
+        }),
+      );
+      try {
+        const result = await firstValueFrom(
+          new NewApiDataSource().query({
+            ...request(),
+            targets: [{ refId: "A", metric }],
+          }),
+        );
+        const field = result.data[0].fields[1];
+        expect(field.config.displayNameFromDS).toContain(readable);
+        expect(field.config.displayNameFromDS).not.toContain("opaque-");
+        expect(field.labels).toEqual(labels);
+        expect(field.values).toEqual([0, null]);
+      } finally {
+        transport.mockRestore();
+        if (previousLanguage) await i18n.changeLanguage(previousLanguage);
+      }
+    },
+  );
+
   it("keeps native panel navigation inside the dashboard without changing the host browser route", () => {
     const url = window.location.href;
     const entries = window.history.length;

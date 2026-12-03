@@ -29,7 +29,9 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    server: { deps: { inline: [/@grafana\//, /^lodash/] } },
+    // Shared web components must resolve React through the same aliases as the
+    // browser bundle, rather than Node loading a second copy beside Base UI.
+    server: { deps: { inline: [/@grafana\//, /^lodash/, /@base-ui\//] } },
     include: ["src/**/__tests__/*.test.ts"],
     maxWorkers: 1,
   },

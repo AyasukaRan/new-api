@@ -28,6 +28,45 @@ const initial: MetricBatch = {
 };
 
 describe("metric data protocol", () => {
+  it.each([
+    "input_tokens_mean",
+    "input_tokens_p95",
+    "input_tokens_p99",
+    "output_tokens_mean",
+    "output_tokens_p95",
+    "output_tokens_p99",
+    "cache_read_tokens_mean",
+    "cache_read_tokens_p95",
+    "cache_read_tokens_p99",
+    "cache_write_tokens_mean",
+    "cache_write_tokens_p95",
+    "cache_write_tokens_p99",
+  ])(
+    "accepts the per-request distribution %s without converting missing buckets to zero",
+    (metric) => {
+      const points = [
+        { ts: 1000, value: 0 },
+        { ts: 2000, value: null },
+        { ts: 3000, value: 123.5 },
+      ];
+      const parsed = parseMetricBatch({
+        ...initial,
+        series: [{ ...initial.series[0], metric, points }],
+        coverage: [
+          {
+            ...initial.coverage[0],
+            metric,
+            source: "request_observations",
+            unit: "count:tokens/request",
+          },
+        ],
+      });
+      expect(parsed.series[0].metric).toBe(metric);
+      expect(parsed.series[0].points).toEqual(points);
+      expect(parsed.coverage[0].unit).toBe("count:tokens/request");
+    },
+  );
+
   it("sorts and deduplicates server points while preserving unknown and zero values", () => {
     const input = structuredClone(initial);
     input.series[0].points = [
@@ -40,6 +79,24 @@ describe("metric data protocol", () => {
       { ts: 2000, value: null },
     ]);
   });
+
+  it.each(["channel_key_tokens", "channel_key_official_cost", "channel_account_balance_decrease"])(
+    "preserves opaque identities and unknown values for %s",
+    (metric) => {
+      const labels = { key: "Key #1 · sk-***abcd", key_identity: "opaque-stable-identity" };
+      const points = [
+        { ts: 1000, value: 0 },
+        { ts: 2000, value: null },
+      ];
+      const parsed = parseMetricBatch({
+        ...initial,
+        series: [{ ...initial.series[0], metric, labels, points }],
+        coverage: [{ ...initial.coverage[0], metric, source: "channel_history" }],
+      });
+      expect(parsed.series[0].labels).toEqual(labels);
+      expect(parsed.series[0].points).toEqual(points);
+    },
+  );
 
   it.each([NaN, Infinity, "12", undefined])(
     "rejects an invalid point value %s instead of rendering zero",

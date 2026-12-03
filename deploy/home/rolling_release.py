@@ -533,6 +533,7 @@ class Rollout:
             values.update(NODE_TYPE='slave', NODE_NAME=values['NODE_NAME'] + '-bridge')
             if not old:
                 values['DASHBOARD_CONFIG_READ_ONLY'] = 'true'
+                values['DASHBOARD_OBSERVATIONS_ENABLED'] = 'false'
             expected['HostConfig']['PortBindings'] = {}
         expected['Config']['Env'] = values
         identity = self.release['runtime_base_id'] if old else self.release['image_id']
@@ -801,7 +802,7 @@ def initialize(args):
     service = bridge['services']['new-api']
     service.update(container_name=BRIDGE, ports=[], depends_on={})
     service['environment'].update(NODE_TYPE='slave', NODE_NAME=environment(app['Config']['Env'])['NODE_NAME'] + '-bridge',
-                                  DASHBOARD_CONFIG_READ_ONLY='true')
+                                  DASHBOARD_CONFIG_READ_ONLY='true', DASHBOARD_OBSERVATIONS_ENABLED='false')
     labels = service.setdefault('labels', {})
     check(isinstance(labels, dict), 'unexpected_compose_labels')
     labels['io.new-api.rollout'] = str(args.state)
