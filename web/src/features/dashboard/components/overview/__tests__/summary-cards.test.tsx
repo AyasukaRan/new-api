@@ -428,6 +428,9 @@ it('shows today’s settled use and remaining daily limit including reservations
   mockSubscriptions([])
   await renderSummary()
   const card = await screen.findByRole('group', { name: 'Daily billing usage' })
+  expect(
+    await within(card).findByText('Billed today / Daily limit')
+  ).toBeVisible()
   expect(await within(card).findByText('¥2.6')).toBeVisible()
   expect(within(card).getByText('¥10')).toBeVisible()
   expect(within(card).getByText('¥6.4')).toBeVisible()
@@ -438,6 +441,9 @@ it('shows today’s settled use and remaining daily limit including reservations
   expect(
     within(card).getByRole('progressbar', { name: 'Daily limit usage' })
   ).toHaveAttribute('aria-valuenow', '26')
+  expect(
+    within(card).getByRole('progressbar', { name: 'Daily limit usage' })
+  ).toHaveAttribute('aria-valuetext', 'Used today ¥2.6 / Daily limit ¥10')
 })
 
 it('shows unlimited daily allowance with settled use and no percentage when no limit is set', async () => {
@@ -467,7 +473,9 @@ it.each(['unavailable', 'initializing'])(
     expect(
       await within(card).findByText('Daily billing limit is unavailable')
     ).toBeVisible()
-    expect(within(card).queryByText('Used today')).not.toBeInTheDocument()
+    expect(
+      within(card).queryByText('Billed today / Daily limit')
+    ).not.toBeInTheDocument()
     expect(within(card).queryByRole('progressbar')).not.toBeInTheDocument()
     dailyQuota = {
       day: now,
@@ -487,20 +495,49 @@ it.each(['unavailable', 'initializing'])(
   }
 )
 
-it('caps daily progress at the full limit while retaining the actual settled amount', async () => {
-  dailyQuota = {
-    ...dailyQuotaFixture,
-    used: 6000000,
-    remaining: 0,
-    reserved: 0,
+it.each([5000000, 6000000])(
+  'shows the reached daily limit at %s settled units while retaining the actual billed amount',
+  async (used) => {
+    dailyQuota = {
+      ...dailyQuotaFixture,
+      used,
+      remaining: 0,
+      reserved: 0,
+    }
+    mockSubscriptions([])
+    await renderSummary()
+    const card = await screen.findByRole('group', {
+      name: 'Daily billing usage',
+    })
+    expect(
+      await within(card).findByText('Daily billing limit reached')
+    ).toBeVisible()
+    expect(within(card).getAllByText(formatQuota(used))[0]).toBeVisible()
+    expect(within(card).getByText(formatQuota(0))).toBeVisible()
+    expect(within(card).getByRole('progressbar')).toHaveAttribute(
+      'aria-valuenow',
+      '100'
+    )
   }
+)
+
+it('updates the billed amount, limit and remaining allowance when the display currency changes', async () => {
   mockSubscriptions([])
   await renderSummary()
   const card = await screen.findByRole('group', { name: 'Daily billing usage' })
-  expect(await within(card).findByText(formatQuota(6000000))).toBeVisible()
+  expect(await within(card).findByText('$2.6')).toBeVisible()
+  await act(() => {
+    const config = useSystemConfigStore.getState().config.currency
+    useSystemConfigStore.getState().setConfig({
+      currency: { ...config, quotaDisplayType: 'CNY', usdExchangeRate: 7 },
+    })
+  })
+  expect(within(card).getByText('¥18.2')).toBeVisible()
+  expect(within(card).getByText('¥70')).toBeVisible()
+  expect(within(card).getByText('¥44.8')).toBeVisible()
   expect(within(card).getByRole('progressbar')).toHaveAttribute(
     'aria-valuenow',
-    '100'
+    '26'
   )
 })
 
@@ -529,5 +566,7 @@ it('removes the previous account’s daily usage while another account is loadin
   expect(
     await within(card).findByRole('button', { name: 'Retry' })
   ).toBeVisible()
-  expect(within(card).queryByText('Used today')).not.toBeInTheDocument()
+  expect(
+    within(card).queryByText('Billed today / Daily limit')
+  ).not.toBeInTheDocument()
 })
