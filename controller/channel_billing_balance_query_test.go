@@ -1497,6 +1497,132 @@ func TestChannelBalanceDatabaseMatrix(t *testing.T) {
 	}
 }
 
+func TestChannelDailyBalanceBoundaryDatabaseMatrix(t *testing.T) {
+	t.Setenv("SATELLITE_ROLE", "primary")
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env + " to run this database")
+			}
+			database := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			require.NoError(t, database.AutoMigrate(&model.ChannelBalanceSample{}, &model.SystemTask{}, &model.SystemTaskLock{}))
+			channel := &model.Channel{Type: constant.ChannelTypeDeepSeek, Name: "midnight balance fixture", Key: "fixture-cny\nfixture-usd\nfixture-cny-shared",
+				ChannelInfo: model.ChannelInfo{IsMultiKey: true, MultiKeySize: 3, MultiKeyMode: constant.MultiKeyModeWeightedUsage,
+					DailyBalanceWeighting: &model.ChannelDailyBalanceWeighting{Enabled: true}}}
+			require.NoError(t, database.Create(channel).Error)
+			client, err := service.GetHttpClientWithProxySettings("", dto.ChannelSettings{})
+			require.NoError(t, err)
+			originalTransport, originalRate := client.Transport, operation_setting.USDExchangeRate
+			t.Cleanup(func() { client.Transport, operation_setting.USDExchangeRate = originalTransport, originalRate })
+			operation_setting.USDExchangeRate = 7
+			queries := map[string]int{}
+			client.Transport = emailHTTPTransport(func(request *http.Request) (*http.Response, error) {
+				assert.Equal(t, "https://api.deepseek.com/user/balance", request.URL.String())
+				key := strings.TrimPrefix(request.Header.Get("Authorization"), "Bearer ")
+				queries[key]++
+				response := `{"balance_infos":[{"currency":"CNY","total_balance":"90.01234567890123456789"}]}`
+				if key == "fixture-usd" {
+					response = `{"balance_infos":[{"currency":"USD","total_balance":"12.34567890123456789"}]}`
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(response))}, nil
+			})
+			before := common.GetTimestamp()
+			result, err := updateChannelBalance(channel)
+			require.NoError(t, err)
+			require.Len(t, result.KeyBalances, 3)
+			assert.Equal(t, map[string]int{"fixture-cny": 1, "fixture-usd": 1, "fixture-cny-shared": 1}, queries, "equal balances must not deduplicate different credentials")
+			assert.Equal(t, "90.01234567890123456789", result.KeyBalances[0].RawBalance)
+			assert.Equal(t, "CNY", result.KeyBalances[0].RawCurrency)
+			assert.Equal(t, "12.34567890123456789", result.KeyBalances[1].RawBalance)
+			assert.Equal(t, "USD", result.KeyBalances[1].RawCurrency)
+			assert.InDelta(t, 86.41975230864197, *result.KeyBalances[1].Balance, 1e-12)
+			for _, key := range result.KeyBalances {
+				assert.Zero(t, key.BoundaryAt, "ordinary probes never claim to be midnight observations")
+				assert.GreaterOrEqual(t, key.ObservedAt, before)
+				assert.LessOrEqual(t, key.ObservedAt, common.GetTimestamp())
+			}
+
+			boundaryAt := time.Date(2026, 12, 4, 0, 0, 0, 0, time.FixedZone("CST", 8*3600)).Unix()
+			boundary := &model.ChannelBalanceSample{StartedAt: result.sample.StartedAt + 1, CheckedAt: boundaryAt + 5, Success: true,
+				KeyBalances: append([]model.ChannelKeyBalance(nil), result.KeyBalances...)}
+			for i := range boundary.KeyBalances {
+				boundary.KeyBalances[i].BoundaryAt = boundaryAt
+				boundary.KeyBalances[i].ObservedAt = boundaryAt + 5
+			}
+			require.NoError(t, model.RecordChannelBalanceSample(channel, boundary))
+			olderHourly := &model.ChannelBalanceSample{StartedAt: result.sample.StartedAt, CheckedAt: boundaryAt + 6, Success: true, KeyBalances: result.KeyBalances}
+			require.Error(t, model.RecordChannelBalanceSample(channel, olderHourly))
+			_, err = updateChannelBalance(channel)
+			require.NoError(t, err)
+			var stored model.ChannelBalanceSample
+			require.NoError(t, database.First(&stored, boundary.ID).Error)
+			var readings []model.ChannelKeyBalance
+			require.NoError(t, common.UnmarshalJsonStr(stored.KeyBalancesJSON, &readings))
+			assert.Equal(t, boundary.KeyBalances, readings, "subsequent hourly probes cannot rewrite the boundary evidence")
+			monitor, err := model.GetChannelBalanceMonitor(channel.Id)
+			require.NoError(t, err)
+			for _, key := range monitor.KeyBalances {
+				assert.Zero(t, key.BoundaryAt)
+			}
+
+			handler := channelDailyBalanceBoundaryHandler{}
+			for _, tc := range []struct {
+				name   string
+				offset int64
+				latest *model.SystemTask
+				want   bool
+			}{
+				{"midnight", 0, nil, true}, {"within tolerance", 120, nil, true}, {"too late", 121, nil, false},
+				{"yesterday task", 20, &model.SystemTask{CreatedAt: boundaryAt - 86400}, true},
+				{"already attempted today", 20, &model.SystemTask{CreatedAt: boundaryAt, Status: model.SystemTaskStatusFailed}, false},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					due, err := handler.ShouldSchedule(time.Unix(boundaryAt+tc.offset, 0), tc.latest)
+					require.NoError(t, err)
+					assert.Equal(t, tc.want, due)
+				})
+			}
+			// A delayed task records missing evidence without spending another API call.
+			missedAt := model.DailyQuotaDay(common.GetTimestamp()) - 86400
+			missed, err := snapshotChannelDailyBalances(context.Background(), missedAt, nil)
+			require.NoError(t, err)
+			assert.Equal(t, 1, missed.Failed)
+			assert.Equal(t, map[string]int{"fixture-cny": 2, "fixture-usd": 2, "fixture-cny-shared": 2}, queries)
+			monitor, err = model.GetChannelBalanceMonitor(channel.Id)
+			require.NoError(t, err)
+			for _, key := range monitor.KeyBalances {
+				assert.Equal(t, missedAt, key.BoundaryAt)
+				assert.Equal(t, "balance_boundary_missed", key.Error)
+				assert.Empty(t, key.RawBalance)
+				assert.Zero(t, key.ObservedAt)
+			}
+
+			for _, taskType := range []string{handler.Type(), (channelDailyWeightReconcileHandler{}).Type()} {
+				task, err := model.CreateSystemTask(taskType, channelDailyBalanceBoundaryPayload{BoundaryAt: boundaryAt}, nil)
+				require.NoError(t, err)
+				_, claimed, err := model.ClaimSystemTask(task.ID, taskType, "boundary-fixture", common.GetTimestamp()+60)
+				require.NoError(t, err)
+				assert.True(t, claimed, "accounting and snapshots have independent leases")
+				_, claimed, err = model.ClaimSystemTask(task.ID, taskType, "other-runner", common.GetTimestamp()+60)
+				require.NoError(t, err)
+				assert.False(t, claimed)
+			}
+			channel.ChannelInfo.DailyBalanceWeighting.Enabled = false
+			require.NoError(t, database.Model(channel).Update("channel_info", channel.ChannelInfo).Error)
+			due, err := handler.ShouldSchedule(time.Unix(boundaryAt, 0), nil)
+			require.NoError(t, err)
+			assert.False(t, due)
+			t.Setenv("SATELLITE_ROLE", "satellite")
+			due, err = handler.ShouldSchedule(time.Unix(boundaryAt, 0), nil)
+			require.NoError(t, err)
+			assert.False(t, due)
+			_, err = snapshotChannelDailyBalances(context.Background(), boundaryAt, nil)
+			require.Error(t, err)
+			assert.Equal(t, map[string]int{"fixture-cny": 2, "fixture-usd": 2, "fixture-cny-shared": 2}, queries)
+		})
+	}
+}
+
 func TestChannelBalanceHistoryAccountIdentity(t *testing.T) {
 	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
 		t.Run(dialect.kind, func(t *testing.T) {

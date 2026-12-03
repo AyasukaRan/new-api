@@ -27,6 +27,8 @@ func PrepareChannelKeyUsage(c *gin.Context, info *relaycommon.RelayInfo, channel
 	FinishChannelKeyUsage(c, info)
 	info.KeyUsageReservation, info.KeyUsageObservation = nil, nil
 	c.Set(keyRoutingEstimatedTokensContext, false)
+	c.Set("upstream_usage_verified", false)
+	c.Set("deepseek_upstream_http_status", 0)
 	if channel == nil || info.IsChannelTest {
 		return channel, nil
 	}
@@ -92,7 +94,7 @@ func PrepareChannelKeyUsage(c *gin.Context, info *relaycommon.RelayInfo, channel
 			}
 			selected.UpstreamCostRatio = selected.Channel.UpstreamCostRatioForKey(key)
 			selections[identity] = selected
-			candidates = append(candidates, keyusage.Candidate{Identity: identity, Weight: channel.RoutingWeightForKey(key), InputTokens: estimate.InputTokens, OutputTokens: estimate.OutputTokens, CostUSD: estimate.CostUSD(selected.UpstreamCostRatio)})
+			candidates = append(candidates, keyusage.Candidate{Identity: identity, Weight: channel.EffectiveRoutingWeightForKey(key), InputTokens: estimate.InputTokens, OutputTokens: estimate.OutputTokens, CostUSD: estimate.CostUSD(selected.UpstreamCostRatio)})
 		}
 	} else {
 		identity := channel.KeyIdentity(usingKey)

@@ -86,20 +86,29 @@ func GetChannelMonitoring(c *gin.Context) {
 	for _, row := range report.Keys {
 		stats[row.KeyIdentity] = row
 	}
+	effectiveWeights := make(map[string]int, len(configuration))
+	keys := []string{channel.Key}
+	if channel.ChannelInfo.IsMultiKey {
+		keys = channel.GetKeys()
+	}
+	for _, key := range keys {
+		effectiveWeights[channel.KeyIdentity(key)] = channel.EffectiveRoutingWeightForKey(key)
+	}
 	var totalWeight int
 	for _, key := range configuration {
 		if key.Status == common.ChannelStatusEnabled {
-			totalWeight += key.RoutingWeight
+			totalWeight += effectiveWeights[key.KeyIdentity]
 		}
 	}
 	for _, key := range configuration {
 		row := stats[key.KeyIdentity]
 		row.KeyIdentity = key.KeyIdentity
 		share := 0.0
+		weight := effectiveWeights[key.KeyIdentity]
 		if totalWeight > 0 && key.Status == common.ChannelStatusEnabled {
-			share = float64(key.RoutingWeight) / float64(totalWeight)
+			share = float64(weight) / float64(totalWeight)
 		}
-		keyReport.Keys = append(keyReport.Keys, channelKeyUsageView{KeyStats: row, KeyIndex: key.KeyIndex, KeyPreview: key.KeyPreview, Weight: key.RoutingWeight, TargetShare: share})
+		keyReport.Keys = append(keyReport.Keys, channelKeyUsageView{KeyStats: row, KeyIndex: key.KeyIndex, KeyPreview: key.KeyPreview, Weight: weight, TargetShare: share})
 		delete(stats, key.KeyIdentity)
 	}
 	for _, row := range report.Keys {
@@ -111,7 +120,7 @@ func GetChannelMonitoring(c *gin.Context) {
 	if configured := channel.GetSetting().BalanceRechargeMultiplier; configured != nil && *configured > 0 && !math.IsNaN(*configured) && !math.IsInf(*configured, 0) {
 		multiplier = *configured
 	}
-	common.ApiSuccess(c, gin.H{"balance": channel.BalanceMonitor, "balance_history": history, "balance_daily_history": dailyHistory, "usage": usage, "used_quota": channel.UsedQuota, "key_usage": keyReport, "balance_currency": channelBalanceUnit(channel), "balance_recharge_multiplier": multiplier, "balance_detail": channel.GetBalanceDetail()})
+	common.ApiSuccess(c, gin.H{"balance": channel.BalanceMonitor, "balance_history": history, "balance_daily_history": dailyHistory, "usage": usage, "used_quota": channel.UsedQuota, "key_usage": keyReport, "balance_currency": channelBalanceUnit(channel), "balance_recharge_multiplier": multiplier, "balance_detail": channel.GetBalanceDetail(), "daily_balance_weighting": channel.ChannelInfo.DailyBalanceWeighting, "daily_balance_weights": channel.ChannelInfo.DailyBalanceWeights})
 }
 
 type channelKeyUsageView struct {

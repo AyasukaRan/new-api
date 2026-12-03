@@ -439,6 +439,7 @@ func TestSatelliteInstanceHeartbeatPreservesIdentityAndNewestProcess(t *testing.
 	require.NotNil(t, received.SatelliteSync)
 	assert.Equal(t, 64, received.SatelliteSync.Logs.LastAckCount)
 	assert.Nil(t, received.SatelliteSync.DailyQuota, "old nodes remain readable without initialization telemetry")
+	assert.Nil(t, received.ConsumeLogging, "old heartbeats do not invent local log-collection evidence")
 	assert.Equal(t, "old", received.Runtime.Version)
 	assert.Equal(t, 12.5, received.Resources.CPU.UsagePercent)
 	assert.NotEmpty(t, info.Extra, "receipt sanitization must not mutate the caller's snapshot")
@@ -465,11 +466,13 @@ func TestSatelliteInstanceHeartbeatPreservesIdentityAndNewestProcess(t *testing.
 		Logs:       SatelliteSyncLaneProgress{AcknowledgedCount: 120, RatePerSecond: 2, BytesPerSecond: 4096, RateWindowSeconds: 60},
 		DailyQuota: &model.DailyQuotaInitializationProgress{UpdatedAt: now, ProcessedCount: 40, RemainingCount: 60, TotalCount: 100, PendingSyncCount: 3, SnapshotAt: now - 1},
 	}
+	newer.ConsumeLogging = &model.SatelliteConsumeLogging{Enabled: true, Since: now - 86400}
 	require.NoError(t, RecordSatelliteSystemInstance(ctx, "test-us2", &newer, now+21))
 	require.NoError(t, database.First(&stored, "node_name = ?", "test-us2").Error)
 	received = SystemInstanceInfo{}
 	require.NoError(t, common.UnmarshalJsonStr(stored.Info, &received))
 	assert.Equal(t, newer.SatelliteSync, received.SatelliteSync, "independent transfer and local-initialization progress survive heartbeat storage")
+	assert.Equal(t, newer.ConsumeLogging, received.ConsumeLogging, "local continuous collection evidence survives heartbeat storage and process restarts")
 
 	for _, invalid := range []SystemInstanceInfo{
 		{SchemaVersion: 1, Node: common.NodeIdentity{Name: "home"}, Role: info.Role, Runtime: info.Runtime},
@@ -497,6 +500,13 @@ func TestSatelliteInstanceHeartbeatPreservesIdentityAndNewestProcess(t *testing.
 	} {
 		invalidProgress.SatelliteSync = &SatelliteSyncProgress{DailyQuota: &daily}
 		require.ErrorIs(t, RecordSatelliteSystemInstance(ctx, "test-us2", &invalidProgress, now), ErrInvalidSatelliteInstance)
+	}
+	for _, logging := range []model.SatelliteConsumeLogging{
+		{Since: -1}, {Enabled: true, Since: now + 91}, {Enabled: true},
+	} {
+		invalidLogging := *info
+		invalidLogging.ConsumeLogging = &logging
+		require.ErrorIs(t, RecordSatelliteSystemInstance(ctx, "test-us2", &invalidLogging, now), ErrInvalidSatelliteInstance)
 	}
 	self := *info
 	self.Node.Name = "home"

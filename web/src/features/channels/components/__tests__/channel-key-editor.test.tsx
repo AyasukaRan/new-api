@@ -65,6 +65,7 @@ function Harness(props: {
   initialMode?: 'random' | 'polling' | 'failover' | 'weighted_usage'
   disabled?: boolean
   channelType?: number
+  initialDailyWeighting?: boolean
 }) {
   const [value, setValue] = useState(keys)
   const [mode, setMode] = useState<
@@ -72,6 +73,9 @@ function Harness(props: {
   >(props.initialMode ?? 'failover')
   const [pendingKeys, setPendingKeys] = useState('')
   const [channelCost, setChannelCost] = useState<number | null>(null)
+  const [dailyWeighting, setDailyWeighting] = useState(
+    props.initialDailyWeighting ?? false
+  )
   const channel = props.saved
     ? channelSchema.parse({
         id: 42,
@@ -111,6 +115,10 @@ function Harness(props: {
         balanceRechargeMultiplier={props.balanceRechargeMultiplier}
         pendingKeys={pendingKeys}
         onPendingKeysChange={setPendingKeys}
+        dailyBalanceWeightingEnabled={dailyWeighting}
+        onDailyBalanceWeightingChange={
+          props.saved ? setDailyWeighting : undefined
+        }
       />
       <Button onClick={() => setChannelCost(0)}>
         Set inherited cost to zero
@@ -233,6 +241,35 @@ test('weighted usage shows invalid input and honors a locked editor', async () =
   ).toBeVisible()
   rerender(<Harness saved initialMode='weighted_usage' disabled />)
   expect(weight).toBeDisabled()
+})
+
+test('saved DeepSeek keys can opt into daily weighting while retaining editable fallback weights', async () => {
+  const user = userEvent.setup()
+  const { rerender } = render(
+    <Harness saved channelType={43} initialMode='weighted_usage' />
+  )
+  const toggle = screen.getByRole('switch', {
+    name: 'Adjust key weights daily',
+  })
+  expect(toggle).not.toBeChecked()
+  await user.click(toggle)
+  expect(toggle).toBeChecked()
+  expect(
+    row('a').getByRole('spinbutton', { name: 'Fallback key weight' })
+  ).toHaveValue(1)
+  expect(
+    screen.getByText(
+      'Incomplete daily data keeps the previous weights. Manual weights remain the fallback.'
+    )
+  ).toBeVisible()
+  rerender(
+    <Harness saved channelType={43} initialMode='weighted_usage' disabled />
+  )
+  expect(toggle).toHaveAttribute('aria-disabled', 'true')
+  rerender(<Harness saved channelType={1} initialMode='weighted_usage' />)
+  expect(
+    screen.queryByRole('switch', { name: 'Adjust key weights daily' })
+  ).not.toBeInTheDocument()
 })
 
 test.each([2, 5, 36, 61])(

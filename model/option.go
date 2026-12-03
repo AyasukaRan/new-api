@@ -1,9 +1,11 @@
 package model
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +22,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Option struct {
@@ -28,6 +31,24 @@ type Option struct {
 }
 
 var requestRulesMutationMu sync.Mutex
+var logConsumptionOptionMu sync.Mutex
+
+const dailyWeightLogGapAtKey = "daily_weight_log_gap_at"
+
+// Missing metadata predates collection. Invalid metadata cannot prove a full day.
+func DailyWeightLogGapAt() int64 {
+	common.OptionMapRWMutex.RLock()
+	value := common.OptionMap[dailyWeightLogGapAtKey]
+	common.OptionMapRWMutex.RUnlock()
+	if value == "" {
+		return 0
+	}
+	timestamp, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || timestamp < 0 {
+		return math.MaxInt64
+	}
+	return timestamp
+}
 
 func AllOption() ([]*Option, error) {
 	var options []*Option
@@ -227,9 +248,26 @@ func LoadOptionsFromDatabase() error {
 	defer modelPricingMutationMu.Unlock()
 	requestRulesMutationMu.Lock()
 	defer requestRulesMutationMu.Unlock()
+	logConsumptionOptionMu.Lock()
+	defer logConsumptionOptionMu.Unlock()
 	options, err := AllOption()
 	if err != nil {
 		return err
+	}
+	if common.IsSatellite() {
+		enabled := common.LogConsumeEnabled
+		for _, option := range options {
+			if option.Key == "LogConsumeEnabled" {
+				enabled = option.Value == "true"
+				break
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		err := recordSatelliteConsumeLogging(ctx, enabled, common.GetTimestamp())
+		cancel()
+		if err != nil {
+			return err
+		}
 	}
 	defer func() {
 		if err := refreshRequestPolicySnapshot(); err != nil {
@@ -237,7 +275,19 @@ func LoadOptionsFromDatabase() error {
 		}
 	}()
 	passkeyOptions := make(map[string]string)
+	// Publish the gap before enabling consumption logs during a snapshot reload.
 	for _, option := range options {
+		if option.Key == dailyWeightLogGapAtKey {
+			if err := updateOptionMap(option.Key, option.Value); err != nil {
+				return err
+			}
+			break
+		}
+	}
+	for _, option := range options {
+		if option.Key == dailyWeightLogGapAtKey {
+			continue
+		}
 		if IsPasskeyDomainOption(option.Key) {
 			passkeyOptions[option.Key] = option.Value
 			continue
@@ -282,6 +332,9 @@ func IsRetiredSelfServiceBillingOption(key string) bool {
 }
 
 func validateOptionValue(key string, value string) error {
+	if key == dailyWeightLogGapAtKey || (key == "LogConsumeEnabled" && value != "true" && value != "false") {
+		return common.NewMessage("Invalid parameters")
+	}
 	if key == operation_setting.RequestOriginTopologyOptionKey {
 		if common.IsSatellite() {
 			return common.NewMessage("Edit request topology on the primary node")
@@ -389,7 +442,7 @@ func validateOptionValue(key string, value string) error {
 }
 
 func UpdateOption(key string, value string) error {
-	if key == "ChannelModelPricing" || key == ratio_setting.UserAllowedGroupsOption || key == operation_setting.RequestSourceRulesOptionKey || key == operation_setting.ErrorRecognitionRulesOptionKey || key == operation_setting.RequestIngressHostNamesOptionKey || key == operation_setting.RequestIngressHostLocationIPsOptionKey || key == operation_setting.NodeDisplayNamesOptionKey || key == operation_setting.RequestOriginTopologyOptionKey || strings.HasPrefix(key, operation_setting.BuiltinRequestSourceOptionPrefix) {
+	if key == "LogConsumeEnabled" || key == "ChannelModelPricing" || key == ratio_setting.UserAllowedGroupsOption || key == operation_setting.RequestSourceRulesOptionKey || key == operation_setting.ErrorRecognitionRulesOptionKey || key == operation_setting.RequestIngressHostNamesOptionKey || key == operation_setting.RequestIngressHostLocationIPsOptionKey || key == operation_setting.NodeDisplayNamesOptionKey || key == operation_setting.RequestOriginTopologyOptionKey || strings.HasPrefix(key, operation_setting.BuiltinRequestSourceOptionPrefix) {
 		return UpdateOptionsBulk(map[string]string{key: value})
 	}
 	if IsRequestPolicyOption(key) {
@@ -430,8 +483,12 @@ func UpdateOptionsBulk(values map[string]string) error {
 	if len(values) == 0 {
 		return nil
 	}
+	_, updatesLogConsumption := values["LogConsumeEnabled"]
 	for key := range values {
 		if IsPasskeyDomainOption(key) {
+			if updatesLogConsumption {
+				return common.NewMessage("Invalid parameters")
+			}
 			_, err := UpdatePasskeyDomainOptions(values, false, "")
 			return err
 		}
@@ -479,7 +536,24 @@ func UpdateOptionsBulk(values map[string]string) error {
 		requestRulesMutationMu.Lock()
 		defer requestRulesMutationMu.Unlock()
 	}
+	if updatesLogConsumption {
+		logConsumptionOptionMu.Lock()
+		defer logConsumptionOptionMu.Unlock()
+		values = maps.Clone(values)
+	}
 	err := DB.Transaction(func(tx *gorm.DB) error {
+		if updatesLogConsumption {
+			previous := Option{Key: "LogConsumeEnabled", Value: strconv.FormatBool(common.LogConsumeEnabled)}
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&previous).Error; err != nil {
+				return err
+			}
+			if err := lockForUpdate(tx).Where(Option{Key: previous.Key}).Take(&previous).Error; err != nil {
+				return err
+			}
+			if next := values["LogConsumeEnabled"]; next == "false" || previous.Value != next {
+				values[dailyWeightLogGapAtKey] = strconv.FormatInt(common.GetTimestamp(), 10)
+			}
+		}
 		for k, v := range values {
 			if k == "ChannelModelPricing" {
 				if err := saveChannelModelPricing(tx, v); err != nil {
@@ -502,7 +576,23 @@ func UpdateOptionsBulk(values map[string]string) error {
 		return err
 	}
 	BumpSyncTopic(SyncTopicOptions)
+	if updatesLogConsumption && common.IsSatellite() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		err := recordSatelliteConsumeLogging(ctx, values["LogConsumeEnabled"] == "true", common.GetTimestamp())
+		cancel()
+		if err != nil {
+			return err
+		}
+	}
+	if value, exists := values[dailyWeightLogGapAtKey]; exists {
+		if err := updateOptionMap(dailyWeightLogGapAtKey, value); err != nil {
+			return err
+		}
+	}
 	for k, v := range values {
+		if k == dailyWeightLogGapAtKey {
+			continue
+		}
 		if err := updateOptionMap(k, v); err != nil {
 			return err
 		}

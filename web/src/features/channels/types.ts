@@ -22,6 +22,52 @@ import { z } from 'zod'
 // Channel Schema & Types
 // ============================================================================
 
+const channelDailyWeightResultSchema = z.object({
+  day: z.string(),
+  checked_at: z.number(),
+  status: z.string(),
+  applied_day: z.string().optional(),
+  source: z.enum(['history_24h', 'calendar_day']).optional(),
+  started_at: z.number().optional(),
+  ended_at: z.number().optional(),
+  applied_source: z.enum(['history_24h', 'calendar_day']).optional(),
+  applied_started_at: z.number().optional(),
+  applied_ended_at: z.number().optional(),
+  accounts: z
+    .array(
+      z.object({
+        account: z.string(),
+        currency: z.string(),
+        evidence: z
+          .enum([
+            'provider_native',
+            'normalized_cny_history',
+            'retained_target_share',
+          ])
+          .optional(),
+        start_balance: z.string(),
+        end_balance: z.string(),
+        gateway_usage: z.string(),
+        external_usage: z.string(),
+        requests: z.number(),
+        unconfirmed_requests: z.number().optional(),
+        estimated_requests: z.number().optional(),
+        external_usage_upper_bound: z.boolean().optional(),
+        price_versions: z.array(z.string()).nullish(),
+        status: z.string(),
+        started_at: z.number(),
+        ended_at: z.number(),
+        key_identities: z.array(z.string()),
+      })
+    )
+    .optional(),
+  weights: z.record(z.string(), z.number()).optional(),
+})
+
+export type ChannelDailyWeightResult = z.infer<
+  typeof channelDailyWeightResultSchema
+>
+
 export const channelInfoSchema = z.object({
   is_multi_key: z.boolean().default(false),
   multi_key_size: z.number().default(0),
@@ -30,6 +76,8 @@ export const channelInfoSchema = z.object({
   multi_key_disabled_time: z.record(z.string(), z.number()).optional(),
   multi_key_polling_index: z.number().default(0),
   key_weights: z.record(z.string(), z.number()).optional(),
+  daily_balance_weighting: z.object({ enabled: z.boolean() }).nullish(),
+  daily_balance_weights: channelDailyWeightResultSchema.nullish(),
   multi_key_mode: z
     .enum(['random', 'polling', 'failover', 'weighted_usage'])
     .default('random'),
@@ -166,6 +214,7 @@ export type Channel = z.infer<typeof channelSchema>
 
 export type UpdateChannelRequest = Omit<Partial<Channel>, 'key_configs'> & {
   key_configs?: ChannelKeyConfigInput[]
+  daily_balance_weighting?: { enabled: boolean }
   multi_key_mode?: 'random' | 'polling' | 'failover' | 'weighted_usage'
 }
 
@@ -399,6 +448,8 @@ export interface ChannelMonitoring {
   balance_currency?: string
   balance_recharge_multiplier?: number
   key_usage?: ChannelKeyUsageMonitoring
+  daily_balance_weighting?: { enabled: boolean } | null
+  daily_balance_weights?: ChannelDailyWeightResult | null
   usage: {
     channel_id: number
     hours: number

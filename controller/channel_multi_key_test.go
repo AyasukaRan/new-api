@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -1357,9 +1358,256 @@ func TestWeightedKeyConfigurationDatabaseMatrix(t *testing.T) {
 				t.Skip("database not configured")
 			}
 			t.Setenv("TEST_CHANNEL_SQL_DSN", os.Getenv(dialect.env))
-			TestMultiKeyConfigurationAtomicSave(t)
+			t.Run("manual", TestMultiKeyConfigurationAtomicSave)
+			t.Run("daily", TestDailyKeyWeightConfiguration)
+			t.Run("logging", TestDailyWeightConsumptionLoggingGap)
 		})
 	}
+}
+
+func TestDailyWeightConsumptionLoggingGap(t *testing.T) {
+	setupChannelManagementTest(t)
+	t.Setenv("SATELLITE_ROLE", "")
+	require.NoError(t, model.DB.AutoMigrate(&model.Option{}, &model.SystemTask{}))
+	const marker = "daily_weight_log_gap_at"
+	keys := []string{"LogConsumeEnabled", marker}
+	var original []model.Option
+	require.NoError(t, model.DB.Where(map[string]any{"key": keys}).Find(&original).Error)
+	previousLogging := common.LogConsumeEnabled
+	common.OptionMapRWMutex.Lock()
+	previousOptions := maps.Clone(common.OptionMap)
+	if common.OptionMap == nil {
+		common.OptionMap = make(map[string]string)
+	}
+	common.OptionMap["LogConsumeEnabled"], common.OptionMap[marker] = "true", "100"
+	common.OptionMapRWMutex.Unlock()
+	common.LogConsumeEnabled = true
+	t.Cleanup(func() {
+		require.NoError(t, model.DB.Where(map[string]any{"key": keys}).Delete(&model.Option{}).Error)
+		if len(original) > 0 {
+			require.NoError(t, model.DB.Create(&original).Error)
+		}
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = previousOptions
+		common.LogConsumeEnabled = previousLogging
+		common.OptionMapRWMutex.Unlock()
+	})
+	require.NoError(t, model.DB.Where(map[string]any{"key": keys}).Delete(&model.Option{}).Error)
+	require.NoError(t, model.DB.Create(&[]model.Option{{Key: "LogConsumeEnabled", Value: "true"}, {Key: marker, Value: "100"}}).Error)
+	require.NoError(t, model.UpdateOption("LogConsumeEnabled", "true"))
+	assert.EqualValues(t, 100, model.DailyWeightLogGapAt(), "idempotent saves do not invalidate completed observation days")
+	before := time.Now().Unix()
+	require.NoError(t, model.UpdateOption("LogConsumeEnabled", "false"))
+	assert.False(t, common.LogConsumeEnabled)
+	gap := model.DailyWeightLogGapAt()
+	assert.GreaterOrEqual(t, gap, before)
+	assert.LessOrEqual(t, gap, time.Now().Unix())
+	require.NoError(t, model.UpdateOption("LogConsumeEnabled", "true"))
+	assert.True(t, common.LogConsumeEnabled)
+	assert.GreaterOrEqual(t, model.DailyWeightLogGapAt(), gap, "reenabling logs must retain the daily evidence gap")
+	var persisted model.Option
+	require.NoError(t, model.DB.Where(model.Option{Key: marker}).Take(&persisted).Error)
+	assert.Equal(t, fmt.Sprint(model.DailyWeightLogGapAt()), persisted.Value)
+	assert.Error(t, model.UpdateOption(marker, "0"))
+	assert.Error(t, model.UpdateOptionsBulk(map[string]string{marker: "0", "LogConsumeEnabled": "true"}))
+	assert.Error(t, model.UpdateOptionsBulk(map[string]string{"ServerAddress": "https://fixture.example", "LogConsumeEnabled": "false"}), "logging changes cannot bypass their atomic marker through the passkey option updater")
+	assert.Equal(t, persisted.Value, fmt.Sprint(model.DailyWeightLogGapAt()))
+	t.Run("satellite publication", func(t *testing.T) {
+		t.Setenv("SATELLITE_ROLE", "satellite")
+		require.NoError(t, model.DB.AutoMigrate(&model.SatelliteReplicaState{}))
+		var originalState []model.SatelliteReplicaState
+		require.NoError(t, model.DB.Where("id = ?", "primary").Find(&originalState).Error)
+		t.Cleanup(func() {
+			require.NoError(t, model.DB.Where("id = ?", "primary").Delete(&model.SatelliteReplicaState{}).Error)
+			if len(originalState) != 0 {
+				require.NoError(t, model.DB.Create(&originalState).Error)
+			}
+		})
+		require.NoError(t, model.UpdateOption("LogConsumeEnabled", "false"))
+		require.NoError(t, model.DB.Model(&model.Option{}).Where(model.Option{Key: "LogConsumeEnabled"}).Update("value", "true").Error)
+		callback := "test:satellite-log-proof-publication"
+		require.NoError(t, model.DB.Callback().Update().Before("gorm:update").Register(callback, func(tx *gorm.DB) {
+			if _, ok := tx.Statement.Model.(*model.SatelliteReplicaState); ok {
+				tx.AddError(errors.New("local collection proof unavailable"))
+			}
+		}))
+		assert.Error(t, model.LoadOptionsFromDatabase())
+		assert.False(t, common.LogConsumeEnabled, "failed local proof must not publish an enabled logger")
+		proof, err := model.GetSatelliteConsumeLogging(t.Context())
+		require.NoError(t, err)
+		require.NotNil(t, proof)
+		assert.False(t, proof.Enabled)
+		require.NoError(t, model.DB.Callback().Update().Remove(callback))
+		before := time.Now().Unix()
+		require.NoError(t, model.LoadOptionsFromDatabase())
+		assert.True(t, common.LogConsumeEnabled)
+		proof, err = model.GetSatelliteConsumeLogging(t.Context())
+		require.NoError(t, err)
+		require.NotNil(t, proof)
+		assert.True(t, proof.Enabled)
+		assert.GreaterOrEqual(t, proof.Since, before)
+		assert.LessOrEqual(t, proof.Since, time.Now().Unix())
+		require.NoError(t, model.LoadOptionsFromDatabase())
+		repeated, err := model.GetSatelliteConsumeLogging(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, proof, repeated)
+	})
+	callback := "test:daily-log-gap-rollback"
+	require.NoError(t, model.DB.Callback().Update().Before("gorm:update").Register(callback, func(tx *gorm.DB) {
+		if option, ok := tx.Statement.Dest.(*model.Option); ok && option.Key == marker {
+			tx.AddError(errors.New("daily gap persistence failed"))
+		}
+	}))
+	t.Cleanup(func() { require.NoError(t, model.DB.Callback().Update().Remove(callback)) })
+	assert.Error(t, model.UpdateOption("LogConsumeEnabled", "false"))
+	assert.True(t, common.LogConsumeEnabled, "failed transactions never publish a disabled logger")
+	var enabled model.Option
+	require.NoError(t, model.DB.Where(model.Option{Key: "LogConsumeEnabled"}).Take(&enabled).Error)
+	assert.Equal(t, "true", enabled.Value)
+	require.NoError(t, model.DB.Where(model.Option{Key: marker}).Take(&persisted).Error)
+	assert.Equal(t, persisted.Value, fmt.Sprint(model.DailyWeightLogGapAt()))
+}
+
+func TestDailyKeyWeightConfiguration(t *testing.T) {
+	setupChannelManagementTest(t)
+	t.Setenv("SATELLITE_ROLE", "")
+	previousLogging := common.LogConsumeEnabled
+	common.LogConsumeEnabled = true
+	t.Cleanup(func() { common.LogConsumeEnabled = previousLogging })
+	require.NoError(t, model.DB.AutoMigrate(&model.ChannelPerfMetric{}, &model.ChannelBalanceSample{}, &model.SystemTask{}))
+	channel := &model.Channel{Name: t.Name(), Type: constant.ChannelTypeDeepSeek, Key: "daily-key-a\ndaily-key-b", Models: "deepseek-flash", Group: "default", Status: common.ChannelStatusEnabled,
+		ChannelInfo: model.ChannelInfo{IsMultiKey: true, MultiKeySize: 2, MultiKeyMode: constant.MultiKeyModeWeightedUsage}}
+	channel.SetSetting(kitdto.ChannelSettings{UpstreamCostRatio: common.GetPointer(0.0)})
+	require.NoError(t, channel.Insert())
+	t.Cleanup(func() { require.NoError(t, channel.Delete()) })
+	a, b := channel.KeyIdentity("daily-key-a"), channel.KeyIdentity("daily-key-b")
+	config := &model.ChannelDailyBalanceWeighting{Enabled: true}
+	_, revision, err := channel.KeyConfiguration()
+	require.NoError(t, err)
+	require.NoError(t, channel.UpdateWithKeyConfigs(&model.ChannelKeyConfigUpdate{Revision: revision, DailyBalanceWeighting: config}))
+	stored, err := model.GetChannelById(channel.Id, true)
+	require.NoError(t, err)
+	assert.Equal(t, config, stored.ChannelInfo.DailyBalanceWeighting)
+	assert.Equal(t, 1, stored.EffectiveRoutingWeightForKey("daily-key-a"))
+	stale := *stored
+	result := &model.ChannelDailyWeightResult{Day: "2026-12-03", AppliedDay: "2026-12-03", CheckedAt: 100, Status: "ready", Weights: map[string]int{a: 3, b: 1}, Accounts: []model.ChannelDailyAccountUsage{{Account: "account-one", KeyIdentities: []string{a, b}, Currency: "CNY"}}}
+	require.NoError(t, model.SaveChannelDailyWeights(t.Context(), stored, result))
+	require.NoError(t, stale.SaveChannelInfo())
+	stored, err = model.GetChannelById(channel.Id, true)
+	require.NoError(t, err)
+	assert.Equal(t, 3, stored.EffectiveRoutingWeightForKey("daily-key-a"), "a stale health save must preserve completed background weights")
+	assert.Equal(t, 1, stored.RoutingWeightForKey("daily-key-a"), "manual weights remain intact")
+	require.NotNil(t, stored.UpstreamCostRatioForKey("daily-key-a"))
+	assert.Zero(t, *stored.UpstreamCostRatioForKey("daily-key-a"), "official-reference accounting never changes configured cost")
+	assert.NotEmpty(t, stored.ChannelInfo.DailyBalanceWeights.BalanceConfigurationHash)
+	assert.Equal(t, []string{a, b}, stored.ChannelInfo.DailyBalanceWeights.Accounts[0].KeyIdentities)
+	recorder := httptest.NewRecorder()
+	monitor, _ := gin.CreateTestContext(recorder)
+	monitor.Request = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/channel/%d/monitoring?hours=24", channel.Id), nil)
+	monitor.Params = gin.Params{{Key: "id", Value: fmt.Sprint(channel.Id)}}
+	GetChannelMonitoring(monitor)
+	var response struct {
+		Success bool `json:"success"`
+		Data    struct {
+			KeyUsage     channelKeyUsageReport              `json:"key_usage"`
+			DailyConfig  model.ChannelDailyBalanceWeighting `json:"daily_balance_weighting"`
+			DailyWeights model.ChannelDailyWeightResult     `json:"daily_balance_weights"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	require.True(t, response.Success, recorder.Body.String())
+	require.Len(t, response.Data.KeyUsage.Keys, 2)
+	assert.Equal(t, 3, response.Data.KeyUsage.Keys[0].Weight)
+	assert.Equal(t, 0.75, response.Data.KeyUsage.Keys[0].TargetShare)
+	assert.True(t, response.Data.DailyConfig.Enabled)
+	assert.Equal(t, result.Day, response.Data.DailyWeights.AppliedDay)
+	assert.NotContains(t, recorder.Body.String(), "daily-key-a")
+	assert.NotContains(t, recorder.Body.String(), "daily-key-b")
+	waiting := &model.ChannelDailyWeightResult{Day: "2026-12-04", CheckedAt: 200, Status: "waiting_logs"}
+	require.NoError(t, model.SaveChannelDailyWeights(t.Context(), stored, waiting))
+	stored, err = model.GetChannelById(channel.Id, true)
+	require.NoError(t, err)
+	assert.Equal(t, "2026-12-03", stored.ChannelInfo.DailyBalanceWeights.AppliedDay)
+	assert.Equal(t, 3, stored.EffectiveRoutingWeightForKey("daily-key-a"))
+	before, err := model.GetLatestSyncRevisions()
+	require.NoError(t, err)
+	require.NoError(t, model.SaveChannelDailyWeights(t.Context(), stored, &model.ChannelDailyWeightResult{Day: waiting.Day, CheckedAt: 201, Status: waiting.Status}))
+	after, err := model.GetLatestSyncRevisions()
+	require.NoError(t, err)
+	assert.Equal(t, before[model.SyncTopicChannels], after[model.SyncTopicChannels], "unchanged pending calculations must not enqueue configuration sync")
+	stored, err = model.GetChannelById(channel.Id, true)
+	require.NoError(t, err)
+	assert.EqualValues(t, 200, stored.ChannelInfo.DailyBalanceWeights.CheckedAt)
+	partial := &model.Channel{Id: stored.Id, Name: t.Name() + " renamed", ChannelInfo: stored.ChannelInfo}
+	require.NoError(t, partial.Update())
+	stored, err = model.GetChannelById(channel.Id, true)
+	require.NoError(t, err)
+	assert.Equal(t, 3, stored.EffectiveRoutingWeightForKey("daily-key-a"), "unrelated edits preserve the completed result")
+	for _, change := range []string{"base URL", "proxy", "headers"} {
+		source := *stored
+		edited := *stored
+		switch change {
+		case "base URL":
+			edited.BaseURL = common.GetPointer("https://official-balance.fixture")
+		case "proxy":
+			settings := edited.GetSetting()
+			settings.Proxy = "http://proxy.fixture:8080"
+			edited.SetSetting(settings)
+		case "headers":
+			edited.HeaderOverride = common.GetPointer(`{"X-Balance-Source":"changed"}`)
+		}
+		require.NoError(t, edited.Update(), change)
+		assert.Error(t, model.SaveChannelDailyWeights(t.Context(), &source, &model.ChannelDailyWeightResult{CheckedAt: 300, Status: "ready", Weights: map[string]int{a: 9}}), change)
+		stored, err = model.GetChannelById(channel.Id, true)
+		require.NoError(t, err)
+		assert.Nil(t, stored.ChannelInfo.DailyBalanceWeights, change)
+		require.NoError(t, model.SaveChannelDailyWeights(t.Context(), stored, &model.ChannelDailyWeightResult{CheckedAt: 300, Status: "ready", Weights: map[string]int{a: 3, b: 1}}))
+		stored, err = model.GetChannelById(channel.Id, true)
+		require.NoError(t, err)
+	}
+	_, revision, err = stored.KeyConfiguration()
+	require.NoError(t, err)
+	disabled := *stored
+	require.NoError(t, disabled.UpdateWithKeyConfigs(&model.ChannelKeyConfigUpdate{Revision: revision, DailyBalanceWeighting: &model.ChannelDailyBalanceWeighting{}}))
+	assert.Error(t, model.SaveChannelDailyWeights(t.Context(), stored, &model.ChannelDailyWeightResult{CheckedAt: 300, Status: "ready", Weights: map[string]int{a: 5, b: 1}}), "a completed job cannot overwrite a later administrator edit")
+	stored, err = model.GetChannelById(channel.Id, true)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stored.EffectiveRoutingWeightForKey("daily-key-a"))
+	for _, unsupported := range []string{"provider", "single key", "mode", "logging disabled"} {
+		invalid := *stored
+		switch unsupported {
+		case "provider":
+			invalid.Type = constant.ChannelTypeOpenAI
+		case "single key":
+			invalid.ChannelInfo.IsMultiKey = false
+		case "mode":
+			invalid.ChannelInfo.MultiKeyMode = constant.MultiKeyModeFailover
+		case "logging disabled":
+			common.LogConsumeEnabled = false
+		}
+		assert.Error(t, invalid.ApplyDailyBalanceWeighting(config), unsupported)
+		common.LogConsumeEnabled = true
+	}
+	rows := []model.Log{
+		{ChannelId: channel.Id, CreatedAt: 1000, Type: model.LogTypeConsume, IsStream: true, Other: `{"admin_info":{"official_usage_key_identity":"fixture"}}`},
+		{ChannelId: channel.Id, CreatedAt: 1001, Type: model.LogTypeError, Other: `{}`},
+		{ChannelId: channel.Id, CreatedAt: 1002, Type: model.LogTypeTestConsume, Other: `{}`},
+		{ChannelId: channel.Id, CreatedAt: 1002, Type: model.LogTypeTopup},
+		{ChannelId: channel.Id, CreatedAt: 1003, Type: model.LogTypeConsume},
+	}
+	require.NoError(t, model.LOG_DB.Create(&rows).Error)
+	t.Cleanup(func() {
+		require.NoError(t, model.LOG_DB.Where("channel_id = ?", channel.Id).Delete(&model.Log{}).Error)
+	})
+	page, err := model.ListChannelDailyUsagePage(t.Context(), channel.Id, 1000, 1003, 0)
+	require.NoError(t, err)
+	require.Len(t, page, 3)
+	assert.Equal(t, rows[0].Other, page[0].Other)
+	assert.True(t, page[0].IsStream)
+	page, err = model.ListChannelDailyUsagePage(t.Context(), channel.Id, 1000, 1003, rows[0].Id)
+	require.NoError(t, err)
+	require.Len(t, page, 2)
+	assert.Equal(t, rows[1].Id, page[0].Id)
 }
 
 func weightedKeyRoutingContext(t *testing.T, channel *model.Channel, key, text, session string) (*gin.Context, *relaycommon.RelayInfo) {

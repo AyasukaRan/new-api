@@ -35,9 +35,10 @@ type SystemInstanceInfo struct {
 	Host          SystemInstanceHostInfo    `json:"host"`
 	Resources     SystemInstanceResources   `json:"resources"`
 	// Sync is what this node has applied of each sync topic.
-	Sync          map[string]NodeSyncTopicState `json:"sync,omitempty"`
-	SatelliteSync *SatelliteSyncProgress        `json:"satellite_sync,omitempty"`
-	Extra         map[string]any                `json:"extra,omitempty"`
+	Sync           map[string]NodeSyncTopicState  `json:"sync,omitempty"`
+	SatelliteSync  *SatelliteSyncProgress         `json:"satellite_sync,omitempty"`
+	ConsumeLogging *model.SatelliteConsumeLogging `json:"consume_logging,omitempty"`
+	Extra          map[string]any                 `json:"extra,omitempty"`
 }
 
 type SystemInstanceRoleInfo struct {
@@ -147,6 +148,9 @@ func currentSystemInstanceInfo() (*SystemInstanceInfo, error) {
 		info.Role.IsMaster = false
 		info.Sync = nil
 		info.SatelliteSync = currentSatelliteSyncProgress()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		info.ConsumeLogging, _ = model.GetSatelliteConsumeLogging(ctx)
+		cancel()
 	}
 	return &info, nil
 }
@@ -207,6 +211,12 @@ func RecordSatelliteSystemInstance(ctx context.Context, nodeID string, info *Sys
 			}
 		}
 		safe.SatelliteSync = progress
+	}
+	if logging := info.ConsumeLogging; logging != nil {
+		if logging.Since < 0 || logging.Since > receivedAt+90 || (logging.Enabled && logging.Since == 0) {
+			return ErrInvalidSatelliteInstance
+		}
+		safe.ConsumeLogging = &model.SatelliteConsumeLogging{Enabled: logging.Enabled, Since: logging.Since}
 	}
 	encoded, err := common.Marshal(safe)
 	if err != nil || len(encoded) > 16*1024 {

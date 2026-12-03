@@ -7,7 +7,33 @@ import "github.com/QuantumNous/new-api/constant"
 // off-peak are not known in advance and bill at peak here.
 const deepSeekPeak = `weekday("Asia/Shanghai") >= 1 && weekday("Asia/Shanghai") <= 5 && ((hour("Asia/Shanghai") >= 9 && hour("Asia/Shanghai") < 12) || (hour("Asia/Shanghai") >= 14 && hour("Asia/Shanghai") < 18))`
 
-const deepSeekFlashExpr = deepSeekPeak + ` ? tier("peak", p * 0.3 + cr * 0.006 + c * 1.2) : tier("off_peak", p * 0.15 + cr * 0.003 + c * 0.6)`
+const (
+	deepSeekFlashUSDPeak    = `tier("peak", p * 0.3 + cr * 0.006 + c * 1.2)`
+	deepSeekFlashUSDOffPeak = `tier("off_peak", p * 0.15 + cr * 0.003 + c * 0.6)`
+	deepSeekProUSDPeak      = `tier("peak", p * 1.32 + cr * 0.044 + c * 3.96)`
+	deepSeekProUSDOffPeak   = `tier("off_peak", p * 0.66 + cr * 0.022 + c * 1.98)`
+	deepSeekFlashExpr       = deepSeekPeak + ` ? ` + deepSeekFlashUSDPeak + ` : ` + deepSeekFlashUSDOffPeak
+)
+
+// These native-CNY reference quotes are NOT customer billing defaults. They
+// reconcile official wallet changes without applying the site's USD exchange
+// rate. Source: https://api-docs.deepseek.com/zh-cn/quick_start/pricing/
+// Verified 2026-12-03; historical prices before this snapshot are not assumed.
+const (
+	deepSeekFlashCNYPeak    = `tier("peak", p * 2 + cr * 0.04 + c * 8)`
+	deepSeekFlashCNYOffPeak = `tier("off_peak", p * 1 + cr * 0.02 + c * 4)`
+	deepSeekProCNYPeak      = `tier("peak", p * 9 + cr * 0.30 + c * 27)`
+	deepSeekProCNYOffPeak   = `tier("off_peak", p * 4.5 + cr * 0.15 + c * 13.5)`
+)
+
+var deepSeekOfficialCNYMeteredExpr = map[string]string{
+	constant.DeepSeekSearchModel: `tier("request", fixed(0.005))`,
+	constant.DeepSeekFetchModel:  `tier("request", fixed(0.005))`,
+	"deepseek-files":             `tier("page", fixed(0.0015)) * document_pages`,
+	"deepseek-ocr":               `tier("page", fixed(0.0015)) * document_pages`,
+	"deepseek-asr":               `tier("second", fixed(0.00010833333333333333)) * audio_seconds`,
+	"deepseek-tts":               `tier("character", fixed(0.00015)) * speech_characters`,
+}
 
 // Built-in token prices use actual USD per million tokens. Keep new model
 // defaults here instead of splitting them across the legacy ratio tables.
@@ -35,7 +61,7 @@ var builtinBillingExpr = map[string]string{
 	"deepseek-flash":               deepSeekFlashExpr,
 	"deepseek-v4-flash":            deepSeekFlashExpr,
 	"deepseek-v4-flash-vision-exp": deepSeekFlashExpr,
-	"deepseek-v4-pro":              deepSeekPeak + ` ? tier("peak", p * 1.32 + cr * 0.044 + c * 3.96) : tier("off_peak", p * 0.66 + cr * 0.022 + c * 1.98)`,
+	"deepseek-v4-pro":              deepSeekPeak + ` ? ` + deepSeekProUSDPeak + ` : ` + deepSeekProUSDOffPeak,
 	// The Search and Fetch API routing names: $0.75 per 1,000 successful
 	// requests each, the same pricing page. The calls carry no tokens.
 	constant.DeepSeekSearchModel: `tier("request", fixed(0.00075))`,

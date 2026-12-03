@@ -50,6 +50,7 @@ import {
 } from '../lib/channel-key-monitoring'
 import type { ChannelMonitoring } from '../types'
 import { ChannelKeyBalanceValue } from './channel-balance-summary'
+import { ChannelDailyWeightSummary } from './channel-daily-weight-summary'
 
 export function ChannelKeyUsageMonitoring(props: {
   data: ChannelMonitoring
@@ -96,7 +97,13 @@ export function ChannelKeyUsageMonitoring(props: {
   )
   return (
     <section className='space-y-4' aria-label={t('Key usage statistics')}>
+      <ChannelDailyWeightSummary data={props.data} />
       <h3 className='text-sm font-medium'>{t('Key usage statistics')}</h3>
+      <p className='text-muted-foreground text-xs'>
+        {t(
+          'Rolling usage statistics cover this node only. Weights and target shares reflect the current channel configuration.'
+        )}
+      </p>
       {data?.error && (
         <Alert>
           <AlertDescription>

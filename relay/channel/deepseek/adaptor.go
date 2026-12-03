@@ -434,7 +434,11 @@ func deepSeekRunEffort(thinkingType string, effort string) string {
 }
 
 func (a *Adaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, requestBody io.Reader) (any, error) {
-	return channel.DoApiRequest(a, c, info, requestBody)
+	response, err := channel.DoApiRequest(a, c, info, requestBody)
+	if response != nil {
+		c.Set("deepseek_upstream_http_status", response.StatusCode)
+	}
+	return response, err
 }
 
 func (a *Adaptor) DoResponse(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (usage any, err *types.NewAPIError) {

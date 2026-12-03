@@ -1256,10 +1256,11 @@ func DeleteChannelBatch(c *gin.Context) {
 
 type PatchChannel struct {
 	model.Channel
-	MultiKeyMode      *string                  `json:"multi_key_mode"`
-	KeyMode           *string                  `json:"key_mode"` // 多key模式下密钥覆盖或者追加
-	KeyConfigs        []model.ChannelKeyConfig `json:"key_configs,omitempty"`
-	KeyConfigRevision string                   `json:"key_config_revision,omitempty"`
+	DailyBalanceWeighting *model.ChannelDailyBalanceWeighting `json:"daily_balance_weighting,omitempty"`
+	MultiKeyMode          *string                             `json:"multi_key_mode"`
+	KeyMode               *string                             `json:"key_mode"` // 多key模式下密钥覆盖或者追加
+	KeyConfigs            []model.ChannelKeyConfig            `json:"key_configs,omitempty"`
+	KeyConfigRevision     string                              `json:"key_config_revision,omitempty"`
 }
 
 type ChannelStatusRequest struct {
@@ -1563,11 +1564,11 @@ func UpdateChannel(c *gin.Context) {
 		}
 		keyAfter = stored.Key
 	}
-	if channel.KeyConfigs != nil {
+	if channel.KeyConfigs != nil || channel.DailyBalanceWeighting != nil {
 		keyBefore, keyAfter = originChannel.Key, requestedKey
 		lock := model.GetChannelPollingLock(channel.Id)
 		lock.Lock()
-		err = channel.UpdateWithKeyConfigs(&model.ChannelKeyConfigUpdate{Items: channel.KeyConfigs, Revision: channel.KeyConfigRevision})
+		err = channel.UpdateWithKeyConfigs(&model.ChannelKeyConfigUpdate{Items: channel.KeyConfigs, Revision: channel.KeyConfigRevision, DailyBalanceWeighting: channel.DailyBalanceWeighting})
 		lock.Unlock()
 	} else {
 		err = channel.Update()

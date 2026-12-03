@@ -44,6 +44,12 @@ func TestChannelHasSensitiveChanges(t *testing.T) {
 
 		assert.True(t, channelHasSensitiveChanges(&updated, origin, map[string]any{"key": updated.Key}))
 	})
+	t.Run("daily key weight changes require sensitive write", func(t *testing.T) {
+		for _, enabled := range []bool{false, true} {
+			updated := PatchChannel{Channel: *origin, DailyBalanceWeighting: &model.ChannelDailyBalanceWeighting{Enabled: enabled}}
+			assert.True(t, channelHasSensitiveChanges(&updated, origin, map[string]any{"daily_balance_weighting": updated.DailyBalanceWeighting}))
+		}
+	})
 
 	t.Run("base url change", func(t *testing.T) {
 		updated := PatchChannel{Channel: *origin}
