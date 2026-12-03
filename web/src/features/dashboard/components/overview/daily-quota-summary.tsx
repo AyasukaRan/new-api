@@ -25,11 +25,14 @@ import { Progress, ProgressValue } from '@/components/ui/progress'
 import { getSelf } from '@/lib/api'
 import { formatQuota } from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
+import { cn } from '@/lib/utils'
 import { useAuthStore, type AuthUser } from '@/stores/auth-store'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 export function DailyQuotaSummary() {
   const { t } = useTranslation()
   const userId = useAuthStore((state) => state.auth.user?.id)
+  useSystemConfigStore((state) => state.config.currency)
   const dailyQuery = useQuery({
     queryKey: ['dashboard', 'self', userId],
     queryFn: async () => {
@@ -49,6 +52,7 @@ export function DailyQuotaSummary() {
   const progress = limited
     ? Math.min(100, Math.max(0, (daily.used / daily.limit) * 100))
     : 0
+  const limitReached = limited && daily.used >= daily.limit
   let remainingDisplay = t('Unlimited')
   if (limited) {
     remainingDisplay =
@@ -78,28 +82,33 @@ export function DailyQuotaSummary() {
       )}
       {!dailyQuery.isLoading && !dailyQuery.isError && daily?.ready && (
         <>
-          <dl className='mt-3 grid grid-cols-3 gap-3'>
+          <dl className='mt-3 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]'>
             <div className='min-w-0'>
               <dt className='text-muted-foreground text-xs'>
-                {t('Used today')}
+                {t('Billed today / Daily limit')}
               </dt>
-              <dd className='mt-1 text-sm font-semibold break-all tabular-nums sm:text-lg'>
-                {formatQuota(daily.used)}
+              <dd className='mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-1 break-all tabular-nums'>
+                <span className='text-xl font-semibold'>
+                  {formatQuota(daily.used)}
+                </span>
+                <span className='text-muted-foreground' aria-hidden='true'>
+                  /
+                </span>
+                <span className='text-muted-foreground text-base font-medium'>
+                  {limited ? formatQuota(daily.limit) : t('Unlimited')}
+                </span>
               </dd>
             </div>
-            <div className='min-w-0'>
-              <dt className='text-muted-foreground text-xs'>
-                {t('Daily limit')}
-              </dt>
-              <dd className='mt-1 text-sm font-semibold break-all tabular-nums sm:text-lg'>
-                {limited ? formatQuota(daily.limit) : t('Unlimited')}
-              </dd>
-            </div>
-            <div className='min-w-0'>
+            <div className='min-w-0 sm:text-right'>
               <dt className='text-muted-foreground text-xs'>
                 {t('Remaining')}
               </dt>
-              <dd className='mt-1 text-sm font-semibold break-all tabular-nums sm:text-lg'>
+              <dd
+                className={cn(
+                  'mt-1 text-xl font-semibold break-all tabular-nums',
+                  limitReached && 'text-destructive'
+                )}
+              >
                 {remainingDisplay}
               </dd>
             </div>
@@ -108,9 +117,26 @@ export function DailyQuotaSummary() {
             <Progress
               value={progress}
               aria-label={t('Daily limit usage')}
-              className='mt-3 gap-1'
+              aria-valuetext={`${t('Used today')} ${formatQuota(daily.used)} / ${t('Daily limit')} ${formatQuota(daily.limit)}`}
+              className={cn(
+                'mt-3 gap-1.5 [&_[data-slot=progress-track]]:h-2',
+                limitReached
+                  ? '[&_[data-slot=progress-indicator]]:bg-destructive'
+                  : progress >= 80 &&
+                      '[&_[data-slot=progress-indicator]]:bg-warning'
+              )}
             >
-              <ProgressValue />
+              <span
+                className={cn(
+                  'text-xs',
+                  limitReached ? 'text-destructive' : 'text-muted-foreground'
+                )}
+              >
+                {limitReached
+                  ? t('Daily billing limit reached')
+                  : t('Daily limit usage')}
+              </span>
+              <ProgressValue className='text-xs' />
             </Progress>
           )}
           {daily.reserved > 0 && (
