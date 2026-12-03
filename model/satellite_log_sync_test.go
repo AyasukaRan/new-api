@@ -440,6 +440,100 @@ func TestSatelliteTraceWireDatabaseMatrix(t *testing.T) {
 	}
 }
 
+func TestSatelliteTracePrefetchDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := useSystemTaskMatrixDB(t, dialect)
+			oldLogDB, oldKind := LOG_DB, common.LogDatabaseType()
+			LOG_DB = db
+			common.SetLogDatabaseType(common.DatabaseType(dialect))
+			SetSatelliteTraceWireCapability("")
+			satelliteTraceWireBatchEnabled()
+			t.Cleanup(func() {
+				SetSatelliteTraceWireCapability("")
+				satelliteTraceWireBatchEnabled()
+				assert.NoError(t, db.Migrator().DropTable(&SatelliteLogOutbox{}, &SatelliteLogReceipt{}))
+				LOG_DB = oldLogDB
+				common.SetLogDatabaseType(oldKind)
+			})
+			require.NoError(t, MigrateSatelliteLogSync())
+			rows := make([]SatelliteLogOutbox, 35)
+			firstWindowBytes := 0
+			for i := range rows {
+				body := "消息🙂 <>& \"quoted\""
+				if i == 16 {
+					// Fewer than 64 Ki characters but more than 64 KiB in UTF-8.
+					body = strings.Repeat("界🙂", 10000)
+				}
+				payload, err := common.Marshal(map[string]any{"body": body, "body_encoding": "", "future": map[string]any{"index": i}})
+				require.NoError(t, err)
+				rows[i] = SatelliteLogOutbox{Kind: "trace", SourceID: strconv.Itoa(i + 1), Payload: string(payload), Priority: -1}
+				require.NoError(t, db.Create(&rows[i]).Error)
+				if i < 16 {
+					canonical, err := canonicalSatelliteTracePayload(payload)
+					require.NoError(t, err)
+					firstWindowBytes += len(canonical)
+				}
+			}
+			callbackBound := "satellite_prefetch_memory_bound"
+			require.NoError(t, db.Callback().Query().After("gorm:query").Register(callbackBound, func(tx *gorm.DB) {
+				window, ok := tx.Statement.Dest.(*[]SatelliteLogOutbox)
+				if !ok {
+					return
+				}
+				bytes := 0
+				for _, row := range *window {
+					assert.LessOrEqual(t, len(row.Payload), 64<<10, "multibyte JSON must not bypass the small-record byte limit")
+					bytes += len(row.Payload)
+				}
+				assert.LessOrEqual(t, bytes, 1<<20, "a pending read must not preload large historical bodies")
+			}))
+			t.Cleanup(func() { assert.NoError(t, db.Callback().Query().Remove(callbackBound)) })
+			events, err := PendingSatelliteTraceEventsFIFO(t.Context(), 128, 2<<20)
+			require.NoError(t, err)
+			require.Len(t, events, len(rows))
+			for i, event := range events {
+				assert.Equal(t, rows[i].ID, event.ID)
+				assert.Equal(t, rows[i].SourceID, event.SourceID)
+				assert.Equal(t, rows[i].Payload, string(event.Payload), "prefetch must not rewrite receipt bytes")
+			}
+			replayed, err := PendingSatelliteTraceEventsFIFO(t.Context(), 128, 2<<20)
+			require.NoError(t, err)
+			assert.Equal(t, events, replayed)
+
+			// Another sender can confirm a candidate after IDs are selected.
+			deleted := false
+			callback := "satellite_prefetch_concurrent_ack"
+			require.NoError(t, db.Callback().Query().After("gorm:query").Register(callback, func(tx *gorm.DB) {
+				if deleted || tx.Statement.Schema == nil || tx.Statement.Schema.Table != db.NamingStrategy.TableName("satellite_log_outboxes") {
+					return
+				}
+				deleted = true
+				tx.AddError(db.Where("id = ?", rows[17].ID).Delete(&SatelliteLogOutbox{}).Error)
+			}))
+			t.Cleanup(func() { assert.NoError(t, db.Callback().Query().Remove(callback)) })
+			remaining, err := PendingSatelliteTraceEventsFIFO(t.Context(), 128, 2<<20)
+			require.NoError(t, err)
+			require.True(t, deleted)
+			expected := append(append([]SatelliteLogEvent(nil), events[:17]...), events[18:]...)
+			assert.Equal(t, expected, remaining, "missing candidates are skipped without reordering later events")
+
+			// A later malformed candidate must not be parsed before the budget
+			// stop, even when its JSON was read in the same bounded window.
+			require.NoError(t, db.Model(&SatelliteLogOutbox{}).Where("id = ?", rows[20].ID).Update("payload", "{").Error)
+			bounded, err := PendingSatelliteTraceEventsFIFO(t.Context(), 128, firstWindowBytes)
+			require.NoError(t, err)
+			assert.Equal(t, events[:16], bounded)
+			require.NoError(t, db.Where("id <= ?", rows[15].ID).Delete(&SatelliteLogOutbox{}).Error)
+			oversized, err := PendingSatelliteTraceEventsFIFO(t.Context(), 128, 1)
+			require.NoError(t, err)
+			assert.Equal(t, events[16:17], oversized, "one large first event must still advance")
+			_, err = PendingSatelliteTraceEventsFIFO(t.Context(), 128, 2<<20)
+			require.EqualError(t, err, "invalid satellite trace delivery record")
+		})
+	}
+}
+
 func TestSatelliteTraceSpoolDatabaseMatrix(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
