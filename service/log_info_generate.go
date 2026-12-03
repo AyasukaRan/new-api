@@ -102,6 +102,17 @@ func AppendRelayLogAdminInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo,
 		return
 	}
 	AppendKeyRoutingMetadata(relayInfo, other)
+	if relayInfo != nil && relayInfo.ChannelMeta != nil && relayInfo.ChannelType == constant.ChannelTypeDeepSeek {
+		if relayInfo.ChannelId > 0 && relayInfo.ApiKey != "" {
+			other.SetAdmin("official_usage_key_identity", (&model.Channel{Id: relayInfo.ChannelId}).KeyIdentity(relayInfo.ApiKey))
+		}
+		if ctx.GetBool("upstream_usage_verified") {
+			other.SetAdmin("upstream_usage_verified", true)
+		}
+		if status := ctx.GetInt("deepseek_upstream_http_status"); status != 0 {
+			other.SetAdmin("deepseek_upstream_http_status", status)
+		}
+	}
 	other.SetAdmin("use_channel", ctx.GetStringSlice("use_channel"))
 	if ref, ok := ctx.Get(sub2APIBillingContextKey); ok {
 		if billing, valid := ref.(*model.Sub2APIBillingRef); valid && billing != nil && (billing.RequestID != "" || billing.ResponseID != "") {

@@ -1913,6 +1913,90 @@ func TestSatelliteAcknowledgementCleanupDatabaseMatrix(t *testing.T) {
 	}
 }
 
+func TestSatelliteConsumeLoggingDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := useSystemTaskMatrixDB(t, dialect)
+			oldType, oldEnabled := common.MainDatabaseType(), common.LogConsumeEnabled
+			common.SetMainDatabaseType(common.DatabaseType(dialect))
+			common.LogConsumeEnabled = true
+			t.Cleanup(func() {
+				assert.NoError(t, db.Migrator().DropTable(&SatelliteReplicaState{}))
+				common.SetMainDatabaseType(oldType)
+				common.LogConsumeEnabled = oldEnabled
+			})
+			for _, upgrade := range []bool{false, true} {
+				require.NoError(t, db.Migrator().DropTable(&SatelliteReplicaState{}))
+				common.LogConsumeEnabled = true
+				if upgrade {
+					statement := &gorm.Statement{DB: db}
+					require.NoError(t, statement.Parse(&SatelliteReplicaState{}))
+					legacy := struct {
+						ID           string `gorm:"primaryKey;size:64"`
+						ConfigDigest string `gorm:"size:64"`
+						LastSyncAt   int64
+					}{ID: "primary", ConfigDigest: "existing-digest", LastSyncAt: 100}
+					require.NoError(t, db.Table(statement.Schema.Table).AutoMigrate(&legacy))
+					require.NoError(t, db.Table(statement.Schema.Table).Create(&legacy).Error)
+				}
+				for range 2 {
+					require.NoError(t, db.AutoMigrate(&SatelliteReplicaState{}))
+				}
+				ctx := t.Context()
+				proof, err := GetSatelliteConsumeLogging(ctx)
+				require.NoError(t, err)
+				if upgrade {
+					require.NotNil(t, proof)
+					assert.False(t, proof.Enabled, "migrated data has no invented collection history")
+					var state SatelliteReplicaState
+					require.NoError(t, db.First(&state, "id = ?", "primary").Error)
+					assert.Equal(t, "existing-digest", state.ConfigDigest)
+					assert.EqualValues(t, 100, state.LastSyncAt)
+				} else {
+					assert.Nil(t, proof)
+				}
+				require.NoError(t, recordSatelliteConsumeLogging(ctx, true, 1000))
+				require.NoError(t, recordSatelliteConsumeLogging(ctx, true, 2000))
+				proof, err = GetSatelliteConsumeLogging(ctx)
+				require.NoError(t, err)
+				assert.Equal(t, &SatelliteConsumeLogging{Enabled: true, Since: 1000}, proof, "periodic reloads retain continuous collection")
+				require.NoError(t, recordSatelliteConsumeLogging(ctx, false, 3000))
+				common.LogConsumeEnabled = false
+				require.NoError(t, recordSatelliteConsumeLogging(ctx, true, 4000))
+				proof, err = GetSatelliteConsumeLogging(ctx)
+				require.NoError(t, err)
+				assert.False(t, proof.Enabled, "persisted intent is not proof until the running logger is enabled")
+				common.LogConsumeEnabled = true
+				proof, err = GetSatelliteConsumeLogging(ctx)
+				require.NoError(t, err)
+				assert.Equal(t, &SatelliteConsumeLogging{Enabled: true, Since: 4000}, proof)
+				require.NoError(t, db.AutoMigrate(&SatelliteReplicaState{}))
+				proof, err = GetSatelliteConsumeLogging(ctx)
+				require.NoError(t, err)
+				assert.EqualValues(t, 4000, proof.Since, "restart migrations preserve the local proof")
+				callback := "test:consume-logging-write-failure"
+				require.NoError(t, db.Callback().Update().Before("gorm:update").Register(callback, func(tx *gorm.DB) {
+					tx.AddError(errors.New("local logging state unavailable"))
+				}))
+				assert.Error(t, recordSatelliteConsumeLogging(ctx, false, 5000))
+				require.NoError(t, db.Callback().Update().Remove(callback))
+				proof, err = GetSatelliteConsumeLogging(ctx)
+				require.NoError(t, err)
+				assert.Equal(t, &SatelliteConsumeLogging{Enabled: true, Since: 4000}, proof, "a failed state write preserves the actual unchanged logger")
+				cancelled, cancel := context.WithCancel(ctx)
+				cancel()
+				proof, err = GetSatelliteConsumeLogging(cancelled)
+				assert.Error(t, err)
+				assert.Nil(t, proof, "failed reads must not claim complete collection")
+				require.NoError(t, db.Model(&SatelliteReplicaState{}).Where("id = ?", "primary").Update("consume_logs_since", -1).Error)
+				proof, err = GetSatelliteConsumeLogging(ctx)
+				assert.Error(t, err)
+				assert.Nil(t, proof, "invalid local evidence is omitted instead of breaking the heartbeat")
+			}
+		})
+	}
+}
+
 func TestSatelliteConfigurationDatabaseMatrix(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
@@ -1942,8 +2026,10 @@ func TestSatelliteConfigurationDatabaseMatrix(t *testing.T) {
 			require.NoError(t, db.Create(&token).Error)
 			require.NoError(t, db.Model(&token).Update("expired_time", 0).Error)
 			channelSetting := `{"deepseek_stable_tool_schema_groups":["official"]}`
-			channel := Channel{Id: 43, Name: "original", Key: "private-upstream-key", Group: "official", Models: "test-model", UsedQuota: 10, Setting: &channelSetting,
-				ChannelInfo: ChannelInfo{KeyWeights: map[string]int{"physical-key": 7}}}
+			channel := Channel{Id: 43, Type: constant.ChannelTypeDeepSeek, Name: "original", Key: "private-upstream-key", Group: "official", Models: "test-model", UsedQuota: 10, Setting: &channelSetting,
+				ChannelInfo: ChannelInfo{IsMultiKey: true, MultiKeySize: 1, MultiKeyMode: constant.MultiKeyModeWeightedUsage, KeyWeights: map[string]int{"physical-key": 7}}}
+			channel.ChannelInfo.DailyBalanceWeighting = &ChannelDailyBalanceWeighting{Enabled: true}
+			channel.ChannelInfo.DailyBalanceWeights = &ChannelDailyWeightResult{Day: "2026-12-04", AppliedDay: "2026-12-04", Status: "ready", Weights: map[string]int{channel.KeyIdentity(channel.Key): 350}}
 			require.NoError(t, db.Create(&channel).Error)
 			require.NoError(t, db.Create(&Ability{Group: "official", Model: "test-model", ChannelId: channel.Id, Enabled: true}).Error)
 			plan := SubscriptionPlan{Id: 44, Title: "disabled-plan", Enabled: true, DurationValue: 1}
@@ -1985,6 +2071,7 @@ func TestSatelliteConfigurationDatabaseMatrix(t *testing.T) {
 				require.NoError(t, db.Session(&gorm.Session{AllowGlobalUpdate: true, SkipHooks: true}).Unscoped().Delete(spec.model).Error)
 			}
 			t.Setenv("SATELLITE_ROLE", "satellite")
+			require.NoError(t, db.Create(&SatelliteReplicaState{ID: "primary", ConsumeLogsEnabled: true, ConsumeLogsSince: 1234}).Error)
 			changed, err := ApplySatelliteConfig(ctx, snapshot)
 			require.NoError(t, err)
 			assert.True(t, changed)
@@ -2005,6 +2092,9 @@ func TestSatelliteConfigurationDatabaseMatrix(t *testing.T) {
 			var gotChannel Channel
 			require.NoError(t, db.First(&gotChannel, channel.Id).Error)
 			assert.Equal(t, channel.ChannelInfo.KeyWeights, gotChannel.ChannelInfo.KeyWeights)
+			assert.Equal(t, channel.ChannelInfo.DailyBalanceWeighting, gotChannel.ChannelInfo.DailyBalanceWeighting)
+			assert.Equal(t, channel.ChannelInfo.DailyBalanceWeights, gotChannel.ChannelInfo.DailyBalanceWeights, "automatic weight snapshots reach independent nodes without recalculating from local-only traffic")
+			assert.Equal(t, 350, gotChannel.EffectiveRoutingWeightForKey(gotChannel.Key))
 			assert.Equal(t, []string{"official"}, gotChannel.GetSetting().DeepSeekStableToolSchemaGroups, "selected tool-schema groups survive storage and satellite configuration sync")
 			var abilities []Ability
 			require.NoError(t, db.Find(&abilities).Error)
@@ -2022,6 +2112,10 @@ func TestSatelliteConfigurationDatabaseMatrix(t *testing.T) {
 			changed, err = ApplySatelliteConfig(ctx, snapshot)
 			require.NoError(t, err)
 			assert.False(t, changed)
+			var localCollection SatelliteReplicaState
+			require.NoError(t, db.First(&localCollection, "id = ?", "primary").Error)
+			assert.True(t, localCollection.ConsumeLogsEnabled)
+			assert.EqualValues(t, 1234, localCollection.ConsumeLogsSince, "configuration replacement must not overwrite local collection history")
 			require.NoError(t, db.First(&gotUser, user.Id).Error)
 			assert.Equal(t, user.Quota-7, gotUser.Quota, "replayed configuration must preserve unsynced local consumption")
 

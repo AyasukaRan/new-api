@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/controller"
@@ -306,5 +307,128 @@ func TestDeepSeekBuiltinBilling(t *testing.T) {
 		result := quota(expression, &dto.Usage{})
 		assert.Equal(t, billingexpr.BillingUnitRequest, result.BillingUnit, model)
 		assert.Equal(t, 375, result.ActualQuotaAfterGroup, model)
+	}
+}
+
+func TestDeepSeekOfficialQuotePrices(t *testing.T) {
+	for _, tc := range []struct {
+		model, currency string
+		peak, offPeak   float64
+	}{
+		{"deepseek-flash", "CNY", 0.00608, 0.00304},
+		{"deepseek-v4-flash", "CNY", 0.00608, 0.00304},
+		{"deepseek-v4-flash-vision-exp", "CNY", 0.00608, 0.00304},
+		{"deepseek-v4-pro", "CNY", 0.0231, 0.01155},
+		{"deepseek-flash", "USD", 0.000912, 0.000456},
+		{"deepseek-v4-flash", "USD", 0.000912, 0.000456},
+		{"deepseek-v4-flash-vision-exp", "USD", 0.000912, 0.000456},
+		{"deepseek-v4-pro", "USD", 0.003388, 0.001694},
+	} {
+		t.Run(tc.model+"/"+tc.currency, func(t *testing.T) {
+			for _, moment := range []struct {
+				at, tier string
+				amount   float64
+			}{
+				{"2026-12-03T09:00:00+08:00", "peak", tc.peak},
+				{"2026-12-03T12:00:00+08:00", "off_peak", tc.offPeak},
+			} {
+				at, err := time.Parse(time.RFC3339, moment.at)
+				require.NoError(t, err)
+				quote, ok := billing_setting.GetDeepSeekOfficialQuote(tc.model, tc.currency, at)
+				require.True(t, ok)
+				assert.Equal(t, tc.currency, quote.Currency)
+				assert.NotEmpty(t, quote.Version)
+				assert.False(t, at.Before(quote.EffectiveFrom))
+				assert.True(t, at.Before(quote.EffectiveUntil))
+				raw, trace, err := billingexpr.RunExpr(quote.Expression, billingexpr.TokenParams{P: 1000, CR: 2000, C: 500})
+				require.NoError(t, err)
+				assert.InDelta(t, moment.amount, raw/1_000_000, 1e-12)
+				assert.Equal(t, moment.tier, trace.MatchedTier)
+				assert.Equal(t, moment.tier, quote.Tier)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		model    string
+		usage    *billingexpr.MeteredUsage
+		cny, usd float64
+	}{
+		{"deepseek-search", nil, 0.005, 0.00075},
+		{"deepseek-fetch", nil, 0.005, 0.00075},
+		{"deepseek-files", &billingexpr.MeteredUsage{Unit: billingexpr.BillingUnitPage, Count: 2}, 0.003, 0.00045},
+		{"deepseek-ocr", &billingexpr.MeteredUsage{Unit: billingexpr.BillingUnitPage, Count: 2}, 0.003, 0.00045},
+		{"deepseek-asr", &billingexpr.MeteredUsage{Unit: billingexpr.BillingUnitSecond, Count: 36}, 0.0039, 0.00058},
+		{"deepseek-tts", &billingexpr.MeteredUsage{Unit: billingexpr.BillingUnitCharacter, Count: 4}, 0.0006, 0.00009},
+	} {
+		for currency, amount := range map[string]float64{"CNY": tc.cny, "USD": tc.usd} {
+			t.Run(tc.model+"/"+currency, func(t *testing.T) {
+				quote, ok := billing_setting.GetDeepSeekOfficialQuote(tc.model, currency, time.Date(2026, 12, 3, 2, 0, 0, 0, time.UTC))
+				require.True(t, ok)
+				raw, trace, err := billingexpr.RunExprWithRequest(quote.Expression, billingexpr.TokenParams{P: 999, C: 999}, billingexpr.RequestInput{MeteredUsage: tc.usage})
+				require.NoError(t, err)
+				assert.InDelta(t, amount, raw/1_000_000, 1e-12)
+				assert.Equal(t, quote.Tier, trace.MatchedTier)
+			})
+		}
+	}
+}
+
+func TestDeepSeekOfficialQuoteCalendar(t *testing.T) {
+	for _, tc := range []struct {
+		at, tier string
+	}{
+		{"2026-11-19T00:00:00+08:00", "off_peak"},
+		{"2026-12-02T10:00:00+08:00", "peak"},
+		{"2026-12-02T23:59:59+08:00", "off_peak"},
+		{"2026-12-03T08:59:59+08:00", "off_peak"},
+		{"2026-12-03T09:00:00+08:00", "peak"},
+		{"2026-12-03T11:59:59+08:00", "peak"},
+		{"2026-12-03T12:00:00+08:00", "off_peak"},
+		{"2026-12-03T13:59:59+08:00", "off_peak"},
+		{"2026-12-03T14:00:00+08:00", "peak"},
+		{"2026-12-03T17:59:59+08:00", "peak"},
+		{"2026-12-03T18:00:00+08:00", "off_peak"},
+		{"2026-12-03T01:00:00Z", "peak"},
+		{"2026-12-05T10:00:00+08:00", "off_peak"},
+		{"2026-12-25T10:00:00+08:00", "peak"},
+		{"2027-01-01T10:00:00+08:00", "off_peak"},
+		{"2027-02-08T10:00:00+08:00", "off_peak"},
+		{"2027-02-14T10:00:00+08:00", "off_peak"}, // Makeup Sunday remains off-peak.
+		{"2027-02-15T10:00:00+08:00", "peak"},
+		{"2027-04-05T10:00:00+08:00", "off_peak"},
+		{"2027-05-05T10:00:00+08:00", "off_peak"},
+		{"2027-05-08T10:00:00+08:00", "off_peak"}, // Makeup Saturday remains off-peak.
+		{"2027-06-09T10:00:00+08:00", "off_peak"},
+		{"2027-09-15T10:00:00+08:00", "off_peak"},
+		{"2027-10-07T10:00:00+08:00", "off_peak"},
+		{"2027-10-08T10:00:00+08:00", "peak"},
+	} {
+		t.Run(tc.at, func(t *testing.T) {
+			at, err := time.Parse(time.RFC3339, tc.at)
+			require.NoError(t, err)
+			quote, ok := billing_setting.GetDeepSeekOfficialQuote("deepseek-flash", "CNY", at)
+			require.True(t, ok)
+			_, trace, err := billingexpr.RunExpr(quote.Expression, billingexpr.TokenParams{P: 1000})
+			require.NoError(t, err)
+			assert.Equal(t, tc.tier, trace.MatchedTier)
+		})
+	}
+
+	for _, tc := range []struct {
+		model, currency, at string
+	}{
+		{"deepseek-flash", "CNY", "2026-11-18T23:59:59+08:00"},
+		{"deepseek-flash", "CNY", "2028-01-01T00:00:00+08:00"},
+		{"deepseek-flash", "RMB", "2026-12-03T09:00:00+08:00"},
+		{"deepseek-chat", "CNY", "2026-12-03T09:00:00+08:00"},
+		{"web_search", "CNY", "2026-12-03T09:00:00+08:00"},
+		{"gpt-6.2-sol", "USD", "2026-12-03T09:00:00+08:00"},
+	} {
+		at, err := time.Parse(time.RFC3339, tc.at)
+		require.NoError(t, err)
+		quote, ok := billing_setting.GetDeepSeekOfficialQuote(tc.model, tc.currency, at)
+		assert.False(t, ok, "%+v", tc)
+		assert.Empty(t, quote)
 	}
 }

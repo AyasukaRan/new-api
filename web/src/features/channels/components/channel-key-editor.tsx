@@ -72,6 +72,8 @@ type ChannelKeyEditorProps = {
   pendingKeys: string
   keyPlaceholder?: string
   onPendingKeysChange: (value: string) => void
+  dailyBalanceWeightingEnabled?: boolean
+  onDailyBalanceWeightingChange?: (enabled: boolean) => void
 }
 
 function sortChannelKeysByCost(
@@ -215,6 +217,38 @@ export function ChannelKeyEditor(props: ChannelKeyEditorProps) {
           )}
         </FieldDescription>
       )}
+      {props.mode === 'weighted_usage' &&
+        (props.channelType ?? props.channel?.type) === 43 &&
+        props.onDailyBalanceWeightingChange && (
+          <div className='space-y-2'>
+            <Field orientation='horizontal'>
+              <FieldLabel htmlFor={`${id}-daily-weight`}>
+                {t('Adjust key weights daily')}
+              </FieldLabel>
+              <Switch
+                id={`${id}-daily-weight`}
+                checked={props.dailyBalanceWeightingEnabled ?? false}
+                onCheckedChange={props.onDailyBalanceWeightingChange}
+                disabled={props.disabled}
+              />
+            </Field>
+            <FieldDescription>
+              {t(
+                'Start with recent 24h history when complete, then replace it with midnight calculations.'
+              )}
+            </FieldDescription>
+            <FieldDescription>
+              {t(
+                'Use midnight balances in Beijing time, subtract gateway usage at official prices, and prioritize accounts with higher external consumption. Keys with matching opening and closing balances are grouped automatically.'
+              )}
+            </FieldDescription>
+            <FieldDescription>
+              {t(
+                'Incomplete daily data keeps the previous weights. Manual weights remain the fallback.'
+              )}
+            </FieldDescription>
+          </div>
+        )}
       {props.mode !== 'weighted_usage' && (
         <FieldDescription>
           {failover
@@ -403,7 +437,9 @@ export function ChannelKeyEditor(props: ChannelKeyEditorProps) {
                 {props.mode === 'weighted_usage' && (
                   <Field>
                     <FieldLabel htmlFor={`${id}-${identity}-weight`}>
-                      {t('Key weight')}
+                      {props.dailyBalanceWeightingEnabled
+                        ? t('Fallback key weight')
+                        : t('Key weight')}
                     </FieldLabel>
                     <Input
                       id={`${id}-${identity}-weight`}

@@ -1,0 +1,180 @@
+package model
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"reflect"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"gorm.io/gorm"
+)
+
+type ChannelDailyBalanceWeighting struct {
+	Enabled bool `json:"enabled"`
+}
+
+type ChannelDailyAccountUsage struct {
+	Account                 string   `json:"account"`
+	KeyIdentities           []string `json:"key_identities"`
+	Currency                string   `json:"currency"`
+	StartBalance            string   `json:"start_balance"`
+	EndBalance              string   `json:"end_balance"`
+	GatewayUsage            string   `json:"gateway_usage"`
+	ExternalUsage           string   `json:"external_usage"`
+	Requests                int64    `json:"requests"`
+	EstimatedRequests       int64    `json:"estimated_requests,omitempty"`
+	UnconfirmedRequests     int64    `json:"unconfirmed_requests,omitempty"`
+	ExternalUsageUpperBound bool     `json:"external_usage_upper_bound,omitempty"`
+	PriceVersions           []string `json:"price_versions"`
+	Status                  string   `json:"status"`
+	StartedAt               int64    `json:"started_at"`
+	EndedAt                 int64    `json:"ended_at"`
+	Evidence                string   `json:"evidence,omitempty"`
+}
+
+func ListDailyBalanceWeightChannels(ctx context.Context) ([]*Channel, error) {
+	var rows []*Channel
+	err := DB.WithContext(ctx).Where("type = ?", constant.ChannelTypeDeepSeek).Order("id").Find(&rows).Error
+	return rows, err
+}
+
+func (channel *Channel) BalanceHistoryIdentityByKey() (map[string]string, error) {
+	identities, err := channelBalanceHistoryIdentities(channel)
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[string]string, len(identities))
+	for index, key := range channel.relayKeys() {
+		result[channel.KeyIdentity(key)] = identities[index]
+	}
+	return result, nil
+}
+
+type ChannelDailyWeightResult struct {
+	Day                      string                     `json:"day"`
+	CheckedAt                int64                      `json:"checked_at"`
+	Status                   string                     `json:"status"`
+	AppliedDay               string                     `json:"applied_day,omitempty"`
+	Source                   string                     `json:"source,omitempty"`
+	StartedAt                int64                      `json:"started_at,omitempty"`
+	EndedAt                  int64                      `json:"ended_at,omitempty"`
+	AppliedSource            string                     `json:"applied_source,omitempty"`
+	AppliedStartedAt         int64                      `json:"applied_started_at,omitempty"`
+	AppliedEndedAt           int64                      `json:"applied_ended_at,omitempty"`
+	Accounts                 []ChannelDailyAccountUsage `json:"accounts,omitempty"`
+	Weights                  map[string]int             `json:"weights,omitempty"`
+	BalanceConfigurationHash string                     `json:"balance_configuration_hash,omitempty"`
+}
+
+func (channel *Channel) ApplyDailyBalanceWeighting(input *ChannelDailyBalanceWeighting) error {
+	if input == nil {
+		return nil
+	}
+	config := *input
+	if config.Enabled {
+		if channel.Type != constant.ChannelTypeDeepSeek || !channel.ChannelInfo.IsMultiKey || channel.ChannelInfo.MultiKeyMode != constant.MultiKeyModeWeightedUsage ||
+			!common.LogConsumeEnabled {
+			return common.NewMessage("Invalid parameters")
+		}
+	}
+	if previous := channel.ChannelInfo.DailyBalanceWeighting; previous == nil || previous.Enabled != config.Enabled {
+		channel.ChannelInfo.DailyBalanceWeights = nil
+	}
+	channel.ChannelInfo.DailyBalanceWeighting = &config
+	return nil
+}
+
+// Call under the channel's existing configuration write lock, never on relay.
+func (channel *Channel) retainDailyBalanceWeights() {
+	result := channel.ChannelInfo.DailyBalanceWeights
+	if result == nil {
+		return
+	}
+	configuration, err := channelBalanceConfigurationHash(channel)
+	if err != nil || configuration != result.BalanceConfigurationHash ||
+		channel.Type != constant.ChannelTypeDeepSeek || !channel.ChannelInfo.IsMultiKey || channel.ChannelInfo.MultiKeyMode != constant.MultiKeyModeWeightedUsage {
+		channel.ChannelInfo.DailyBalanceWeights = nil
+	}
+}
+
+// EffectiveRoutingWeightForKey reads only the last completed background result.
+func (channel *Channel) EffectiveRoutingWeightForKey(key string) int {
+	config, result := channel.ChannelInfo.DailyBalanceWeighting, channel.ChannelInfo.DailyBalanceWeights
+	if channel.Type == constant.ChannelTypeDeepSeek && channel.ChannelInfo.IsMultiKey && channel.ChannelInfo.MultiKeyMode == constant.MultiKeyModeWeightedUsage && config != nil && config.Enabled && result != nil {
+		if weight := result.Weights[channel.KeyIdentity(key)]; weight >= 1 && weight <= 1000 {
+			return weight
+		}
+	}
+	return channel.RoutingWeightForKey(key)
+}
+
+// SaveChannelDailyWeights rejects a result computed across an administrator edit.
+func SaveChannelDailyWeights(ctx context.Context, source *Channel, result *ChannelDailyWeightResult) error {
+	if source == nil || result == nil || common.IsSatellite() {
+		return errors.New("invalid daily key weight result")
+	}
+	_, revision, err := source.KeyConfiguration()
+	if err != nil {
+		return err
+	}
+	sourceConfiguration, err := channelBalanceConfigurationHash(source)
+	if err != nil {
+		return err
+	}
+	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+		lock := sqliteChannelKeyLock(source.Id)
+		lock.Lock()
+		defer lock.Unlock()
+	}
+	changed := false
+	err = DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var current Channel
+		if err := lockForUpdate(tx).First(&current, source.Id).Error; err != nil {
+			return err
+		}
+		_, latest, err := current.KeyConfiguration()
+		if err != nil {
+			return err
+		}
+		currentConfiguration, err := channelBalanceConfigurationHash(&current)
+		if err != nil {
+			return err
+		}
+		if latest != revision || currentConfiguration != sourceConfiguration {
+			return errors.New("channel configuration changed during daily weight calculation")
+		}
+		result.BalanceConfigurationHash = currentConfiguration
+		if previous := current.ChannelInfo.DailyBalanceWeights; previous != nil {
+			if previous.CheckedAt > result.CheckedAt {
+				return errors.New("a newer daily weight calculation already completed")
+			}
+			if result.Status != "ready" && previous.BalanceConfigurationHash == currentConfiguration {
+				result.Weights, result.AppliedDay = maps.Clone(previous.Weights), previous.AppliedDay
+				result.AppliedSource, result.AppliedStartedAt, result.AppliedEndedAt = previous.AppliedSource, previous.AppliedStartedAt, previous.AppliedEndedAt
+			}
+			comparable := *previous
+			comparable.CheckedAt = result.CheckedAt
+			if reflect.DeepEqual(&comparable, result) {
+				return nil
+			}
+		}
+		current.ChannelInfo.DailyBalanceWeights = result
+		changed = true
+		return tx.Model(&current).Update("channel_info", current.ChannelInfo).Error
+	})
+	if err == nil && changed {
+		BumpSyncTopic(SyncTopicChannels)
+	}
+	return err
+}
+
+// ListChannelDailyUsagePage never reads trace bodies or performs work on relay.
+func ListChannelDailyUsagePage(ctx context.Context, channelID int, start, end int64, after int) ([]Log, error) {
+	var rows []Log
+	err := LOG_DB.WithContext(ctx).Select("id", "channel_id", "created_at", "type", "model_name", "prompt_tokens", "completion_tokens", "is_stream", "other").
+		Where("channel_id = ? AND created_at >= ? AND created_at < ? AND id > ?", channelID, start, end, after).
+		Where("type IN ?", []int{LogTypeConsume, LogTypeError, LogTypeTestConsume}).Order("id").Limit(256).Find(&rows).Error
+	return rows, err
+}

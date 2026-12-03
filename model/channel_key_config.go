@@ -34,8 +34,9 @@ type ChannelKeyConfigView struct {
 }
 
 type ChannelKeyConfigUpdate struct {
-	Items    []ChannelKeyConfig
-	Revision string
+	Items                 []ChannelKeyConfig
+	Revision              string
+	DailyBalanceWeighting *ChannelDailyBalanceWeighting
 }
 
 // OrderedKeyIndices keeps credential storage indexes stable for health records.
@@ -83,6 +84,7 @@ func (channel *Channel) retainKeyConfiguration() {
 		}
 	}
 	channel.ChannelInfo.KeyWeights = presentWeights
+	channel.retainDailyBalanceWeights()
 	channel.retainKeyGroupPriorities(keys)
 	if len(channel.ChannelInfo.KeyOrder) > 0 {
 		present := make(map[string]bool, len(keys))
@@ -156,7 +158,7 @@ func (channel *Channel) KeyConfiguration() ([]ChannelKeyConfigView, string, erro
 		}
 		items = append(items, ChannelKeyConfigView{channel.RoutingWeightForKey(key), identity, index, preview, append([]string{}, channel.ChannelInfo.KeyGroups[identity]...), cost, effectiveCost, status})
 	}
-	encoded, err := common.Marshal([]any{channel.Id, channel.Type, channel.Group, channel.Status, channel.ChannelInfo.IsMultiKey, channel.ChannelInfo.MultiKeyMode, channel.ChannelInfo.KeyOrder, channel.ChannelInfo.MultiKeyStatusList, identities, items, setting.UpstreamCostRatio})
+	encoded, err := common.Marshal([]any{channel.Id, channel.Type, channel.Group, channel.Status, channel.ChannelInfo.IsMultiKey, channel.ChannelInfo.MultiKeyMode, channel.ChannelInfo.KeyOrder, channel.ChannelInfo.MultiKeyStatusList, identities, items, setting.UpstreamCostRatio, channel.ChannelInfo.DailyBalanceWeighting})
 	if err != nil {
 		return nil, "", err
 	}

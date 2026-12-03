@@ -332,6 +332,7 @@ const SENSITIVE_FORM_FIELDS = [
   'key',
   'key_configs',
   'key_config_revision',
+  'daily_balance_weighting_enabled',
   'multi_key_type',
   'openai_organization',
   'other',
@@ -4805,6 +4806,19 @@ export function ChannelMutateDrawer({
                           form.setValue('multi_key_type', mode, {
                             shouldDirty: true,
                           })
+                        }
+                        dailyBalanceWeightingEnabled={
+                          formValues.daily_balance_weighting_enabled ?? false
+                        }
+                        onDailyBalanceWeightingChange={
+                          isEditing
+                            ? (enabled) =>
+                                form.setValue(
+                                  'daily_balance_weighting_enabled',
+                                  enabled,
+                                  { shouldDirty: true }
+                                )
+                            : undefined
                         }
                         channelGroups={formValues.group}
                         channelCost={formValues.upstream_cost_ratio ?? null}

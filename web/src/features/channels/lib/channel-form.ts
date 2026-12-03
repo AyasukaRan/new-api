@@ -241,6 +241,7 @@ export const channelFormSchema = z
     request_plugins: z.array(z.string()).optional(),
     key: z.string(),
     key_config_revision: z.string().optional(),
+    daily_balance_weighting_enabled: z.boolean().optional(),
     key_configs: z
       .array(
         channelKeyConfigSchema.extend({
@@ -875,6 +876,10 @@ export function transformChannelToFormDefaults(
     key: '', // Never populate key from backend for security
     key_configs: channel.key_configs,
     key_config_revision: channel.key_config_revision,
+    daily_balance_weighting_enabled:
+      channel.type === 43
+        ? (channel.channel_info.daily_balance_weighting?.enabled ?? false)
+        : undefined,
     openai_organization: channel.openai_organization || '',
     models: channel.models || '',
     group: parseGroups(channel.group || 'default'),
@@ -1317,6 +1322,14 @@ export function transformFormDataToUpdatePayload(
     payload.key_configs = serializeChannelKeyConfigs(formData.key_configs)
     payload.key_config_revision = formData.key_config_revision
     payload.multi_key_mode = formData.multi_key_type
+    if (formData.daily_balance_weighting_enabled !== undefined) {
+      payload.daily_balance_weighting = {
+        enabled:
+          formData.type === 43 &&
+          formData.multi_key_type === 'weighted_usage' &&
+          formData.daily_balance_weighting_enabled,
+      }
+    }
   } else if (formData.key && formData.key.trim()) {
     payload.key = formData.key
   }

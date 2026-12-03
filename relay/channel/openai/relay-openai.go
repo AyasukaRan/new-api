@@ -283,6 +283,9 @@ func observeStreamChoices(info *relaycommon.RelayInfo, data string, seen map[str
 
 func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
 	defer service.CloseResponseBodyGracefully(resp)
+	if info.ChannelType == constant.ChannelTypeDeepSeek {
+		c.Set("upstream_usage_verified", false)
+	}
 
 	var simpleResponse dto.OpenAITextResponse
 	responseBody, err := io.ReadAll(resp.Body)
@@ -367,6 +370,9 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 	}
 
 	applyUsagePostProcessing(info, &simpleResponse.Usage, responseBody)
+	if info.ChannelType == constant.ChannelTypeDeepSeek && !usageModified {
+		c.Set("upstream_usage_verified", service.DeepSeekUpstreamTokenUsageVerified(responseBody))
+	}
 
 	switch info.RelayFormat {
 	case types.RelayFormatOpenAI:

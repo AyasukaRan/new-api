@@ -82,6 +82,8 @@ const ErrorCodeChannelGroupUnavailable types.ErrorCode = "channel_no_group_key"
 var ErrChannelDisabled = errors.New("channel is disabled")
 
 type ChannelInfo struct {
+	DailyBalanceWeighting  *ChannelDailyBalanceWeighting  `json:"daily_balance_weighting,omitempty"`
+	DailyBalanceWeights    *ChannelDailyWeightResult      `json:"daily_balance_weights,omitempty"`
 	BalanceRouting         *ChannelBalanceRoutingSnapshot `json:"balance_routing,omitempty"`
 	KeyWeights             map[string]int                 `json:"key_weights,omitempty"`
 	KeyOrder               []string                       `json:"key_order,omitempty"`
@@ -464,6 +466,8 @@ func (channel *Channel) SaveChannelInfo() error {
 		channel.ChannelInfo.KeyGroups = current.ChannelInfo.KeyGroups
 		channel.ChannelInfo.KeyCostRatios = current.ChannelInfo.KeyCostRatios
 		channel.ChannelInfo.KeyWeights = current.ChannelInfo.KeyWeights
+		channel.ChannelInfo.DailyBalanceWeighting = current.ChannelInfo.DailyBalanceWeighting
+		channel.ChannelInfo.DailyBalanceWeights = current.ChannelInfo.DailyBalanceWeights
 		channel.ChannelInfo.KeyGroupPriorities = current.ChannelInfo.KeyGroupPriorities
 		channel.ChannelInfo.KeyOrder = current.ChannelInfo.KeyOrder
 		channel.ChannelInfo.BalanceRouting = current.ChannelInfo.BalanceRouting
@@ -653,6 +657,8 @@ func (channel *Channel) saveStatusStateWithDB(tx *gorm.DB) error {
 			channel.ChannelInfo.KeyGroups = current.ChannelInfo.KeyGroups
 			channel.ChannelInfo.KeyCostRatios = current.ChannelInfo.KeyCostRatios
 			channel.ChannelInfo.KeyWeights = current.ChannelInfo.KeyWeights
+			channel.ChannelInfo.DailyBalanceWeighting = current.ChannelInfo.DailyBalanceWeighting
+			channel.ChannelInfo.DailyBalanceWeights = current.ChannelInfo.DailyBalanceWeights
 			channel.ChannelInfo.KeyGroupPriorities = current.ChannelInfo.KeyGroupPriorities
 			channel.ChannelInfo.KeyOrder = current.ChannelInfo.KeyOrder
 			channel.ChannelInfo.BalanceRouting = current.ChannelInfo.BalanceRouting
@@ -820,6 +826,8 @@ func BatchInsertChannels(channels []Channel, keyConfigs ...[]ChannelKeyConfig) e
 	for chunk := range slices.Chunk(channels, 50) {
 		for index := range chunk {
 			chunk[index].ChannelInfo.BalanceRouting = nil
+			chunk[index].ChannelInfo.DailyBalanceWeighting = nil
+			chunk[index].ChannelInfo.DailyBalanceWeights = nil
 		}
 		if err := tx.Create(&chunk).Error; err != nil {
 			tx.Rollback()
@@ -937,6 +945,8 @@ func (channel *Channel) GetStatusCodeMapping() string {
 
 func (channel *Channel) Insert() error {
 	channel.ChannelInfo.BalanceRouting = nil
+	channel.ChannelInfo.DailyBalanceWeighting = nil
+	channel.ChannelInfo.DailyBalanceWeights = nil
 	var err error
 	err = DB.Create(channel).Error
 	if err != nil {
@@ -979,6 +989,8 @@ func (channel *Channel) UpdateWithKeyConfigs(configuration *ChannelKeyConfigUpda
 		channel.ChannelInfo.KeyGroups = current.ChannelInfo.KeyGroups
 		channel.ChannelInfo.KeyCostRatios = current.ChannelInfo.KeyCostRatios
 		channel.ChannelInfo.KeyWeights = current.ChannelInfo.KeyWeights
+		channel.ChannelInfo.DailyBalanceWeighting = current.ChannelInfo.DailyBalanceWeighting
+		channel.ChannelInfo.DailyBalanceWeights = current.ChannelInfo.DailyBalanceWeights
 		channel.ChannelInfo.KeyGroupPriorities = current.ChannelInfo.KeyGroupPriorities
 		channel.ChannelInfo.KeyOrder = current.ChannelInfo.KeyOrder
 		channel.ChannelInfo.BalanceRouting = current.ChannelInfo.BalanceRouting
@@ -1001,14 +1013,37 @@ func (channel *Channel) UpdateWithKeyConfigs(configuration *ChannelKeyConfigUpda
 				effective.OtherSettings = channel.OtherSettings
 			}
 			effective.ChannelInfo.MultiKeyMode = channel.ChannelInfo.MultiKeyMode
-			if err := effective.ApplyKeyConfigs(configuration.Items, false); err != nil {
+			if configuration.Items != nil {
+				if err := effective.ApplyKeyConfigs(configuration.Items, false); err != nil {
+					return err
+				}
+			}
+			if err := effective.ApplyDailyBalanceWeighting(configuration.DailyBalanceWeighting); err != nil {
 				return err
 			}
 			channel.Key, channel.Keys = effective.Key, nil
 			channel.ChannelInfo = effective.ChannelInfo
 			channel.Status, channel.OtherInfo = effective.Status, effective.OtherInfo
 		}
-		channel.retainKeyConfiguration()
+		// Match GORM's partial-edit semantics when checking the balance source.
+		retained := *channel
+		if retained.Type == 0 {
+			retained.Type = current.Type
+		}
+		if retained.BaseURL == nil {
+			retained.BaseURL = current.BaseURL
+		}
+		if retained.Setting == nil {
+			retained.Setting = current.Setting
+		}
+		if retained.OtherSettings == "" {
+			retained.OtherSettings = current.OtherSettings
+		}
+		if retained.HeaderOverride == nil {
+			retained.HeaderOverride = current.HeaderOverride
+		}
+		retained.retainKeyConfiguration()
+		channel.ChannelInfo = retained.ChannelInfo
 		if channel.Group != "" && channel.Group != current.Group {
 			for _, groups := range channel.ChannelInfo.KeyGroups {
 				for _, group := range groups {
@@ -1555,7 +1590,7 @@ func EditChannelByTag(tag string, newTag *string, modelMapping *string, models *
 		updateData.HeaderOverride = headerOverride
 	}
 
-	if shouldReCreateAbilities {
+	if shouldReCreateAbilities || headerOverride != nil {
 		return DB.Transaction(func(tx *gorm.DB) error {
 			var channels []Channel
 			if err := lockForUpdate(tx).Where("tag = ?", tag).Order("id").Find(&channels).Error; err != nil {
@@ -1568,11 +1603,20 @@ func EditChannelByTag(tag string, newTag *string, modelMapping *string, models *
 				if err := tx.First(&channel, channel.Id).Error; err != nil {
 					return err
 				}
-				if err := channel.PruneGroupModels(); err != nil {
-					return err
+				previousWeights := channel.ChannelInfo.DailyBalanceWeights
+				channel.retainDailyBalanceWeights()
+				if previousWeights != channel.ChannelInfo.DailyBalanceWeights {
+					if err := tx.Model(&channel).Update("channel_info", channel.ChannelInfo).Error; err != nil {
+						return err
+					}
 				}
-				if err := tx.Model(&Channel{}).Where("id = ?", channel.Id).Update("setting", channel.Setting).Error; err != nil {
-					return err
+				if shouldReCreateAbilities {
+					if err := channel.PruneGroupModels(); err != nil {
+						return err
+					}
+					if err := tx.Model(&Channel{}).Where("id = ?", channel.Id).Update("setting", channel.Setting).Error; err != nil {
+						return err
+					}
 				}
 				if err := channel.UpdateAbilities(tx); err != nil {
 					return err

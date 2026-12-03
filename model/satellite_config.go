@@ -33,9 +33,60 @@ type SatelliteConfigSnapshot struct {
 }
 
 type SatelliteReplicaState struct {
-	ID           string `gorm:"primaryKey;size:64"`
-	ConfigDigest string `gorm:"size:64"`
-	LastSyncAt   int64
+	ID                 string `gorm:"primaryKey;size:64"`
+	ConfigDigest       string `gorm:"size:64"`
+	LastSyncAt         int64
+	ConsumeLogsEnabled bool
+	ConsumeLogsSince   int64
+}
+
+type SatelliteConsumeLogging struct {
+	Enabled bool  `json:"enabled"`
+	Since   int64 `json:"since"`
+}
+
+// The primary's configuration cannot supply evidence about local log collection.
+// Option publication serializes this local transition before changing the flag.
+func recordSatelliteConsumeLogging(ctx context.Context, enabled bool, at int64) error {
+	common.OptionMapRWMutex.RLock()
+	wasEnabled := common.LogConsumeEnabled
+	common.OptionMapRWMutex.RUnlock()
+	return DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		state := SatelliteReplicaState{ID: "primary"}
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&state).Error; err != nil {
+			return err
+		}
+		if err := lockForUpdate(tx).First(&state, "id = ?", state.ID).Error; err != nil {
+			return err
+		}
+		since := state.ConsumeLogsSince
+		if !enabled {
+			since = 0
+		} else if !wasEnabled || !state.ConsumeLogsEnabled || since <= 0 || since > at {
+			since = at
+		}
+		if state.ConsumeLogsEnabled == enabled && state.ConsumeLogsSince == since {
+			return nil
+		}
+		return tx.Model(&state).Updates(map[string]any{"consume_logs_enabled": enabled, "consume_logs_since": since}).Error
+	})
+}
+
+func GetSatelliteConsumeLogging(ctx context.Context) (*SatelliteConsumeLogging, error) {
+	var state SatelliteReplicaState
+	if err := DB.WithContext(ctx).First(&state, "id = ?", "primary").Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if state.ConsumeLogsSince < 0 || state.ConsumeLogsSince > common.GetTimestamp()+90 {
+		return nil, errors.New("invalid local consumption logging history")
+	}
+	common.OptionMapRWMutex.RLock()
+	enabled := common.LogConsumeEnabled && state.ConsumeLogsEnabled && state.ConsumeLogsSince > 0
+	common.OptionMapRWMutex.RUnlock()
+	return &SatelliteConsumeLogging{Enabled: enabled, Since: state.ConsumeLogsSince}, nil
 }
 
 type satelliteConfigSpec struct {
@@ -307,7 +358,7 @@ func ApplySatelliteConfig(ctx context.Context, snapshot *SatelliteConfigSnapshot
 			return err
 		}
 		state = SatelliteReplicaState{ID: "primary", ConfigDigest: snapshot.Digest, LastSyncAt: common.GetTimestamp()}
-		return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&state).Error
+		return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoUpdates: clause.AssignmentColumns([]string{"config_digest", "last_sync_at"})}).Create(&state).Error
 	})
 	if err != nil {
 		return false, err

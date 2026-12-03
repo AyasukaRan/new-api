@@ -187,6 +187,24 @@ test('key weights default to one, round-trip for create and edit, and reject non
   expect(
     transformFormDataToCreatePayload(parsed).key_configs?.[0]?.routing_weight
   ).toBe(1)
+  const daily = channelFormSchema.parse({
+    ...form,
+    type: 43,
+    key_config_revision: 'current-revision',
+    daily_balance_weighting_enabled: true,
+  })
+  expect(transformFormDataToUpdatePayload(daily, 1)).toMatchObject({
+    key_config_revision: 'current-revision',
+    daily_balance_weighting: { enabled: true },
+  })
+  expect(
+    transformFormDataToUpdatePayload({ ...daily, multi_key_type: 'polling' }, 1)
+      .daily_balance_weighting
+  ).toEqual({ enabled: false })
+  expect(
+    transformFormDataToUpdatePayload({ ...daily, type: 1 }, 1)
+      .daily_balance_weighting
+  ).toEqual({ enabled: false })
   for (const weight of [1, 3, 1000]) {
     const values = channelFormSchema.parse({
       ...form,

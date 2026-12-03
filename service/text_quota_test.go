@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -29,6 +30,157 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
+
+func TestDeepSeekOfficialLogCost(t *testing.T) {
+	peak := time.Date(2026, time.December, 3, 10, 0, 0, 0, time.FixedZone("CST", 8*60*60))
+	for _, tc := range []struct {
+		name      string
+		patch     map[string]any
+		prompt    int
+		plain     bool
+		kind      int
+		model     string
+		wantError bool
+	}{
+		{name: "actual streaming usage"},
+		{name: "document image input is already included in prompt", patch: map[string]any{"request_path": "/v1/chat/completions", "image": true, "image_output": 600}},
+		{name: "typed actual HTTP usage", plain: true, patch: map[string]any{"admin_info": map[string]any{"usage_billing_path": usageBillingPathOpenAI}}},
+		{name: "customer quota and fixed price do not change official cost", patch: map[string]any{"billing_unit": "request", "model_price": 999, "group_ratio": 999, "billing_tokens": map[string]any{"p": 999999}}},
+		{name: "verified HTTP usage", plain: true, patch: map[string]any{"admin_info": map[string]any{"usage_billing_path": usageBillingPathUpstream, "upstream_usage_verified": true, "cost": map[string]any{"base_quota": 0, "cost_quota": 0}}}},
+		{name: "channel tests spend upstream funds", kind: model.LogTypeTestConsume},
+		{name: "mapped model", model: "custom-flash", patch: map[string]any{"is_model_mapped": true, "upstream_model_name": "deepseek-flash"}},
+		{name: "response observation records routed model", model: "deepseek-flash-max", patch: map[string]any{"response_model": map[string]any{"upstream_model": "deepseek-flash"}}},
+		{name: "Anthropic independent cache counts", prompt: 1000, patch: map[string]any{"usage_semantic": "anthropic", "admin_info": map[string]any{"usage_billing_path": usageBillingPathAnthropic}}},
+		{name: "native search and fetch are free", patch: map[string]any{"tool_surcharges": []ToolSurchargeItem{{Name: "deepseek_search", Count: 5, Price: 20}, {Name: "deepseek_fetch", Count: 2, Price: 10}}}},
+		{name: "historical HTTP provenance missing", plain: true, wantError: true},
+		{name: "local estimate", patch: map[string]any{"admin_info": map[string]any{"usage_billing_path": usageBillingPathUpstream, "local_count_tokens": true}}, wantError: true},
+		{name: "typed estimate", patch: map[string]any{"admin_info": map[string]any{"usage_billing_path": usageBillingPathOpenAIEstimated}}, wantError: true},
+		{name: "cache count missing", patch: map[string]any{"cache_tokens": nil}, wantError: true},
+		{name: "cache exceeds input", patch: map[string]any{"cache_tokens": 3001}, wantError: true},
+		{name: "fractional count", patch: map[string]any{"cache_tokens": 1.5}, wantError: true},
+		{name: "negative count", prompt: -1, wantError: true},
+		{name: "input total conflicts", patch: map[string]any{"input_tokens_total": 999}, wantError: true},
+		{name: "stream incomplete", patch: map[string]any{"stream_status": map[string]any{"status": "error"}}, wantError: true},
+		{name: "unknown model mapping", patch: map[string]any{"is_model_mapped": true}, wantError: true},
+		{name: "conflicting model observations", patch: map[string]any{"upstream_model_name": "deepseek-flash", "response_model": map[string]any{"upstream_model": "deepseek-v4-pro"}}, wantError: true},
+		{name: "cache write unsupported", patch: map[string]any{"cache_creation_tokens": 4}, wantError: true},
+		{name: "separate file metering unsupported", patch: map[string]any{"metered_usage": map[string]any{"unit": "page", "count": 3}}, wantError: true},
+		{name: "unknown tool fee", patch: map[string]any{"tool_surcharges": []ToolSurchargeItem{{Name: "unknown_billable_tool", Count: 1, Price: 1}}}, wantError: true},
+		{name: "error log zero columns do not prove free", kind: model.LogTypeError, wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			other := map[string]any{"cache_tokens": 2000, "stream_status": map[string]any{"status": "ok"}, "admin_info": map[string]any{"usage_billing_path": usageBillingPathUpstream}}
+			for key, value := range tc.patch {
+				other[key] = value
+			}
+			encoded, err := common.Marshal(other)
+			require.NoError(t, err)
+			log := &model.Log{Type: model.LogTypeConsume, CreatedAt: peak.Unix(), ModelName: "deepseek-flash", PromptTokens: 3000, CompletionTokens: 500, IsStream: !tc.plain, Other: string(encoded), Quota: 12345}
+			if tc.prompt != 0 {
+				log.PromptTokens = tc.prompt
+			}
+			if tc.kind != 0 {
+				log.Type = tc.kind
+				if tc.kind == model.LogTypeError {
+					log.PromptTokens, log.CompletionTokens = 0, 0
+				}
+			}
+			if tc.model != "" {
+				log.ModelName = tc.model
+			}
+			before := *log
+			cost, quote, err := DeepSeekOfficialLogCost(log, "CNY")
+			assert.Equal(t, before, *log, "reference pricing must not mutate persisted accounting")
+			if tc.wantError {
+				require.Error(t, err)
+				assert.True(t, cost.IsZero())
+				if tc.name == "historical HTTP provenance missing" {
+					cost, _, err = DeepSeekHistoricalOfficialLogCost(log, "CNY")
+					require.NoError(t, err)
+					assert.True(t, decimal.RequireFromString("0.00608").Equal(cost))
+					assert.Equal(t, before, *log, "historical estimation cannot rewrite the stored charge or proof")
+				}
+				if tc.name == "error log zero columns do not prove free" {
+					_, _, err = DeepSeekHistoricalOfficialLogCost(log, "CNY")
+					require.Error(t, err, "provisional mode must still report an unconfirmed zero-token failure")
+				}
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, decimal.RequireFromString("0.00608").Equal(cost), cost.String())
+			assert.Equal(t, "peak", quote.Tier)
+			assert.Equal(t, "CNY", quote.Currency)
+			log.CreatedAt = peak.Add(3 * time.Hour).Unix()
+			cost, quote, err = DeepSeekOfficialLogCost(log, "CNY")
+			require.NoError(t, err)
+			assert.True(t, decimal.RequireFromString("0.00304").Equal(cost), cost.String())
+			assert.Equal(t, "off_peak", quote.Tier)
+			log.CreatedAt = time.Date(2026, time.November, 18, 10, 0, 0, 0, peak.Location()).Unix()
+			_, _, err = DeepSeekOfficialLogCost(log, "CNY")
+			assert.Error(t, err, "a price before the verified catalog window stays unknown")
+		})
+	}
+	for _, status := range []int{422, 429, 503, 200, 0} {
+		t.Run(fmt.Sprintf("original upstream status %d", status), func(t *testing.T) {
+			metadata, err := common.Marshal(map[string]any{
+				"request_path": "/v1/chat/completions", "status_code": 422,
+				"admin_info": map[string]any{"deepseek_upstream_http_status": status},
+			})
+			require.NoError(t, err)
+			log := &model.Log{Type: model.LogTypeError, CreatedAt: peak.Unix(), ModelName: "deepseek-flash", Other: string(metadata)}
+			cost, quote, err := DeepSeekOfficialLogCost(log, "CNY")
+			if status == 422 || status == 429 {
+				require.NoError(t, err)
+				assert.True(t, cost.IsZero())
+				assert.Equal(t, "rejected", quote.Tier)
+			} else {
+				require.Error(t, err, "a mapped client status or failed 200 stream cannot prove a free rejection")
+			}
+		})
+	}
+}
+
+func TestDeepSeekUpstreamUsageEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		usage    string
+		verified bool
+	}{
+		{`{"prompt_tokens":100,"completion_tokens":20,"total_tokens":120,"prompt_cache_hit_tokens":80,"prompt_cache_miss_tokens":20}`, true},
+		{`{"prompt_tokens":100,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":80}}`, true},
+		{`{"prompt_tokens":0,"completion_tokens":0,"prompt_cache_hit_tokens":0}`, true},
+		{`{"prompt_tokens":100,"completion_tokens":20}`, false},
+		{`{"prompt_tokens":100,"completion_tokens":20,"prompt_cache_hit_tokens":101}`, false},
+		{`{"prompt_tokens":100,"completion_tokens":20,"prompt_cache_hit_tokens":80,"prompt_cache_miss_tokens":30}`, false},
+		{`{"prompt_tokens":100,"completion_tokens":20,"prompt_cache_hit_tokens":80,"prompt_tokens_details":{"cached_tokens":0}}`, false},
+		{`{"prompt_tokens":100,"completion_tokens":20,"prompt_cache_hit_tokens":80,"total_tokens":100}`, false},
+		{`{"prompt_tokens":-1,"completion_tokens":20,"prompt_cache_hit_tokens":0}`, false},
+		{`{"prompt_tokens":100.5,"completion_tokens":20,"prompt_cache_hit_tokens":0}`, false},
+		{`{"prompt_tokens":2147483647,"completion_tokens":1,"prompt_cache_hit_tokens":0}`, false},
+		{`null`, false},
+	} {
+		assert.Equal(t, tc.verified, DeepSeekUpstreamTokenUsageVerified([]byte(`{"usage":`+tc.usage+`}`)), tc.usage)
+	}
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest("POST", "/v1/chat/completions", nil)
+	ctx.Set("upstream_usage_verified", true)
+	ctx.Set("deepseek_upstream_http_status", 429)
+	info := &relaycommon.RelayInfo{IsChannelTest: true, ChannelMeta: &relaycommon.ChannelMeta{ChannelType: constant.ChannelTypeDeepSeek, ChannelId: 2, ApiKey: "fixture-upstream-key"}}
+	other := model.NewLogOther()
+	AppendRelayLogAdminInfo(ctx, info, other)
+	admin, ok := other.Snapshot()["admin_info"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, (&model.Channel{Id: 2}).KeyIdentity("fixture-upstream-key"), admin["official_usage_key_identity"])
+	assert.Equal(t, true, admin["upstream_usage_verified"])
+	assert.Equal(t, 429, admin["deepseek_upstream_http_status"])
+	assert.NotContains(t, other.JSONString(), "fixture-upstream-key")
+	info.ChannelType = constant.ChannelTypeOpenAI
+	other = model.NewLogOther()
+	AppendRelayLogAdminInfo(ctx, info, other)
+	admin, ok = other.Snapshot()["admin_info"].(map[string]any)
+	require.True(t, ok)
+	assert.NotContains(t, admin, "official_usage_key_identity")
+	assert.NotContains(t, admin, "upstream_usage_verified")
+}
 
 func TestKeyRoutingEstimateDoesNotChangeBilling(t *testing.T) {
 	oldCount := constant.CountToken
@@ -211,8 +363,276 @@ func TestFixedPriceBillingDatabaseMatrix(t *testing.T) {
 			runFixedPriceAccountingCases(t, db, logDB)
 			runUpstreamCostAccountingCases(t, db, logDB)
 			runMeteredAccountingCases(t, db, logDB)
+			runDailyBalanceReferenceCases(t, db, logDB)
 		})
 	}
+}
+
+func runDailyBalanceReferenceCases(t *testing.T, db, logDB *gorm.DB) {
+	t.Helper()
+	t.Setenv("SATELLITE_SYNC_NODES", "")
+	require.NoError(t, db.AutoMigrate(&model.ChannelBalanceSample{}, &model.SystemInstance{}))
+	channel := &model.Channel{Name: "daily reference", Type: constant.ChannelTypeDeepSeek, Key: "daily-reference-a\ndaily-reference-b\ndaily-reference-c", Group: "default", ChannelInfo: model.ChannelInfo{IsMultiKey: true, MultiKeySize: 3, MultiKeyMode: constant.MultiKeyModeWeightedUsage}}
+	require.NoError(t, db.Create(channel).Error)
+	t.Cleanup(func() {
+		require.NoError(t, logDB.Where("channel_id = ?", channel.Id).Delete(&model.Log{}).Error)
+		require.NoError(t, db.Where("channel_id = ?", channel.Id).Delete(&model.ChannelBalanceSample{}).Error)
+		require.NoError(t, db.Delete(channel).Error)
+	})
+	a, b := channel.KeyIdentity("daily-reference-a"), channel.KeyIdentity("daily-reference-b")
+	c := channel.KeyIdentity("daily-reference-c")
+	channel.ChannelInfo.DailyBalanceWeighting = &model.ChannelDailyBalanceWeighting{Enabled: true}
+	identities, err := channel.BalanceHistoryIdentityByKey()
+	require.NoError(t, err)
+	start := time.Date(2026, time.December, 4, 0, 0, 0, 0, time.FixedZone("CST", 8*3600)).Unix()
+	end := start + 86400
+	samples := make([]model.ChannelBalanceSample, 0, 2)
+	for index, boundary := range []int64{start, end} {
+		balance := "100.00"
+		if index == 1 {
+			balance = "90.00"
+		}
+		keys := []model.ChannelKeyBalance{
+			{Index: 0, HistoryIdentity: identities[a], RawBalance: balance, RawCurrency: "CNY", BoundaryAt: boundary, ObservedAt: boundary + 2},
+			{Index: 1, HistoryIdentity: identities[b], RawBalance: balance, RawCurrency: "CNY", BoundaryAt: boundary, ObservedAt: boundary + 3},
+		}
+		independentBalance := "200"
+		if index == 1 {
+			independentBalance = "190"
+		}
+		keys = append(keys, model.ChannelKeyBalance{Index: 2, HistoryIdentity: identities[c], RawBalance: independentBalance, RawCurrency: "CNY", BoundaryAt: boundary, ObservedAt: boundary + 4})
+		encoded, err := common.Marshal(keys)
+		require.NoError(t, err)
+		// A slow final key can finish after the boundary tolerance without
+		// invalidating earlier keys' correctly timestamped observations.
+		samples = append(samples, model.ChannelBalanceSample{ChannelID: channel.Id, CheckedAt: boundary + 150, KeyBalancesJSON: string(encoded), Success: true})
+	}
+	require.NoError(t, db.Create(&samples).Error)
+	logs := make([]model.Log, 0, 2)
+	for index, identity := range []string{a, b} {
+		other, err := common.Marshal(map[string]any{"cache_tokens": 0, "stream_status": map[string]string{"status": "ok"}, "admin_info": map[string]any{"official_usage_key_identity": identity, "usage_billing_path": "billing-usage-openai", "cost": map[string]int{"cost_quota": 0}}})
+		require.NoError(t, err)
+		kind := model.LogTypeConsume
+		if index == 1 {
+			kind = model.LogTypeTestConsume
+		}
+		logs = append(logs, model.Log{ChannelId: channel.Id, CreatedAt: start + 3600, Type: kind, ModelName: "deepseek-flash", PromptTokens: (index + 1) * 1_000_000, IsStream: true, Other: string(other)})
+	}
+	require.NoError(t, logDB.Create(&logs).Error)
+	outside := []model.Log{
+		{ChannelId: channel.Id, CreatedAt: start, Type: model.LogTypeError, Other: `{}`},
+		{ChannelId: channel.Id, CreatedAt: end + 120, Type: model.LogTypeError, Other: `{}`},
+	}
+	require.NoError(t, logDB.Create(&outside).Error)
+	result, err := reconcileDailyWeightChannel(t.Context(), channel, start, end, end+3600)
+	require.NoError(t, err)
+	require.Len(t, result.Accounts, 2, "matching start/end balances merge; a different balance remains independent")
+	assert.Equal(t, "ready", result.Status)
+	assert.Equal(t, map[string]int{a: 350, b: 350, c: 1000}, result.Weights, "external account usage 7:10 is split across two shared Keys without doubling its weight")
+	for _, account := range result.Accounts {
+		assert.Equal(t, "ready", account.Status)
+		if slices.Contains(account.KeyIdentities, a) {
+			assert.ElementsMatch(t, []string{a, b}, account.KeyIdentities)
+			assert.Equal(t, "3", account.GatewayUsage, "ordinary and test calls use official prices despite configured zero cost")
+			assert.Equal(t, "7", account.ExternalUsage)
+			assert.EqualValues(t, 2, account.Requests)
+		} else {
+			assert.Equal(t, "10", account.ExternalUsage)
+		}
+	}
+	channel.ChannelInfo.MultiKeyStatusList = map[int]int{1: common.ChannelStatusManuallyDisabled}
+	result, err = reconcileDailyWeightChannel(t.Context(), channel, start, end, end+3600)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int{a: 700, b: 1, c: 1000}, result.Weights, "disabled credentials still count in account consumption but do not dilute its available routing share")
+	channel.ChannelInfo.MultiKeyStatusList = nil
+	for _, tc := range []struct {
+		name, sharedEnd, otherEnd, status string
+		weights                           map[string]int
+	}{
+		{"zero external usage retains the prior rule", "97", "200", "no_external_usage", nil},
+		{"official usage cannot exceed balance decline", "98", "200", "balance_mismatch", nil},
+		{"idle accounts retain a nonzero routing floor", "90", "200", "ready", map[string]int{a: 1000, b: 1000, c: 1}},
+		{"recharge does not become negative external usage", "101", "190", "balance_increased", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var keys []model.ChannelKeyBalance
+			require.NoError(t, common.UnmarshalJsonStr(samples[1].KeyBalancesJSON, &keys))
+			keys[0].RawBalance, keys[1].RawBalance, keys[2].RawBalance = tc.sharedEnd, tc.sharedEnd, tc.otherEnd
+			encoded, err := common.Marshal(keys)
+			require.NoError(t, err)
+			require.NoError(t, db.Model(&model.ChannelBalanceSample{}).Where("id = ?", samples[1].ID).Update("key_balances_json", string(encoded)).Error)
+			got, err := reconcileDailyWeightChannel(t.Context(), channel, start, end, end+3600)
+			require.NoError(t, err)
+			assert.Equal(t, tc.status, got.Status)
+			assert.Equal(t, tc.weights, got.Weights)
+		})
+	}
+	require.NoError(t, db.Model(&model.ChannelBalanceSample{}).Where("id = ?", samples[1].ID).Update("key_balances_json", samples[1].KeyBalancesJSON).Error)
+	t.Run("existing 24 hour balances seed provisional weights", func(t *testing.T) {
+		// The historical monitoring representation predates per-Key native
+		// currency and observation timestamps. Its existing CNY amounts remain
+		// usable, but must not be presented as exact midnight observations.
+		require.NoError(t, logDB.Delete(&outside).Error)
+		for index, sample := range samples {
+			var keys []model.ChannelKeyBalance
+			require.NoError(t, common.UnmarshalJsonStr(sample.KeyBalancesJSON, &keys))
+			for keyIndex := range keys {
+				amount, err := decimal.NewFromString(keys[keyIndex].RawBalance)
+				require.NoError(t, err)
+				balance := amount.InexactFloat64()
+				keys[keyIndex].Balance = &balance
+				keys[keyIndex].RawBalance, keys[keyIndex].RawCurrency = "", ""
+				keys[keyIndex].ObservedAt, keys[keyIndex].BoundaryAt = 0, 0
+			}
+			encoded, err := common.Marshal(keys)
+			require.NoError(t, err)
+			require.NoError(t, db.Model(&model.ChannelBalanceSample{}).Where("id = ?", sample.ID).Update("key_balances_json", string(encoded)).Error)
+			defer func() {
+				require.NoError(t, db.Model(&model.ChannelBalanceSample{}).Where("id = ?", samples[index].ID).Updates(map[string]any{"key_balances_json": samples[index].KeyBalancesJSON, "checked_at": samples[index].CheckedAt}).Error)
+			}()
+		}
+		got, err := reconcileHistoricalDailyWeights(t.Context(), channel, end+3600)
+		require.NoError(t, err)
+		require.Equal(t, "ready", got.Status)
+		assert.Equal(t, "history_24h", got.Source)
+		assert.Equal(t, start+150, got.StartedAt)
+		assert.Equal(t, end+150, got.EndedAt)
+		assert.Equal(t, map[string]int{a: 350, b: 350, c: 1000}, got.Weights)
+		for _, account := range got.Accounts {
+			assert.Equal(t, "normalized_cny_history", account.Evidence)
+		}
+		var historicalFirst string
+		require.NoError(t, db.Model(&model.ChannelBalanceSample{}).Select("key_balances_json").Where("id = ?", samples[0].ID).Scan(&historicalFirst).Error)
+		var historicalKeys []model.ChannelKeyBalance
+		require.NoError(t, common.UnmarshalJsonStr(historicalFirst, &historicalKeys))
+		historicalKeys = slices.DeleteFunc(historicalKeys, func(key model.ChannelKeyBalance) bool { return key.Index == 1 })
+		encoded, err := common.Marshal(historicalKeys)
+		require.NoError(t, err)
+		require.NoError(t, db.Model(&model.ChannelBalanceSample{}).Where("id = ?", samples[0].ID).Update("key_balances_json", string(encoded)).Error)
+		partial, err := reconcileHistoricalDailyWeights(t.Context(), channel, end+3600)
+		require.NoError(t, err)
+		require.Equal(t, "ready", partial.Status)
+		assert.Equal(t, map[string]int{a: 900, b: 950, c: 1000}, partial.Weights)
+		assert.InDelta(t, 1.0/3, float64(partial.Weights[b])/float64(partial.Weights[a]+partial.Weights[b]+partial.Weights[c]), 0.001,
+			"missing opening history preserves the prior target share instead of starving the new Key")
+		for _, account := range partial.Accounts {
+			if slices.Contains(account.KeyIdentities, b) {
+				assert.Equal(t, "incomplete_history", account.Status)
+				assert.Equal(t, "retained_target_share", account.Evidence)
+				assert.Empty(t, account.StartBalance)
+				assert.EqualValues(t, 1, account.UnconfirmedRequests)
+			} else {
+				assert.True(t, account.ExternalUsageUpperBound)
+			}
+		}
+		require.NoError(t, db.Model(&model.ChannelBalanceSample{}).Where("id = ?", samples[0].ID).Update("key_balances_json", historicalFirst).Error)
+		legacyMetadata, err := common.Marshal(map[string]any{"cache_tokens": 0, "admin_info": map[string]any{"usage_billing_path": "upstream", "key_routing": map[string]string{"key_identity": a}}})
+		require.NoError(t, err)
+		require.NoError(t, logDB.Model(&model.Log{}).Where("id = ?", logs[0].Id).Updates(map[string]any{"is_stream": false, "other": string(legacyMetadata)}).Error)
+		unknownMetadata, err := common.Marshal(map[string]any{"status_code": 422, "admin_info": map[string]any{"key_routing": map[string]string{"key_identity": a}}})
+		require.NoError(t, err)
+		unknown := model.Log{ChannelId: channel.Id, CreatedAt: start + 7200, Type: model.LogTypeError, ModelName: "deepseek-flash", Other: string(unknownMetadata)}
+		require.NoError(t, logDB.Create(&unknown).Error)
+		estimated, err := reconcileHistoricalDailyWeights(t.Context(), channel, end+3600)
+		require.NoError(t, err)
+		require.Equal(t, "ready", estimated.Status)
+		for _, account := range estimated.Accounts {
+			if slices.Contains(account.KeyIdentities, a) {
+				assert.Equal(t, "3", account.GatewayUsage)
+				assert.Equal(t, "7", account.ExternalUsage)
+				assert.EqualValues(t, 1, account.EstimatedRequests)
+				assert.EqualValues(t, 1, account.UnconfirmedRequests)
+				assert.True(t, account.ExternalUsageUpperBound)
+			}
+		}
+		require.NoError(t, logDB.Delete(&unknown).Error)
+		require.NoError(t, logDB.Model(&model.Log{}).Where("id = ?", logs[0].Id).Updates(map[string]any{"is_stream": logs[0].IsStream, "other": logs[0].Other}).Error)
+		require.NoError(t, logDB.Model(&model.Log{}).Where("id = ?", logs[0].Id).Update("model_name", "unknown-native-price").Error)
+		unpriced, err := reconcileHistoricalDailyWeights(t.Context(), channel, end+3600)
+		require.NoError(t, err)
+		assert.Equal(t, "usage_incomplete", unpriced.Status, "unknown successful pricing cannot be silently counted as external consumption")
+		assert.Empty(t, unpriced.Weights)
+		require.NoError(t, logDB.Model(&model.Log{}).Where("id = ?", logs[0].Id).Update("model_name", logs[0].ModelName).Error)
+		// Persisted routing provenance survives a later waiting state. A
+		// completed calendar day can then replace the provisional allocation.
+		require.NoError(t, db.Model(channel).Update("channel_info", channel.ChannelInfo).Error)
+		got.Day, got.AppliedDay, got.AppliedSource = "2026-12-04", "2026-12-04", got.Source
+		got.AppliedStartedAt, got.AppliedEndedAt = got.StartedAt, got.EndedAt
+		require.NoError(t, model.SaveChannelDailyWeights(t.Context(), channel, got))
+		waiting := &model.ChannelDailyWeightResult{Day: "2026-12-05", Source: "calendar_day", CheckedAt: end + 7200, Status: "waiting_boundaries"}
+		require.NoError(t, model.SaveChannelDailyWeights(t.Context(), channel, waiting))
+		assert.Equal(t, "history_24h", waiting.AppliedSource)
+		assert.Equal(t, got.AppliedStartedAt, waiting.AppliedStartedAt)
+		assert.Equal(t, got.AppliedEndedAt, waiting.AppliedEndedAt)
+		assert.Equal(t, got.Weights, waiting.Weights)
+		calendar := *got
+		calendar.Day, calendar.AppliedDay = "2026-12-05", "2026-12-05"
+		calendar.Source, calendar.AppliedSource = "calendar_day", "calendar_day"
+		calendar.CheckedAt = end + 10800
+		require.NoError(t, model.SaveChannelDailyWeights(t.Context(), channel, &calendar))
+		var stored model.Channel
+		require.NoError(t, db.First(&stored, channel.Id).Error)
+		require.NotNil(t, stored.ChannelInfo.DailyBalanceWeights)
+		assert.Equal(t, "calendar_day", stored.ChannelInfo.DailyBalanceWeights.AppliedSource)
+		require.NoError(t, db.Model(channel).Update("channel_info", channel.ChannelInfo).Error)
+		// Neither a shorter history nor an entirely absent usage history
+		// establishes a full-day allocation.
+		require.NoError(t, db.Model(&model.ChannelBalanceSample{}).Where("id = ?", samples[1].ID).Update("checked_at", end+149).Error)
+		got, err = reconcileHistoricalDailyWeights(t.Context(), channel, end+3600)
+		require.NoError(t, err)
+		assert.Equal(t, "incomplete_history", got.Status)
+		require.NoError(t, db.Model(&model.ChannelBalanceSample{}).Where("id = ?", samples[1].ID).Update("checked_at", end+150).Error)
+		require.NoError(t, logDB.Model(&model.Log{}).Where("channel_id = ?", channel.Id).Update("created_at", start).Error)
+		got, err = reconcileHistoricalDailyWeights(t.Context(), channel, end+3600)
+		require.NoError(t, err)
+		assert.Equal(t, "usage_incomplete", got.Status)
+		for _, log := range logs {
+			require.NoError(t, logDB.Model(&model.Log{}).Where("id = ?", log.Id).Update("created_at", log.CreatedAt).Error)
+		}
+	})
+	broken := logs[0]
+	broken.Id = 0
+	broken.Type = model.LogTypeError
+	broken.PromptTokens = 0
+	require.NoError(t, logDB.Create(&broken).Error)
+	result, err = reconcileDailyWeightChannel(t.Context(), channel, start, end, end+3600)
+	require.NoError(t, err)
+	assert.Equal(t, "usage_incomplete", result.Status, "an error record with discarded usage does not prove the upstream call was free")
+	require.NoError(t, logDB.Delete(&broken).Error)
+	require.NoError(t, db.Delete(&samples[0]).Error)
+	result, err = reconcileDailyWeightChannel(t.Context(), channel, start, end, end+3600)
+	require.NoError(t, err)
+	assert.Equal(t, "waiting_boundaries", result.Status, "hourly history cannot invent a missing midnight reading")
+	t.Setenv("SATELLITE_SYNC_NODES", `{"daily-reference-peer":"synthetic-only"}`)
+	info := SystemInstanceInfo{ConsumeLogging: &model.SatelliteConsumeLogging{Enabled: true, Since: start - 1}, SatelliteSync: &SatelliteSyncProgress{
+		Logs:   SatelliteSyncLaneProgress{UpdatedAt: end + 3600, PendingCount: common.GetPointer(int64(0)), OldestPendingAt: common.GetPointer(int64(0)), LastSuccessAt: end - 3600},
+		Traces: SatelliteSyncLaneProgress{PendingCount: common.GetPointer(int64(100000)), ErrorCode: "sync_failed"},
+	}}
+	require.NoError(t, model.UpsertSystemInstance("daily-reference-peer", info, end-86400, end+3600))
+	t.Cleanup(func() {
+		require.NoError(t, db.Where("node_name = ?", "daily-reference-peer").Delete(&model.SystemInstance{}).Error)
+	})
+	complete, err := dailyWeightLogsComplete(end+3600, start, end+120)
+	require.NoError(t, err)
+	assert.True(t, complete, "a fresh empty model-log queue is complete even without new requests after midnight; trace backlog is independent")
+	info.ConsumeLogging.Since = start + 1
+	require.NoError(t, model.UpsertSystemInstance("daily-reference-peer", info, end-86400, end+3600))
+	complete, err = dailyWeightLogsComplete(end+3600, start, end+120)
+	require.NoError(t, err)
+	assert.False(t, complete, "an empty queue cannot prove usage while the satellite was still waiting to enable consumption logs")
+	complete, err = dailyWeightLogEvidenceComplete(end+3600, start, end+120, true)
+	require.NoError(t, err)
+	assert.True(t, complete, "provisional historical observations do not require a newly introduced logging-since proof to predate the history")
+	info.ConsumeLogging.Since = start - 1
+	info.SatelliteSync.Logs.PendingCount = common.GetPointer(int64(1))
+	info.SatelliteSync.Logs.OldestPendingAt = common.GetPointer(end - 1)
+	require.NoError(t, model.UpsertSystemInstance("daily-reference-peer", info, end-86400, end+3600))
+	complete, err = dailyWeightLogsComplete(end+3600, start, end+120)
+	require.NoError(t, err)
+	assert.False(t, complete, "prior-day model logs must arrive before adjusting weights")
+	complete, err = dailyWeightLogEvidenceComplete(end+3600, start, end+120, true)
+	require.NoError(t, err)
+	assert.False(t, complete, "historical seeding still waits for relevant model logs to arrive")
 }
 
 func runFixedPriceAccountingCases(t *testing.T, db, logDB *gorm.DB) {

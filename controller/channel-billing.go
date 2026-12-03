@@ -60,6 +60,9 @@ const maxAdvancedCustomBalanceResponseBytes = 256 << 10
 type channelBalanceResult struct {
 	Detail      *model.ChannelBalanceDetail
 	Balance     float64
+	RawBalance  string
+	RawCurrency string
+	ObservedAt  int64
 	RawResponse string
 	KeyBalances []model.ChannelKeyBalance
 	Partial     bool
@@ -282,6 +285,11 @@ func updateChannelSiliconFlowBalance(ctx context.Context, channel *model.Channel
 // Prefer that balance, and convert USD-only accounts without changing the
 // monitoring history's unit. Negative balances identify exhausted credentials.
 func getDeepSeekBalanceCNY(response DeepSeekUsageResponse, usdExchangeRate float64) (float64, error) {
+	result, err := getDeepSeekBalanceObservation(response, usdExchangeRate)
+	return result.Balance, err
+}
+
+func getDeepSeekBalanceObservation(response DeepSeekUsageResponse, usdExchangeRate float64) (channelBalanceResult, error) {
 	var usdBalance, cnyBalance *string
 	for i := range response.BalanceInfos {
 		info := &response.BalanceInfos[i]
@@ -301,47 +309,64 @@ func getDeepSeekBalanceCNY(response DeepSeekUsageResponse, usdExchangeRate float
 		value, currency = usdBalance, "USD"
 	}
 	if value == nil {
-		return 0, errors.New("currency USD or CNY not found")
+		return channelBalanceResult{}, errors.New("currency USD or CNY not found")
 	}
 	balance, err := strconv.ParseFloat(*value, 64)
 	if err != nil {
-		return 0, err
+		return channelBalanceResult{}, err
 	}
 	if math.IsNaN(balance) || math.IsInf(balance, 0) {
-		return 0, fmt.Errorf("%s balance must be finite", currency)
+		return channelBalanceResult{}, fmt.Errorf("%s balance must be finite", currency)
 	}
+	if len(*value) > 64 {
+		return channelBalanceResult{}, errors.New("balance must be a decimal amount")
+	}
+	raw, err := decimal.NewFromString(*value)
+	// Bound decimal work to the existing float range without dropping provider precision.
+	if err != nil || raw.Exponent() < -324 || raw.Exponent() > 308 {
+		return channelBalanceResult{}, errors.New("balance must be a decimal amount")
+	}
+	result := channelBalanceResult{Balance: balance, RawBalance: *value, RawCurrency: currency}
 	if currency == "CNY" {
-		return balance, nil
+		return result, nil
 	}
 	if math.IsNaN(usdExchangeRate) || math.IsInf(usdExchangeRate, 0) {
-		return 0, errors.New("USD exchange rate must be finite")
+		return channelBalanceResult{}, errors.New("USD exchange rate must be finite")
 	}
 	if usdExchangeRate <= 0 {
-		return 0, errors.New("USD exchange rate must be greater than zero")
+		return channelBalanceResult{}, errors.New("USD exchange rate must be greater than zero")
 	}
 	balance = decimal.NewFromFloat(balance).Mul(decimal.NewFromFloat(usdExchangeRate)).InexactFloat64()
 	if math.IsNaN(balance) || math.IsInf(balance, 0) {
-		return 0, errors.New("converted CNY balance must be finite")
+		return channelBalanceResult{}, errors.New("converted CNY balance must be finite")
 	}
-	return balance, nil
+	result.Balance = balance
+	return result, nil
 }
 
 func updateChannelDeepSeekBalance(ctx context.Context, channel *model.Channel) (float64, error) {
+	result, err := queryChannelDeepSeekBalance(ctx, channel)
+	return result.Balance, err
+}
+
+func queryChannelDeepSeekBalance(ctx context.Context, channel *model.Channel) (channelBalanceResult, error) {
 	url := "https://api.deepseek.com/user/balance"
 	body, err := GetResponseBody(ctx, "GET", url, channel, GetAuthHeader(channel.Key))
+	observedAt := common.GetTimestamp()
 	if err != nil {
-		return 0, err
+		return channelBalanceResult{}, err
 	}
 	response := DeepSeekUsageResponse{}
 	err = common.Unmarshal(body, &response)
 	if err != nil {
-		return 0, err
+		return channelBalanceResult{}, err
 	}
-	balance, err := getDeepSeekBalanceCNY(response, operation_setting.USDExchangeRate)
+	result, err := getDeepSeekBalanceObservation(response, operation_setting.USDExchangeRate)
 	if err != nil {
-		return 0, err
+		return channelBalanceResult{}, err
 	}
-	return balance, nil
+	result.ObservedAt = observedAt
+	return result, nil
 }
 
 func updateChannelAIGC2DBalance(ctx context.Context, channel *model.Channel) (float64, error) {
@@ -615,6 +640,13 @@ var errNoEnabledPluginBalanceKeys = errors.New("no enabled plugin keys to query"
 var errPluginBalanceUnsupported = common.NewMessage("The plugin of this channel does not report a balance")
 
 func queryChannelBalanceKeys(ctx context.Context, channel *model.Channel, scheduled, sweep bool) (channelBalanceResult, error) {
+	return queryChannelBalanceKeysAtBoundary(ctx, channel, scheduled, sweep, 0)
+}
+
+func queryChannelBalanceKeysAtBoundary(ctx context.Context, channel *model.Channel, scheduled, sweep bool, boundaryAt int64) (channelBalanceResult, error) {
+	if boundaryAt != 0 && (common.IsSatellite() || boundaryAt <= 0 || model.DailyQuotaDay(boundaryAt) != boundaryAt || !dailyChannelBalanceEligible(channel)) {
+		return channelBalanceResult{}, errors.New("invalid daily balance boundary")
+	}
 	startedAt := time.Now().UnixNano()
 	var plugin *jsplugin.LoadedPlugin
 	var reports map[int]model.ChannelBalanceDetail
@@ -640,6 +672,12 @@ func queryChannelBalanceKeys(ctx context.Context, channel *model.Channel, schedu
 		if err := ctx.Err(); err != nil {
 			return channelBalanceResult{}, err
 		}
+		// Missing the boundary never turns an old balance into a midnight reading.
+		now := common.GetTimestamp()
+		if boundaryAt != 0 && (now < boundaryAt || now-boundaryAt > channelDailyBalanceMaxSkewSeconds) {
+			result.KeyBalances = append(result.KeyBalances, model.ChannelKeyBalance{Index: index, BoundaryAt: boundaryAt, Error: "balance_boundary_missed"})
+			continue
+		}
 		// A batch may hold an older snapshot, and an operator can stop checks
 		// between keys. Read the current switch before issuing each key query.
 		current, err := model.GetChannelById(channel.Id, false)
@@ -648,6 +686,9 @@ func queryChannelBalanceKeys(ctx context.Context, channel *model.Channel, schedu
 		}
 		if err := current.CheckBalanceQueryEnabled(); err != nil {
 			return channelBalanceResult{}, err
+		}
+		if boundaryAt != 0 && !dailyChannelBalanceEligible(current) {
+			return channelBalanceResult{}, errors.New("daily balance snapshots disabled")
 		}
 		if plugin != nil && sweep {
 			if current.Status != common.ChannelStatusEnabled {
@@ -696,7 +737,7 @@ func queryChannelBalanceKeys(ctx context.Context, channel *model.Channel, schedu
 		if keyResult.RawResponse != "" && !channel.ChannelInfo.IsMultiKey {
 			result.RawResponse = keyResult.RawResponse
 		}
-		entry := model.ChannelKeyBalance{Index: index}
+		entry := model.ChannelKeyBalance{Index: index, BoundaryAt: boundaryAt}
 		if err != nil {
 			// Provider errors may echo authorization headers, query credentials,
 			// or proxy URLs. Monitoring stores and exposes only stable codes.
@@ -708,6 +749,7 @@ func queryChannelBalanceKeys(ctx context.Context, channel *model.Channel, schedu
 		} else {
 			balance := keyResult.Balance
 			entry.Balance = &balance
+			entry.RawBalance, entry.RawCurrency, entry.ObservedAt = keyResult.RawBalance, keyResult.RawCurrency, keyResult.ObservedAt
 			succeeded++
 		}
 		result.KeyBalances = append(result.KeyBalances, entry)
@@ -768,6 +810,9 @@ func queryChannelBalanceKeys(ctx context.Context, channel *model.Channel, schedu
 func updateSingleKeyChannelBalance(ctx context.Context, channel *model.Channel) (channelBalanceResult, error) {
 	if channel.Type == constant.ChannelTypeAdvancedCustom {
 		return fetchAdvancedCustomBalance(ctx, channel)
+	}
+	if queryType, _ := resolveBalanceQuery(channel); queryType == constant.ChannelTypeDeepSeek {
+		return queryChannelDeepSeekBalance(ctx, channel)
 	}
 	balance, err := updateStandardChannelBalance(ctx, channel)
 	return channelBalanceResult{Balance: balance}, err
@@ -930,6 +975,16 @@ func refreshChannelBalances(ctx context.Context, report func(processed, total in
 	for index, channel := range channels {
 		if err := ctx.Err(); err != nil {
 			return summary, err
+		}
+		if scheduled && dailyChannelBalanceEligible(channel) {
+			now := common.GetTimestamp()
+			if now-model.DailyQuotaDay(now) <= channelDailyBalanceMaxSkewSeconds {
+				summary.Skipped++
+				if report != nil {
+					report(index+1, len(channels))
+				}
+				continue
+			}
 		}
 		result, err := updateBalanceInRun(ctx, channel, scheduled)
 		if errors.Is(err, model.ErrChannelBalanceQueryDisabled) || errors.Is(err, errPluginBalanceUnsupported) || errors.Is(err, errNoEnabledPluginBalanceKeys) {

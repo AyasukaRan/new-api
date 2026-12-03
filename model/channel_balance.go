@@ -21,6 +21,10 @@ type ChannelKeyBalance struct {
 	Index            int      `json:"index"`
 	HistoryIdentity  string   `json:"history_identity,omitempty"`
 	Balance          *float64 `json:"balance"`
+	RawBalance       string   `json:"raw_balance,omitempty"`
+	RawCurrency      string   `json:"raw_currency,omitempty"`
+	ObservedAt       int64    `json:"observed_at,omitempty"`
+	BoundaryAt       int64    `json:"boundary_at,omitempty"`
 	Error            string   `json:"error,omitempty"`
 	LastKnownBalance *float64 `json:"last_known_balance,omitempty"`
 }

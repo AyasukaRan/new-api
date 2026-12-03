@@ -28,9 +28,11 @@ import { api } from '@/lib/api'
 import type {
   Channel,
   ChannelBalanceMonitor,
+  ChannelDailyWeightResult,
   ChannelMonitoring,
 } from '../../types'
 import { ChannelBalanceSummary } from '../channel-balance-summary'
+import { ChannelDailyWeightSummary } from '../channel-daily-weight-summary'
 import { ChannelKeyUsageMonitoring } from '../channel-key-usage-monitoring'
 import { ChannelRowActionsLayoutContext } from '../channel-row-actions-context'
 import { BalanceCell } from '../channels-columns'
@@ -813,6 +815,274 @@ test('key usage distinguishes zero and unknown costs, changes metric and keeps r
   )
   expect(within(table).getAllByText('Less than 1 day recorded')).toHaveLength(2)
   expect(within(table).queryByText('400 tokens')).not.toBeInTheDocument()
+  const daily = {
+    day: '2026-12-03',
+    checked_at: 100,
+    status: 'ready',
+    applied_day: '2026-12-03',
+    accounts: [
+      {
+        account: 'shared-one',
+        currency: 'CNY',
+        start_balance: '1000',
+        end_balance: '900',
+        gateway_usage: '60',
+        external_usage: '40',
+        requests: 4,
+        price_versions: ['official-v1'],
+        status: 'ready',
+        started_at: 100,
+        ended_at: 86500,
+        key_identities: ['zero', 'unknown'],
+      },
+    ],
+    weights: { zero: 3, unknown: 1 },
+  }
+  rerender(
+    <ChannelKeyUsageMonitoring
+      data={{
+        ...data,
+        daily_balance_weighting: { enabled: true },
+        daily_balance_weights: daily,
+      }}
+    />
+  )
+  const dailyTable = screen.getByRole('table', {
+    name: 'Daily weight calculation',
+  })
+  expect(within(dailyTable).getAllByRole('row')).toHaveLength(2)
+  expect(within(dailyTable).getByText('Key #1 · Key #2')).toBeVisible()
+  expect(within(dailyTable).getByText(/¥60$/)).toBeVisible()
+  expect(within(dailyTable).getByText(/¥40$/)).toBeVisible()
+  expect(screen.getByText('Daily weights updated')).toBeVisible()
+  rerender(
+    <ChannelKeyUsageMonitoring
+      data={{
+        ...data,
+        daily_balance_weighting: { enabled: true },
+        daily_balance_weights: {
+          ...daily,
+          day: '2026-12-04',
+          status: 'waiting_logs',
+          accounts: [],
+        },
+      }}
+    />
+  )
+  expect(
+    screen.getByText('Waiting for model log synchronization')
+  ).toBeVisible()
+  expect(screen.getByText(/Using weights from 2026-12-03/)).toBeVisible()
+  expect(
+    screen.queryByRole('table', { name: 'Daily weight calculation' })
+  ).not.toBeInTheDocument()
+  for (const [status, message] of [
+    [
+      'balance_increased',
+      'Balance increased, possibly from a top-up; previous weights retained.',
+    ],
+    [
+      'usage_incomplete',
+      'Usage records incomplete; previous weights retained.',
+    ],
+    [
+      'no_external_usage',
+      'No external usage yesterday; previous weights retained.',
+    ],
+    [
+      'balance_mismatch',
+      'Balance change does not match usage at official prices; previous weights retained.',
+    ],
+  ]) {
+    rerender(
+      <ChannelKeyUsageMonitoring
+        data={{
+          ...data,
+          daily_balance_weighting: { enabled: true },
+          daily_balance_weights: {
+            ...daily,
+            day: '2026-12-04',
+            status,
+            accounts: [],
+          },
+        }}
+      />
+    )
+    expect(screen.getByRole('status')).toHaveTextContent(message)
+    expect(screen.getByText(/Using weights from 2026-12-03/)).toBeVisible()
+  }
+  rerender(
+    <ChannelKeyUsageMonitoring
+      data={{ ...data, daily_balance_weighting: { enabled: true } }}
+    />
+  )
+  expect(
+    screen.getByText('Waiting for midnight balance snapshots')
+  ).toBeVisible()
+})
+
+test('historical weights identify upper bounds and retained shares before midnight replacement', async () => {
+  const user = userEvent.setup()
+  const history: ChannelDailyWeightResult = {
+    day: '2026-12-03',
+    checked_at: 100,
+    status: 'ready',
+    source: 'history_24h',
+    started_at: Date.parse('2026-12-01T18:20:00Z') / 1000,
+    ended_at: Date.parse('2026-12-02T18:20:00Z') / 1000,
+    applied_source: 'history_24h',
+    applied_started_at: Date.parse('2026-12-01T18:20:00Z') / 1000,
+    applied_ended_at: Date.parse('2026-12-02T18:20:00Z') / 1000,
+    accounts: [
+      {
+        account: 'history-one',
+        currency: 'CNY',
+        start_balance: '100',
+        end_balance: '80',
+        gateway_usage: '5',
+        external_usage: '15',
+        requests: 5,
+        status: 'ready',
+        started_at: 0,
+        ended_at: 0,
+        key_identities: ['known'],
+        evidence: 'normalized_cny_history',
+        unconfirmed_requests: 2,
+        estimated_requests: 3,
+        external_usage_upper_bound: true,
+      },
+      {
+        account: 'new-key',
+        currency: 'CNY',
+        start_balance: '',
+        end_balance: '',
+        gateway_usage: '',
+        external_usage: '',
+        requests: 0,
+        status: 'incomplete_history',
+        started_at: 0,
+        ended_at: 0,
+        key_identities: ['new'],
+        evidence: 'retained_target_share',
+      },
+    ],
+  }
+  const data: ChannelMonitoring = {
+    used_quota: 0,
+    balance: null,
+    balance_history: [],
+    usage: {
+      channel_id: 1,
+      hours: 24,
+      request_count: 0,
+      success_count: 0,
+      probe_count: 0,
+      input_tokens: 0,
+      output_tokens: 0,
+      used_quota: 0,
+      recorded_used_quota: 0,
+      recorded_input_tokens: 0,
+      recorded_output_tokens: 0,
+      billing_record_count: 0,
+      avg_latency_ms: 0,
+      series: [],
+    },
+    daily_balance_weighting: { enabled: true },
+    daily_balance_weights: history,
+    key_usage: {
+      window_start: 0,
+      window_end: 0,
+      series: [],
+      keys: [
+        { key_identity: 'known', key_index: 0 },
+        { key_identity: 'new', key_index: 11 },
+      ].map((key) => ({
+        ...key,
+        input_tokens: 0,
+        output_tokens: 0,
+        request_count: 0,
+        cost_usd: null,
+        actual_cost_requests: 0,
+        estimated_cost_requests: 0,
+        unknown_cost_requests: 0,
+        pending_requests: 0,
+        key_preview: '',
+        weight: 1,
+        target_share: 0.5,
+      })),
+    },
+  }
+  const { rerender } = render(<ChannelDailyWeightSummary data={data} />)
+  expect(screen.getByRole('status')).toHaveTextContent(
+    'Historical preallocation'
+  )
+  expect(screen.queryByText(/Beijing calendar day/)).not.toBeInTheDocument()
+  expect(screen.getByText('Historical CNY balance')).toBeVisible()
+  expect(screen.getByText('Upper bound')).toBeVisible()
+  const newKeyRow = screen.getByText('Key #12').closest('tr')
+  if (!newKeyRow) {
+    throw new Error('Missing Key #12 row')
+  }
+  expect(
+    within(newKeyRow).getByText('Original target share retained')
+  ).toBeVisible()
+  expect(within(newKeyRow).queryByText('Not applied')).not.toBeInTheDocument()
+  await user.hover(screen.getByRole('button', { name: 'Unconfirmed: 2' }))
+  expect(await screen.findByRole('tooltip')).toHaveTextContent(
+    'These gateway requests have unconfirmed charges. Their unknown cost remains in the external usage upper bound.'
+  )
+  await user.unhover(screen.getByRole('button', { name: 'Unconfirmed: 2' }))
+  await waitFor(() =>
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+  )
+  await user.hover(screen.getByRole('button', { name: 'Estimated: 3' }))
+  expect(await screen.findByRole('tooltip')).toHaveTextContent(
+    'Official-price usage is estimated from the tokens and cache usage recorded in these historical requests.'
+  )
+  await user.unhover(screen.getByRole('button', { name: 'Estimated: 3' }))
+  const observed = screen.getByText(/Historical 24h interval/)
+  expect(observed).toHaveTextContent('12/02/2026, 02:20')
+  expect(observed).toHaveTextContent('12/03/2026, 02:20')
+  rerender(
+    <ChannelDailyWeightSummary
+      data={{
+        ...data,
+        daily_balance_weights: {
+          ...history,
+          source: 'calendar_day',
+          status: 'waiting_boundaries',
+          accounts: [],
+          started_at: Date.parse('2026-12-02T16:00:00Z') / 1000,
+          ended_at: Date.parse('2026-12-03T16:00:00Z') / 1000,
+        },
+      }}
+    />
+  )
+  expect(screen.getByRole('status')).toHaveTextContent(
+    'Waiting for midnight balance snapshots'
+  )
+  const retained = screen.getByText(/Using historical preallocation/)
+  expect(retained).toHaveTextContent('12/02/2026, 02:20')
+  expect(retained).toHaveTextContent('12/03/2026, 02:20')
+  expect(retained).not.toHaveTextContent('00:00')
+  rerender(
+    <ChannelDailyWeightSummary
+      data={{
+        ...data,
+        daily_balance_weights: {
+          ...history,
+          source: 'calendar_day',
+          applied_source: 'calendar_day',
+          status: 'ready',
+          accounts: [],
+        },
+      }}
+    />
+  )
+  expect(screen.getByRole('status')).toHaveTextContent('Daily weights updated')
+  expect(
+    screen.queryByText(/Using historical preallocation/)
+  ).not.toBeInTheDocument()
 })
 
 test('missing historical key usage is an empty state rather than zero spending', () => {

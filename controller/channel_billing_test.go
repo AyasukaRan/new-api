@@ -37,6 +37,7 @@ func TestGetDeepSeekBalanceCNY(t *testing.T) {
 		{"NaN exchange rate", `{"balance_infos":[{"currency":"USD","total_balance":"10"}]}`, math.NaN(), 0, "USD exchange rate must be finite"},
 		{"infinite exchange rate", `{"balance_infos":[{"currency":"USD","total_balance":"10"}]}`, math.Inf(1), 0, "USD exchange rate must be finite"},
 		{"conversion overflow", `{"balance_infos":[{"currency":"USD","total_balance":"1.7976931348623157e+308"}]}`, 2, 0, "converted CNY balance must be finite"},
+		{"unbounded zero exponent", `{"balance_infos":[{"currency":"CNY","total_balance":"0e-2147483648"}]}`, 7.3, 0, "balance must be a decimal amount"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var response DeepSeekUsageResponse
