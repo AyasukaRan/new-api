@@ -140,6 +140,75 @@ func TestDeepSeekOfficialLogCost(t *testing.T) {
 	}
 }
 
+func TestDeepSeekOfficialDirectToolLogCost(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		path      string
+		model     string
+		kind      int
+		stream    bool
+		prompt    int
+		patch     map[string]any
+		wantError bool
+	}{
+		{name: "direct search", path: "/v1/tools/search", model: constant.DeepSeekSearchModel},
+		{name: "direct fetch", path: "/v1/tools/fetch", model: constant.DeepSeekFetchModel},
+		{name: "test search also spends upstream funds", path: "/v1/tools/search", model: constant.DeepSeekSearchModel, kind: model.LogTypeTestConsume},
+		{name: "name alone is not success evidence", model: constant.DeepSeekSearchModel, wantError: true},
+		{name: "chat model alias is not a direct call", path: "/v1/chat/completions", model: constant.DeepSeekSearchModel, wantError: true},
+		{name: "alpha search has different success semantics", path: "/v1/alpha/search", model: constant.DeepSeekSearchModel, wantError: true},
+		{name: "endpoint and model disagree", path: "/v1/tools/search", model: constant.DeepSeekFetchModel, wantError: true},
+		{name: "unknown model", path: "/v1/tools/search", model: "unknown-search", wantError: true},
+		{name: "failed call", path: "/v1/tools/search", model: constant.DeepSeekSearchModel, kind: model.LogTypeError, wantError: true},
+		{name: "stream is not a direct call", path: "/v1/tools/search", model: constant.DeepSeekSearchModel, stream: true, patch: map[string]any{"stream_status": map[string]any{"status": "ok"}}, wantError: true},
+		{name: "token metering conflicts", path: "/v1/tools/search", model: constant.DeepSeekSearchModel, prompt: 1, wantError: true},
+		{name: "cache quantity missing", path: "/v1/tools/search", model: constant.DeepSeekSearchModel, patch: map[string]any{"cache_tokens": nil}, wantError: true},
+		{name: "upstream provenance missing", path: "/v1/tools/search", model: constant.DeepSeekSearchModel, patch: map[string]any{"admin_info": map[string]any{}}, wantError: true},
+		{name: "unconfirmed historical call", path: "/v1/tools/search", model: constant.DeepSeekSearchModel, patch: map[string]any{"admin_info": map[string]any{"usage_billing_path": usageBillingPathUpstream, "cost_unconfirmed": true}}, wantError: true},
+		{name: "nonbillable HTTP status", path: "/v1/tools/search", model: constant.DeepSeekSearchModel, patch: map[string]any{"admin_info": map[string]any{"usage_billing_path": usageBillingPathUpstream, "deepseek_upstream_http_status": 202}}, wantError: true},
+		{name: "failed completion", path: "/v1/tools/search", model: constant.DeepSeekSearchModel, patch: map[string]any{"stream_status": map[string]any{"status": "ok", "response_status": "failed"}}, wantError: true},
+		{name: "model mapping is not direct tool evidence", path: "/v1/tools/search", model: constant.DeepSeekSearchModel, patch: map[string]any{"is_model_mapped": true, "upstream_model_name": "deepseek-flash"}, wantError: true},
+		{name: "other metering stays unknown", path: "/v1/tools/search", model: constant.DeepSeekSearchModel, patch: map[string]any{"metered_usage": map[string]any{"unit": "page", "count": 1}}, wantError: true},
+		{name: "nested tool charge is not a direct call", path: "/v1/tools/search", model: constant.DeepSeekSearchModel, patch: map[string]any{"tool_surcharges": []ToolSurchargeItem{{Name: "deepseek_search", Count: 1}}}, wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			other := map[string]any{
+				"request_path": tc.path, "cache_tokens": 0, "billing_unit": "request", "group_ratio": 0.3,
+				"admin_info": map[string]any{"usage_billing_path": usageBillingPathUpstream, "cost": map[string]int{"cost_quota": 0}},
+			}
+			for key, value := range tc.patch {
+				other[key] = value
+			}
+			metadata, err := common.Marshal(other)
+			require.NoError(t, err)
+			log := &model.Log{Type: model.LogTypeConsume, CreatedAt: time.Date(2026, time.December, 2, 3, 0, 0, 0, time.UTC).Unix(), ModelName: tc.model, IsStream: tc.stream, PromptTokens: tc.prompt, Other: string(metadata)}
+			if tc.kind != 0 {
+				log.Type = tc.kind
+			}
+			before := *log
+			for _, historical := range []bool{false, true} {
+				costLog := DeepSeekOfficialLogCost
+				if historical {
+					costLog = DeepSeekHistoricalOfficialLogCost
+				}
+				for _, price := range []struct{ currency, amount string }{{"CNY", "0.005"}, {"USD", "0.00075"}} {
+					cost, quote, err := costLog(log, price.currency)
+					assert.Equal(t, before, *log, "reference pricing cannot rewrite the user charge or stored zero cost")
+					if tc.wantError {
+						require.Error(t, err)
+						assert.True(t, cost.IsZero())
+						continue
+					}
+					require.NoError(t, err)
+					assert.True(t, decimal.RequireFromString(price.amount).Equal(cost), cost.String())
+					assert.Equal(t, price.currency, quote.Currency)
+					assert.Equal(t, "request", quote.Tier)
+				}
+			}
+		})
+	}
+}
+
 func TestDeepSeekUpstreamUsageEvidence(t *testing.T) {
 	for _, tc := range []struct {
 		usage    string
@@ -501,6 +570,39 @@ func runDailyBalanceReferenceCases(t *testing.T, db, logDB *gorm.DB) {
 		for _, account := range got.Accounts {
 			assert.Equal(t, "normalized_cny_history", account.Evidence)
 		}
+		t.Run("direct search and fetch do not block all account weights", func(t *testing.T) {
+			tools := make([]model.Log, 0, 2)
+			for _, call := range []struct{ identity, path, model string }{
+				{a, "/v1/tools/search", constant.DeepSeekSearchModel},
+				{c, "/v1/tools/fetch", constant.DeepSeekFetchModel},
+			} {
+				metadata, err := common.Marshal(map[string]any{
+					"request_path": call.path, "cache_tokens": 0,
+					"admin_info": map[string]any{"usage_billing_path": usageBillingPathUpstream, "key_routing": map[string]string{"key_identity": call.identity}, "cost": map[string]int{"cost_quota": 0}},
+				})
+				require.NoError(t, err)
+				tools = append(tools, model.Log{ChannelId: channel.Id, CreatedAt: start + 7200, Type: model.LogTypeConsume, ModelName: call.model, Other: string(metadata)})
+			}
+			require.NoError(t, logDB.Create(&tools).Error)
+			t.Cleanup(func() { require.NoError(t, logDB.Delete(&tools).Error) })
+			priced, err := reconcileHistoricalDailyWeights(t.Context(), channel, end+3600)
+			require.NoError(t, err)
+			require.Equal(t, "ready", priced.Status)
+			assert.Equal(t, map[string]int{a: 350, b: 350, c: 1000}, priced.Weights)
+			require.Len(t, priced.Accounts, 2)
+			for _, account := range priced.Accounts {
+				assert.Equal(t, "ready", account.Status)
+				if slices.Contains(account.KeyIdentities, a) {
+					assert.Equal(t, "3.005", account.GatewayUsage)
+					assert.Equal(t, "6.995", account.ExternalUsage)
+					assert.EqualValues(t, 3, account.Requests)
+				} else {
+					assert.Equal(t, "0.005", account.GatewayUsage)
+					assert.Equal(t, "9.995", account.ExternalUsage)
+					assert.EqualValues(t, 1, account.Requests)
+				}
+			}
+		})
 		var historicalFirst string
 		require.NoError(t, db.Model(&model.ChannelBalanceSample{}).Select("key_balances_json").Where("id = ?", samples[0].ID).Scan(&historicalFirst).Error)
 		var historicalKeys []model.ChannelKeyBalance
