@@ -44,6 +44,7 @@ import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { StatCard } from '../ui/stat-card'
+import { DailyQuotaSummary } from './daily-quota-summary'
 
 function getRunwayDays(
   remainQuota: number,
@@ -383,6 +384,7 @@ export function SummaryCards() {
           </div>
         </StaggerItem>
       </StaggerContainer>
+      <DailyQuotaSummary />
     </section>
   )
 }

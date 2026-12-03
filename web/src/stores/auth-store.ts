@@ -27,6 +27,17 @@ export type UserPermissions = {
   admin_permissions?: AdminCapabilities
 }
 
+export interface UserDailyQuota {
+  day: number
+  reset_at: number
+  limit: number
+  used: number
+  reserved: number
+  remaining: number | null
+  ready: boolean
+  synced_at?: number
+}
+
 export interface AuthUser {
   has_password?: boolean
   id: number
@@ -39,6 +50,7 @@ export interface AuthUser {
   quota?: number
   used_quota?: number
   request_count?: number
+  daily_quota?: UserDailyQuota | null
   github_id?: string
   discord_id?: string
   oidc_id?: string

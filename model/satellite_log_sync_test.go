@@ -1597,7 +1597,7 @@ func TestSatelliteConfigurationDatabaseMatrix(t *testing.T) {
 				initCol()
 			})
 			require.NoError(t, db.AutoMigrate(tables...))
-			user := User{Id: 41, Username: "config-user", Password: "private-password-hash", AffCode: "config-aff", Quota: 500, UsedQuota: 30, AuthVersion: 1}
+			user := User{Id: 41, Username: "config-user", Password: "private-password-hash", AffCode: "config-aff", Quota: 500, UsedQuota: 30, AuthVersion: 1, DailyQuotaLimit: 100, DailyQuotaRevision: 7}
 			require.NoError(t, db.Create(&user).Error)
 			token := Token{Id: 42, UserId: user.Id, Key: "private-relay-key", Name: "relay", RemainQuota: 200, UsedQuota: 20,
 				AutoGroups: `["official","backup"]`, ModelLimitsEnabled: true, ModelLimits: "test-model"}
@@ -1654,6 +1654,8 @@ func TestSatelliteConfigurationDatabaseMatrix(t *testing.T) {
 			require.NoError(t, db.First(&gotUser, user.Id).Error)
 			assert.Empty(t, gotUser.Password)
 			assert.Equal(t, user.Quota, gotUser.Quota)
+			assert.Equal(t, user.DailyQuotaLimit, gotUser.DailyQuotaLimit)
+			assert.Equal(t, user.DailyQuotaRevision, gotUser.DailyQuotaRevision, "private daily-limit revision is replicated even though the public user DTO omits it")
 			var gotToken Token
 			require.NoError(t, db.First(&gotToken, token.Id).Error)
 			assert.Equal(t, token.Key, gotToken.Key)

@@ -66,7 +66,7 @@ func TestUserDailyQuotaDatabaseMatrix(t *testing.T) {
 				dailyQuotaAccounting.Store(oldEnabled)
 				require.NoError(t, sqlDB.Close())
 			})
-			tables := []any{&model.DailyQuotaRequest{}, &model.DailyQuotaOutbox{}, &model.UserDailyQuota{}, &model.DailyQuotaHistoryState{}, &model.SatelliteLogReceipt{}, &model.Log{}, &model.SubscriptionPreConsumeRecord{}, &model.UserSubscription{}, &model.SubscriptionPlan{}, &model.Token{}, &model.User{}, &model.SystemTask{}}
+			tables := []any{&model.DailyQuotaRequest{}, &model.DailyQuotaOutbox{}, &model.UserDailyQuota{}, &model.DailyQuotaHistoryState{}, &model.DailyQuotaNodeUsage{}, &model.SatelliteLogReceipt{}, &model.Log{}, &model.SubscriptionPreConsumeRecord{}, &model.UserSubscription{}, &model.SubscriptionPlan{}, &model.Token{}, &model.User{}, &model.SystemTask{}}
 			require.NoError(t, db.Migrator().DropTable(tables...))
 			// A representative old users/log schema, including existing balances,
 			// upgrades additively and remains stable on a second startup.
@@ -77,6 +77,15 @@ func TestUserDailyQuotaDatabaseMatrix(t *testing.T) {
 			for _, field := range []string{"DailyQuotaOperationID", "DailyQuotaStartedAt", "DailyQuotaAction"} {
 				require.NoError(t, db.Migrator().DropColumn(&model.Log{}, field))
 			}
+			require.NoError(t, db.AutoMigrate(&model.UserDailyQuota{}, &model.DailyQuotaRequest{}, &model.DailyQuotaOutbox{}, &model.DailyQuotaHistoryState{}))
+			for _, field := range []string{"Revision", "ExternalUsed", "ExternalReserved", "SnapshotRevision", "SyncedAt", "SnapshotReady"} {
+				require.NoError(t, db.Migrator().DropColumn(&model.UserDailyQuota{}, field))
+			}
+			for _, field := range []string{"NodeRevision", "NodeUsed", "NodeReserved"} {
+				require.NoError(t, db.Migrator().DropColumn(&model.DailyQuotaRequest{}, field))
+			}
+			require.NoError(t, db.Migrator().DropColumn(&model.DailyQuotaOutbox{}, "LocalRevision"))
+			require.NoError(t, db.Migrator().DropColumn(&model.DailyQuotaHistoryState{}, "ProjectionReady"))
 			require.NoError(t, db.Model(&model.User{}).Create(map[string]any{"username": "daily-owner", "password": "hash", "aff_code": "daily-owner", "quota": 1000, "used_quota": 7, "auth_version": 1}).Error)
 			for range 2 {
 				require.NoError(t, db.AutoMigrate(tables...))
@@ -193,10 +202,13 @@ func TestUserDailyQuotaDatabaseMatrix(t *testing.T) {
 						tx.AddError(errors.New("injected budget write failure"))
 					}
 				}))
-				err = model.ApplyDailyQuotaOperation(ctx, "primary", final)
+				_, err = model.StageDailyQuotaOperation(ctx, "durable", 1, now, "settle", 21)
 				require.NoError(t, db.Callback().Update().Remove("daily-fail"))
 				require.Error(t, err)
-				assert.Zero(t, budget().Used)
+				assert.EqualValues(t, 20, budget().Used)
+				var unchanged model.DailyQuotaOutbox
+				require.NoError(t, db.Where("request_id = ?", final.RequestID).First(&unchanged).Error)
+				assert.EqualValues(t, 20, unchanged.Amount, "failed local accounting cannot publish a newer outbox revision")
 				require.NoError(t, deliverDailyQuotaOperations(ctx, pending))
 				require.NoError(t, model.ApplyDailyQuotaOperation(ctx, "primary", first))
 				assert.EqualValues(t, 20, budget().Used)
@@ -269,6 +281,8 @@ func TestUserDailyQuotaDatabaseMatrix(t *testing.T) {
 				require.NoError(t, db.Create(&ghost).Error)
 				_, err := model.StageDailyQuotaOperation(ctx, "a-deleted-terminal", ghost.Id, now, "settle", 10)
 				require.NoError(t, err)
+				_, err = model.StageDailyQuotaOperation(ctx, "a-deleted-reserve", ghost.Id, now, "reserve", 5)
+				require.NoError(t, err)
 				require.NoError(t, db.Unscoped().Delete(&ghost).Error)
 				_, err = model.StageDailyQuotaOperation(ctx, "b-existing-terminal", 1, now, "settle", 0)
 				require.NoError(t, err)
@@ -279,6 +293,8 @@ func TestUserDailyQuotaDatabaseMatrix(t *testing.T) {
 				deletedReserve := op("deleted-admission", "reserve", 1, 1)
 				deletedReserve.UserID = ghost.Id
 				assert.Error(t, model.ApplyDailyQuotaOperation(ctx, "primary", deletedReserve), "deleted-user acknowledgement cannot admit a new request")
+				_, err = model.StageDailyQuotaOperation(ctx, "deleted-local-admission", ghost.Id, now, "reserve", 1)
+				assert.Error(t, err, "new local admission still rejects a deleted user")
 			})
 			t.Run("financial logs repair failed terminal writes without double reservation", func(t *testing.T) {
 				dailyQuotaAccounting.Store(true)
@@ -385,7 +401,8 @@ func TestUserDailyQuotaDatabaseMatrix(t *testing.T) {
 				assert.EqualValues(t, 30, dayUsage.Used, "late/replayed negative deltas do not overwrite a later positive adjustment")
 			})
 			t.Run("satellite admission and durable terminal retry", func(t *testing.T) {
-				require.NoError(t, db.Model(&model.User{}).Where("id = ?", 1).Update("daily_quota_limit", 60).Error)
+				owner := model.User{Username: "offline-owner", Password: "hash", AffCode: "offline-owner", DailyQuotaLimit: 60, Quota: 1000}
+				require.NoError(t, db.Create(&owner).Error)
 				dailyQuotaAccounting.Store(true)
 				defer dailyQuotaAccounting.Store(false)
 				t.Setenv("SATELLITE_ROLE", "satellite")
@@ -395,6 +412,7 @@ func TestUserDailyQuotaDatabaseMatrix(t *testing.T) {
 				var calls atomic.Int64
 				var unavailable atomic.Bool
 				var tampered atomic.Bool
+				var legacy atomic.Bool
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					calls.Add(1)
 					if unavailable.Load() {
@@ -419,12 +437,13 @@ func TestUserDailyQuotaDatabaseMatrix(t *testing.T) {
 					assert.Empty(t, request.Accounting)
 					assert.Empty(t, request.ConfigDigest)
 					assert.Nil(t, request.Instance)
-					response := SatelliteSyncResponse{Version: 1}
+					assert.True(t, request.DailyQuotaLocalAdmission)
+					response := SatelliteSyncResponse{Version: 1, DailyQuotaLocalAdmission: !legacy.Load()}
+					if request.DailyQuotaSnapshotRequested {
+						response.DailyQuotaSnapshot = &model.DailyQuotaSnapshot{Day: day, ObservedAt: now, Ready: true, Users: []model.DailyQuotaAnchor{}}
+					}
 					for _, op := range request.DailyQuota {
 						result := model.DailyQuotaResult{RequestID: op.RequestID, Revision: op.Revision}
-						if op.Action == "reserve" && op.RequestID != "remote-accepted" {
-							result.Code = "limit_exceeded"
-						}
 						response.DailyQuota = append(response.DailyQuota, result)
 					}
 					payload, err := common.Marshal(response)
@@ -441,28 +460,36 @@ func TestUserDailyQuotaDatabaseMatrix(t *testing.T) {
 				}))
 				defer server.Close()
 				t.Setenv("SATELLITE_SYNC_URL", server.URL)
-				queued, stageErr := model.StageDailyQuotaOperation(ctx, "unrelated-pending-history", 1, now, "history", 1)
+				queued, stageErr := model.StageDailyQuotaOperation(ctx, "unrelated-pending-history", owner.Id, now, "history", 1)
 				require.NoError(t, stageErr)
+				require.NoError(t, model.MarkDailyQuotaProjectionReady(ctx), "completed local initialization does not need an online primary")
+				unavailable.Store(true)
 				beforeAdmission := calls.Load()
-				info := &relaycommon.RelayInfo{UserId: 1, RequestId: "remote-denied", StartTime: time.Unix(now, 0)}
-				assert.ErrorIs(t, reserveDailyQuota(info, 1, true), model.ErrDailyQuotaExceeded)
-				assert.Equal(t, beforeAdmission+1, calls.Load(), "admission sends only the current reservation, without flushing unrelated accounting")
+				info := &relaycommon.RelayInfo{UserId: owner.Id, RequestId: "remote-accepted", StartTime: time.Unix(now, 0)}
+				require.NoError(t, reserveDailyQuota(info, 40, true))
+				assert.Equal(t, beforeAdmission, calls.Load(), "offline admission never attempts a primary RPC or flush")
 				var historical model.DailyQuotaOutbox
 				require.NoError(t, db.Where("request_id = ?", queued.RequestID).First(&historical).Error)
 				assert.True(t, historical.Pending, "the background worker retains ownership of queued history")
-				acceptedInfo := &relaycommon.RelayInfo{UserId: 1, RequestId: "remote-accepted", StartTime: time.Unix(now, 0)}
-				require.NoError(t, reserveDailyQuota(acceptedInfo, 1, true), "a permitted request proceeds while unrelated history is still pending")
-				assert.Equal(t, beforeAdmission+2, calls.Load())
+				deniedInfo := &relaycommon.RelayInfo{UserId: owner.Id, RequestId: "remote-denied", StartTime: time.Unix(now, 0)}
+				assert.ErrorIs(t, reserveDailyQuota(deniedInfo, 20, true), model.ErrDailyQuotaExceeded, "local reservations still enforce the configured cap during an outage")
+				assert.Equal(t, beforeAdmission, calls.Load())
 				require.NoError(t, db.Where("request_id = ?", queued.RequestID).First(&historical).Error)
 				assert.True(t, historical.Pending)
-				releaseDailyQuota(acceptedInfo)
-				releaseDailyQuota(info)
-				unavailable.Store(true)
+				require.NoError(t, recordDailyQuota(info.RequestId, owner.Id, now, "settle", 35))
+				usage, err := model.GetUserDailyQuotaUsage(ctx, owner.Id, now)
+				require.NoError(t, err)
+				assert.EqualValues(t, 36, usage.Used)
+				assert.Zero(t, usage.Reserved)
+				assert.EqualValues(t, 24, *usage.Remaining)
 				assert.Error(t, flushDailyQuotaOperations(ctx))
 				pending, err := model.PendingDailyQuotaOperations(ctx, 64)
 				require.NoError(t, err)
 				require.NotEmpty(t, pending)
 				unavailable.Store(false)
+				legacy.Store(true)
+				assert.ErrorIs(t, flushDailyQuotaOperations(ctx), model.ErrDailyQuotaUnavailable, "an old primary cannot silently acknowledge the new admission contract")
+				legacy.Store(false)
 				require.NoError(t, flushDailyQuotaOperations(ctx))
 				pending, err = model.PendingDailyQuotaOperations(ctx, 64)
 				require.NoError(t, err)
@@ -471,16 +498,143 @@ func TestUserDailyQuotaDatabaseMatrix(t *testing.T) {
 				_, err = exchangeDailyQuota(ctx, nil, day)
 				assert.ErrorIs(t, err, model.ErrDailyQuotaUnavailable)
 				tampered.Store(false)
-				require.NoError(t, db.Model(&model.User{}).Where("id = ?", 1).Update("daily_quota_limit", 0).Error)
+				require.NoError(t, db.Model(&model.User{}).Where("id = ?", owner.Id).Update("daily_quota_limit", 0).Error)
 				before := calls.Load()
 				info.RequestId = "remote-unlimited"
 				require.NoError(t, reserveDailyQuota(info, 25, true))
 				assert.Equal(t, before, calls.Load(), "unlimited requests do not wait for a primary RTT")
-				require.NoError(t, recordDailyQuota(info.RequestId, 1, now, "settle", 22))
+				require.NoError(t, recordDailyQuota(info.RequestId, owner.Id, now, "settle", 22))
 				require.NoError(t, flushDailyQuotaOperations(ctx))
 				pending, err = model.PendingDailyQuotaOperations(ctx, 64)
 				require.NoError(t, err)
 				assert.Empty(t, pending)
+			})
+			t.Run("confirmed external share and upgrade projections", func(t *testing.T) {
+				owner := model.User{Username: "replica-owner", Password: "hash", AffCode: "replica-owner", DailyQuotaLimit: 100, Quota: 1000}
+				require.NoError(t, db.Create(&owner).Error)
+				localOp := model.DailyQuotaOperation{RequestID: "replica-old", UserID: owner.Id, StartedAt: now, Revision: 1, Action: "settle", Amount: 20}
+				require.NoError(t, model.ApplyDailyQuotaOperation(ctx, "daily-us2", localOp, true))
+				require.NoError(t, model.ApplyDailyQuotaOperation(ctx, "primary", model.DailyQuotaOperation{RequestID: "external-spend", UserID: owner.Id, StartedAt: now, Revision: 1, Action: "settle", Amount: 30}))
+				require.NoError(t, model.ApplyDailyQuotaOperation(ctx, "primary", model.DailyQuotaOperation{RequestID: "external-pending", UserID: owner.Id, StartedAt: now, Revision: 1, Action: "observe", Amount: 10}))
+				before, err := model.ExportDailyQuotaSnapshot(ctx, "daily-us2")
+				require.NoError(t, err)
+				require.True(t, before.Ready)
+				// An old draining binary changes the authoritative receipt without
+				// knowing any of the newly added projection columns.
+				require.NoError(t, db.Model(&model.DailyQuotaRequest{}).Where("node_id = ? AND request_id = ?", "daily-us2", localOp.RequestID).Updates(map[string]any{"revision": 2, "amount": 25}).Error)
+				require.NoError(t, db.Model(&model.UserDailyQuota{}).Where("user_id = ? AND day = ?", owner.Id, day).Update("used", 55).Error)
+				incomplete, err := model.ExportDailyQuotaSnapshot(ctx, "daily-us2")
+				require.NoError(t, err)
+				assert.False(t, incomplete.Ready, "mixed-version updates cannot publish a double-counted external contribution")
+				complete, err := model.PrepareDailyQuotaProjections(ctx)
+				require.NoError(t, err)
+				assert.True(t, complete)
+				after, err := model.ExportDailyQuotaSnapshot(ctx, "daily-us2")
+				require.NoError(t, err)
+				require.True(t, after.Ready)
+				var anchor model.DailyQuotaAnchor
+				for _, row := range after.Users {
+					if row.UserID == owner.Id {
+						anchor = row
+					}
+				}
+				require.Equal(t, owner.Id, anchor.UserID)
+				assert.EqualValues(t, 55, anchor.Used)
+				assert.EqualValues(t, 25, anchor.OwnUsed)
+				assert.EqualValues(t, 10, anchor.Reserved)
+				for _, row := range before.Users {
+					if row.UserID == owner.Id {
+						assert.Greater(t, anchor.Revision, row.Revision)
+					}
+				}
+				require.NoError(t, model.ApplyDailyQuotaOperation(ctx, "daily-us2", localOp, true), "older operation replay cannot undo repaired node totals")
+				// Reuse the isolated database as a fresh replica: only this synthetic
+				// user's primary projections are removed; its old durable outbox is kept.
+				for _, table := range []any{&model.UserDailyQuota{}, &model.DailyQuotaRequest{}, &model.DailyQuotaNodeUsage{}} {
+					require.NoError(t, db.Where("user_id = ?", owner.Id).Delete(table).Error)
+				}
+				oldRows := []model.DailyQuotaOutbox{
+					{RequestID: localOp.RequestID, UserID: owner.Id, StartedAt: now, Revision: 2, Action: "settle", Amount: 25},
+					{RequestID: "replica-old-reserve", UserID: owner.Id, StartedAt: now, Revision: 1, Action: "reserve", Amount: 9},
+				}
+				require.NoError(t, db.Create(&oldRows).Error)
+				require.NoError(t, db.Model(&model.DailyQuotaOutbox{}).Where("user_id = ?", owner.Id).Update("local_revision", nil).Error)
+				t.Setenv("SATELLITE_ROLE", "satellite")
+				t.Setenv("SATELLITE_NODE_ID", "daily-us2")
+				_, err = model.StageDailyQuotaOperation(ctx, "replica-new", owner.Id, now, "observe", 5)
+				require.NoError(t, err)
+				complete, err = model.PrepareDailyQuotaProjections(ctx)
+				require.NoError(t, err)
+				assert.True(t, complete)
+				_, err = model.PrepareDailyQuotaProjections(ctx)
+				require.NoError(t, err)
+				require.NoError(t, model.MarkDailyQuotaProjectionReady(ctx))
+				snapshot := &model.DailyQuotaSnapshot{Day: day, ObservedAt: now, Ready: true, Users: []model.DailyQuotaAnchor{anchor}}
+				require.NoError(t, model.ApplyDailyQuotaSnapshot(ctx, snapshot))
+				usage, err := model.GetUserDailyQuotaUsage(ctx, owner.Id, now)
+				require.NoError(t, err)
+				assert.EqualValues(t, 55, usage.Used, "confirmed own usage is subtracted even before an ACK is received locally")
+				assert.EqualValues(t, 24, usage.Reserved, "external 10 plus local old 9 and new 5 reservations")
+				assert.EqualValues(t, 21, *usage.Remaining)
+				assert.True(t, usage.Ready)
+				_, err = model.StageDailyQuotaOperation(ctx, "replica-new", owner.Id, now, "settle", 7)
+				require.NoError(t, err)
+				// An ACK for revision 1 must not erase pending revision 2.
+				require.NoError(t, model.AcknowledgeDailyQuotaOperation(ctx, "replica-new", 1))
+				var pending model.DailyQuotaOutbox
+				require.NoError(t, db.Where("request_id = ?", "replica-new").First(&pending).Error)
+				assert.True(t, pending.Pending)
+				require.NoError(t, model.ApplyDailyQuotaSnapshot(ctx, snapshot), "replayed baseline leaves newer local settlement intact")
+				usage, err = model.GetUserDailyQuotaUsage(ctx, owner.Id, now)
+				require.NoError(t, err)
+				assert.EqualValues(t, 62, usage.Used)
+				assert.EqualValues(t, 19, usage.Reserved)
+				older := *snapshot
+				older.Users = append([]model.DailyQuotaAnchor(nil), snapshot.Users...)
+				older.Users[0].Revision--
+				older.Users[0].Used = 90
+				require.NoError(t, model.ApplyDailyQuotaSnapshot(ctx, &older))
+				usage, err = model.GetUserDailyQuotaUsage(ctx, owner.Id, now)
+				require.NoError(t, err)
+				assert.EqualValues(t, 62, usage.Used)
+				_, err = model.StageDailyQuotaOperation(ctx, "replica-over", owner.Id, now, "reserve", 20)
+				assert.ErrorIs(t, err, model.ErrDailyQuotaExceeded)
+				// Two local concurrent requests share one atomic remaining amount.
+				results := make(chan error, 2)
+				var wg sync.WaitGroup
+				for i := range 2 {
+					wg.Go(func() {
+						_, err := model.StageDailyQuotaOperation(ctx, fmt.Sprintf("replica-concurrent-%d", i), owner.Id, now, "reserve", 15)
+						results <- err
+					})
+				}
+				wg.Wait()
+				close(results)
+				accepted, denied := 0, 0
+				for err := range results {
+					if err == nil {
+						accepted++
+					} else {
+						assert.ErrorIs(t, err, model.ErrDailyQuotaExceeded)
+						denied++
+					}
+				}
+				assert.Equal(t, 1, accepted)
+				assert.Equal(t, 1, denied)
+				// The same offline ledger remains initialized over a Beijing midnight.
+				previousDay := day - 1
+				_, err = model.StageDailyQuotaOperation(ctx, "replica-cross-midnight", owner.Id, previousDay, "observe", 10)
+				require.NoError(t, err)
+				_, err = model.StageDailyQuotaOperation(ctx, "replica-cross-midnight", owner.Id, previousDay, "settle", 8)
+				require.NoError(t, err)
+				yesterday, err := model.GetUserDailyQuotaUsage(ctx, owner.Id, previousDay)
+				require.NoError(t, err)
+				assert.EqualValues(t, 8, yesterday.Used)
+				assert.Zero(t, yesterday.Reserved)
+				assert.EqualValues(t, day, yesterday.ResetAt)
+				assert.True(t, yesterday.Ready)
+				require.NoError(t, db.First(&owner, owner.Id).Error)
+				assert.Equal(t, 1000, owner.Quota)
 			})
 			t.Run("activation barrier and bounded retention", func(t *testing.T) {
 				var managed model.User

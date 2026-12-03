@@ -38,13 +38,23 @@ import { formatTimestamp } from '@/features/subscriptions/lib/format'
 import type { UserSubscription } from '@/features/subscriptions/types'
 import { api } from '@/lib/api'
 import { formatQuota } from '@/lib/format'
-import { useAuthStore } from '@/stores/auth-store'
+import { useAuthStore, type UserDailyQuota } from '@/stores/auth-store'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { SummaryCards } from '../summary-cards'
 
 let client: QueryClient
+let dailyQuota: UserDailyQuota | null
 const now = Math.floor(Date.now() / 1000)
+const dailyQuotaFixture: UserDailyQuota = {
+  day: now - 3600,
+  reset_at: now + 82800,
+  limit: 5000000,
+  used: 1300000,
+  reserved: 500000,
+  remaining: 3200000,
+  ready: true,
+}
 const subscription: UserSubscription = {
   id: 1,
   user_id: 1,
@@ -60,6 +70,7 @@ const subscription: UserSubscription = {
 beforeEach(() => {
   localStorage.clear()
   useSystemConfigStore.setState(useSystemConfigStore.getInitialState(), true)
+  dailyQuota = { ...dailyQuotaFixture }
   useAuthStore
     .getState()
     .auth.setUser({ id: 1, username: 'member', role: 1, quota: 0 })
@@ -75,21 +86,34 @@ afterEach(() => {
 })
 
 function mockSubscriptions(subscriptions: UserSubscription[]) {
-  return vi.spyOn(api, 'get').mockImplementation(async (path) => ({
-    data: {
-      success: true,
-      data:
-        path === '/api/subscription/self'
-          ? {
-              billing_preference: 'wallet_only',
-              subscriptions: subscriptions.map((subscription) => ({
-                subscription,
-              })),
-              all_subscriptions: [],
-            }
-          : [],
-    },
-  }))
+  return vi.spyOn(api, 'get').mockImplementation(async (path) => {
+    if (path === '/api/user/self') {
+      return {
+        data: {
+          success: true,
+          data: {
+            ...useAuthStore.getState().auth.user,
+            daily_quota: dailyQuota,
+          },
+        },
+      }
+    }
+    return {
+      data: {
+        success: true,
+        data:
+          path === '/api/subscription/self'
+            ? {
+                billing_preference: 'wallet_only',
+                subscriptions: subscriptions.map((subscription) => ({
+                  subscription,
+                })),
+                all_subscriptions: [],
+              }
+            : [],
+      },
+    }
+  })
 }
 async function renderSummary() {
   const router = createRouter({
@@ -346,15 +370,13 @@ it('keeps a pending or unavailable 24h measurement distinct from a confirmed emp
 })
 
 it('shows the personal 24h token count across models without adding cached tokens twice', async () => {
-  useAuthStore
-    .getState()
-    .auth.setUser({
-      id: 1,
-      username: 'member',
-      role: 1,
-      quota: 0,
-      request_count: 7300,
-    })
+  useAuthStore.getState().auth.setUser({
+    id: 1,
+    username: 'member',
+    role: 1,
+    quota: 0,
+    request_count: 7300,
+  })
   vi.spyOn(api, 'get').mockImplementation(async (path) => ({
     data: {
       success: true,
@@ -396,4 +418,116 @@ it('shows the personal 24h token count across models without adding cached token
   expect(
     within(requests).getByText('All-time requests: 7,300')
   ).toBeInTheDocument()
+})
+
+it('shows today’s settled use and remaining daily limit including reservations in the configured currency', async () => {
+  const config = useSystemConfigStore.getState().config.currency
+  useSystemConfigStore.getState().setConfig({
+    currency: { ...config, quotaDisplayType: 'CNY', usdExchangeRate: 1 },
+  })
+  mockSubscriptions([])
+  await renderSummary()
+  const card = await screen.findByRole('group', { name: 'Daily billing usage' })
+  expect(await within(card).findByText('¥2.6')).toBeVisible()
+  expect(within(card).getByText('¥10')).toBeVisible()
+  expect(within(card).getByText('¥6.4')).toBeVisible()
+  expect(
+    within(card).getByText('Reserved for in-flight requests: ¥1')
+  ).toBeVisible()
+  expect(within(card).getByText('Resets daily at 00:00 (UTC+8)')).toBeVisible()
+  expect(
+    within(card).getByRole('progressbar', { name: 'Daily limit usage' })
+  ).toHaveAttribute('aria-valuenow', '26')
+})
+
+it('shows unlimited daily allowance with settled use and no percentage when no limit is set', async () => {
+  dailyQuota = { ...dailyQuotaFixture, limit: 0, remaining: null, reserved: 0 }
+  mockSubscriptions([])
+  await renderSummary()
+  const card = await screen.findByRole('group', { name: 'Daily billing usage' })
+  expect(await within(card).findByText(formatQuota(1300000))).toBeVisible()
+  expect(within(card).getAllByText('Unlimited')).toHaveLength(2)
+  expect(within(card).queryByRole('progressbar')).not.toBeInTheDocument()
+  expect(
+    within(card).queryByText(/Reserved for in-flight requests/)
+  ).not.toBeInTheDocument()
+})
+
+it.each(['unavailable', 'initializing'])(
+  'keeps %s daily usage distinct from a confirmed zero and allows retry',
+  async (state) => {
+    dailyQuota =
+      state === 'unavailable' ? null : { ...dailyQuotaFixture, ready: false }
+    mockSubscriptions([])
+    const user = userEvent.setup()
+    await renderSummary()
+    const card = await screen.findByRole('group', {
+      name: 'Daily billing usage',
+    })
+    expect(
+      await within(card).findByText('Daily billing limit is unavailable')
+    ).toBeVisible()
+    expect(within(card).queryByText('Used today')).not.toBeInTheDocument()
+    expect(within(card).queryByRole('progressbar')).not.toBeInTheDocument()
+    dailyQuota = {
+      day: now,
+      reset_at: now + 86400,
+      limit: 5000000,
+      used: 0,
+      reserved: 0,
+      remaining: 5000000,
+      ready: true,
+    }
+    await user.click(within(card).getByRole('button', { name: 'Retry' }))
+    expect(await within(card).findByText(formatQuota(0))).toBeVisible()
+    expect(within(card).getByRole('progressbar')).toHaveAttribute(
+      'aria-valuenow',
+      '0'
+    )
+  }
+)
+
+it('caps daily progress at the full limit while retaining the actual settled amount', async () => {
+  dailyQuota = {
+    ...dailyQuotaFixture,
+    used: 6000000,
+    remaining: 0,
+    reserved: 0,
+  }
+  mockSubscriptions([])
+  await renderSummary()
+  const card = await screen.findByRole('group', { name: 'Daily billing usage' })
+  expect(await within(card).findByText(formatQuota(6000000))).toBeVisible()
+  expect(within(card).getByRole('progressbar')).toHaveAttribute(
+    'aria-valuenow',
+    '100'
+  )
+})
+
+it('removes the previous account’s daily usage while another account is loading and handles failure', async () => {
+  const get = mockSubscriptions([])
+  await renderSummary()
+  const card = await screen.findByRole('group', { name: 'Daily billing usage' })
+  expect(await within(card).findByText(formatQuota(1300000))).toBeVisible()
+  let fail!: (reason: Error) => void
+  const pending = new Promise((_, reject) => {
+    fail = reject
+  })
+  get.mockImplementation((path) =>
+    path === '/api/user/self'
+      ? (pending as never)
+      : Promise.resolve({
+          data: { success: true, data: { subscriptions: [] } },
+        })
+  )
+  await act(() =>
+    useAuthStore.getState().auth.setUser({ id: 2, username: 'next', role: 1 })
+  )
+  expect(await within(card).findByText('Loading...')).toBeVisible()
+  expect(within(card).queryByText(formatQuota(1300000))).not.toBeInTheDocument()
+  await act(() => fail(new Error('offline')))
+  expect(
+    await within(card).findByRole('button', { name: 'Retry' })
+  ).toBeVisible()
+  expect(within(card).queryByText('Used today')).not.toBeInTheDocument()
 })
