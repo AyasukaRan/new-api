@@ -33,14 +33,29 @@ func StartDailyQuotaAccounting(ctx context.Context) {
 	dailyQuotaAccounting.Store(true)
 	go func() {
 		lastCleanup := time.Time{}
+		lastSnapshot := time.Time{}
 		lastReady, lastVersion := int64(0), int64(-1)
 		retryDelay := time.Second
 		for ctx.Err() == nil {
 			runCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 			version, err := model.DailyQuotaConfigurationVersion(runCtx)
 			done := false
+			projected := false
+			if err == nil {
+				projected, err = model.PrepareDailyQuotaProjections(runCtx)
+			}
 			if err == nil {
 				done, err = model.PrepareDailyQuotaHistory(runCtx)
+			}
+			if err == nil && done && projected {
+				err = model.MarkDailyQuotaProjectionReady(runCtx)
+			}
+			if common.IsSatellite() && time.Since(lastSnapshot) >= 10*time.Second {
+				if _, snapshotErr := exchangeDailyQuota(runCtx, nil, 0); snapshotErr != nil {
+					err = snapshotErr
+				} else {
+					lastSnapshot = time.Now()
+				}
 			}
 			if deliveryErr := flushDailyQuotaOperations(runCtx); deliveryErr != nil {
 				err = deliveryErr
@@ -71,7 +86,7 @@ func StartDailyQuotaAccounting(ctx context.Context) {
 				retryDelay = min(retryDelay*2, 30*time.Second)
 			} else {
 				retryDelay = time.Second
-				if !done {
+				if !done || !projected {
 					delay = 10 * time.Millisecond
 				}
 			}
@@ -88,7 +103,8 @@ func exchangeDailyQuota(ctx context.Context, operations []model.DailyQuotaOperat
 	if err := ValidateSatelliteSyncConfiguration(); err != nil {
 		return nil, model.ErrDailyQuotaUnavailable
 	}
-	request := SatelliteSyncRequest{Version: 1, Mode: "daily_quota", DailyQuota: operations, DailyQuotaReadyDay: readyDay}
+	request := SatelliteSyncRequest{Version: 1, Mode: "daily_quota", DailyQuota: operations, DailyQuotaReadyDay: readyDay, DailyQuotaLocalAdmission: true}
+	request.DailyQuotaSnapshotRequested = len(operations) == 0 && readyDay == 0
 	if len(version) > 0 {
 		request.DailyQuotaVersion = version[0]
 	}
@@ -127,12 +143,17 @@ func exchangeDailyQuota(ctx context.Context, operations []model.DailyQuotaOperat
 		return nil, model.ErrDailyQuotaUnavailable
 	}
 	var result SatelliteSyncResponse
-	if common.Unmarshal(response, &result) != nil || result.Version != 1 || result.Config != nil || len(result.Acknowledged) != 0 || len(result.DailyQuota) != len(operations) {
+	if common.Unmarshal(response, &result) != nil || result.Version != 1 || !result.DailyQuotaLocalAdmission || result.Config != nil || len(result.Acknowledged) != 0 || len(result.DailyQuota) != len(operations) || (result.DailyQuotaSnapshot != nil) != request.DailyQuotaSnapshotRequested {
 		return nil, model.ErrDailyQuotaUnavailable
 	}
 	for i, operation := range operations {
 		if result.DailyQuota[i].RequestID != operation.RequestID || result.DailyQuota[i].Revision != operation.Revision {
 			return nil, model.ErrDailyQuotaUnavailable
+		}
+	}
+	if result.DailyQuotaSnapshot != nil {
+		if err := model.ApplyDailyQuotaSnapshot(ctx, result.DailyQuotaSnapshot); err != nil {
+			return nil, err
 		}
 	}
 	return result.DailyQuota, nil
@@ -162,8 +183,8 @@ func deliverDailyQuotaOperations(ctx context.Context, operations []model.DailyQu
 		if err != nil {
 			return err
 		}
-		for i, result := range results {
-			if err := dailyQuotaResultError(result.Code); err != nil && (!errors.Is(err, model.ErrDailyQuotaUserDeleted) || operations[i].Action == "reserve") {
+		for _, result := range results {
+			if err := dailyQuotaResultError(result.Code); err != nil && !errors.Is(err, model.ErrDailyQuotaUserDeleted) {
 				return err
 			}
 			if err := model.AcknowledgeDailyQuotaOperation(ctx, result.RequestID, result.Revision); err != nil {
@@ -173,7 +194,7 @@ func deliverDailyQuotaOperations(ctx context.Context, operations []model.DailyQu
 		return nil
 	}
 	for _, operation := range operations {
-		if err := model.ApplyDailyQuotaOperation(ctx, model.DailyQuotaNodeID(), operation); err != nil && (!errors.Is(err, model.ErrDailyQuotaUserDeleted) || operation.Action == "reserve") {
+		if err := model.ApplyDailyQuotaOperation(ctx, model.DailyQuotaNodeID(), operation, true); err != nil && !errors.Is(err, model.ErrDailyQuotaUserDeleted) {
 			return err
 		}
 		if err := model.AcknowledgeDailyQuotaOperation(ctx, operation.RequestID, operation.Revision); err != nil {
@@ -213,21 +234,17 @@ func reserveDailyQuota(info *relaycommon.RelayInfo, amount int, enforce bool) er
 	}
 	action := "observe"
 	if enforce && limit > 0 {
-		// Submit only this admission. Historical accounting and other requests'
-		// settlements are drained independently by the background worker.
 		action = "reserve"
 	}
 	amount = max(amount, info.DailyReservedQuota)
-	op, err := model.StageDailyQuotaOperation(ctx, info.RequestId, info.UserId, info.StartTime.Unix(), action, int64(amount), info.TaskRelayInfo != nil)
+	_, err = model.StageDailyQuotaOperation(ctx, info.RequestId, info.UserId, info.StartTime.Unix(), action, int64(amount), info.TaskRelayInfo != nil)
 	if err != nil {
+		if errors.Is(err, model.ErrDailyQuotaExceeded) {
+			return err
+		}
 		return model.ErrDailyQuotaUnavailable
 	}
 	info.DailyQuotaTracked = true
-	if !common.IsSatellite() || action == "reserve" {
-		if err := deliverDailyQuotaOperations(ctx, []model.DailyQuotaOperation{op}); err != nil {
-			return err
-		}
-	}
 	info.DailyReservedQuota = amount
 	return nil
 }
@@ -241,15 +258,9 @@ func recordDailyQuota(requestID string, userID int, startedAt int64, action stri
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	op, err := model.StageDailyQuotaOperation(ctx, requestID, userID, startedAt, action, amount, retain...)
+	_, err := model.StageDailyQuotaOperation(ctx, requestID, userID, startedAt, action, amount, retain...)
 	if err != nil {
 		return err
-	}
-	if !common.IsSatellite() {
-		// The outbox remains pending if the local projection cannot commit.
-		if err := deliverDailyQuotaOperations(ctx, []model.DailyQuotaOperation{op}); err != nil {
-			common.SysError("daily billing settlement is queued for retry")
-		}
 	}
 	return nil
 }

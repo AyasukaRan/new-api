@@ -100,7 +100,7 @@ func SatelliteSync(c *gin.Context) {
 		c.Status(http.StatusBadRequest)
 		return
 	}
-	if request.Mode != "daily_quota" && (len(request.DailyQuota) > 0 || request.DailyQuotaReadyDay != 0 || request.DailyQuotaVersion != 0) {
+	if request.Mode != "daily_quota" && (len(request.DailyQuota) > 0 || request.DailyQuotaReadyDay != 0 || request.DailyQuotaVersion != 0 || request.DailyQuotaLocalAdmission || request.DailyQuotaSnapshotRequested) {
 		c.Status(http.StatusBadRequest)
 		return
 	}
@@ -129,6 +129,10 @@ func SatelliteSync(c *gin.Context) {
 			}
 		}
 	case "daily_quota":
+		if request.DailyQuotaSnapshotRequested && (!request.DailyQuotaLocalAdmission || len(request.DailyQuota) != 0 || request.DailyQuotaReadyDay != 0) {
+			c.Status(http.StatusBadRequest)
+			return
+		}
 		if request.DailyQuotaVersion < 0 || (request.DailyQuotaVersion != 0 && request.DailyQuotaReadyDay == 0) || (request.DailyQuotaReadyDay != 0 && (len(request.DailyQuota) != 0 || request.DailyQuotaReadyDay != model.DailyQuotaDay(time.Now().Unix()))) {
 			c.Status(http.StatusBadRequest)
 			return
@@ -171,7 +175,7 @@ func SatelliteSync(c *gin.Context) {
 		response.DailyQuota = make([]model.DailyQuotaResult, 0, len(request.DailyQuota))
 		for _, operation := range request.DailyQuota {
 			result := model.DailyQuotaResult{RequestID: operation.RequestID, Revision: operation.Revision}
-			if err := model.ApplyDailyQuotaOperation(c.Request.Context(), nodeID, operation); err != nil {
+			if err := model.ApplyDailyQuotaOperation(c.Request.Context(), nodeID, operation, request.DailyQuotaLocalAdmission); err != nil {
 				switch {
 				case errors.Is(err, model.ErrDailyQuotaExceeded):
 					result.Code = "limit_exceeded"
@@ -188,6 +192,17 @@ func SatelliteSync(c *gin.Context) {
 		if request.DailyQuotaReadyDay != 0 {
 			if len(request.DailyQuota) != 0 || model.MarkDailyQuotaHistoryReady(c.Request.Context(), nodeID, request.DailyQuotaReadyDay, request.DailyQuotaVersion) != nil {
 				c.Status(http.StatusBadRequest)
+				return
+			}
+		}
+		if request.DailyQuotaLocalAdmission {
+			response.DailyQuotaLocalAdmission = true
+		}
+		if request.DailyQuotaSnapshotRequested {
+			var err error
+			response.DailyQuotaSnapshot, err = model.ExportDailyQuotaSnapshot(c.Request.Context(), nodeID)
+			if err != nil {
+				c.Status(http.StatusServiceUnavailable)
 				return
 			}
 		}

@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"math"
 	"os"
@@ -18,25 +19,42 @@ var ErrDailyQuotaUserDeleted = errors.New("Daily billing user no longer exists")
 var ErrDailyQuotaUnavailable = errors.New("Daily billing limit is unavailable")
 var ErrDailyQuotaInitializing = errors.New("Daily usage is initializing; try again shortly")
 
-// These records belong to the primary, rather than replicated wallet balances.
-// The request's date never changes when a stream or asynchronous job settles.
+// A primary stores the global ledger. A satellite stores its local ledger plus
+// the last confirmed contribution from other nodes; wallets remain independent.
 type UserDailyQuota struct {
-	UserID   int   `gorm:"primaryKey;autoIncrement:false"`
-	Day      int64 `gorm:"primaryKey;autoIncrement:false"`
+	UserID           int   `gorm:"primaryKey;autoIncrement:false"`
+	Day              int64 `gorm:"primaryKey;autoIncrement:false"`
+	Used             int64
+	Reserved         int64
+	Revision         int64
+	ExternalUsed     int64
+	ExternalReserved int64
+	SnapshotRevision int64
+	SyncedAt         int64
+	SnapshotReady    bool
+}
+
+type DailyQuotaNodeUsage struct {
+	NodeID   string `gorm:"primaryKey;type:varchar(64)"`
+	UserID   int    `gorm:"primaryKey;autoIncrement:false"`
+	Day      int64  `gorm:"primaryKey;autoIncrement:false"`
 	Used     int64
 	Reserved int64
 }
 
 type DailyQuotaRequest struct {
-	NodeID    string `gorm:"primaryKey;type:varchar(64)"`
-	RequestID string `gorm:"primaryKey;type:varchar(128)"`
-	UserID    int    `gorm:"index:idx_daily_quota_user_day,priority:1"`
-	Day       int64  `gorm:"index:idx_daily_quota_user_day,priority:2"`
-	Revision  int64
-	Action    string `gorm:"type:varchar(16)"`
-	Amount    int64
-	Reserved  int64
-	Retain    bool
+	NodeID       string `gorm:"primaryKey;type:varchar(64)"`
+	RequestID    string `gorm:"primaryKey;type:varchar(128)"`
+	UserID       int    `gorm:"index:idx_daily_quota_user_day,priority:1"`
+	Day          int64  `gorm:"index:idx_daily_quota_user_day,priority:2;index:idx_daily_quota_day"`
+	Revision     int64
+	Action       string `gorm:"type:varchar(16)"`
+	Amount       int64
+	Reserved     int64
+	Retain       bool
+	NodeRevision int64
+	NodeUsed     int64
+	NodeReserved int64
 }
 
 type DailyQuotaOperation struct {
@@ -58,20 +76,22 @@ type DailyQuotaResult struct {
 // One durable latest operation per request bounds retries and makes a delayed
 // settlement/release supersede any previous operation from the same node.
 type DailyQuotaOutbox struct {
-	RequestID string `gorm:"primaryKey;type:varchar(128)"`
-	UserID    int
-	StartedAt int64
-	Revision  int64
-	Action    string `gorm:"type:varchar(16)"`
-	Amount    int64
-	Pending   bool `gorm:"index:idx_daily_quota_pending"`
-	Retain    bool
+	RequestID     string `gorm:"primaryKey;type:varchar(128)"`
+	UserID        int
+	StartedAt     int64 `gorm:"index:idx_daily_quota_started_at"`
+	Revision      int64
+	Action        string `gorm:"type:varchar(16)"`
+	Amount        int64
+	Pending       bool `gorm:"index:idx_daily_quota_pending"`
+	Retain        bool
+	LocalRevision int64
 }
 
 type DailyQuotaHistoryState struct {
-	NodeID        string `gorm:"primaryKey;type:varchar(64)"`
-	ReadyDay      int64
-	ConfigVersion int64
+	NodeID          string `gorm:"primaryKey;type:varchar(64)"`
+	ReadyDay        int64
+	ConfigVersion   int64
+	ProjectionReady bool
 }
 
 func DailyQuotaDay(timestamp int64) int64 { return (timestamp+8*3600)/86400*86400 - 8*3600 }
@@ -133,86 +153,146 @@ func ValidateDailyQuotaOperation(op DailyQuotaOperation) error {
 
 // The existing user row serializes creation of a new day's budget on every
 // dialect, including simultaneous first requests from different nodes.
-func ApplyDailyQuotaOperation(ctx context.Context, nodeID string, op DailyQuotaOperation) error {
+func ApplyDailyQuotaOperation(ctx context.Context, nodeID string, op DailyQuotaOperation, localAdmission ...bool) error {
 	if nodeID == "" || len(nodeID) > 64 || ValidateDailyQuotaOperation(op) != nil {
 		return ErrDailyQuotaUnavailable
 	}
 	return DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var user User
-		if err := lockForUpdate(tx.Unscoped()).Select("id", "daily_quota_limit", "daily_quota_revision").First(&user, op.UserID).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) && op.Action != "reserve" {
-				return ErrDailyQuotaUserDeleted
-			}
-			return err
+		return applyDailyQuotaOperation(tx, nodeID, op, len(localAdmission) > 0 && localAdmission[0], false)
+	})
+}
+
+func applyDailyQuotaOperation(tx *gorm.DB, nodeID string, op DailyQuotaOperation, alreadyAdmitted, local bool) error {
+	var user User
+	if err := lockForUpdate(tx.Unscoped()).Select("id", "daily_quota_limit", "daily_quota_revision").First(&user, op.UserID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) && (op.Action != "reserve" || alreadyAdmitted) {
+			return ErrDailyQuotaUserDeleted
 		}
-		var previous DailyQuotaRequest
-		found := tx.Where("node_id = ? AND request_id = ?", nodeID, op.RequestID).Limit(1).Find(&previous)
-		if found.Error != nil {
-			return found.Error
-		}
-		day := DailyQuotaDay(op.StartedAt)
-		if found.RowsAffected == 0 && day < DailyQuotaDay(time.Now().Unix())-30*86400 && !op.Retain {
-			return nil
-		}
-		if found.RowsAffected > 0 {
-			if previous.UserID != op.UserID || previous.Day != day {
-				return ErrDailyQuotaUnavailable
-			}
-			if previous.Revision > op.Revision {
-				return nil
-			}
-			if previous.Revision == op.Revision {
-				if previous.Action != op.Action || previous.Amount != op.Amount {
-					return ErrDailyQuotaUnavailable
-				}
-				return nil
-			}
-			if (op.Action == "reserve" || op.Action == "observe") && previous.Action != "reserve" && previous.Action != "observe" {
-				return ErrDailyQuotaUnavailable
-			}
-		}
-		budget := UserDailyQuota{UserID: op.UserID, Day: day}
-		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&budget).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("user_id = ? AND day = ?", op.UserID, day).First(&budget).Error; err != nil {
-			return err
-		}
-		oldUsed := previous.Amount
-		if previous.Action == "reserve" || previous.Action == "observe" {
-			oldUsed = 0
-		}
-		used, reserved := op.Amount, int64(0)
-		if op.Action == "reserve" || op.Action == "observe" {
-			used, reserved = 0, op.Amount
-		}
-		usedDelta, reservedDelta := used-oldUsed, reserved-previous.Reserved
-		if op.Action == "reserve" && user.DailyQuotaLimit > 0 {
-			readyErr := dailyQuotaReady(tx, DailyQuotaDay(time.Now().Unix()), user.DailyQuotaRevision)
-			if readyErr != nil && !errors.Is(readyErr, ErrDailyQuotaInitializing) {
-				return readyErr
-			}
-			// Historical accounting must not interrupt live requests. Preserve
-			// their reservations and actual charges while the limit initializes;
-			// enforce it for new admissions after all nodes are ready.
-			if readyErr == nil {
-				limit := int64(user.DailyQuotaLimit)
-				if budget.Used >= limit || budget.Reserved > limit-budget.Used || reservedDelta > limit-budget.Used-budget.Reserved {
-					return ErrDailyQuotaExceeded
-				}
-			}
-		}
-		if usedDelta > 0 && budget.Used > common.MaxWalletQuota-usedDelta || usedDelta < 0 && budget.Used < -common.MaxWalletQuota-usedDelta || reservedDelta > 0 && budget.Reserved > common.MaxWalletQuota-reservedDelta || budget.Reserved+reservedDelta < 0 {
+		return err
+	}
+	var previous DailyQuotaRequest
+	found := tx.Where("node_id = ? AND request_id = ?", nodeID, op.RequestID).Limit(1).Find(&previous)
+	if found.Error != nil {
+		return found.Error
+	}
+	day := DailyQuotaDay(op.StartedAt)
+	if found.RowsAffected == 0 && day < DailyQuotaDay(time.Now().Unix())-30*86400 && !op.Retain {
+		return nil
+	}
+	if found.RowsAffected > 0 {
+		if previous.UserID != op.UserID || previous.Day != day {
 			return ErrDailyQuotaUnavailable
 		}
-		budget.Used += usedDelta
-		budget.Reserved += reservedDelta
-		if err := tx.Model(&UserDailyQuota{}).Where("user_id = ? AND day = ?", op.UserID, day).Updates(map[string]any{"used": budget.Used, "reserved": budget.Reserved}).Error; err != nil {
-			return err
+		if previous.NodeRevision < previous.Revision {
+			if err := projectDailyQuotaRequest(tx, previous); err != nil {
+				return err
+			}
 		}
-		record := DailyQuotaRequest{NodeID: nodeID, RequestID: op.RequestID, UserID: op.UserID, Day: day, Revision: op.Revision, Action: op.Action, Amount: op.Amount, Reserved: reserved, Retain: op.Retain || previous.Retain}
-		return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "node_id"}, {Name: "request_id"}}, DoUpdates: clause.AssignmentColumns([]string{"revision", "action", "amount", "reserved", "retain"})}).Create(&record).Error
-	})
+		if previous.Revision > op.Revision {
+			return nil
+		}
+		if previous.Revision == op.Revision {
+			if previous.Action != op.Action || previous.Amount != op.Amount {
+				return ErrDailyQuotaUnavailable
+			}
+			return nil
+		}
+		if (op.Action == "reserve" || op.Action == "observe") && previous.Action != "reserve" && previous.Action != "observe" {
+			return ErrDailyQuotaUnavailable
+		}
+	}
+	budget := UserDailyQuota{UserID: op.UserID, Day: day}
+	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&budget).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("user_id = ? AND day = ?", op.UserID, day).First(&budget).Error; err != nil {
+		return err
+	}
+	oldUsed := previous.Amount
+	if previous.Action == "reserve" || previous.Action == "observe" {
+		oldUsed = 0
+	}
+	used, reserved := op.Amount, int64(0)
+	if op.Action == "reserve" || op.Action == "observe" {
+		used, reserved = 0, op.Amount
+	}
+	usedDelta, reservedDelta := used-oldUsed, reserved-previous.Reserved
+	if op.Action == "reserve" && user.DailyQuotaLimit > 0 && !alreadyAdmitted {
+		readyErr := dailyQuotaReady(tx, DailyQuotaDay(time.Now().Unix()), user.DailyQuotaRevision)
+		if local {
+			var state DailyQuotaHistoryState
+			if err := tx.Where("node_id = ?", DailyQuotaNodeID()).Find(&state).Error; err != nil {
+				return err
+			}
+			// A fresh installation does not enforce a partial historical view.
+			// Once initialized, an offline new day starts with zero external use.
+			if !state.ProjectionReady && common.IsSatellite() {
+				readyErr = ErrDailyQuotaInitializing
+			} else if state.ProjectionReady {
+				readyErr = nil
+			}
+		}
+		if readyErr != nil && !errors.Is(readyErr, ErrDailyQuotaInitializing) {
+			return readyErr
+		}
+		// Historical accounting must not interrupt live requests. Preserve
+		// their reservations and actual charges while the limit initializes;
+		// enforce it for new admissions after all nodes are ready.
+		if readyErr == nil {
+			limit := int64(user.DailyQuotaLimit)
+			usedTotal, reservedTotal := budget.Used+budget.ExternalUsed, budget.Reserved+budget.ExternalReserved
+			if usedTotal >= limit || reservedTotal > limit-usedTotal || reservedDelta > limit-usedTotal-reservedTotal {
+				return ErrDailyQuotaExceeded
+			}
+		}
+	}
+	if usedDelta > 0 && budget.Used > common.MaxWalletQuota-usedDelta || usedDelta < 0 && budget.Used < -common.MaxWalletQuota-usedDelta || reservedDelta > 0 && budget.Reserved > common.MaxWalletQuota-reservedDelta || budget.Reserved+reservedDelta < 0 {
+		return ErrDailyQuotaUnavailable
+	}
+	budget.Used += usedDelta
+	budget.Reserved += reservedDelta
+	if budget.Revision >= math.MaxInt64-1 {
+		return ErrDailyQuotaUnavailable
+	}
+	budget.Revision++
+	if err := tx.Model(&UserDailyQuota{}).Where("user_id = ? AND day = ?", op.UserID, day).Updates(map[string]any{"used": budget.Used, "reserved": budget.Reserved, "revision": budget.Revision}).Error; err != nil {
+		return err
+	}
+	if err := updateDailyQuotaNodeUsage(tx, nodeID, op.UserID, day, usedDelta, reservedDelta); err != nil {
+		return err
+	}
+	record := DailyQuotaRequest{NodeID: nodeID, RequestID: op.RequestID, UserID: op.UserID, Day: day, Revision: op.Revision, Action: op.Action, Amount: op.Amount, Reserved: reserved, Retain: op.Retain || previous.Retain, NodeRevision: op.Revision, NodeUsed: used, NodeReserved: reserved}
+	return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "node_id"}, {Name: "request_id"}}, DoUpdates: clause.AssignmentColumns([]string{"revision", "action", "amount", "reserved", "retain", "node_revision", "node_used", "node_reserved"})}).Create(&record).Error
+}
+
+// The caller holds the user's row lock, shared by admission, settlement and
+// backfill. A request is added to this aggregate exactly once during upgrades.
+func updateDailyQuotaNodeUsage(tx *gorm.DB, nodeID string, userID int, day, usedDelta, reservedDelta int64) error {
+	row := DailyQuotaNodeUsage{NodeID: nodeID, UserID: userID, Day: day}
+	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("node_id = ? AND user_id = ? AND day = ?", nodeID, userID, day).First(&row).Error; err != nil {
+		return err
+	}
+	if usedDelta > 0 && row.Used > common.MaxWalletQuota-usedDelta || usedDelta < 0 && row.Used < -common.MaxWalletQuota-usedDelta || reservedDelta > 0 && row.Reserved > common.MaxWalletQuota-reservedDelta || row.Reserved+reservedDelta < 0 {
+		return ErrDailyQuotaUnavailable
+	}
+	return tx.Model(&DailyQuotaNodeUsage{}).Where("node_id = ? AND user_id = ? AND day = ?", nodeID, userID, day).Updates(map[string]any{"used": row.Used + usedDelta, "reserved": row.Reserved + reservedDelta}).Error
+}
+
+func projectDailyQuotaRequest(tx *gorm.DB, row DailyQuotaRequest) error {
+	used := row.Amount
+	if row.Action == "reserve" || row.Action == "observe" {
+		used = 0
+	}
+	if err := updateDailyQuotaNodeUsage(tx, row.NodeID, row.UserID, row.Day, used-row.NodeUsed, row.Reserved-row.NodeReserved); err != nil {
+		return err
+	}
+	if err := tx.Model(&UserDailyQuota{}).Where("user_id = ? AND day = ? AND COALESCE(revision, 0) < ?", row.UserID, row.Day, math.MaxInt64-1).Update("revision", gorm.Expr("COALESCE(revision, 0) + 1")).Error; err != nil {
+		return err
+	}
+	return tx.Model(&DailyQuotaRequest{}).Where("node_id = ? AND request_id = ?", row.NodeID, row.RequestID).Updates(map[string]any{"node_revision": row.Revision, "node_used": used, "node_reserved": row.Reserved}).Error
 }
 
 func StageDailyQuotaOperation(ctx context.Context, requestID string, userID int, startedAt int64, action string, amount int64, retain ...bool) (DailyQuotaOperation, error) {
@@ -240,15 +320,20 @@ func StageDailyQuotaOperation(ctx context.Context, requestID string, userID int,
 			op.Retain = op.Retain || previous.Retain
 			if previous.Action == action && previous.Amount == amount && previous.Retain == op.Retain {
 				op.Revision = previous.Revision
-				return nil
-			}
-			if previous.Revision >= math.MaxInt64-1 {
+			} else if previous.Revision >= math.MaxInt64-1 {
 				return ErrDailyQuotaUnavailable
+			} else {
+				op.Revision = previous.Revision + 1
 			}
-			op.Revision = previous.Revision + 1
 		}
-		row := DailyQuotaOutbox{RequestID: requestID, UserID: userID, StartedAt: startedAt, Revision: op.Revision, Action: action, Amount: amount, Pending: action != "reserve", Retain: op.Retain}
-		return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "request_id"}}, DoUpdates: clause.AssignmentColumns([]string{"revision", "action", "amount", "pending", "retain"})}).Create(&row).Error
+		if err := applyDailyQuotaOperation(tx, DailyQuotaNodeID(), op, false, true); err != nil {
+			return err
+		}
+		row := DailyQuotaOutbox{RequestID: requestID, UserID: userID, StartedAt: startedAt, Revision: op.Revision, Action: action, Amount: amount, Pending: true, Retain: op.Retain, LocalRevision: op.Revision}
+		if result.RowsAffected > 0 && previous.Revision == op.Revision {
+			row.Pending = previous.Pending
+		}
+		return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "request_id"}}, DoUpdates: clause.AssignmentColumns([]string{"revision", "action", "amount", "pending", "retain", "local_revision"})}).Create(&row).Error
 	})
 	return op, err
 }
@@ -265,6 +350,226 @@ func PendingDailyQuotaOperations(ctx context.Context, limit int) ([]DailyQuotaOp
 
 func AcknowledgeDailyQuotaOperation(ctx context.Context, requestID string, revision int64) error {
 	return DB.WithContext(ctx).Model(&DailyQuotaOutbox{}).Where("request_id = ? AND revision = ?", requestID, revision).Update("pending", false).Error
+}
+
+type UserDailyQuotaUsage struct {
+	Day       int64  `json:"day"`
+	ResetAt   int64  `json:"reset_at"`
+	Used      int64  `json:"used"`
+	Reserved  int64  `json:"reserved"`
+	Limit     int64  `json:"limit"`
+	Remaining *int64 `json:"remaining"`
+	Ready     bool   `json:"ready"`
+	SyncedAt  int64  `json:"synced_at,omitempty"`
+}
+
+func GetUserDailyQuotaUsage(ctx context.Context, userID int, now int64) (UserDailyQuotaUsage, error) {
+	usage := UserDailyQuotaUsage{Day: DailyQuotaDay(now)}
+	usage.ResetAt = usage.Day + 86400
+	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var user User
+		if err := tx.Select("id", "daily_quota_limit", "daily_quota_revision").First(&user, userID).Error; err != nil {
+			return err
+		}
+		var row UserDailyQuota
+		if err := tx.Where("user_id = ? AND day = ?", userID, usage.Day).Find(&row).Error; err != nil {
+			return err
+		}
+		var state DailyQuotaHistoryState
+		if err := tx.Where("node_id = ?", DailyQuotaNodeID()).Find(&state).Error; err != nil {
+			return err
+		}
+		usage.Used, usage.Reserved = row.Used+row.ExternalUsed, row.Reserved+row.ExternalReserved
+		usage.Limit, usage.SyncedAt = int64(user.DailyQuotaLimit), row.SyncedAt
+		usage.Ready = state.ProjectionReady
+		if !usage.Ready && !common.IsSatellite() {
+			usage.Ready = dailyQuotaReady(tx, usage.Day, user.DailyQuotaRevision) == nil
+		}
+		if usage.Limit > 0 {
+			remaining := max(int64(0), usage.Limit-usage.Used-usage.Reserved)
+			usage.Remaining = &remaining
+		}
+		return nil
+	})
+	return usage, err
+}
+
+type DailyQuotaAnchor struct {
+	UserID      int   `json:"user_id"`
+	Revision    int64 `json:"revision"`
+	Used        int64 `json:"used"`
+	Reserved    int64 `json:"reserved"`
+	OwnUsed     int64 `json:"own_used"`
+	OwnReserved int64 `json:"own_reserved"`
+}
+
+type DailyQuotaSnapshot struct {
+	Day        int64              `json:"day"`
+	ObservedAt int64              `json:"observed_at"`
+	Ready      bool               `json:"ready"`
+	Users      []DailyQuotaAnchor `json:"users"`
+}
+
+// Read the global amount and the recipient's confirmed share in one snapshot.
+// Subtracting that share (not the recipient's last received ACK) also handles a
+// lost response and financial-log recovery that reaches the primary first.
+func ExportDailyQuotaSnapshot(ctx context.Context, nodeID string) (*DailyQuotaSnapshot, error) {
+	if common.IsSatellite() || nodeID == "" {
+		return nil, ErrDailyQuotaUnavailable
+	}
+	now := time.Now().Unix()
+	snapshot := &DailyQuotaSnapshot{Day: DailyQuotaDay(now), ObservedAt: now, Users: []DailyQuotaAnchor{}}
+	isolation := sql.LevelRepeatableRead
+	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+		isolation = sql.LevelSerializable
+	}
+	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var pending DailyQuotaRequest
+		if err := tx.Select("request_id").Where("day = ? AND (node_revision < revision OR node_revision IS NULL)", snapshot.Day).Limit(1).Find(&pending).Error; err != nil {
+			return err
+		}
+		if pending.RequestID != "" {
+			return nil
+		}
+		var budgets []UserDailyQuota
+		if err := tx.Where("day = ?", snapshot.Day).Order("user_id").Limit(10001).Find(&budgets).Error; err != nil {
+			return err
+		}
+		if len(budgets) > 10000 {
+			return ErrDailyQuotaUnavailable
+		}
+		var own []DailyQuotaNodeUsage
+		if err := tx.Where("node_id = ? AND day = ?", nodeID, snapshot.Day).Find(&own).Error; err != nil {
+			return err
+		}
+		byUser := make(map[int]DailyQuotaNodeUsage, len(own))
+		for _, row := range own {
+			byUser[row.UserID] = row
+		}
+		for _, row := range budgets {
+			part := byUser[row.UserID]
+			snapshot.Users = append(snapshot.Users, DailyQuotaAnchor{UserID: row.UserID, Revision: row.Revision, Used: row.Used, Reserved: row.Reserved, OwnUsed: part.Used, OwnReserved: part.Reserved})
+		}
+		snapshot.Ready = true
+		return nil
+	}, &sql.TxOptions{Isolation: isolation})
+	return snapshot, err
+}
+
+func ApplyDailyQuotaSnapshot(ctx context.Context, snapshot *DailyQuotaSnapshot) error {
+	if !common.IsSatellite() || snapshot == nil || snapshot.Day != DailyQuotaDay(snapshot.Day) || snapshot.Day > DailyQuotaDay(time.Now().Unix()) || snapshot.ObservedAt <= 0 || snapshot.ObservedAt > time.Now().Unix()+90 || DailyQuotaDay(snapshot.ObservedAt) != snapshot.Day || len(snapshot.Users) > 10000 {
+		return ErrDailyQuotaUnavailable
+	}
+	if !snapshot.Ready {
+		return nil
+	}
+	seen := make(map[int]bool, len(snapshot.Users))
+	for _, anchor := range snapshot.Users {
+		if anchor.UserID <= 0 || seen[anchor.UserID] || anchor.Revision < 0 || anchor.Used > common.MaxWalletQuota || anchor.Used < -common.MaxWalletQuota || anchor.OwnUsed > common.MaxWalletQuota || anchor.OwnUsed < -common.MaxWalletQuota || anchor.Reserved < 0 || anchor.Reserved > common.MaxWalletQuota || anchor.OwnReserved < 0 || anchor.OwnReserved > anchor.Reserved {
+			return ErrDailyQuotaUnavailable
+		}
+		seen[anchor.UserID] = true
+	}
+	return DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for _, anchor := range snapshot.Users {
+			var user User
+			result := lockForUpdate(tx.Unscoped()).Select("id").Where("id = ?", anchor.UserID).Find(&user)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected == 0 {
+				continue
+			}
+			row := UserDailyQuota{UserID: anchor.UserID, Day: snapshot.Day}
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("user_id = ? AND day = ?", anchor.UserID, snapshot.Day).First(&row).Error; err != nil {
+				return err
+			}
+			if anchor.Revision < row.SnapshotRevision {
+				continue
+			}
+			externalUsed, externalReserved := anchor.Used-anchor.OwnUsed, anchor.Reserved-anchor.OwnReserved
+			if externalUsed > common.MaxWalletQuota || externalUsed < -common.MaxWalletQuota {
+				return ErrDailyQuotaUnavailable
+			}
+			if anchor.Revision == row.SnapshotRevision && row.SnapshotReady && (row.ExternalUsed != externalUsed || row.ExternalReserved != externalReserved) {
+				return ErrDailyQuotaUnavailable
+			}
+			if err := tx.Model(&UserDailyQuota{}).Where("user_id = ? AND day = ?", anchor.UserID, snapshot.Day).Updates(map[string]any{"external_used": externalUsed, "external_reserved": externalReserved, "snapshot_revision": anchor.Revision, "synced_at": max(row.SyncedAt, snapshot.ObservedAt), "snapshot_ready": true}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// Upgrade projections advance in bounded background batches. A concurrent
+// request uses the same user lock and updates its marker in the same commit.
+func PrepareDailyQuotaProjections(ctx context.Context) (bool, error) {
+	today := DailyQuotaDay(time.Now().Unix())
+	if common.IsSatellite() {
+		var rows []DailyQuotaOutbox
+		if err := DB.WithContext(ctx).Where("(local_revision < revision OR local_revision IS NULL) AND (started_at >= ? OR pending = ?)", today, true).Order("started_at, request_id").Limit(64).Find(&rows).Error; err != nil {
+			return false, err
+		}
+		for _, row := range rows {
+			err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+				var user User
+				if err := lockForUpdate(tx.Unscoped()).Select("id").Where("id = ?", row.UserID).Find(&user).Error; err != nil {
+					return err
+				}
+				var current DailyQuotaOutbox
+				if err := tx.Where("request_id = ?", row.RequestID).First(&current).Error; err != nil {
+					return err
+				}
+				if current.LocalRevision >= current.Revision {
+					return nil
+				}
+				op := DailyQuotaOperation{RequestID: current.RequestID, UserID: current.UserID, StartedAt: current.StartedAt, Revision: current.Revision, Action: current.Action, Amount: current.Amount, Retain: current.Retain}
+				if err := applyDailyQuotaOperation(tx, DailyQuotaNodeID(), op, true, true); err != nil && !errors.Is(err, ErrDailyQuotaUserDeleted) {
+					return err
+				}
+				return tx.Model(&DailyQuotaOutbox{}).Where("request_id = ? AND revision = ?", current.RequestID, current.Revision).Updates(map[string]any{"local_revision": current.Revision, "pending": true}).Error
+			})
+			if err != nil {
+				return false, err
+			}
+		}
+		return len(rows) < 64, nil
+	}
+	var rows []DailyQuotaRequest
+	if err := DB.WithContext(ctx).Where("day >= ? AND (node_revision < revision OR node_revision IS NULL)", today).Order("node_id, request_id").Limit(128).Find(&rows).Error; err != nil {
+		return false, err
+	}
+	for _, row := range rows {
+		if err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			var user User
+			if err := lockForUpdate(tx.Unscoped()).Select("id").Where("id = ?", row.UserID).Find(&user).Error; err != nil {
+				return err
+			}
+			var current DailyQuotaRequest
+			if err := tx.Where("node_id = ? AND request_id = ?", row.NodeID, row.RequestID).First(&current).Error; err != nil {
+				return err
+			}
+			if current.NodeRevision >= current.Revision {
+				return nil
+			}
+			return projectDailyQuotaRequest(tx, current)
+		}); err != nil {
+			return false, err
+		}
+	}
+	return len(rows) < 128, nil
+}
+
+func MarkDailyQuotaProjectionReady(ctx context.Context) error {
+	row := DailyQuotaHistoryState{NodeID: DailyQuotaNodeID()}
+	if err := DB.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
+		return err
+	}
+	return DB.WithContext(ctx).Model(&DailyQuotaHistoryState{}).Where("node_id = ?", row.NodeID).Update("projection_ready", true).Error
 }
 
 func MarkDailyQuotaHistoryReady(ctx context.Context, nodeID string, day int64, version ...int64) error {

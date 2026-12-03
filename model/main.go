@@ -343,7 +343,7 @@ func migrateDB() error {
 	}
 
 	err := DB.AutoMigrate(
-		&UserDailyQuota{}, &DailyQuotaRequest{}, &DailyQuotaOutbox{}, &DailyQuotaHistoryState{},
+		&UserDailyQuota{}, &DailyQuotaRequest{}, &DailyQuotaOutbox{}, &DailyQuotaHistoryState{}, &DailyQuotaNodeUsage{},
 		&SatelliteAccountingState{},
 		&SatelliteReplicaState{},
 		&SatelliteSyncNonce{},

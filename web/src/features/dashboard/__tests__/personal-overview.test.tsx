@@ -152,6 +152,10 @@ beforeEach(() => {
             data: { subscriptions: [], all_subscriptions: [] },
           },
         }
+      case '/api/user/self':
+        return {
+          data: { success: true, data: useAuthStore.getState().auth.user },
+        }
       case '/api/user/self/dashboards':
         return {
           data: {

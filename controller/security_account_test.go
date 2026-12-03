@@ -1119,7 +1119,7 @@ func TestSatelliteSyncCompressedQueues(t *testing.T) {
 
 func TestDailyQuotaManagementAndSignedAdmission(t *testing.T) {
 	user, identity := setupSecurityEnrollmentTest(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.UserDailyQuota{}, &model.DailyQuotaRequest{}, &model.DailyQuotaOutbox{}, &model.DailyQuotaHistoryState{}, &model.SatelliteSyncNonce{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.SystemTask{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.UserDailyQuota{}, &model.DailyQuotaNodeUsage{}, &model.DailyQuotaRequest{}, &model.DailyQuotaOutbox{}, &model.DailyQuotaHistoryState{}, &model.SatelliteSyncNonce{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.SystemTask{}))
 	require.NoError(t, authz.Init(model.DB))
 	t.Setenv("SATELLITE_ROLE", "primary")
 	secret := strings.Repeat("daily-security-", 4)
@@ -1220,6 +1220,88 @@ func TestDailyQuotaManagementAndSignedAdmission(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusBadRequest, send(service.SatelliteDailyQuotaPath, service.SatelliteDailyQuotaPath, tooMany, "").Code)
 	assert.Equal(t, http.StatusRequestEntityTooLarge, send(service.SatelliteDailyQuotaPath, service.SatelliteDailyQuotaPath, []byte(strings.Repeat("x", (64<<10)+1)), "").Code)
+	require.NoError(t, model.ApplyDailyQuotaOperation(t.Context(), "primary", model.DailyQuotaOperation{
+		RequestID: "self-daily-charge", UserID: user.Id, StartedAt: time.Now().Unix(), Revision: 1, Action: "settle", Amount: 40,
+	}))
+	for _, unlimited := range []bool{false, true} {
+		if unlimited {
+			require.True(t, update(admin, `,"daily_quota_limit":0`))
+		}
+		response := securityEnrollmentRequest(http.MethodGet, "/api/user/self?id=999999&user_id=999999", "", "", identity, GetSelf)
+		var profile struct {
+			Success bool `json:"success"`
+			Data    struct {
+				ID         int `json:"id"`
+				DailyQuota *struct {
+					Day       int64  `json:"day"`
+					ResetAt   int64  `json:"reset_at"`
+					Limit     int64  `json:"limit"`
+					Used      int64  `json:"used"`
+					Reserved  int64  `json:"reserved"`
+					Remaining *int64 `json:"remaining"`
+				} `json:"daily_quota"`
+			} `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &profile))
+		require.True(t, profile.Success, response.Body.String())
+		assert.Equal(t, user.Id, profile.Data.ID)
+		require.NotNil(t, profile.Data.DailyQuota)
+		usage := profile.Data.DailyQuota
+		assert.Equal(t, day, usage.Day)
+		assert.Equal(t, day+24*60*60, usage.ResetAt)
+		assert.EqualValues(t, 40, usage.Used)
+		assert.EqualValues(t, 60, usage.Reserved)
+		if unlimited {
+			assert.Zero(t, usage.Limit)
+			assert.Nil(t, usage.Remaining)
+		} else {
+			assert.EqualValues(t, 100, usage.Limit)
+			require.NotNil(t, usage.Remaining)
+			assert.Zero(t, *usage.Remaining, "available daily allowance excludes in-flight reservations")
+		}
+	}
+	require.True(t, update(admin, `,"daily_quota_limit":100`))
+	require.NoError(t, model.DB.First(&stored, user.Id).Error)
+	require.NoError(t, model.MarkDailyQuotaHistoryReady(t.Context(), "primary", day, stored.DailyQuotaRevision))
+	require.NoError(t, model.MarkDailyQuotaHistoryReady(t.Context(), "daily-us2", day, stored.DailyQuotaRevision))
+	operation.RequestID = "offline-admitted-budget"
+	operation.Amount = 1
+	requestBody.DailyQuota = []model.DailyQuotaOperation{operation}
+	body, err = common.Marshal(requestBody)
+	require.NoError(t, err)
+	legacyAdmission := send(service.SatelliteDailyQuotaPath, service.SatelliteDailyQuotaPath, body, "")
+	require.Equal(t, http.StatusOK, legacyAdmission.Code)
+	require.NoError(t, common.Unmarshal(legacyAdmission.Body.Bytes(), &result))
+	require.Len(t, result.DailyQuota, 1)
+	assert.Equal(t, "limit_exceeded", result.DailyQuota[0].Code, "old clients still receive an admission decision")
+	requestBody.DailyQuotaLocalAdmission = true
+	body, err = common.Marshal(requestBody)
+	require.NoError(t, err)
+	for range 2 {
+		accepted := send(service.SatelliteDailyQuotaPath, service.SatelliteDailyQuotaPath, body, "")
+		require.Equal(t, http.StatusOK, accepted.Code, accepted.Body.String())
+		var result service.SatelliteSyncResponse
+		require.NoError(t, common.Unmarshal(accepted.Body.Bytes(), &result))
+		require.Len(t, result.DailyQuota, 1)
+		assert.Empty(t, result.DailyQuota[0].Code, "already admitted work must not be lost when global use passes the cap")
+		assert.True(t, result.DailyQuotaLocalAdmission)
+		assert.Nil(t, result.DailyQuotaSnapshot, "operation ACKs do not perform a global snapshot query")
+	}
+	require.NoError(t, model.DB.Where("user_id = ? AND day = ?", user.Id, day).First(&budget).Error)
+	assert.EqualValues(t, 61, budget.Reserved, "replayed async reservations count once")
+	poll := service.SatelliteSyncRequest{Version: 1, Mode: "daily_quota", DailyQuotaLocalAdmission: true, DailyQuotaSnapshotRequested: true}
+	body, err = common.Marshal(poll)
+	require.NoError(t, err)
+	response := send(service.SatelliteDailyQuotaPath, service.SatelliteDailyQuotaPath, body, "")
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+	require.NotNil(t, result.DailyQuotaSnapshot)
+	assert.True(t, result.DailyQuotaSnapshot.Ready)
+	require.Len(t, result.DailyQuotaSnapshot.Users, 1)
+	assert.EqualValues(t, 40, result.DailyQuotaSnapshot.Users[0].Used)
+	assert.EqualValues(t, 61, result.DailyQuotaSnapshot.Users[0].OwnReserved)
+	assert.Equal(t, http.StatusBadRequest, send(service.SatelliteSyncPath, service.SatelliteSyncPath, []byte(`{"version":1,"mode":"config","daily_quota_local_admission":true}`), "").Code)
+	assert.Equal(t, http.StatusBadRequest, send(service.SatelliteDailyQuotaPath, service.SatelliteDailyQuotaPath, []byte(`{"version":1,"mode":"daily_quota","daily_quota_snapshot_requested":true}`), "").Code)
 	assert.True(t, update(admin, `,"daily_quota_limit":0`))
 	require.NoError(t, model.DB.First(&stored, user.Id).Error)
 	assert.Zero(t, stored.DailyQuotaLimit)

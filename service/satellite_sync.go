@@ -28,23 +28,27 @@ const SatelliteDailyQuotaPath = "/internal/satellite/daily-quota"
 const SatelliteSyncBodyLimit int64 = 80 << 20
 
 type SatelliteSyncRequest struct {
-	Version            int                              `json:"version"`
-	Mode               string                           `json:"mode,omitempty"`
-	ConfigDigest       string                           `json:"config_digest,omitempty"`
-	Instance           *SystemInstanceInfo              `json:"instance,omitempty"`
-	Accounting         []model.SatelliteAccountingDelta `json:"accounting,omitempty"`
-	Events             []model.SatelliteLogEvent        `json:"events,omitempty"`
-	DailyQuota         []model.DailyQuotaOperation      `json:"daily_quota,omitempty"`
-	DailyQuotaReadyDay int64                            `json:"daily_quota_ready_day,omitempty"`
-	DailyQuotaVersion  int64                            `json:"daily_quota_version,omitempty"`
+	Version                     int                              `json:"version"`
+	Mode                        string                           `json:"mode,omitempty"`
+	ConfigDigest                string                           `json:"config_digest,omitempty"`
+	Instance                    *SystemInstanceInfo              `json:"instance,omitempty"`
+	Accounting                  []model.SatelliteAccountingDelta `json:"accounting,omitempty"`
+	Events                      []model.SatelliteLogEvent        `json:"events,omitempty"`
+	DailyQuota                  []model.DailyQuotaOperation      `json:"daily_quota,omitempty"`
+	DailyQuotaReadyDay          int64                            `json:"daily_quota_ready_day,omitempty"`
+	DailyQuotaVersion           int64                            `json:"daily_quota_version,omitempty"`
+	DailyQuotaLocalAdmission    bool                             `json:"daily_quota_local_admission,omitempty"`
+	DailyQuotaSnapshotRequested bool                             `json:"daily_quota_snapshot_requested,omitempty"`
 }
 
 type SatelliteSyncResponse struct {
-	Version       int                            `json:"version"`
-	Acknowledged  []int64                        `json:"acknowledged"`
-	Config        *model.SatelliteConfigSnapshot `json:"config"`
-	DailyQuota    []model.DailyQuotaResult       `json:"daily_quota,omitempty"`
-	TraceEncoding string                         `json:"trace_encoding,omitempty"`
+	Version                  int                            `json:"version"`
+	Acknowledged             []int64                        `json:"acknowledged"`
+	Config                   *model.SatelliteConfigSnapshot `json:"config"`
+	DailyQuota               []model.DailyQuotaResult       `json:"daily_quota,omitempty"`
+	TraceEncoding            string                         `json:"trace_encoding,omitempty"`
+	DailyQuotaLocalAdmission bool                           `json:"daily_quota_local_admission,omitempty"`
+	DailyQuotaSnapshot       *model.DailyQuotaSnapshot      `json:"daily_quota_snapshot,omitempty"`
 }
 
 // Signing covers the endpoint, identity, expiry window, nonce and exact bytes.

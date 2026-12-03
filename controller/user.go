@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
@@ -461,6 +462,13 @@ func GetSelf(c *gin.Context) {
 		return
 	}
 	responseData := buildSelfUserData(user)
+	// Accounting availability must not prevent the user from opening their profile.
+	responseData["daily_quota"] = nil
+	if usage, usageErr := model.GetUserDailyQuotaUsage(c.Request.Context(), id, time.Now().Unix()); usageErr == nil {
+		responseData["daily_quota"] = usage
+	} else {
+		logger.LogWarn(c, common.LogText("Failed to read daily quota usage for user %d: %v", id, usageErr))
+	}
 	// The authenticated role is loaded from GetUserCache. It should equal the
 	// row role, but use it for capabilities so GetSelf and login/refresh remain
 	// consistent with the authorization decision made for this request.
