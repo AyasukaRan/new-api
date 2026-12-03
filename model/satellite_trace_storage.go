@@ -85,28 +85,39 @@ func queueAcknowledgedSatelliteTraceSpoolCleanup(tx *gorm.DB, ids []int) error {
 	if err := tx.Select("id, body, body_encoding, status").Where("id IN ? AND body_encoding = ?", ids, satelliteTraceSpoolEncoding).Find(&traces).Error; err != nil {
 		return err
 	}
+	receipts := make([]SatelliteLogReceipt, 0, len(traces))
+	failedIDs := make([]int, 0, len(traces))
+	node, now := common.SatelliteNodeID(), time.Now().Unix()
 	for _, trace := range traces {
 		ref, err := parseSatelliteTraceSpoolRef(trace.Body)
 		if err != nil {
 			return err
 		}
-		receipt := SatelliteLogReceipt{SourceNode: common.SatelliteNodeID(), Kind: satelliteLocalSpoolCleanupKind,
-			SourceID: ref.ID, TargetID: trace.Id, PayloadHash: ref.Digest, CreatedAt: time.Now().Unix()}
-		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&receipt).Error; err != nil {
+		receipts = append(receipts, SatelliteLogReceipt{SourceNode: node, Kind: satelliteLocalSpoolCleanupKind,
+			SourceID: ref.ID, TargetID: trace.Id, PayloadHash: ref.Digest, CreatedAt: now})
+		if trace.Status >= 400 {
+			failedIDs = append(failedIDs, trace.Id)
+		}
+	}
+	for start := 0; start < len(receipts); start += 64 {
+		batch := receipts[start:min(start+64, len(receipts))]
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&batch).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("source_node = ? AND kind = ? AND source_id = ? AND target_id = ?", receipt.SourceNode, satelliteLocalSpoolKind, ref.ID, trace.Id).
+		pairs := make([]clause.Expression, 0, len(batch))
+		for _, receipt := range batch {
+			pairs = append(pairs, clause.And(clause.Eq{Column: "source_id", Value: receipt.SourceID}, clause.Eq{Column: "target_id", Value: receipt.TargetID}))
+		}
+		if err := tx.Where("source_node = ? AND kind = ?", node, satelliteLocalSpoolKind).Where(clause.Or(pairs...)).
 			Delete(&SatelliteLogReceipt{}).Error; err != nil {
 			return err
 		}
-		// Failed legs retain their status for delayed error classification, never
-		// a dangling local body reference after the primary owns the complete body.
-		if trace.Status >= 400 {
-			if err := tx.Model(&RequestTrace{}).Where("id = ?", trace.Id).
-				Updates(map[string]any{"body": "", "body_encoding": "", "truncated": true}).Error; err != nil {
-				return err
-			}
-		}
+	}
+	// Failed legs retain their status for delayed error classification, never
+	// a dangling local body reference after the primary owns the complete body.
+	if len(failedIDs) > 0 {
+		return tx.Model(&RequestTrace{}).Where("id IN ?", failedIDs).
+			Updates(map[string]any{"body": "", "body_encoding": "", "truncated": true}).Error
 	}
 	return nil
 }

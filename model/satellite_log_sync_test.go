@@ -1710,6 +1710,111 @@ func TestSatelliteAcknowledgementCleanupDatabaseMatrix(t *testing.T) {
 			var remainingChunks []RequestTracePayloadChunk
 			require.NoError(t, db.Find(&remainingChunks).Error)
 			assert.Equal(t, []RequestTracePayloadChunk{openDay}, remainingChunks, "current-day shared chunks remain available to in-flight writers")
+
+			t.Run("spool ACK batches preserve exact publication ownership", func(t *testing.T) {
+				for _, table := range []any{&SatelliteLogOutbox{}, &SatelliteLogReceipt{}, &RequestTrace{}} {
+					require.NoError(t, db.Where("1 = 1").Delete(table).Error)
+				}
+				traces := make([]*RequestTrace, 66)
+				staged := make([]SatelliteLogReceipt, 0, len(traces))
+				for i := range traces {
+					ref := satelliteTraceSpoolRef{ID: requestTraceDigest([]byte("batch-file-" + strconv.Itoa(i))), Digest: requestTraceDigest([]byte("body")), Size: 4, CompressedSize: 24, JSONSize: 6}
+					encoded, err := common.Marshal(ref)
+					require.NoError(t, err)
+					traces[i] = &RequestTrace{TraceId: "spool-batch-" + strconv.Itoa(i), RequestId: "spool-batch-" + strconv.Itoa(i), CreatedAt: now, Status: 200, Body: string(encoded), BodyEncoding: satelliteTraceSpoolEncoding}
+					if i == 0 || i == 64 {
+						traces[i].Status = 429
+					}
+					staged = append(staged, SatelliteLogReceipt{SourceNode: "cleanup-us2", Kind: satelliteLocalSpoolKind, SourceID: ref.ID, PayloadHash: ref.Digest, CreatedAt: now})
+				}
+				require.NoError(t, db.CreateInBatches(&staged, 64).Error)
+				require.NoError(t, SaveRequestTraces(traces))
+				var events []SatelliteLogOutbox
+				require.NoError(t, db.Select("id, kind, source_id").Order("id").Find(&events).Error)
+				require.Len(t, events, len(traces))
+				ids := make([]int64, 0, 65)
+				for _, event := range events {
+					if event.SourceID != strconv.Itoa(traces[65].Id) {
+						ids = append(ids, event.ID)
+					}
+				}
+				// Swapping two owners catches independent IN-list deletes, which
+				// would incorrectly remove both of these nonmatching pairs.
+				for i, owner := range []int{traces[1].Id, traces[0].Id} {
+					require.NoError(t, db.Model(&SatelliteLogReceipt{}).Where("source_node = ? AND kind = ? AND source_id = ?", "cleanup-us2", satelliteLocalSpoolKind, staged[i].SourceID).Update("target_id", owner).Error)
+				}
+				otherNode := staged[2]
+				otherNode.SourceNode, otherNode.TargetID = "unrelated-node", traces[2].Id
+				require.NoError(t, db.Create(&otherNode).Error)
+				existingGC := SatelliteLogReceipt{SourceNode: "cleanup-us2", Kind: satelliteLocalSpoolCleanupKind, SourceID: staged[0].SourceID, TargetID: traces[0].Id, PayloadHash: staged[0].PayloadHash, CreatedAt: now - 123}
+				require.NoError(t, db.Create(&existingGC).Error)
+
+				require.NoError(t, db.Model(&RequestTrace{}).Where("id = ?", traces[64].Id).Update("body", "invalid-ref").Error)
+				require.Error(t, AcknowledgeSatelliteLogEvents(ctx, ids))
+				require.NoError(t, db.Model(&RequestTrace{}).Where("id = ?", traces[64].Id).Update("body", traces[64].Body).Error)
+				require.NoError(t, db.Model(&SatelliteLogReceipt{}).Where("kind = ?", satelliteLocalSpoolCleanupKind).Count(&count).Error)
+				assert.EqualValues(t, 1, count, "invalid references cannot partly acknowledge earlier batches")
+				require.NoError(t, db.Callback().Delete().Before("gorm:delete").Register("reject_spool_batch_ack", func(tx *gorm.DB) {
+					if tx.Statement.Schema != nil && tx.Statement.Schema.Table == db.NamingStrategy.TableName("satellite_log_outboxes") {
+						tx.AddError(errors.New("ACK queue unavailable"))
+					}
+				}))
+				err := AcknowledgeSatelliteLogEvents(ctx, ids)
+				require.NoError(t, db.Callback().Delete().Remove("reject_spool_batch_ack"))
+				require.Error(t, err)
+				require.NoError(t, db.Model(&SatelliteLogReceipt{}).Where("kind = ?", satelliteLocalSpoolCleanupKind).Count(&count).Error)
+				assert.EqualValues(t, 1, count)
+				require.NoError(t, db.Model(&SatelliteLogReceipt{}).Where("source_node = ? AND kind = ?", "cleanup-us2", satelliteLocalSpoolKind).Count(&count).Error)
+				assert.EqualValues(t, 66, count)
+				require.NoError(t, db.Model(&SatelliteLogOutbox{}).Count(&count).Error)
+				assert.EqualValues(t, 66, count)
+				for _, index := range []int{0, 64} {
+					var failed RequestTrace
+					require.NoError(t, db.First(&failed, traces[index].Id).Error)
+					assert.Equal(t, traces[index].Body, failed.Body)
+					assert.False(t, failed.Truncated)
+				}
+
+				require.NoError(t, AcknowledgeSatelliteLogEvents(ctx, ids))
+				require.NoError(t, AcknowledgeSatelliteLogEvents(ctx, ids))
+				var gc []SatelliteLogReceipt
+				require.NoError(t, db.Where("source_node = ? AND kind = ?", "cleanup-us2", satelliteLocalSpoolCleanupKind).Find(&gc).Error)
+				require.Len(t, gc, 65)
+				byFile := make(map[string]SatelliteLogReceipt, len(gc))
+				for _, receipt := range gc {
+					byFile[receipt.SourceID] = receipt
+				}
+				for i := range 65 {
+					assert.Equal(t, traces[i].Id, byFile[staged[i].SourceID].TargetID)
+					assert.Equal(t, staged[i].PayloadHash, byFile[staged[i].SourceID].PayloadHash)
+				}
+				assert.Equal(t, existingGC, byFile[existingGC.SourceID], "idempotent GC registration must not rewrite its receipt")
+				var publication []SatelliteLogReceipt
+				require.NoError(t, db.Where("kind = ?", satelliteLocalSpoolKind).Find(&publication).Error)
+				require.Len(t, publication, 4, "preserve mismatched pairs, other nodes and unacknowledged publication")
+				assert.Contains(t, publication, otherNode)
+				for i, owner := range []int{traces[1].Id, traces[0].Id, traces[65].Id} {
+					index := i
+					if i == 2 {
+						index = 65
+					}
+					expected := staged[index]
+					expected.TargetID = owner
+					assert.Contains(t, publication, expected)
+				}
+				var remaining []RequestTrace
+				require.NoError(t, db.Order("id").Find(&remaining).Error)
+				require.Len(t, remaining, 3)
+				for _, trace := range remaining[:2] {
+					assert.Equal(t, 429, trace.Status)
+					assert.Empty(t, trace.Body)
+					assert.Empty(t, trace.BodyEncoding)
+					assert.True(t, trace.Truncated)
+				}
+				assert.Equal(t, traces[65].Body, remaining[2].Body)
+				require.NoError(t, db.Model(&SatelliteLogOutbox{}).Count(&count).Error)
+				assert.EqualValues(t, 1, count)
+			})
 		})
 	}
 }
