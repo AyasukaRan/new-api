@@ -467,6 +467,7 @@ func TestSatelliteInstanceHeartbeatPreservesIdentityAndNewestProcess(t *testing.
 	}
 	require.NoError(t, RecordSatelliteSystemInstance(ctx, "test-us2", &newer, now+21))
 	require.NoError(t, database.First(&stored, "node_name = ?", "test-us2").Error)
+	received = SystemInstanceInfo{}
 	require.NoError(t, common.UnmarshalJsonStr(stored.Info, &received))
 	assert.Equal(t, newer.SatelliteSync, received.SatelliteSync, "independent transfer and local-initialization progress survive heartbeat storage")
 
@@ -524,7 +525,7 @@ func TestSatelliteInstanceHeartbeatPreservesIdentityAndNewestProcess(t *testing.
 	stored = model.SystemInstance{}
 	require.NoError(t, database.First(&stored, "node_name = ?", "test-us2").Error)
 	assert.Equal(t, "test-us2", stored.NodeName)
-	assert.Equal(t, now+10, stored.LastSeenAt)
+	assert.Equal(t, now+21, stored.LastSeenAt)
 	require.NoError(t, common.UnmarshalJsonStr(stored.Info, &received))
 	assert.Equal(t, "new", received.Runtime.Version)
 }
