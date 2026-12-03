@@ -154,6 +154,7 @@ export default function NativeDashboard() {
           createDashboard(
             i18n.t("Dashboard"),
             hasPermission(useAuthStore.getState().auth.user, "channel", "read"),
+            (useAuthStore.getState().auth.user?.role ?? 0) >= ROLE.SUPER_ADMIN,
           );
         setResult({
           identity,

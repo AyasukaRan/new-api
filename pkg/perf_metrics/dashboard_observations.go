@@ -58,16 +58,17 @@ func NewDashboardObserver(node string) *DashboardObserver {
 // StartDashboardObservations is opt-in independently of the existing metrics.
 // Its stop function joins only these new workers, for clean isolated fixtures.
 func StartDashboardObservations(parent context.Context) func() {
-	if !common.GetEnvOrDefaultBool("DASHBOARD_OBSERVATIONS_ENABLED", false) || common.NodeName == "" || len(common.NodeName) > 128 {
-		return func() {}
-	}
 	ctx, cancel := context.WithCancel(parent)
+	var workers sync.WaitGroup
+	startDashboardBusinessIndex(ctx, &workers)
+	stop := sync.OnceFunc(func() { cancel(); workers.Wait() })
+	if !common.GetEnvOrDefaultBool("DASHBOARD_OBSERVATIONS_ENABLED", false) || common.NodeName == "" || len(common.NodeName) > 128 {
+		return stop
+	}
 	observer := NewDashboardObserver(common.NodeName)
 	if !dashboardObserver.CompareAndSwap(nil, observer) {
-		cancel()
-		return func() {}
+		return stop
 	}
-	var workers sync.WaitGroup
 	workers.Go(func() {
 		defer dashboardObserver.CompareAndSwap(observer, nil)
 		defer func() {
@@ -79,7 +80,7 @@ func StartDashboardObservations(parent context.Context) func() {
 		observer.Run(ctx)
 	})
 	startDashboardObservationPeers(ctx, &workers)
-	return sync.OnceFunc(func() { cancel(); workers.Wait() })
+	return stop
 }
 
 // BeginDashboardObservation has no database, network, sorting or token work.

@@ -277,6 +277,9 @@ func QueryDashboardDataWithBusiness(ctx context.Context, query DashboardQuery, b
 			return nil, err
 		}
 		key := coverage.Source + "|" + target.GroupBy + "|" + string(filters)
+		if target.Metric == "avg_latency_ms" || target.Metric == "p95_latency_ms" {
+			key += "|duration"
+		}
 		if hasBusiness {
 			key = "business|" + key
 		}
@@ -446,21 +449,30 @@ func queryDashboardAggregateRows(ctx context.Context, query DashboardQuery, targ
 	default:
 		tx = applyLogSourceFilter(db.WithContext(ctx).Model(&Log{}).Table(db.NamingStrategy.TableName("logs")+" AS logs").Where("type IN ?", []int{LogTypeConsume, LogTypeError}))
 		if businessSource != nil && businessSource.LogLocalNode != "" {
+			ready, err := DashboardBusinessIndexReady(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if !ready {
+				return nil, ErrDashboardBusinessIndexPreparing
+			}
 			receipts := db.WithContext(ctx).Table(db.NamingStrategy.TableName("satellite_log_receipts")).
-				Select("target_id").Where("kind = ? AND target_id > 0", "log")
+				Select("1").Where("kind = 'log' AND target_id > 0 AND target_id = logs.id")
 			selected := db.WithContext(ctx).Table(db.NamingStrategy.TableName("satellite_log_receipts")).
-				Select("target_id").Where("kind = ? AND target_id > 0 AND source_node IN ?", "log", target.Filters.Nodes)
-			// Membership avoids duplicate receipts multiplying a log; target_id > 0
-			// excludes NULL from NOT IN and avoids a correlated scan per log row.
-			// A missing receipt table is an error, never an unfiltered fallback.
+				Select("1").Where("kind = 'log' AND target_id > 0 AND target_id = logs.id AND source_node IN ?", target.Filters.Nodes)
+			// Probe the covering index for the selected log, instead of repeatedly
+			// materializing every receipt. EXISTS also prevents duplicate counting.
 			if slices.Contains(target.Filters.Nodes, businessSource.LogLocalNode) {
-				tx = tx.Where("(id NOT IN (?) OR id IN (?))", receipts, selected)
+				tx = tx.Where("(NOT EXISTS (?) OR EXISTS (?))", receipts, selected)
 			} else {
-				tx = tx.Where("id IN (?)", selected)
+				tx = tx.Where("EXISTS (?)", selected)
 			}
 		}
-		selectFields = "use_time AS duration, COUNT(*) AS records, SUM(CASE WHEN type=5 THEN 1 ELSE 0 END) AS errors, SUM(CASE WHEN type=2 THEN prompt_tokens ELSE 0 END) AS input_tokens, SUM(CASE WHEN type=2 THEN completion_tokens ELSE 0 END) AS output_tokens, SUM(CASE WHEN type=2 THEN prompt_tokens + completion_tokens ELSE 0 END) AS tokens, SUM(CASE WHEN type=2 THEN quota ELSE 0 END) AS quota"
-		tx = tx.Group("use_time")
+		selectFields = "COUNT(*) AS records, SUM(CASE WHEN type=5 THEN 1 ELSE 0 END) AS errors, SUM(CASE WHEN type=2 THEN prompt_tokens ELSE 0 END) AS input_tokens, SUM(CASE WHEN type=2 THEN completion_tokens ELSE 0 END) AS output_tokens, SUM(CASE WHEN type=2 THEN prompt_tokens + completion_tokens ELSE 0 END) AS tokens, SUM(CASE WHEN type=2 THEN quota ELSE 0 END) AS quota"
+		if target.Metric == "avg_latency_ms" || target.Metric == "p95_latency_ms" {
+			selectFields = "use_time AS duration, " + selectFields
+			tx = tx.Group("use_time")
+		}
 	}
 	for dimension, values := range map[string][]string{"user": target.Filters.Users, "model": target.Filters.Models, "group": target.Filters.Groups, "node": target.Filters.Nodes} {
 		if len(values) == 0 || (dimension == "node" && source == "logs" && businessSource != nil && businessSource.LogLocalNode != "") {

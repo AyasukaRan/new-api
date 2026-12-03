@@ -200,7 +200,7 @@ func cachedDashboardQuery(ctx context.Context, query model.DashboardQuery) (*mod
 		case <-work.Done():
 			return nil, work.Err()
 		}
-		data, err := perfmetrics.QueryDashboardFederatedData(work, query)
+		data, err := perfmetrics.QueryDashboardCompleteData(work, query)
 		if err != nil {
 			return nil, err
 		}

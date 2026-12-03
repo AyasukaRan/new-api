@@ -18,7 +18,12 @@ import {
 } from "@grafana/scenes";
 import { SceneTemplateService } from "../adapters/scene-template";
 import { getPanelQueryRunner } from "../adapters/serialization";
-import { channelKeyMetricNames, createDashboard, createPanel } from "../dashboard-config";
+import {
+  channelKeyMetricNames,
+  monitoringMetricNames,
+  createDashboard,
+  createPanel,
+} from "../dashboard-config";
 import { HostDashboard } from "../host-dashboard";
 import { PanelDataQueriesTab } from "../adapters/query-tab";
 import { ROLE } from "@/lib/roles";
@@ -70,66 +75,128 @@ function scene(value = ["alice", "bob"]) {
 }
 
 describe("native editor template adapter", () => {
-  it("opens a new dashboard with real usage totals, model trends and a non-overlapping editable layout", () => {
-    const document = createDashboard("Dashboard");
-    expect(
-      document.panels.map((panel) => ({
-        type: panel.type,
-        metrics: panel.targets.map((target) => target.metric),
-        grid: panel.gridPos,
-      })),
-    ).toEqual([
-      { type: "stat", metrics: ["requests"], grid: { x: 0, y: 0, w: 8, h: 4 } },
-      { type: "stat", metrics: ["tokens"], grid: { x: 8, y: 0, w: 8, h: 4 } },
-      { type: "stat", metrics: ["quota"], grid: { x: 16, y: 0, w: 8, h: 4 } },
-      { type: "timeseries", metrics: ["requests"], grid: { x: 0, y: 4, w: 12, h: 9 } },
-      {
-        type: "timeseries",
-        metrics: ["avg_latency_ms", "p95_latency_ms"],
-        grid: { x: 12, y: 4, w: 12, h: 9 },
-      },
-      { type: "table", metrics: ["tokens"], grid: { x: 0, y: 13, w: 24, h: 9 } },
-      {
-        type: "timeseries",
-        metrics: ["input_tokens_mean", "input_tokens_p95", "input_tokens_p99"],
-        grid: { x: 0, y: 22, w: 12, h: 8 },
-      },
-      {
-        type: "timeseries",
-        metrics: ["output_tokens_mean", "output_tokens_p95", "output_tokens_p99"],
-        grid: { x: 12, y: 22, w: 12, h: 8 },
-      },
-      {
-        type: "timeseries",
-        metrics: ["cache_read_tokens_mean", "cache_read_tokens_p95", "cache_read_tokens_p99"],
-        grid: { x: 0, y: 30, w: 12, h: 8 },
-      },
-      {
-        type: "timeseries",
-        metrics: ["cache_write_tokens_mean", "cache_write_tokens_p95", "cache_write_tokens_p99"],
-        grid: { x: 12, y: 30, w: 12, h: 8 },
-      },
+  it("edits monitoring summary mode and clears it when switching to an ordinary metric", async () => {
+    const translations = i18n.createInstance();
+    await translations.init({ lng: "en", resources: { en: { translation: {} } } });
+    const runner = new SceneQueryRunner({
+      datasource: { type: "new-api", uid: "new-api" },
+      queries: [{ refId: "A", metric: "monitor_latency_p95_ms", instant: true }],
+      runQueriesMode: "manual",
+    });
+    const refresh = vi.spyOn(runner, "runQueries").mockImplementation(() => {});
+    const panel = new VizPanel({ pluginId: "stat", title: "P95", $data: runner });
+    const model = new PanelDataQueriesTab({ panelRef: panel.getRef() });
+    const element = document.createElement("div");
+    document.body.append(element);
+    const root = createRoot(element);
+    try {
+      await act(async () =>
+        root.render(
+          createElement(
+            I18nextProvider,
+            { i18n: translations },
+            createElement(PanelDataQueriesTab.Component, { model }),
+          ),
+        ),
+      );
+      const mode = element.querySelector<HTMLSelectElement>('select[aria-label="A Query mode"]')!;
+      expect(mode.value).toBe("instant");
+      await act(async () => {
+        mode.value = "range";
+        mode.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(runner.state.queries[0]).toMatchObject({
+        metric: "monitor_latency_p95_ms",
+        instant: false,
+      });
+      const metric = element.querySelector<HTMLSelectElement>('select[aria-label="A Metric"]')!;
+      await act(async () => {
+        metric.value = "requests";
+        metric.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(runner.state.queries[0].instant).toBeUndefined();
+      expect(element.querySelector('select[aria-label="A Query mode"]')).toBeNull();
+      expect(refresh).toHaveBeenCalledTimes(2);
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+      refresh.mockRestore();
+    }
+  });
+
+  it("opens the complete monitoring layout with server-side summaries and preserves the saved layout", () => {
+    const document = createDashboard("Dashboard", true, true);
+    expect(document.panels.slice(0, 6).map((panel) => panel.targets[0].metric)).toEqual([
+      "monitor_active_requests",
+      "monitor_requests_rate",
+      "monitor_success_rate",
+      "monitor_latency_p95_ms",
+      "monitor_ttft_p95_ms",
+      "monitor_output_tps",
     ]);
-    for (const panel of document.panels.slice(0, 3)) {
-      expect(panel.options).toMatchObject({ reduceOptions: { calcs: ["sum"], values: false } });
-      expect(panel.targets[0].groupBy).toBeUndefined();
+    expect(document.panels.slice(6, 9).map((panel) => panel.targets[0].metric)).toEqual([
+      "monitor_input_tokens",
+      "monitor_output_tokens",
+      "monitor_billed_cny",
+    ]);
+    for (const panel of document.panels.filter((item) => item.type === "stat")) {
+      expect(panel.options).toMatchObject({ reduceOptions: { calcs: ["last"], values: false } });
+      expect(panel.targets.every((target) => target.instant)).toBe(true);
     }
-    for (const panel of [document.panels[3], document.panels[5]]) {
-      expect(panel.targets[0].groupBy).toBe("model");
-      expect(panel.targets[0].filters).toBeUndefined();
+    const requested = document.panels.flatMap((panel) =>
+      panel.targets.map((target) => target.metric),
+    );
+    expect(requested).toEqual(expect.arrayContaining([...monitoringMetricNames]));
+    expect(document.panels.some((panel) => panel.type === "table")).toBe(false);
+    expect(
+      document.panels.find((panel) => panel.targets[0].metric === "monitor_billing_cny_per_minute")
+        ?.fieldConfig.defaults.min,
+    ).toBeUndefined();
+    for (const [index, panel] of document.panels.entries()) {
+      for (const other of document.panels.slice(index + 1)) {
+        const a = panel.gridPos,
+          b = other.gridPos;
+        expect(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y).toBe(
+          true,
+        );
+      }
     }
-    for (const panel of document.panels.slice(6)) {
+    const distributions = document.panels.filter((panel) =>
+      panel.targets[0].metric.endsWith("_tokens_mean"),
+    );
+    expect(distributions).toHaveLength(4);
+    for (const panel of distributions) {
       expect(panel.fieldConfig.defaults.unit).toBe("short");
-      expect(panel.options).not.toHaveProperty("reduceOptions");
-      expect(panel.targets.every((target) => !target.groupBy && !target.filters)).toBe(true);
+      expect(panel.targets.map((target) => target.metric.split("_").at(-1))).toEqual([
+        "mean",
+        "p95",
+        "p99",
+      ]);
+      expect(panel.targets.every((target) => !target.instant)).toBe(true);
     }
+    document.panels[0].title = "Custom title";
+    document.panels[0].gridPos.h = 5;
     const model = new HostDashboard(
-      { revision: 0, dashboard: document },
+      { revision: 7, dashboard: document },
       { save: vi.fn(), load: vi.fn() },
     );
     expect(
-      model.serialize().panels.map(({ type, targets, gridPos }) => ({ type, targets, gridPos })),
-    ).toEqual(document.panels.map(({ type, targets, gridPos }) => ({ type, targets, gridPos })));
+      model
+        .serialize()
+        .panels.map(({ title, type, targets, gridPos }) => ({ title, type, targets, gridPos })),
+    ).toEqual(
+      document.panels.map(({ title, type, targets, gridPos }) => ({
+        title,
+        type,
+        targets,
+        gridPos,
+      })),
+    );
+    expect(
+      createDashboard("Dashboard")
+        .panels.flatMap((panel) => panel.targets)
+        .some((target) => target.groupBy === "node"),
+    ).toBe(false);
   });
 
   it("adds channel key panels only with channel read permission and leaves channel selection to the viewer", () => {
@@ -138,7 +205,9 @@ describe("native editor template adapter", () => {
       .flatMap((panel) => panel.targets)
       .map((target) => target.metric);
     for (const metric of channelKeyMetricNames) expect(metrics).not.toContain(metric);
-    const panels = createDashboard("Dashboard", true).panels.slice(10);
+    const panels = createDashboard("Dashboard", true).panels.filter((panel) =>
+      channelKeyMetricNames.some((metric) => metric === panel.targets[0].metric),
+    );
     expect(
       panels.map((panel) => ({
         type: panel.type,
@@ -146,16 +215,16 @@ describe("native editor template adapter", () => {
         grid: panel.gridPos,
       })),
     ).toEqual([
-      { type: "timeseries", metric: "channel_key_tokens", grid: { x: 0, y: 38, w: 12, h: 8 } },
+      { type: "timeseries", metric: "channel_key_tokens", grid: { x: 0, y: 92, w: 12, h: 8 } },
       {
         type: "timeseries",
         metric: "channel_key_official_cost",
-        grid: { x: 12, y: 38, w: 12, h: 8 },
+        grid: { x: 12, y: 92, w: 12, h: 8 },
       },
       {
         type: "timeseries",
         metric: "channel_account_balance_decrease",
-        grid: { x: 0, y: 46, w: 24, h: 8 },
+        grid: { x: 0, y: 100, w: 24, h: 8 },
       },
     ]);
     for (const panel of panels) {
