@@ -119,7 +119,7 @@ describe("native editor template adapter", () => {
       expect(panel.targets[0].filters).toBeUndefined();
     }
     for (const panel of document.panels.slice(6)) {
-      expect(panel.fieldConfig.defaults.unit).toBe("count:tokens/request");
+      expect(panel.fieldConfig.defaults.unit).toBe("short");
       expect(panel.options).not.toHaveProperty("reduceOptions");
       expect(panel.targets.every((target) => !target.groupBy && !target.filters)).toBe(true);
     }

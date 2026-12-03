@@ -154,6 +154,56 @@ describe("retained Grafana runRequest", () => {
     },
   );
 
+  it("formats per-request Token axes compactly while preserving the coverage unit", async () => {
+    const coverage = {
+      refId: "A",
+      metric: "input_tokens_mean" as const,
+      source: "request_observations" as const,
+      status: "partial" as const,
+      effective_interval_ms: 1000,
+      unit: "count:tokens/request",
+    };
+    const transport = vi.spyOn(SharedMetrics.prototype, "observe").mockReturnValue(
+      of({
+        streaming: false,
+        batch: {
+          from: 0,
+          to: 60_000,
+          coverage: [coverage],
+          series: [
+            {
+              refId: "A",
+              metric: "input_tokens_mean",
+              labels: {},
+              points: [
+                { ts: 1000, value: 125000 },
+                { ts: 2000, value: 0 },
+                { ts: 3000, value: null },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    try {
+      const result = await firstValueFrom(
+        new NewApiDataSource().query({
+          ...request(),
+          targets: [{ refId: "A", metric: "input_tokens_mean" }],
+        }),
+      );
+      const field = result.data[0].fields[1];
+      expect(field.config.unit).toBe("short");
+      const formatted = getValueFormat(field.config.unit!)(125000, 0);
+      expect(formatted.text).toBe("125");
+      expect(formatted.suffix?.trim().toUpperCase()).toBe("K");
+      expect(field.values).toEqual([125000, 0, null]);
+      expect(result.data[0].meta?.custom?.coverage).toEqual(coverage);
+    } finally {
+      transport.mockRestore();
+    }
+  });
+
   it("keeps native panel navigation inside the dashboard without changing the host browser route", () => {
     const url = window.location.href;
     const entries = window.history.length;

@@ -159,7 +159,7 @@ export class NewApiDataSource extends RuntimeDataSource {
                   type: FieldType.number,
                   labels: series.labels,
                   config: {
-                    unit: coverage?.unit,
+                    unit: coverage?.unit === "count:tokens/request" ? "short" : coverage?.unit,
                     displayNameFromDS: [i18n.t(metricLabels[series.metric]), ...displayLabels].join(
                       " · ",
                     ),
