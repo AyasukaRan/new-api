@@ -186,6 +186,145 @@ func TestSatelliteTraceWireDatabaseMatrix(t *testing.T) {
 			require.NoError(t, ImportSatelliteTraceEvents(t.Context(), "wire-node", batch))
 			require.NoError(t, ImportSatelliteTraceEvents(t.Context(), "wire-node", batch), "duplicate earlier receipts still supply later batch references")
 			t.Logf("wire evidence: inline_bytes=%d cold_wire_bytes=%d acknowledged_wire_bytes=%d cold_batch_events=%d", len(first.Payload), len(wire), len(cached), len(batch))
+			t.Run("batch_receipt_identity_and_rollback", func(t *testing.T) {
+				const source = "batch-identity"
+				events := make([]SatelliteLogEvent, 20)
+				records := make([]satelliteTraceRecord, len(events))
+				for i := range events {
+					events[i], records[i] = makeEvent(7600+i, 990)
+					if i > 0 {
+						records[i].Body = "body-" + strconv.Itoa(i)
+						records[i].BodySize = int64(len(records[i].Body))
+						var err error
+						events[i].Payload, err = common.Marshal(records[i])
+						require.NoError(t, err)
+					}
+				}
+				packed, err := encodeSatelliteTraceWire(events[0].Payload, records[0], nil)
+				require.NoError(t, err)
+				var envelope satelliteTraceWireEnvelope
+				require.NoError(t, common.Unmarshal(packed, &envelope))
+				require.NotEmpty(t, envelope.Chunks)
+				chunk := envelope.Chunks[0]
+				chunkPayload, err := common.Marshal(chunk)
+				require.NoError(t, err)
+				chunkEvent := SatelliteLogEvent{ID: 7800, Kind: "trace_chunk", SourceID: requestTraceDigest([]byte(chunk.Owner + "/" + strconv.FormatInt(chunk.Bucket, 10) + "/" + chunk.Digest)), Payload: chunkPayload}
+				// Old single-event imports and new batches must agree on identity.
+				for _, event := range events[:3] {
+					require.NoError(t, ImportSatelliteLogEvent(t.Context(), source, event))
+				}
+				require.NoError(t, db.Model(&SatelliteLogReceipt{}).Where("source_node = ?", source).Update("created_at", 123).Error)
+				var earlier []SatelliteLogReceipt
+				require.NoError(t, db.Where("source_node = ?", source).Order("source_id").Find(&earlier).Error)
+				require.Len(t, earlier, 3)
+				delivery := append([]SatelliteLogEvent{chunkEvent}, events...)
+				delivery[1].Payload = packed
+				delivery = append(delivery, events[4]) // One new event repeated inside the same transaction.
+				for range 2 {
+					require.NoError(t, ImportSatelliteTraceEvents(t.Context(), source, delivery))
+				}
+				var receipts []SatelliteLogReceipt
+				require.NoError(t, db.Where("source_node = ? AND kind = ?", source, "trace").Find(&receipts).Error)
+				require.Len(t, receipts, len(events))
+				for _, receipt := range receipts {
+					index, err := strconv.Atoi(receipt.SourceID)
+					require.NoError(t, err)
+					index -= 7600
+					require.GreaterOrEqual(t, index, 0)
+					require.Less(t, index, len(records))
+					var stored RequestTrace
+					require.NoError(t, db.First(&stored, receipt.TargetID).Error)
+					assert.NotEqual(t, records[index].Id, stored.Id)
+					assert.Equal(t, records[index].TraceId, stored.TraceId, "generated IDs must stay paired with their own receipts")
+					require.NoError(t, materializeRequestTraceBody(t.Context(), &stored))
+					assert.Equal(t, records[index].Body, stored.Body)
+					canonical, err := canonicalSatelliteTracePayload(events[index].Payload)
+					require.NoError(t, err)
+					assert.Equal(t, requestTraceDigest(canonical), receipt.PayloadHash)
+				}
+				for _, previous := range earlier {
+					var unchanged SatelliteLogReceipt
+					require.NoError(t, db.Where("source_node = ? AND kind = ? AND source_id = ?", source, previous.Kind, previous.SourceID).First(&unchanged).Error)
+					assert.Equal(t, previous, unchanged, "replays preserve ownership, target ID, payload hash and creation time")
+				}
+				t.Run("large_metadata", func(t *testing.T) {
+					// Each TEXT value fits MySQL 5.7, while the combined SQL needs
+					// byte-bounded batches independently of the row-count limit.
+					large := make([]SatelliteLogEvent, 10)
+					for i := range large {
+						record := records[1]
+						record.Id, record.TraceId = 8000+i, "large-metadata-"+strconv.Itoa(i)
+						record.Headers = `{"X-Description":"` + strings.Repeat("h", 60<<10) + `"}`
+						record.Url = "/" + strings.Repeat("p", 60<<10)
+						payload, err := common.Marshal(record)
+						require.NoError(t, err)
+						large[i] = SatelliteLogEvent{ID: int64(record.Id), Kind: "trace", SourceID: strconv.Itoa(record.Id), Payload: payload}
+					}
+					large = append(large, events[1])
+					require.NoError(t, ImportSatelliteTraceEvents(t.Context(), "large-metadata", large))
+					for _, event := range large {
+						var expected satelliteTraceRecord
+						require.NoError(t, common.Unmarshal(event.Payload, &expected))
+						var receipt SatelliteLogReceipt
+						require.NoError(t, db.Where("source_node = ? AND kind = ? AND source_id = ?", "large-metadata", "trace", event.SourceID).First(&receipt).Error)
+						var stored RequestTrace
+						require.NoError(t, db.First(&stored, receipt.TargetID).Error)
+						assert.Equal(t, expected.TraceId, stored.TraceId)
+						assert.Equal(t, expected.Headers, stored.Headers)
+						assert.Equal(t, expected.Url, stored.Url)
+					}
+				})
+				var traceCount, receiptCount int64
+				require.NoError(t, db.Model(&RequestTrace{}).Where("trace_id = ?", records[4].TraceId).Count(&traceCount).Error)
+				assert.EqualValues(t, 1, traceCount, "duplicate event IDs in a batch cannot duplicate rows")
+				require.NoError(t, db.Model(&SatelliteLogReceipt{}).Where("source_node = ?", source).Count(&receiptCount).Error)
+				assert.EqualValues(t, len(events)+1, receiptCount, "the mixed chunk retains its own receipt")
+
+				for _, failure := range []string{"invalid_final_event", "conflicting_replay", "receipt_write"} {
+					t.Run(failure, func(t *testing.T) {
+						event, record := makeEvent(7900, 991)
+						changedChunk := chunk
+						changedChunk.Owner = "u:991"
+						payload, err := common.Marshal(changedChunk)
+						require.NoError(t, err)
+						mixed := []SatelliteLogEvent{event, {ID: 7901, Kind: "trace_chunk", SourceID: requestTraceDigest([]byte(changedChunk.Owner + "/" + strconv.FormatInt(changedChunk.Bucket, 10) + "/" + changedChunk.Digest)), Payload: payload}}
+						switch failure {
+						case "invalid_final_event":
+							mixed = append(mixed, SatelliteLogEvent{ID: 7902, Kind: "trace", SourceID: "7902", Payload: []byte(`{}`)})
+						case "conflicting_replay":
+							conflicting := events[4]
+							conflicting.Payload, err = sjson.SetBytes(conflicting.Payload, "body", "changed after receipt")
+							require.NoError(t, err)
+							mixed = append(mixed, conflicting)
+						case "receipt_write":
+							traceWritten := false
+							require.NoError(t, db.Callback().Create().Before("gorm:create").Register("batch_receipt_write_failure", func(tx *gorm.DB) {
+								if tx.Statement.Schema == nil {
+									return
+								}
+								if tx.Statement.Schema.Table == db.NamingStrategy.TableName("request_traces") {
+									traceWritten = true
+								}
+								if traceWritten && tx.Statement.Schema.Table == db.NamingStrategy.TableName("satellite_log_receipts") {
+									tx.AddError(errors.New("receipt storage unavailable"))
+								}
+							}))
+							t.Cleanup(func() { require.NoError(t, db.Callback().Create().Remove("batch_receipt_write_failure")) })
+						}
+						require.Error(t, ImportSatelliteTraceEvents(t.Context(), source, mixed))
+						var count int64
+						require.NoError(t, db.Model(&RequestTrace{}).Where("trace_id = ?", record.TraceId).Count(&count).Error)
+						assert.Zero(t, count)
+						require.NoError(t, db.Model(&RequestTracePayloadChunk{}).Where("owner = ?", "u:991").Count(&count).Error)
+						assert.Zero(t, count, "late failure also rolls back prepared body chunks")
+						require.NoError(t, db.Model(&SatelliteLogReceipt{}).Where("source_node = ?", source).Count(&count).Error)
+						assert.Equal(t, receiptCount, count)
+						var retained []SatelliteLogReceipt
+						require.NoError(t, db.Where("source_node = ? AND kind = ?", source, "trace").Find(&retained).Error)
+						assert.ElementsMatch(t, receipts, retained, "failed overlaps never rewrite existing receipts")
+					})
+				}
+			})
 			for i, tc := range []struct {
 				name      string
 				wireFirst bool
