@@ -1,0 +1,263 @@
+import { get as lodashGet } from 'lodash';
+
+import {
+  type EventBus,
+  type InterpolateFunction,
+  isNestedPanelOptions,
+  type NestedValueAccess,
+  type PanelData,
+  type PanelPlugin,
+  type PanelOptionsSupplier,
+  type StandardEditorContext,
+  type VariableSuggestionsScope,
+  type FieldConfigSource,
+  type FieldConfigPropertyItem,
+  PanelOptionsEditorBuilder,
+} from '@grafana/data';
+import { t } from '@grafana/i18n';
+import { type VizPanel } from '@grafana/scenes';
+import { getDataLinksVariableSuggestions } from 'app/features/panel/panellinks/link_srv';
+
+import { OptionsPaneCategoryDescriptor } from './OptionsPaneCategoryDescriptor';
+import { OptionsPaneItemDescriptor } from './OptionsPaneItemDescriptor';
+import { getOptionOverrides } from './state/getOptionOverrides';
+import { setOptionImmutably, updateDefaultFieldConfigValue } from './utils';
+
+type categoryGetter = (categoryNames?: string[]) => OptionsPaneCategoryDescriptor;
+
+interface GetStandardEditorContextProps {
+  data: PanelData | undefined;
+  replaceVariables: InterpolateFunction;
+  options: Record<string, unknown>;
+  fieldConfig: FieldConfigSource;
+  eventBus: EventBus;
+  instanceState: unknown;
+}
+
+export function getStandardEditorContext({
+  data,
+  replaceVariables,
+  options,
+  fieldConfig,
+  eventBus,
+  instanceState,
+}: GetStandardEditorContextProps): StandardEditorContext<unknown, unknown> {
+  const dataSeries = data?.series ?? [];
+
+  const context: StandardEditorContext<unknown, unknown> = {
+    data: dataSeries,
+    replaceVariables,
+    options,
+    fieldConfig,
+    eventBus,
+    getSuggestions: (scope?: VariableSuggestionsScope) => getDataLinksVariableSuggestions(dataSeries, scope),
+    instanceState,
+    annotations: data?.annotations,
+  };
+
+  return context;
+}
+
+/**
+ * Whether a field config property should appear in the defaults pane.
+ *
+ * `data` is a separate argument for backward compatability, but is also contained in the context
+ *
+ * Overrides are not filtered here: `hideFromOverrides` is the knob for that side, so hiding a
+ * property from the defaults pane never hides an override rule that already configures it.
+ *
+ * @internal
+ */
+export function isFieldConfigOptionVisible(
+  fieldOption: FieldConfigPropertyItem,
+  data: PanelData | undefined,
+  context: StandardEditorContext<unknown, unknown>
+): boolean {
+  if (fieldOption.hideFromDefaults) {
+    return false;
+  }
+
+  if (!fieldOption.showIf) {
+    return true;
+  }
+
+  // A context built outside the options pane carries no field config
+  const defaults = context.fieldConfig?.defaults ?? {};
+  const currentValue = fieldOption.isCustom ? defaults.custom : defaults;
+
+  // showIf is typed `boolean | undefined` and an undefined return has always hidden the option.
+  return Boolean(fieldOption.showIf(currentValue, data?.series, data?.annotations, context));
+}
+
+export interface OptionPaneRenderProps2 {
+  panel: VizPanel;
+  eventBus: EventBus;
+  plugin: PanelPlugin;
+  data?: PanelData;
+  instanceState: unknown;
+  currentOptions: Record<string, unknown>;
+  currentFieldConfig: FieldConfigSource;
+  reportInteractionUI: 'panel-edit' | 'view-panel';
+}
+
+export function getVisualizationOptions2(props: OptionPaneRenderProps2): OptionsPaneCategoryDescriptor[] {
+  const { plugin, panel, data, eventBus, instanceState, currentOptions, currentFieldConfig } = props;
+
+  const categoryIndex: Record<string, OptionsPaneCategoryDescriptor> = {};
+  const getOptionsPaneCategory = (categoryNames?: string[]): OptionsPaneCategoryDescriptor => {
+    const categoryName = categoryNames?.[0] ?? plugin.meta.name;
+    const category = categoryIndex[categoryName];
+
+    if (category) {
+      return category;
+    }
+
+    return (categoryIndex[categoryName] = new OptionsPaneCategoryDescriptor({
+      title: categoryName,
+      id: categoryName,
+      sandboxId: plugin.meta.id,
+    }));
+  };
+
+  const access: NestedValueAccess = {
+    getValue: (path) => lodashGet(currentOptions, path),
+    onChange: (path, value) => {
+      const newOptions = setOptionImmutably(currentOptions, path, value);
+      // Merged rather than replaced, so an editor that drops a key from an object value keeps the old
+      // key — clearing requires setting it to undefined. Documented on StandardEditorProps.onChange.
+      // Switching to replace here would break editors that emit partial values for their own path.
+      panel.onOptionsChange(newOptions);
+    },
+  };
+
+  const context = getStandardEditorContext({
+    data,
+    replaceVariables: panel.interpolate,
+    options: currentOptions,
+    fieldConfig: currentFieldConfig,
+    eventBus: eventBus,
+    instanceState,
+  });
+
+  // Load the options into categories
+  fillOptionsPaneItems('', plugin.getPanelOptionsSupplier(), access, getOptionsPaneCategory, context);
+
+  // Field options
+  for (const fieldOption of plugin.fieldConfigRegistry.list()) {
+    if (!isFieldConfigOptionVisible(fieldOption, data, context)) {
+      continue;
+    }
+
+    const category = getOptionsPaneCategory(fieldOption.category);
+    const Editor = fieldOption.editor;
+    const defaults = currentFieldConfig.defaults;
+
+    const value = fieldOption.isCustom
+      ? defaults.custom
+        ? lodashGet(defaults.custom, fieldOption.path)
+        : undefined
+      : lodashGet(defaults, fieldOption.path);
+
+    if (fieldOption.getItemsCount) {
+      category.props.itemsCount = fieldOption.getItemsCount(value);
+    }
+
+    const htmlId = `${fieldOption.isCustom ? 'custom.' : ''}${fieldOption.path}`;
+
+    category.addItem(
+      new OptionsPaneItemDescriptor({
+        title: fieldOption.name,
+        id: htmlId,
+        useFieldset: fieldOption.useFieldset,
+        description: fieldOption.description,
+        overrides: getOptionOverrides(fieldOption, currentFieldConfig, data?.series),
+        render: function renderEditor() {
+          const onChange = (v: unknown) => {
+            panel.onFieldConfigChange(
+              updateDefaultFieldConfigValue(currentFieldConfig, fieldOption.path, v, fieldOption.isCustom),
+              true
+            );
+
+          };
+
+          return <Editor value={value} onChange={onChange} item={fieldOption} context={context} id={htmlId} />;
+        },
+      })
+    );
+  }
+
+  return Object.values(categoryIndex);
+}
+
+/**
+ * This will iterate all options panes and add register them with the configured categories
+ *
+ * @internal
+ */
+export function fillOptionsPaneItems(
+  idPrefix: string,
+  supplier: PanelOptionsSupplier<any>,
+  access: NestedValueAccess,
+  getOptionsPaneCategory: categoryGetter,
+  context: StandardEditorContext<unknown, unknown>,
+  parentCategory?: OptionsPaneCategoryDescriptor
+) {
+  const builder = new PanelOptionsEditorBuilder();
+  supplier(builder, context);
+
+  for (const pluginOption of builder.getItems()) {
+    if (pluginOption.showIf && !pluginOption.showIf(context.options, context.data, context.annotations, context)) {
+      continue;
+    }
+
+    const htmlId = `${idPrefix ? `${idPrefix}-` : ''}${pluginOption.id}`;
+
+    let category = parentCategory;
+    if (!category) {
+      category = getOptionsPaneCategory(pluginOption.category);
+    } else if (pluginOption.category?.[0]?.length) {
+      category = category.getCategory(pluginOption.category[0]);
+    }
+
+    // Nested options get passed up one level
+    if (isNestedPanelOptions(pluginOption)) {
+      const subAccess = pluginOption.getNestedValueAccess(access);
+      const subContext = subAccess.getContext
+        ? subAccess.getContext(context)
+        : { ...context, options: access.getValue(pluginOption.path) };
+
+      fillOptionsPaneItems(
+        htmlId,
+        pluginOption.getBuilder(),
+        subAccess,
+        getOptionsPaneCategory,
+        subContext,
+        category // parent category
+      );
+      continue;
+    }
+
+    const Editor = pluginOption.editor;
+    category.addItem(
+      new OptionsPaneItemDescriptor({
+        title: pluginOption.name,
+        id: htmlId,
+        description: pluginOption.description,
+        useFieldset: pluginOption.useFieldset,
+        render: function renderEditor() {
+          return (
+            <Editor
+              value={access.getValue(pluginOption.path)}
+              onChange={(value) => {
+                access.onChange(pluginOption.path, value);
+              }}
+              item={pluginOption}
+              context={context}
+              id={htmlId}
+            />
+          );
+        },
+      })
+    );
+  }
+}

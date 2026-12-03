@@ -1,0 +1,59 @@
+@import "react-grid-layout/css/styles.css";
+@import "react-resizable/css/styles.css";
+@import "uplot/dist/uPlot.min.css";
+
+.native-dashboard {
+  padding: 16px;
+  min-width: 0;
+}
+.native-dashboard-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.native-dashboard-toolbar h1 {
+  margin-right: auto;
+  font-size: 18px;
+  font-weight: 600;
+}
+.native-dashboard-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.native-dashboard-editor {
+  height: calc(100dvh - 100px);
+  min-height: 560px;
+}
+.native-query-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  align-items: flex-start;
+}
+.native-query-row {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.native-query-row > strong {
+  align-self: center;
+}
+.native-query-row label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+@media (max-width: 768px) {
+  .native-dashboard {
+    padding: 8px;
+  }
+  .native-dashboard-editor {
+    min-height: 700px;
+  }
+}

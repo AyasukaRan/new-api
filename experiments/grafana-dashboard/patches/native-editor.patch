@@ -1,0 +1,3816 @@
+diff --git a/public/app/core/hooks/useQueryParams.ts b/public/app/core/hooks/useQueryParams.ts
+--- a/public/app/core/hooks/useQueryParams.ts
++++ b/public/app/core/hooks/useQueryParams.ts
+@@ -2,7 +2,8 @@ import { useCallback, useMemo } from 'react';
+ import { useLocation } from 'react-router-dom-v5-compat';
+ 
+ import { type UrlQueryMap } from '@grafana/data';
+-import { locationSearchToObject, locationService } from '@grafana/runtime';
++import { locationSearchToObject } from '@grafana/runtime';
++import { locationService } from '../../../../packages/grafana-runtime/src/services/LocationService';
+ 
+ export function useQueryParams(): [UrlQueryMap, (values: UrlQueryMap, replace?: boolean) => void] {
+   const { search } = useLocation();
+diff --git a/packages/grafana-data/src/field/fieldOverrides.ts b/packages/grafana-data/src/field/fieldOverrides.ts
+index a68e9a3..52e568a 100644
+--- a/packages/grafana-data/src/field/fieldOverrides.ts
++++ b/packages/grafana-data/src/field/fieldOverrides.ts
+@@ -1,52 +1,4 @@
+-import { isNumber, set, unset, get, cloneDeep, defaultsDeep } from 'lodash';
+-import { createContext, useContext, useMemo, useRef } from 'react';
+-import { usePrevious } from 'react-use';
+-
+-import { ThresholdsMode, VariableFormatID, type MatcherScope } from '@grafana/schema';
+-
+-import { NullValueMode } from '../../src/types/data';
+-import { compareArrayValues, compareDataFrameStructures } from '../dataframe/frameComparisons';
+-import { guessFieldTypeForField } from '../dataframe/guessFieldType';
+-import { createDataFrame } from '../dataframe/processDataFrame';
+-import { type PanelPlugin } from '../panel/PanelPlugin';
+-import { asHexString } from '../themes/colorManipulator';
+-import { type GrafanaTheme2 } from '../themes/types';
+-import { fieldMatchers } from '../transformations/matchers';
+-import { type ScopedVars, type DataContextScopedVar } from '../types/ScopedVars';
+-import {
+-  type DataFrame,
+-  type NumericRange,
+-  FieldType,
+-  type Field,
+-  type ValueLinkConfig,
+-  type FieldConfig,
+-} from '../types/dataFrame';
+-import { type LinkModel, type DataLink } from '../types/dataLink';
+-import { type DisplayProcessor, type DisplayValue, type DecimalCount } from '../types/displayValue';
+-import { FieldColorModeId } from '../types/fieldColor';
+-import {
+-  type DynamicConfigValue,
+-  type ApplyFieldOverrideOptions,
+-  type FieldOverrideContext,
+-  type DataLinkPostProcessor,
+-  type FieldConfigSource,
+-} from '../types/fieldOverrides';
+-import { type InterpolateFunction, type PanelData } from '../types/panel';
+-import { type TimeZone } from '../types/time';
+-import { type FieldMatcher } from '../types/transformations';
+-import { anyToNumber } from '../utils/anyToNumber';
+-import { mapInternalLinkToExplore } from '../utils/dataLinks';
+-import { locationUtil } from '../utils/location';
+-
+-import { type FieldConfigOptionsRegistry } from './FieldConfigOptionsRegistry';
+-import { getDisplayProcessor, getRawDisplayProcessor } from './displayProcessor';
+-import { getMinMaxAndDelta } from './scale';
+-import { standardFieldConfigEditorRegistry } from './standardFieldConfigEditorRegistry';
+-
+-interface OverrideProps {
+-  match: FieldMatcher;
+-  properties: DynamicConfigValue[];
+-}
++import { anyToNumber, type DataFrame, type NumericRange, FieldType, NullValueMode } from '@grafana/data';
+ 
+ export function findNumericFieldMinMax(data: DataFrame[]): NumericRange {
+   let min: number | null = Infinity;
+@@ -98,424 +50,6 @@ export function findNumericFieldMinMax(data: DataFrame[]): NumericRange {
+   return { min, max, delta: (max ?? 0) - (min ?? 0) };
+ }
+ 
+-/**
+- * Return a copy of the DataFrame with all rules applied
+- */
+-export function applyFieldOverrides(
+-  options: ApplyFieldOverrideOptions,
+-  data: DataFrame[] | undefined = options.data,
+-  scope: MatcherScope = 'series'
+-): DataFrame[] {
+-  if (!data) {
+-    return [];
+-  }
+-
+-  const source = options.fieldConfig;
+-  if (!source) {
+-    return data;
+-  }
+-
+-  const fieldConfigRegistry = options.fieldConfigRegistry ?? standardFieldConfigEditorRegistry;
+-
+-  let seriesIndex = 0;
+-  let globalRange: NumericRange | undefined = undefined;
+-
+-  // Prepare the Matchers
+-  const override: OverrideProps[] = [];
+-  if (source.overrides) {
+-    for (const rule of source.overrides) {
+-      if ((rule.matcher.scope ?? 'series') !== scope) {
+-        continue;
+-      }
+-      const info = fieldMatchers.getIfExists(rule.matcher.id);
+-
+-      if (!info) {
+-        console.warn(`Unknown field matcher id: "${rule.matcher.id}", skipping override rule`);
+-        continue;
+-      }
+-
+-      override.push({
+-        match: info.get(rule.matcher.options),
+-        properties: rule.properties,
+-      });
+-    }
+-  }
+-
+-  const result: DataFrame[] = Array(data.length);
+-  for (let index = 0; index < data.length; index++) {
+-    const originalFrame = data[index];
+-    // Need to define this new frame here as it's passed to the getLinkSupplier function inside the fields loop
+-    const newFrame = (result[index] = { ...originalFrame });
+-
+-    // start by making a copy. looping twice is currently unavoidable, as methods downstream (like the displayName
+-    // uniqueness check) depend on clone already being present in the fields array.
+-    const newFields = Array(newFrame.fields.length);
+-    for (let i = 0; i < newFrame.fields.length; i++) {
+-      const originalField = newFrame.fields[i];
+-      newFields[i] = {
+-        ...originalField,
+-        config: cloneDeep(originalField.config),
+-        state: {
+-          ...originalField.state,
+-        },
+-      };
+-    }
+-    newFrame.fields = newFields;
+-
+-    // now that the frame has the new fields, we can mutate the fields in place.
+-    for (const field of newFrame.fields) {
+-      const config = field.config;
+-
+-      field.state!.scopedVars = {
+-        __dataContext: {
+-          value: {
+-            data,
+-            frame: newFrame,
+-            frameIndex: index,
+-            field,
+-          },
+-        },
+-      };
+-
+-      const context = {
+-        field,
+-        data,
+-        dataFrameIndex: index,
+-        replaceVariables: options.replaceVariables,
+-        fieldConfigRegistry: fieldConfigRegistry,
+-      };
+-
+-      // Anything in the field config that's not set by the datasource
+-      // will be filled in by panel's field configuration
+-      setFieldConfigDefaults(config, source.defaults, context);
+-
+-      // Find any matching rules and then override
+-      for (const rule of override) {
+-        if (rule.match(field, newFrame, data)) {
+-          for (const prop of rule.properties) {
+-            // config.scopedVars is set already here
+-            setDynamicConfigValue(config, prop, context);
+-          }
+-        }
+-      }
+-
+-      // Try harder to set a real value that is not 'other'
+-      let type = field.type;
+-      if (!type || type === FieldType.other) {
+-        const t = guessFieldTypeForField(field);
+-        if (t) {
+-          type = t;
+-        }
+-      }
+-
+-      // Set the Min/Max value automatically
+-      const { range, newGlobalRange } = calculateRange(config, field, globalRange, data);
+-      globalRange = newGlobalRange;
+-
+-      // Clear any cached displayName as it can change during field overrides process
+-      field.state!.displayName = null;
+-      field.state!.seriesIndex = seriesIndex;
+-      field.state!.range = range;
+-      field.type = type;
+-
+-      // Some color modes needs series index to assign field color so we count
+-      // up series index here but ignore time fields
+-      if (field.type !== FieldType.time) {
+-        seriesIndex++;
+-      }
+-
+-      // and set the display processor using it
+-      field.display = getDisplayProcessor({
+-        field: field,
+-        theme: options.theme,
+-        timeZone: options.timeZone,
+-      });
+-
+-      // Wrap the display with a cache to avoid double calls
+-      if (field.config.unit !== 'dateTimeFromNow') {
+-        field.display = cachingDisplayProcessor(field.display, 2500);
+-      }
+-
+-      // Attach data links supplier
+-      field.getLinks = getLinksSupplier(
+-        newFrame,
+-        field,
+-        field.state!.scopedVars,
+-        context.replaceVariables,
+-        options.timeZone,
+-        options.dataLinkPostProcessor
+-      );
+-
+-      if (field.type === FieldType.nestedFrames) {
+-        const newValues: DataFrame[][] = Array(field.values.length);
+-        for (let idx = 0; idx < field.values.length; idx++) {
+-          const nestedFrames: DataFrame[] = field.values[idx];
+-          for (let nfIndex = 0; nfIndex < nestedFrames.length; nfIndex++) {
+-            const nestedFrame = nestedFrames[nfIndex];
+-            for (const valueField of nestedFrame.fields) {
+-              // Get display processor for nested fields
+-              valueField.display = getDisplayProcessor({
+-                field: valueField,
+-                theme: options.theme,
+-                timeZone: options.timeZone,
+-              });
+-
+-              valueField.state = {
+-                scopedVars: {
+-                  __dataContext: {
+-                    value: {
+-                      data: nestedFrames,
+-                      frame: nestedFrame,
+-                      frameIndex: nfIndex,
+-                      field: valueField,
+-                    },
+-                  },
+-                },
+-              };
+-
+-              valueField.getLinks = getLinksSupplier(
+-                nestedFrame,
+-                valueField,
+-                valueField.state?.scopedVars ?? {},
+-                context.replaceVariables,
+-                options.timeZone,
+-                options.dataLinkPostProcessor
+-              );
+-            }
+-          }
+-          newValues[idx] = applyFieldOverrides(options, nestedFrames, 'nested');
+-        }
+-        field.values = newValues;
+-      } else if (field.type === FieldType.frame) {
+-        const newValues: DataFrame[] = Array(field.values.length);
+-        for (let idx = 0; idx < field.values.length; idx++) {
+-          const nestedFrame: DataFrame = field.values[idx] ?? createDataFrame({ fields: [] });
+-          // Nested frames share field objects with the source query, so merging in place
+-          // would write this panel's config onto data other panels read.
+-          const newFields = Array(nestedFrame.fields.length);
+-          for (let fieldIndex = 0; fieldIndex < nestedFrame.fields.length; fieldIndex++) {
+-            const valueField = nestedFrame.fields[fieldIndex];
+-            newFields[fieldIndex] = {
+-              ...valueField,
+-              config: defaultsDeep(cloneDeep(valueField.config) || {}, config),
+-            };
+-          }
+-          newValues[idx] = { ...nestedFrame, fields: newFields };
+-        }
+-        // @todo should this be scoped?
+-        field.values = applyFieldOverrides(options, newValues);
+-      }
+-    }
+-  }
+-
+-  return result;
+-}
+-
+-function calculateRange(
+-  config: FieldConfig,
+-  field: Field,
+-  globalRange: NumericRange | undefined,
+-  data: DataFrame[]
+-): { range?: NumericRange; newGlobalRange?: NumericRange } {
+-  // If range is defined with min/max, use it
+-  if (isNumber(config.min) && isNumber(config.max)) {
+-    const range = { min: config.min, max: config.max, delta: config.max - config.min };
+-    return { range, newGlobalRange: globalRange ?? range };
+-  }
+-
+-  // Only calculate ranges when the field is a number and one of min/max is set to auto.
+-  if (field.type !== FieldType.number || (isNumber(config.min) && isNumber(config.max))) {
+-    return { newGlobalRange: globalRange };
+-  }
+-
+-  // Calculate the min/max from the field.
+-  if (config.fieldMinMax) {
+-    const localRange = getMinMaxAndDelta(field);
+-    const min = config.min ?? localRange.min;
+-    const max = config.max ?? localRange.max;
+-    return { range: { min, max, delta: max! - min! }, newGlobalRange: globalRange };
+-  }
+-
+-  // We use the global range if supplied, otherwise we calculate it.
+-  const newGlobalRange = globalRange ?? findNumericFieldMinMax(data);
+-  const min = config.min ?? newGlobalRange!.min;
+-  const max = config.max ?? newGlobalRange!.max;
+-  return { range: { min, max, delta: max! - min! }, newGlobalRange };
+-}
+-
+-// decimals -> cache mapping, -1 is unspecified decimals. pre-init caches for up to 15 decimals
+-type DecimalsCache = Map<unknown, DisplayValue>;
+-
+-// this is a significant optimization for streaming, where we currently re-process all values in the buffer on ech update
+-// via field.display(value). this can potentially be removed once we...
+-// 1. process data packets incrementally and/if cache the results in the streaming datafame (maybe by buffer index)
+-// 2. have the ability to selectively get display color or text (but not always both, which are each quite expensive)
+-// 3. sufficently optimize text formatting and threshold color determinitation
+-function cachingDisplayProcessor(disp: DisplayProcessor, maxCacheSize = 2500): DisplayProcessor {
+-  let caches: Map<number, DecimalsCache>;
+-  return (value: unknown, decimals?: DecimalCount) => {
+-    // pre-allocating these maps is quite expensive, so we do it just-in-time.
+-    // -1, 0, 1..15 = 17 entries
+-    caches ??= new Map(Array.from({ length: 17 }, (_, i) => [i - 1, new Map()]));
+-
+-    let cache = caches.get(decimals ?? -1)!;
+-
+-    let v = cache.get(value);
+-
+-    if (!v) {
+-      // Don't grow too big
+-      if (cache.size === maxCacheSize) {
+-        cache.clear();
+-      }
+-
+-      v = disp(value, decimals);
+-
+-      // convert to hex6 or hex8 so downstream we can cheaply test for alpha (and set new alpha)
+-      // via a simple length check (in colorManipulator) rather using slow parsing via tinycolor
+-      if (v.color) {
+-        v.color = asHexString(v.color);
+-      }
+-
+-      cache.set(value, v);
+-    }
+-
+-    return v;
+-  };
+-}
+-
+-export interface FieldOverrideEnv extends FieldOverrideContext {
+-  fieldConfigRegistry: FieldConfigOptionsRegistry;
+-}
+-
+-export function setDynamicConfigValue(config: FieldConfig, value: DynamicConfigValue, context: FieldOverrideEnv) {
+-  const reg = context.fieldConfigRegistry;
+-  const item = reg.getIfExists(value.id);
+-
+-  if (!item) {
+-    return;
+-  }
+-
+-  let val = item.process(value.value, context, item.settings);
+-
+-  const remove = val === undefined || val === null;
+-
+-  if (remove) {
+-    if (item.isCustom && config.custom) {
+-      unset(config.custom, item.path);
+-    } else {
+-      unset(config, item.path);
+-    }
+-  } else {
+-    // Merge arrays (e.g. mappings) when multiple overrides target the same field
+-    // Override values come first so they take precedence (first match wins in getValueMappingResult)
+-    if (Array.isArray(val)) {
+-      const existingValue = item.isCustom ? get(config.custom, item.path) : get(config, item.path);
+-
+-      if (Array.isArray(existingValue)) {
+-        val = [...val, ...existingValue];
+-      }
+-    }
+-
+-    if (item.isCustom) {
+-      if (!config.custom) {
+-        config.custom = {};
+-      }
+-      set(config.custom, item.path, val);
+-    } else {
+-      set(config, item.path, val);
+-    }
+-  }
+-}
+-
+-// config -> from DS
+-// defaults -> from Panel config
+-export function setFieldConfigDefaults(config: FieldConfig, defaults: FieldConfig, context: FieldOverrideEnv) {
+-  // For cases where we have links on the datasource config and the panel config, we need to merge them
+-  if (config.links && defaults.links) {
+-    // Combine the data source links and the panel default config links. mutate rather than allocate new for perf reasons.
+-    config.links.push(...defaults.links);
+-  }
+-
+-  const configBaseStep = config.thresholds?.steps[0];
+-  if (configBaseStep?.value === null) {
+-    configBaseStep.value = -Infinity;
+-  }
+-
+-  // if we have a base threshold set by default but not on the config, we need to merge it in
+-  const defaultBaseStep =
+-    defaults?.thresholds?.mode === ThresholdsMode.Absolute &&
+-    defaults.thresholds?.steps.find((step) => step.value === -Infinity);
+-  if (
+-    config.thresholds?.mode === ThresholdsMode.Absolute &&
+-    !config.thresholds.steps.some((step) => step.value === -Infinity) &&
+-    defaultBaseStep
+-  ) {
+-    config.thresholds.steps.unshift(defaultBaseStep);
+-  }
+-
+-  for (const fieldConfigProperty of context.fieldConfigRegistry.list()) {
+-    let destination = config;
+-    let source = defaults;
+-    if (fieldConfigProperty.isCustom) {
+-      config.custom ??= {};
+-      destination = config.custom;
+-      source = defaults.custom;
+-    }
+-
+-    const currentConfig = get(destination, fieldConfigProperty.path);
+-    if (currentConfig == null) {
+-      const item = context.fieldConfigRegistry.getIfExists(fieldConfigProperty.id);
+-      if (!item) {
+-        return;
+-      }
+-
+-      if (item.shouldApply(context.field!)) {
+-        const val = item.process(get(source, item.path), context, item.settings);
+-        if (val != null) {
+-          set(destination, item.path, val);
+-        }
+-      }
+-    }
+-  }
+-
+-  validateFieldConfig(config);
+-}
+-
+-/**
+- * This checks that all options on FieldConfig make sense.  It mutates any value that needs
+- * fixed.  In particular this makes sure that the first threshold value is -Infinity (not valid in JSON)
+- */
+-export function validateFieldConfig(config: FieldConfig) {
+-  const { thresholds } = config;
+-
+-  if (!config.color) {
+-    if (thresholds) {
+-      config.color = {
+-        mode: FieldColorModeId.Thresholds,
+-      };
+-    }
+-    // No Color settings
+-  } else if (!config.color.mode) {
+-    // Without a mode, skip color altogether
+-    delete config.color;
+-  }
+-
+-  // min/max can be strings (for example from a data source or from saved panel JSON), and "50" > "100" as strings
+-  if (config.min != null) {
+-    config.min = anyToNumberOrUndefined(config.min);
+-  }
+-  if (config.max != null) {
+-    config.max = anyToNumberOrUndefined(config.max);
+-  }
+-
+-  // Verify that max > min (swap if necessary)
+-  if (config.min != null && config.max != null && config.min > config.max) {
+-    const tmp = config.max;
+-    config.max = config.min;
+-    config.min = tmp;
+-  }
+-}
+-
+ /**
+  * Will return any value as a number, or undefined when it is not a number
+  */
+@@ -528,231 +62,3 @@ function anyToNumberOrUndefined(value: unknown): number | undefined {
+   const num = anyToNumber(value);
+   return isNaN(num) ? undefined : num;
+ }
+-
+-const defaultInternalLinkPostProcessor: DataLinkPostProcessor = (options) => {
+-  // For internal links at the moment only destination is Explore.
+-  const { link, linkModel, dataLinkScopedVars, field, replaceVariables } = options;
+-
+-  if (link.internal) {
+-    return mapInternalLinkToExplore({
+-      link,
+-      internalLink: link.internal,
+-      scopedVars: dataLinkScopedVars,
+-      field,
+-      range: link.internal.range,
+-      replaceVariables,
+-    });
+-  } else {
+-    return linkModel;
+-  }
+-};
+-
+-export const getLinksSupplier =
+-  (
+-    frame: DataFrame,
+-    field: Field,
+-    fieldScopedVars: ScopedVars,
+-    replaceVariables: InterpolateFunction,
+-    timeZone?: TimeZone,
+-    dataLinkPostProcessor?: DataLinkPostProcessor
+-  ) =>
+-  (config: ValueLinkConfig): Array<LinkModel<Field>> => {
+-    if (!field.config.links || field.config.links.length === 0) {
+-      return [];
+-    }
+-
+-    const linkModels = field.config.links.map((link: DataLink) => {
+-      const dataContext: DataContextScopedVar = getFieldDataContextClone(frame, field, fieldScopedVars);
+-      const dataLinkScopedVars = {
+-        ...fieldScopedVars,
+-        __dataContext: dataContext,
+-      };
+-
+-      const boundReplaceVariables: InterpolateFunction = (value, scopedVars, format) =>
+-        replaceVariables(value, { ...dataLinkScopedVars, ...scopedVars }, format);
+-
+-      // We are not displaying reduction result
+-      if (config.valueRowIndex !== undefined && !isNaN(config.valueRowIndex)) {
+-        dataContext.value.rowIndex = config.valueRowIndex;
+-      } else {
+-        dataContext.value.calculatedValue = config.calculatedValue;
+-      }
+-
+-      let linkModel: LinkModel<Field>;
+-
+-      let href =
+-        link.onClick || !link.onBuildUrl
+-          ? link.url
+-          : link.onBuildUrl({
+-              origin: field,
+-              replaceVariables: boundReplaceVariables,
+-            });
+-
+-      if (href) {
+-        href = locationUtil.assureBaseUrl(href.replace(/\n/g, ''));
+-        href = replaceVariables(href, dataLinkScopedVars, VariableFormatID.UriEncode);
+-
+-        if (href?.length > 0) {
+-          href = locationUtil.processUrl(href);
+-        }
+-      }
+-
+-      if (link.onClick) {
+-        linkModel = {
+-          href,
+-          title: replaceVariables(link.title || '', dataLinkScopedVars),
+-          target: link.targetBlank ? '_blank' : undefined,
+-          onClick: (evt: MouseEvent, origin: Field) => {
+-            link.onClick!({
+-              origin: origin ?? field,
+-              e: evt,
+-              replaceVariables: boundReplaceVariables,
+-            });
+-          },
+-          origin: field,
+-          oneClick: link.oneClick ?? false,
+-        };
+-      } else {
+-        linkModel = {
+-          href,
+-          title: replaceVariables(link.title || '', dataLinkScopedVars),
+-          target: link.targetBlank ? '_blank' : undefined,
+-          origin: field,
+-          oneClick: link.oneClick ?? false,
+-        };
+-      }
+-
+-      return (dataLinkPostProcessor || defaultInternalLinkPostProcessor)({
+-        frame,
+-        field,
+-        dataLinkScopedVars,
+-        replaceVariables,
+-        config,
+-        link,
+-        linkModel,
+-      });
+-    });
+-
+-    return linkModels.filter((link): link is LinkModel => !!link);
+-  };
+-
+-/**
+- * Return a copy of the DataFrame with raw data
+- */
+-export function applyRawFieldOverrides(data: DataFrame[]): DataFrame[] {
+-  if (!data || data.length === 0) {
+-    return [];
+-  }
+-
+-  const newData = [...data];
+-  const processor = getRawDisplayProcessor();
+-
+-  for (let frameIndex = 0; frameIndex < newData.length; frameIndex++) {
+-    const newFrame = { ...newData[frameIndex] };
+-    const newFields = [...newFrame.fields];
+-
+-    for (let fieldIndex = 0; fieldIndex < newFields.length; fieldIndex++) {
+-      newFields[fieldIndex] = {
+-        ...newFields[fieldIndex],
+-        display: processor,
+-      };
+-    }
+-
+-    newData[frameIndex] = {
+-      ...newFrame,
+-      fields: newFields,
+-    };
+-  }
+-
+-  return newData;
+-}
+-
+-/**
+- * @internal
+- */
+-export function useFieldOverrides(
+-  plugin: PanelPlugin | undefined,
+-  fieldConfig: FieldConfigSource | undefined,
+-  data: PanelData | undefined,
+-  timeZone: string,
+-  theme: GrafanaTheme2,
+-  replace: InterpolateFunction
+-): PanelData | undefined {
+-  const fieldConfigRegistry = plugin?.fieldConfigRegistry;
+-  const structureRev = useRef(0);
+-  const prevSeries = usePrevious(data?.series);
+-
+-  const { dataLinkPostProcessor } = useDataLinksContext();
+-
+-  return useMemo(() => {
+-    if (!fieldConfigRegistry || !fieldConfig || !data) {
+-      return;
+-    }
+-
+-    const series = data?.series;
+-
+-    if (
+-      data.structureRev == null &&
+-      series &&
+-      prevSeries &&
+-      !compareArrayValues(series, prevSeries, compareDataFrameStructures)
+-    ) {
+-      structureRev.current++;
+-    }
+-
+-    const panelData: PanelData = {
+-      structureRev: structureRev.current,
+-      ...data,
+-      series: applyFieldOverrides({
+-        data: series,
+-        fieldConfig,
+-        fieldConfigRegistry,
+-        replaceVariables: replace,
+-        theme,
+-        timeZone,
+-        dataLinkPostProcessor,
+-      }),
+-    };
+-    if (data.annotations && data.annotations.length > 0) {
+-      panelData.annotations = applyFieldOverrides({
+-        data: data.annotations,
+-        fieldConfig: {
+-          defaults: {},
+-          overrides: [],
+-        },
+-        replaceVariables: replace,
+-        theme,
+-        timeZone,
+-        dataLinkPostProcessor,
+-      });
+-    }
+-    return panelData;
+-  }, [fieldConfigRegistry, fieldConfig, data, prevSeries, timeZone, theme, replace, dataLinkPostProcessor]);
+-}
+-
+-/**
+- * Clones the existing dataContext or creates a new one
+- */
+-export function getFieldDataContextClone(frame: DataFrame, field: Field, fieldScopedVars: ScopedVars) {
+-  if (fieldScopedVars?.__dataContext) {
+-    return {
+-      value: {
+-        ...fieldScopedVars.__dataContext.value,
+-      },
+-    };
+-  }
+-
+-  return { value: { frame, field, data: [frame] } };
+-}
+-
+-/**
+- * @internal
+- */
+-export const DataLinksContext = createContext<{
+-  dataLinkPostProcessor: DataLinkPostProcessor;
+-}>({ dataLinkPostProcessor: defaultInternalLinkPostProcessor });
+-
+-/**
+- * @internal
+- */
+-export const useDataLinksContext = () => useContext(DataLinksContext);
+diff --git a/packages/grafana-data/src/transformations/transformers/convertFieldType.ts b/packages/grafana-data/src/transformations/transformers/convertFieldType.ts
+index 6db9369..913a5ec 100644
+--- a/packages/grafana-data/src/transformations/transformers/convertFieldType.ts
++++ b/packages/grafana-data/src/transformations/transformers/convertFieldType.ts
+@@ -1,14 +1,5 @@
+-import { map } from 'rxjs/operators';
+-
+ import { type TimeZone } from '@grafana/schema';
+-
+-import { dateTimeParse, type DateTimeOptionsWhenParsing } from '../../datetime/parser';
+-import { type DataFrame, type EnumFieldConfig, type Field, FieldType } from '../../types/dataFrame';
+-import { type SynchronousDataTransformerInfo } from '../../types/transformations';
+-import { fieldMatchers } from '../matchers';
+-import { FieldMatcherID } from '../matchers/ids';
+-
+-import { DataTransformerID } from './ids';
++import { dateTimeParse, type DateTimeOptionsWhenParsing, type EnumFieldConfig, type Field, FieldType } from '@grafana/data';
+ 
+ export interface ConvertFieldTypeTransformerOptions {
+   conversions: ConvertFieldTypeOptions[];
+@@ -41,57 +32,6 @@ export interface ConvertFieldTypeOptions {
+   enumConfig?: EnumFieldConfig;
+ }
+ 
+-export const convertFieldTypeTransformer: SynchronousDataTransformerInfo<ConvertFieldTypeTransformerOptions> = {
+-  id: DataTransformerID.convertFieldType,
+-  name: 'Convert field type',
+-  description: 'Convert a field to a specified field type.',
+-  defaultOptions: {
+-    fields: {},
+-    conversions: [{ targetField: undefined, destinationType: undefined, dateFormat: undefined, timezone: undefined }],
+-  },
+-
+-  operator: (options, ctx) => (source) =>
+-    source.pipe(map((data) => convertFieldTypeTransformer.transformer(options, ctx)(data))),
+-
+-  transformer: (options: ConvertFieldTypeTransformerOptions) => (data: DataFrame[]) => {
+-    if (!Array.isArray(data) || data.length === 0) {
+-      return data;
+-    }
+-    return convertFieldTypes(options, data) ?? [];
+-  },
+-};
+-
+-/**
+- * Convert field types for dataframe(s)
+- * @param options - field type conversion options
+- * @param frames - dataframe(s) with field types to convert
+- * @returns dataframe(s) with converted field types
+- */
+-export function convertFieldTypes(options: ConvertFieldTypeTransformerOptions, frames: DataFrame[]): DataFrame[] {
+-  if (!options.conversions.length) {
+-    return frames;
+-  }
+-
+-  const framesCopy = frames.map((frame) => ({ ...frame }));
+-
+-  for (const conversion of options.conversions) {
+-    if (!conversion.targetField) {
+-      continue;
+-    }
+-    const matches = fieldMatchers.get(FieldMatcherID.byName).get(conversion.targetField);
+-    for (const frame of framesCopy) {
+-      frame.fields = frame.fields.map((field) => {
+-        if (matches(field, frame, framesCopy)) {
+-          return convertFieldType(field, conversion);
+-        }
+-        return field;
+-      });
+-    }
+-  }
+-
+-  return framesCopy;
+-}
+-
+ /**
+  * Convert a single field type to specified field type.
+  * @param field - field to convert
+diff --git a/packages/grafana-data/src/transformations/transformers/joinDataFrames.ts b/packages/grafana-data/src/transformations/transformers/joinDataFrames.ts
+index 3a86637..deee1d9 100644
+--- a/packages/grafana-data/src/transformations/transformers/joinDataFrames.ts
++++ b/packages/grafana-data/src/transformations/transformers/joinDataFrames.ts
+@@ -1,669 +1,4 @@
+-import { getTimeField, sortDataFrame } from '../../dataframe/processDataFrame';
+-import { type DataFrame, type Field, FieldType, TIME_SERIES_VALUE_FIELD_NAME } from '../../types/dataFrame';
+-import { type FieldMatcher } from '../../types/transformations';
+-import { fieldMatchers } from '../matchers';
+-import { FieldMatcherID } from '../matchers/ids';
+-
+-import { JoinMode } from './joinShared';
+-
+-function pickBestJoinField(data: DataFrame[]): FieldMatcher {
+-  const { timeField } = getTimeField(data[0]);
+-  if (timeField) {
+-    return fieldMatchers.get(FieldMatcherID.firstTimeField).get({});
+-  }
+-  let common: string[] = [];
+-  for (const f of data[0].fields) {
+-    if (f.type === FieldType.number) {
+-      common.push(f.name);
+-    }
+-  }
+-
+-  for (let i = 1; i < data.length; i++) {
+-    const names: string[] = [];
+-    for (const f of data[0].fields) {
+-      if (f.type === FieldType.number) {
+-        names.push(f.name);
+-      }
+-    }
+-    common = common.filter((v) => !names.includes(v));
+-  }
+-
+-  return fieldMatchers.get(FieldMatcherID.byName).get(common[0]);
+-}
+-
+-/**
+- * @internal
+- */
+-export interface JoinOptions {
+-  /**
+-   * The input fields
+-   */
+-  frames: DataFrame[];
+-
+-  /**
+-   * The field to join -- frames that do not have this field will be dropped, except for
+-   * JoinMode.inner, where they instead make the result empty
+-   */
+-  joinBy?: FieldMatcher;
+-
+-  /**
+-   * Optionally filter the non-join fields
+-   */
+-  keep?: FieldMatcher;
+-
+-  /**
+-   * @internal -- used when we need to keep a reference to the original frame/field index
+-   */
+-  keepOriginIndices?: boolean;
+-
+-  /**
+-   * @internal -- keep any pre-cached state.displayName
+-   */
+-  keepDisplayNames?: boolean;
+-
+-  /**
+-   * @internal -- Optionally specify how to treat null values
+-   */
+-  nullMode?: (field: Field) => JoinNullMode;
+-
+-  /**
+-   * @internal -- Optionally specify a join mode (outer or inner)
+-   */
+-  mode?: JoinMode;
+-}
+-
+-function getJoinMatcher(options: JoinOptions): FieldMatcher {
+-  return options.joinBy ?? pickBestJoinField(options.frames);
+-}
+-
+-/**
+- * @internal
+- */
+-export function maybeSortFrame(frame: DataFrame, fieldIdx: number) {
+-  if (fieldIdx >= 0) {
+-    let sortByField = frame.fields[fieldIdx];
+-
+-    if (sortByField.type !== FieldType.string && !isLikelyAscendingVector(sortByField.values)) {
+-      frame = sortDataFrame(frame, fieldIdx);
+-    }
+-  }
+-
+-  return frame;
+-}
+-
+-/**
+- * This will return a single frame joined by the first matching field.  When a join field is not specified,
+- * the default will use the first time field
+- */
+-export function joinDataFrames(options: JoinOptions): DataFrame | undefined {
+-  if (!options.frames?.length) {
+-    return;
+-  }
+-
+-  const nullMode =
+-    options.nullMode ??
+-    ((field: Field) => {
+-      let spanNulls = field.config.custom?.spanNulls;
+-      return spanNulls === true ? NULL_REMOVE : spanNulls === -1 ? NULL_RETAIN : NULL_EXPAND;
+-    });
+-
+-  if (options.frames.length === 1) {
+-    let frame = options.frames[0];
+-    let frameCopy = frame;
+-
+-    const joinFieldMatcher = getJoinMatcher(options);
+-    let joinIndex = frameCopy.fields.findIndex((f) => joinFieldMatcher(f, frameCopy, options.frames));
+-
+-    if (joinIndex < 0 && options.mode === JoinMode.inner) {
+-      // nothing to join on, so there are no matching rows -- same result as the multi-frame path
+-      // gives when no frame has the join field. Outer joins instead return the frame untouched, so
+-      // that a panel with a single series still renders when it has no field to join by.
+-      return {
+-        length: 0,
+-        fields: [],
+-      };
+-    }
+-
+-    if (options.keepOriginIndices) {
+-      frameCopy = {
+-        ...frame,
+-        fields: frame.fields.map((f, fieldIndex) => {
+-          const copy = { ...f };
+-          const origin = {
+-            frameIndex: 0,
+-            fieldIndex,
+-          };
+-          if (copy.state) {
+-            copy.state.origin = origin;
+-          } else {
+-            copy.state = { origin };
+-          }
+-          return copy;
+-        }),
+-      };
+-
+-      // Make sure the join field is first
+-      if (joinIndex > 0) {
+-        const joinField = frameCopy.fields[joinIndex];
+-        const fields = frameCopy.fields.filter((f, idx) => idx !== joinIndex);
+-        fields.unshift(joinField);
+-        frameCopy.fields = fields;
+-        joinIndex = 0;
+-      }
+-    }
+-
+-    if (joinIndex >= 0) {
+-      frameCopy = maybeSortFrame(frameCopy, joinIndex);
+-    }
+-
+-    if (options.keep) {
+-      let fields = frameCopy.fields.filter(
+-        (f, fieldIdx) => fieldIdx === joinIndex || options.keep!(f, frameCopy, options.frames)
+-      );
+-
+-      // mutate already copied frame
+-      if (frame !== frameCopy) {
+-        frameCopy.fields = fields;
+-      } else {
+-        frameCopy = {
+-          ...frame,
+-          fields,
+-        };
+-      }
+-    }
+-
+-    return frameCopy;
+-  }
+-
+-  const nullModes: JoinNullMode[][] = [];
+-  const allData: AlignedData[] = [];
+-  const originalFields: Field[] = [];
+-  const joinFieldMatcher = getJoinMatcher(options);
+-
+-  // Frames that cannot be joined are dropped (see JoinOptions.joinBy), which for an outer join keeps
+-  // one unrelated series from blanking out a whole visualization. An inner join only yields rows
+-  // present in every input, so there dropping a frame would widen the result instead: nothing can
+-  // match a frame that contributes no join values, making the correct output zero rows.
+-  let droppedFrame = false;
+-
+-  for (let frameIndex = 0; frameIndex < options.frames.length; frameIndex++) {
+-    const frame = options.frames[frameIndex];
+-
+-    if (!frame || !frame.fields?.length) {
+-      droppedFrame = true;
+-      continue; // skip the frame
+-    }
+-
+-    const nullModesFrame: JoinNullMode[] = [NULL_REMOVE];
+-    let join: Field | undefined = undefined;
+-    let fields: Field[] = [];
+-
+-    for (let fieldIndex = 0; fieldIndex < frame.fields.length; fieldIndex++) {
+-      const field = frame.fields[fieldIndex];
+-      field.state = field.state || {};
+-
+-      if (!join && joinFieldMatcher(field, frame, options.frames)) {
+-        join = field;
+-      } else {
+-        if (options.keep && !options.keep(field, frame, options.frames)) {
+-          continue; // skip field
+-        }
+-
+-        // Support the standard graph span nulls field config
+-        nullModesFrame.push(nullMode(field));
+-
+-        let labels = field.labels ?? {};
+-        let name = field.name;
+-        if (frame.name) {
+-          if (field.name === TIME_SERIES_VALUE_FIELD_NAME) {
+-            name = frame.name;
+-          } else if (labels.name == null) {
+-            // add the name label from frame
+-            labels = { ...labels, name: frame.name };
+-          }
+-        }
+-
+-        fields.push({
+-          ...field,
+-          name,
+-          labels,
+-        });
+-      }
+-
+-      if (options.keepOriginIndices) {
+-        field.state.origin = {
+-          frameIndex,
+-          fieldIndex,
+-        };
+-      }
+-    }
+-
+-    if (!join) {
+-      droppedFrame = true;
+-      continue; // skip the frame
+-    }
+-
+-    if (originalFields.length === 0) {
+-      originalFields.push(join); // first join field
+-    }
+-
+-    nullModes.push(nullModesFrame);
+-    const a: AlignedData = [join.values]; //
+-
+-    for (const field of fields) {
+-      a.push(field.values);
+-      originalFields.push(field);
+-      if (!options.keepDisplayNames) {
+-        // clear field displayName state
+-        delete field.state?.displayName;
+-      }
+-    }
+-    allData.push(a);
+-  }
+-
+-  let joined: Array<Array<number | string | null | undefined>> = [];
+-
+-  if (allData.length === 0) {
+-    return {
+-      length: 0,
+-      fields: originalFields,
+-    };
+-  }
+-
+-  if (droppedFrame && options.mode === JoinMode.inner) {
+-    // keep the joinable frames' fields so consumers still see the expected columns, just no rows
+-    return {
+-      length: 0,
+-      fields: originalFields.map((f) => ({ ...f, values: [] })),
+-    };
+-  }
+-
+-  if (options.mode === JoinMode.outerTabular) {
+-    joined = joinTabular(allData, true);
+-  } else if (options.mode === JoinMode.inner) {
+-    joined = joinTabular(allData);
+-  } else {
+-    joined = join(allData, nullModes, options.mode);
+-  }
+-
+-  return {
+-    // ...options.data[0], // keep name, meta?
+-    length: joined[0] ? joined[0].length : 0,
+-    fields: originalFields.map((f, index) => ({
+-      ...f,
+-      values: joined[index],
+-    })),
+-  };
+-}
+-
+-/**
+- * SQL-style join of tables, using the first column in each
+- */
+-function joinTabular(tables: AlignedData[], outer = false) {
+-  // console.time('joinTabular');
+-
+-  let ltable = tables[0];
+-  let lfield = ltable[0];
+-
+-  // iterate tables, merging right table with left, with the result becoming the new left
+-  // rinse and repeat for each tables in the array
+-  for (let ti = 1; ti < tables.length; ti++) {
+-    let rtable = tables[ti];
+-    let rfield = rtable[0];
+-
+-    /**
+-     * Build an inverted index of the right table's join column like { "foo": [1,2,3], "bar": [7,12], ... }
+-     * where the keys are unique values and the arrays are indices where these values were found
+-     */
+-    // console.time('index right');
+-    let index: Record<string | number, number[]> = {};
+-
+-    for (let i = 0; i < rfield.length; i++) {
+-      let val = rfield[i];
+-
+-      let idxs = index[val];
+-
+-      if (idxs == null) {
+-        idxs = index[val] = [];
+-      }
+-
+-      idxs.push(i);
+-    }
+-    // console.timeEnd('index right');
+-
+-    /**
+-     * Loop over the left table's join column and match each non-null value to the right index,
+-     * copying the matched ridxs array into new matched list, like [33, [45,79,233]], where first
+-     * value is left idx and second value is right idxs
+-     *
+-     * Also keep track of unmatched or null left values for outer join, since we'll need to include these
+-     */
+-    let matchedKeys = new Set();
+-    let unmatchedLeft = [];
+-    let unmatchedRight = [];
+-
+-    // console.time('match left');
+-    let matched: Array<[lidx: number, ridxs: number[]]> = [];
+-
+-    // count of total number of output rows, so we can
+-    // pre-allocate the final array size during materialization
+-    let count = 0;
+-
+-    for (let i = 0; i < lfield.length; i++) {
+-      let v = lfield[i];
+-
+-      if (v != null) {
+-        let idxs = index[v];
+-
+-        if (idxs != null) {
+-          matched.push([i, idxs]);
+-          count += idxs.length;
+-          outer && matchedKeys.add(v);
+-        } else if (outer) {
+-          unmatchedLeft.push(i);
+-        }
+-      } else if (outer) {
+-        unmatchedLeft.push(i);
+-      }
+-    }
+-    count += unmatchedLeft.length;
+-    // console.timeEnd('match left');
+-
+-    /**
+-     * For outer joins, also loop over the right index to record unmatched values
+-     */
+-    // console.time('unmatched right');
+-    if (outer) {
+-      for (let k in index) {
+-        if (!matchedKeys.has(k)) {
+-          unmatchedRight.push(...index[k]);
+-        }
+-      }
+-      count += unmatchedRight.length;
+-    }
+-    // console.timeEnd('unmatched right');
+-
+-    /**
+-     * Now we can use matched, unmatchedLeft, unmatchedRight, ltable, and rtable to assemble the final table.
+-     *
+-     * To keep the hot path free of an inner per-column loop (without resorting to runtime codegen, which
+-     * requires the 'unsafe-eval' CSP directive) we materialize column-major:
+-     *
+-     *   1. First flatten the matched/unmatched bookkeeping into a per-output-row source plan. For each output
+-     *      row we record the source row index in the left and right tables (-1 means "no source", i.e. null-fill).
+-     *   2. Then fill each output column independently with a single tight, monomorphic loop over the plan. This
+-     *      keeps reads/writes sequential within one array at a time, which both avoids the per-cell column
+-     *      dispatch and is friendlier to the cache than scattering writes across every column on each row.
+-     */
+-    // console.time('materialize');
+-    let leftSrc = new Int32Array(count);
+-    let rightSrc = new Int32Array(count);
+-
+-    let rowIdx = 0;
+-
+-    for (let i = 0; i < matched.length; i++) {
+-      let [lidx, ridxs] = matched[i];
+-
+-      for (let j = 0; j < ridxs.length; j++, rowIdx++) {
+-        leftSrc[rowIdx] = lidx;
+-        rightSrc[rowIdx] = ridxs[j];
+-      }
+-    }
+-
+-    for (let i = 0; i < unmatchedLeft.length; i++, rowIdx++) {
+-      leftSrc[rowIdx] = unmatchedLeft[i];
+-      rightSrc[rowIdx] = -1;
+-    }
+-
+-    for (let i = 0; i < unmatchedRight.length; i++, rowIdx++) {
+-      leftSrc[rowIdx] = -1;
+-      rightSrc[rowIdx] = unmatchedRight[i];
+-    }
+-
+-    let joined: Array<Array<number | string | null | undefined>> = [];
+-
+-    // join column (output col 0): sourced from the left row when present, otherwise from the matched
+-    // right row. Every output row has exactly one side, so this always resolves to a real value.
+-    let ljoin = ltable[0];
+-    let rjoin = rtable[0];
+-    let joinCol = Array(count);
+-    for (let r = 0; r < count; r++) {
+-      let li = leftSrc[r];
+-      joinCol[r] = li !== -1 ? ljoin[li] : rjoin[rightSrc[r]];
+-    }
+-    joined.push(joinCol);
+-
+-    // remaining left columns: null-filled for unmatched-right rows
+-    for (let c = 1; c < ltable.length; c++) {
+-      let src = ltable[c];
+-      let col = Array(count);
+-      for (let r = 0; r < count; r++) {
+-        let li = leftSrc[r];
+-        col[r] = li !== -1 ? src[li] : null;
+-      }
+-      joined.push(col);
+-    }
+-
+-    // right columns (skip the join field): null-filled for unmatched-left rows
+-    for (let c = 1; c < rtable.length; c++) {
+-      let src = rtable[c];
+-      let col = Array(count);
+-      for (let r = 0; r < count; r++) {
+-        let ri = rightSrc[r];
+-        col[r] = ri !== -1 ? src[ri] : null;
+-      }
+-      joined.push(col);
+-    }
+-    // console.timeEnd('materialize');
+-
+-    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+-    ltable = joined as AlignedData;
+-    lfield = ltable[0];
+-  }
+-
+-  // console.timeEnd('joinTabular');
+-
+-  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+-  return ltable as Array<Array<string | number | null | undefined>>;
+-}
+-
+-//--------------------------------------------------------------------------------
+-// Below here is copied from uplot (MIT License)
+-// https://github.com/leeoniya/uPlot/blob/master/src/utils.js#L325
+-// This avoids needing to import uplot into the data package
+-//--------------------------------------------------------------------------------
+-
+-// Copied from uplot
+-type TypedArray =
+-  | Int8Array
+-  | Uint8Array
+-  | Int16Array
+-  | Uint16Array
+-  | Int32Array
+-  | Uint32Array
+-  | Uint8ClampedArray
+-  | Float32Array
+-  | Float64Array;
+-
+-export type AlignedData =
+-  | TypedArray[]
+-  | [xValues: number[] | TypedArray, ...yValues: Array<Array<number | null | undefined> | TypedArray>];
+-
+ // nullModes
+ export const NULL_REMOVE = 0; // nulls are converted to undefined (e.g. for spanGaps: true)
+ export const NULL_RETAIN = 1; // nulls are retained, with alignment artifacts set to undefined (default)
+-export const NULL_EXPAND = 2; // nulls are expanded to include any adjacent alignment artifacts
+-
+-type JoinNullMode = number; // NULL_IGNORE | NULL_RETAIN | NULL_EXPAND;
+-
+-// sets undefined values to nulls when adjacent to existing nulls (minesweeper)
+-function nullExpand(yVals: Array<number | null>, nullIdxs: number[], alignedLen: number) {
+-  for (let i = 0, xi, lastNullIdx = -1; i < nullIdxs.length; i++) {
+-    let nullIdx = nullIdxs[i];
+-
+-    if (nullIdx > lastNullIdx) {
+-      xi = nullIdx - 1;
+-      while (xi >= 0 && yVals[xi] == null) {
+-        yVals[xi--] = null;
+-      }
+-
+-      xi = nullIdx + 1;
+-      while (xi < alignedLen && yVals[xi] == null) {
+-        yVals[(lastNullIdx = xi++)] = null;
+-      }
+-    }
+-  }
+-}
+-
+-// test if we can do cheap join (all join fields same)
+-function allHeadersSame(tables: AlignedData[]) {
+-  let vals0 = tables[0][0];
+-  let len0 = vals0.length;
+-
+-  for (let i = 1; i < tables.length; i++) {
+-    let vals1 = tables[i][0];
+-
+-    if (vals1.length !== len0) {
+-      return false;
+-    }
+-
+-    if (vals1 !== vals0) {
+-      for (let j = 0; j < len0; j++) {
+-        if (vals1[j] !== vals0[j]) {
+-          return false;
+-        }
+-      }
+-    }
+-  }
+-
+-  return true;
+-}
+-
+-// nullModes is a tables-matched array indicating how to treat nulls in each series
+-export function join(tables: AlignedData[], nullModes?: number[][], mode: JoinMode = JoinMode.outer) {
+-  // cheap join
+-  if (allHeadersSame(tables)) {
+-    let table = tables[0].slice();
+-
+-    for (let i = 1; i < tables.length; i++) {
+-      table.push(...tables[i].slice(1));
+-    }
+-
+-    let tmpFrame: DataFrame = {
+-      length: table[0].length,
+-      fields: table.map((values) => ({
+-        name: '',
+-        type: FieldType.number,
+-        config: {},
+-        // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+-        values: values as number[],
+-      })),
+-    };
+-
+-    return maybeSortFrame(tmpFrame, 0).fields.map((field) => field.values);
+-  }
+-
+-  let xVals: Set<number> = new Set();
+-
+-  for (let ti = 0; ti < tables.length; ti++) {
+-    let t = tables[ti];
+-    let xs = t[0];
+-    let len = xs.length;
+-
+-    for (let i = 0; i < len; i++) {
+-      xVals.add(xs[i]);
+-    }
+-  }
+-
+-  let data = [Array.from(xVals).sort((a, b) => a - b)];
+-
+-  let alignedLen = data[0].length;
+-
+-  let xIdxs = new Map();
+-
+-  for (let i = 0; i < alignedLen; i++) {
+-    xIdxs.set(data[0][i], i);
+-  }
+-
+-  for (let ti = 0; ti < tables.length; ti++) {
+-    let t = tables[ti];
+-    let xs = t[0];
+-
+-    for (let si = 1; si < t.length; si++) {
+-      let ys = t[si];
+-
+-      let yVals = Array(alignedLen).fill(undefined);
+-
+-      let nullMode = nullModes ? nullModes[ti][si] : NULL_RETAIN;
+-
+-      let nullIdxs = [];
+-
+-      for (let i = 0; i < ys.length; i++) {
+-        let yVal = ys[i];
+-        let alignedIdx = xIdxs.get(xs[i]);
+-
+-        if (yVal === null) {
+-          if (nullMode !== NULL_REMOVE) {
+-            yVals[alignedIdx] = yVal;
+-
+-            if (nullMode === NULL_EXPAND) {
+-              nullIdxs.push(alignedIdx);
+-            }
+-          }
+-        } else {
+-          yVals[alignedIdx] = yVal;
+-        }
+-      }
+-
+-      nullExpand(yVals, nullIdxs, alignedLen);
+-
+-      data.push(yVals);
+-    }
+-  }
+-
+-  return data;
+-}
+-
+-// Test a few samples to see if the values are ascending
+-// Only exported for tests
+-export function isLikelyAscendingVector(data: unknown[], samples = 50) {
+-  const len = data.length;
+-
+-  // empty or single value
+-  if (len <= 1) {
+-    return true;
+-  }
+-
+-  // skip leading & trailing nullish
+-  let firstIdx = 0;
+-  let lastIdx = len - 1;
+-
+-  while (firstIdx <= lastIdx && data[firstIdx] == null) {
+-    firstIdx++;
+-  }
+-
+-  while (lastIdx >= firstIdx && data[lastIdx] == null) {
+-    lastIdx--;
+-  }
+-
+-  // all nullish or one value surrounded by nullish
+-  if (lastIdx <= firstIdx) {
+-    return true;
+-  }
+-
+-  const stride = Math.max(1, Math.floor((lastIdx - firstIdx + 1) / samples));
+-
+-  for (let prevVal = data[firstIdx], i = firstIdx + stride; i <= lastIdx; i += stride) {
+-    const v = data[i];
+-
+-    if (v != null && prevVal != null) {
+-      if (v <= prevVal) {
+-        return false;
+-      }
+-
+-      prevVal = v;
+-    }
+-  }
+-
+-  return true;
+-}
++export const NULL_EXPAND = 2;
+diff --git a/packages/grafana-data/src/transformations/transformers/order.ts b/packages/grafana-data/src/transformations/transformers/order.ts
+index 05be76a..bd7db6f 100644
+--- a/packages/grafana-data/src/transformations/transformers/order.ts
++++ b/packages/grafana-data/src/transformations/transformers/order.ts
+@@ -1,12 +1,3 @@
+-import { clone } from 'lodash';
+-import { map } from 'rxjs/operators';
+-
+-import { cacheFieldDisplayNames, getFieldDisplayName } from '../../field/fieldState';
+-import { type DataFrame, type Field, FieldType } from '../../types/dataFrame';
+-import { type DataTransformerInfo } from '../../types/transformations';
+-
+-import { DataTransformerID } from './ids';
+-
+ export enum OrderByMode {
+   Manual = 'manual',
+   Auto = 'auto',
+@@ -35,81 +26,12 @@ export interface OrderFieldsTransformerOptions {
+   orderBy?: OrderByItem[];
+ }
+ 
+-export const orderFieldsTransformer: DataTransformerInfo<OrderFieldsTransformerOptions> = {
+-  id: DataTransformerID.order,
+-  name: 'Order fields by name',
+-  description: 'Order fields based on configuration given by user',
+-  defaultOptions: {
+-    indexByName: {},
+-  },
+-
+-  /**
+-   * Return a modified copy of the series. If the transform is not or should not
+-   * be applied, just return the input series
+-   */
+-  operator:
+-    ({ indexByName, orderByMode = OrderByMode.Manual, orderBy = [] }) =>
+-    (source) =>
+-      source.pipe(
+-        map((data) => {
+-          cacheFieldDisplayNames(data);
+-
+-          const orderer =
+-            orderByMode === OrderByMode.Manual
+-              ? createFieldsOrdererManual(indexByName!)
+-              : createFieldsOrdererAuto(orderBy);
+-
+-          return data.map((frame) => ({
+-            ...frame,
+-            fields: orderer(frame.fields, data, frame),
+-          }));
+-        })
+-      ),
+-};
+-
+ export const createOrderFieldsComparer = (indexByName: Record<string, number>) => (a: string, b: string) =>
+   indexOfField(a, indexByName) - indexOfField(b, indexByName);
+ 
+-const createFieldsOrdererManual =
+-  (indexByName: Record<string, number>) => (fields: Field[], data: DataFrame[], frame: DataFrame) => {
+-    const comparer = createOrderFieldsComparer(indexByName);
+-
+-    return clone(fields).sort((a, b) =>
+-      comparer(getFieldDisplayName(a, frame, data), getFieldDisplayName(b, frame, data))
+-    );
+-  };
+-
+ const indexOfField = (fieldName: string, indexByName: Record<string, number>) => {
+   if (Number.isInteger(indexByName[fieldName])) {
+     return indexByName[fieldName];
+   }
+   return Number.MAX_SAFE_INTEGER;
+ };
+-
+-const compare = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true }).compare;
+-
+-/** @internal */
+-export const createFieldsOrdererAuto = (orderBy: OrderByItem[]) => (fields: Field[]) => {
+-  const firstTimeField = fields.find((f) => f.type === FieldType.time);
+-  return fields.slice().sort((fieldA, fieldB) => {
+-    if (fieldA === firstTimeField) {
+-      return -1;
+-    }
+-    if (fieldB === firstTimeField) {
+-      return 1;
+-    }
+-    for (let i = 0; i < orderBy.length; i++) {
+-      let { type, name = '', desc = false } = orderBy[i];
+-
+-      let aVal = type === OrderByType.Name ? (fieldA.state?.displayName ?? fieldA.name) : (fieldA.labels?.[name] ?? '');
+-      let bVal = type === OrderByType.Name ? (fieldB.state?.displayName ?? fieldB.name) : (fieldB.labels?.[name] ?? '');
+-
+-      let res = compare(aVal, bVal) * (desc ? -1 : 1);
+-
+-      if (res !== 0) {
+-        return res;
+-      }
+-    }
+-    return 0;
+-  });
+-};
+diff --git a/packages/grafana-data/src/transformations/transformers/organize.ts b/packages/grafana-data/src/transformations/transformers/organize.ts
+index 8894b01..cea4c32 100644
+--- a/packages/grafana-data/src/transformations/transformers/organize.ts
++++ b/packages/grafana-data/src/transformations/transformers/organize.ts
+@@ -1,10 +1,5 @@
+-import { type DataFrame } from '../../types/dataFrame';
+-import { type DataTransformerInfo, TransformationApplicabilityLevels } from '../../types/transformations';
+-
+-import { filterFieldsByNameTransformer } from './filterByName';
+-import { DataTransformerID } from './ids';
+-import { orderFieldsTransformer, type OrderFieldsTransformerOptions } from './order';
+-import { renameFieldsTransformer, type RenameFieldsTransformerOptions } from './rename';
++import { type OrderFieldsTransformerOptions } from './order';
++import { type RenameFieldsTransformerOptions } from './rename';
+ 
+ export interface OrganizeFieldsTransformerOptions
+   extends OrderFieldsTransformerOptions,
+@@ -12,44 +7,3 @@ export interface OrganizeFieldsTransformerOptions
+   excludeByName: Record<string, boolean>;
+   includeByName?: Record<string, boolean>;
+ }
+-
+-export const organizeFieldsTransformer: DataTransformerInfo<OrganizeFieldsTransformerOptions> = {
+-  id: DataTransformerID.organize,
+-  name: 'Organize fields by name',
+-  description: 'Order, filter and rename fields based on configuration given by user',
+-  defaultOptions: {
+-    excludeByName: {},
+-    indexByName: {},
+-    renameByName: {},
+-    includeByName: {},
+-  },
+-  isApplicable: (data: DataFrame[]) => {
+-    return data.length > 1
+-      ? TransformationApplicabilityLevels.NotPossible
+-      : TransformationApplicabilityLevels.Applicable;
+-  },
+-  /**
+-   * Return a modified copy of the series. If the transform is not or should not
+-   * be applied, just return the input series
+-   */
+-  operator: (options, ctx) => (source) =>
+-    source.pipe(
+-      filterFieldsByNameTransformer.operator(
+-        {
+-          include: options.includeByName ? { names: mapToExcludeArray(options.includeByName) } : undefined,
+-          exclude: { names: mapToExcludeArray(options.excludeByName) },
+-        },
+-        ctx
+-      ),
+-      orderFieldsTransformer.operator(options, ctx),
+-      renameFieldsTransformer.operator(options, ctx)
+-    ),
+-};
+-
+-const mapToExcludeArray = (excludeByName: Record<string, boolean>): string[] => {
+-  if (!excludeByName) {
+-    return [];
+-  }
+-
+-  return Object.keys(excludeByName).filter((name) => excludeByName[name]);
+-};
+diff --git a/packages/grafana-data/src/transformations/transformers/reduce.ts b/packages/grafana-data/src/transformations/transformers/reduce.ts
+index f2977ef..b1bf602 100644
+--- a/packages/grafana-data/src/transformations/transformers/reduce.ts
++++ b/packages/grafana-data/src/transformations/transformers/reduce.ts
+@@ -1,16 +1,4 @@
+-import { map } from 'rxjs/operators';
+-
+-import { guessFieldTypeForField } from '../../dataframe/guessFieldType';
+-import { getFieldDisplayName } from '../../field/fieldState';
+-import { type KeyValue } from '../../types/data';
+-import { type DataFrame, type Field, FieldType } from '../../types/dataFrame';
+-import { type DataTransformerInfo, type FieldMatcher, type MatcherConfig } from '../../types/transformations';
+-import { fieldReducers, reduceField, ReducerID } from '../fieldReducer';
+-import { getFieldMatcher } from '../matchers';
+-import { alwaysFieldMatcher, notTimeFieldMatcher } from '../matchers/predicates';
+-
+-import { DataTransformerID } from './ids';
+-import { applyStaticRefId, getTransformationDynamicRefId } from './utils';
++import { type MatcherConfig, type ReducerID } from '@grafana/data';
+ 
+ export enum ReduceTransformerMode {
+   SeriesToRows = 'seriesToRows', // default
+@@ -25,258 +13,3 @@ export interface ReduceTransformerOptions {
+   labelsToFields?: boolean;
+   refId?: string;
+ }
+-
+-export const reduceTransformer: DataTransformerInfo<ReduceTransformerOptions> = {
+-  id: DataTransformerID.reduce,
+-  name: 'Reduce',
+-  description: 'Reduce all rows or data points to a single value using a function like max, min, mean or last.',
+-  defaultOptions: {
+-    reducers: [ReducerID.max],
+-  },
+-
+-  /**
+-   * Return a modified copy of the series. If the transform is not or should not
+-   * be applied, just return the input series
+-   */
+-  operator: (options) => (source) =>
+-    source.pipe(
+-      map((data) => {
+-        if (!options?.reducers?.length) {
+-          return applyStaticRefId(data, options?.refId); // nothing selected
+-        }
+-
+-        const matcher = options.fields
+-          ? getFieldMatcher(options.fields)
+-          : options.includeTimeField && options.mode === ReduceTransformerMode.ReduceFields
+-            ? alwaysFieldMatcher
+-            : notTimeFieldMatcher;
+-
+-        // Collapse all matching fields into a single row. One frame in, one frame out, each keeping
+-        // its own refId — there is no combined frame to name, so a static refId does not apply.
+-        if (options.mode === ReduceTransformerMode.ReduceFields) {
+-          return reduceFields(data, matcher, options.reducers);
+-        }
+-
+-        // Add a row for each series
+-        const res = reduceSeriesToRows(data, matcher, options.reducers, options.labelsToFields);
+-        return res
+-          ? [
+-              {
+-                ...res,
+-                refId: options.refId ?? getTransformationDynamicRefId(DataTransformerID.reduce, data),
+-              },
+-            ]
+-          : [];
+-      })
+-    ),
+-  usesDynamicRefId: (options) => options?.mode !== ReduceTransformerMode.ReduceFields,
+-};
+-
+-/**
+- * @internal only exported for testing
+- */
+-function reduceSeriesToRows(
+-  data: DataFrame[],
+-  matcher: FieldMatcher,
+-  reducerId: ReducerID[],
+-  labelsToFields?: boolean
+-): DataFrame | undefined {
+-  const calculators = fieldReducers.list(reducerId);
+-  const reducers = calculators.map((c) => c.id);
+-  const processed: DataFrame[] = [];
+-  const distinctLabels = labelsToFields ? getDistinctLabelKeys(data) : [];
+-
+-  for (const series of data) {
+-    const source = series.fields.filter((f) => matcher(f, series, data));
+-
+-    const size = source.length;
+-    const fields: Field[] = [];
+-    const names: string[] = new Array(size);
+-    fields.push({
+-      name: 'Field',
+-      type: FieldType.string,
+-      values: names,
+-      config: {},
+-    });
+-
+-    const labels: KeyValue<unknown[]> = {};
+-    if (labelsToFields) {
+-      for (const key of distinctLabels) {
+-        labels[key] = new Array(size);
+-        fields.push({
+-          name: key,
+-          type: FieldType.string,
+-          values: labels[key],
+-          config: {},
+-        });
+-      }
+-    }
+-
+-    const calcs: KeyValue<unknown[]> = {};
+-    for (const info of calculators) {
+-      calcs[info.id] = new Array(size);
+-      fields.push({
+-        name: info.name,
+-        type: FieldType.other, // UNKNOWN until after we call the functions
+-        values: calcs[info.id],
+-        config: {},
+-      });
+-    }
+-
+-    for (let i = 0; i < source.length; i++) {
+-      const field = source[i];
+-      const results = reduceField({
+-        field,
+-        reducers,
+-      });
+-
+-      if (labelsToFields) {
+-        names[i] = field.name;
+-        if (field.labels) {
+-          for (const key in field.labels) {
+-            labels[key][i] = field.labels[key];
+-          }
+-        }
+-      } else {
+-        names[i] = getFieldDisplayName(field, series, data);
+-      }
+-
+-      for (const info of calculators) {
+-        const v = results[info.id];
+-        if (v === null) {
+-          // NaN ensures proper row index, null results in shift
+-          calcs[info.id][i] = NaN;
+-        } else {
+-          calcs[info.id][i] = v;
+-        }
+-      }
+-    }
+-
+-    // For reduced fields, we don't know the type until we see the value
+-    for (const f of fields) {
+-      if (f.type === FieldType.other) {
+-        const t = guessFieldTypeForField(f);
+-        if (t) {
+-          f.type = t;
+-        }
+-      }
+-    }
+-
+-    processed.push({
+-      ...series, // Same properties, different fields
+-      fields,
+-      length: size,
+-    });
+-  }
+-
+-  return mergeResults(processed);
+-}
+-
+-function getDistinctLabelKeys(frames: DataFrame[]): string[] {
+-  const keys = new Set<string>();
+-  for (const frame of frames) {
+-    for (const field of frame.fields) {
+-      if (field.labels) {
+-        for (const k of Object.keys(field.labels)) {
+-          keys.add(k);
+-        }
+-      }
+-    }
+-  }
+-  return [...keys];
+-}
+-
+-/**
+- * @internal only exported for testing
+- */
+-function mergeResults(data: DataFrame[]): DataFrame | undefined {
+-  if (!data?.length) {
+-    return undefined;
+-  }
+-
+-  const baseFrame = data[0];
+-
+-  for (let seriesIndex = 1; seriesIndex < data.length; seriesIndex++) {
+-    const series = data[seriesIndex];
+-
+-    for (let baseIndex = 0; baseIndex < baseFrame.fields.length; baseIndex++) {
+-      const baseField = baseFrame.fields[baseIndex];
+-      for (let fieldIndex = 0; fieldIndex < series.fields.length; fieldIndex++) {
+-        const field = series.fields[fieldIndex];
+-        const isFirstField = baseIndex === 0 && fieldIndex === 0;
+-        const isSameField = baseField.type === field.type && baseField.name === field.name;
+-
+-        if (isFirstField || isSameField) {
+-          const baseValues = baseField.values;
+-          const values = field.values;
+-          baseField.values = baseValues.concat(values);
+-        }
+-      }
+-    }
+-  }
+-
+-  baseFrame.name = undefined;
+-  baseFrame.length = baseFrame.fields[0].values.length;
+-  return baseFrame;
+-}
+-
+-/**
+- * @internal -- only exported for testing
+- */
+-export function reduceFields(data: DataFrame[], matcher: FieldMatcher, reducerId: ReducerID[]): DataFrame[] {
+-  const calculators = fieldReducers.list(reducerId);
+-  const reducers = calculators.map((c) => c.id);
+-  const processed: DataFrame[] = [];
+-  for (const series of data) {
+-    const fields: Field[] = [];
+-    for (const field of series.fields) {
+-      if (matcher(field, series, data)) {
+-        const results = reduceField({
+-          field,
+-          reducers,
+-        });
+-        for (const reducer of reducers) {
+-          const value = results[reducer];
+-          const copy = {
+-            ...field,
+-            labels: { ...field.labels },
+-            type: getFieldType(reducer, field),
+-            values: [value],
+-            state: undefined,
+-          };
+-          if (reducers.length > 1) {
+-            if (!copy.labels) {
+-              copy.labels = {};
+-            }
+-            copy.labels['reducer'] = fieldReducers.get(reducer).name;
+-          }
+-          fields.push(copy);
+-        }
+-      }
+-    }
+-    if (fields.length) {
+-      processed.push({
+-        ...series,
+-        fields,
+-        length: 1, // always one row
+-      });
+-    }
+-  }
+-
+-  return processed;
+-}
+-
+-function getFieldType(reducer: string, field: Field) {
+-  switch (reducer) {
+-    case ReducerID.allValues:
+-    case ReducerID.uniqueValues:
+-      return FieldType.other;
+-    case ReducerID.first:
+-    case ReducerID.firstNotNull:
+-    case ReducerID.last:
+-    case ReducerID.lastNotNull:
+-      return field.type;
+-    default:
+-      return FieldType.number;
+-  }
+-}
+diff --git a/packages/grafana-data/src/transformations/transformers/rename.ts b/packages/grafana-data/src/transformations/transformers/rename.ts
+index 8784c25..8f5a80a 100644
+--- a/packages/grafana-data/src/transformations/transformers/rename.ts
++++ b/packages/grafana-data/src/transformations/transformers/rename.ts
+@@ -1,69 +1,3 @@
+-import { map } from 'rxjs/operators';
+-
+-import { getFieldDisplayName } from '../../field/fieldState';
+-import { type DataFrame, type Field } from '../../types/dataFrame';
+-import { type DataTransformerInfo } from '../../types/transformations';
+-
+-import { DataTransformerID } from './ids';
+-
+ export interface RenameFieldsTransformerOptions {
+   renameByName: Record<string, string>;
+ }
+-
+-export const renameFieldsTransformer: DataTransformerInfo<RenameFieldsTransformerOptions> = {
+-  id: DataTransformerID.rename,
+-  name: 'Rename fields by name',
+-  description: 'Rename fields based on configuration given by user',
+-  defaultOptions: {
+-    renameByName: {},
+-  },
+-
+-  /**
+-   * Return a modified copy of the series. If the transform is not or should not
+-   * be applied, just return the input series
+-   */
+-  operator: (options) => (source) =>
+-    source.pipe(
+-      map((data) => {
+-        const renamer = createRenamer(options.renameByName);
+-
+-        if (!Array.isArray(data) || data.length === 0) {
+-          return data;
+-        }
+-
+-        return data.map((frame) => ({
+-          ...frame,
+-          fields: renamer(frame),
+-        }));
+-      })
+-    ),
+-};
+-
+-const createRenamer =
+-  (renameByName: Record<string, string>) =>
+-  (frame: DataFrame): Field[] => {
+-    if (!renameByName || Object.keys(renameByName).length === 0) {
+-      return frame.fields;
+-    }
+-
+-    return frame.fields.map((field) => {
+-      const displayName = getFieldDisplayName(field, frame);
+-      const renameTo = renameByName[displayName];
+-
+-      if (typeof renameTo !== 'string' || renameTo.length === 0) {
+-        return field;
+-      }
+-
+-      return {
+-        ...field,
+-        config: {
+-          ...field.config,
+-          displayName: renameTo,
+-        },
+-        state: {
+-          ...field.state,
+-          displayName: renameTo,
+-        },
+-      };
+-    });
+-  };
+diff --git a/packages/grafana-i18n/src/dates.ts b/packages/grafana-i18n/src/dates.ts
+index 0cf850b..739aeec 100644
+--- a/packages/grafana-i18n/src/dates.ts
++++ b/packages/grafana-i18n/src/dates.ts
+@@ -1,5 +1,6 @@
+ import deepEqual from 'fast-deep-equal';
+ import memoize from 'micro-memoize';
++import { toIntlLocale } from '@/i18n/languages';
+ 
+ import { getLanguage } from './i18n';
+ 
+@@ -30,14 +31,14 @@ const createRelativeTimeFormatter = deepMemoize(
+ export const formatDate = deepMemoize(
+   (_value: number | Date | string, format: Intl.DateTimeFormatOptions = {}): string => {
+     const value = typeof _value === 'string' ? new Date(_value) : _value;
+-    const dateFormatter = createDateTimeFormatter(getLanguage(), format);
++    const dateFormatter = createDateTimeFormatter(toIntlLocale(getLanguage()), format);
+     return dateFormatter.format(value);
+   }
+ );
+ 
+ export const formatDuration = deepMemoize(
+-  (duration: Intl.DurationInput, options: Intl.DurationFormatOptions = {}): string => {
+-    const dateFormatter = createDurationFormatter(getLanguage(), options);
++  (duration: Parameters<Intl.DurationFormat['format']>[0], options: Intl.DurationFormatOptions = {}): string => {
++    const dateFormatter = createDurationFormatter(toIntlLocale(getLanguage()), options);
+     return dateFormatter.format(duration);
+   }
+ );
+@@ -48,7 +49,7 @@ export const formatDuration = deepMemoize(
+  */
+ export const formatRelativeTime = deepMemoize(
+   (value: number, unit: Intl.RelativeTimeFormatUnit, options: Intl.RelativeTimeFormatOptions = {}): string => {
+-    return createRelativeTimeFormatter(getLanguage(), options).format(value, unit);
++    return createRelativeTimeFormatter(toIntlLocale(getLanguage()), options).format(value, unit);
+   }
+ );
+ 
+@@ -60,6 +61,6 @@ export const formatDateRange = (
+   const from = typeof _from === 'string' ? new Date(_from) : _from;
+   const to = typeof _to === 'string' ? new Date(_to) : _to;
+ 
+-  const dateFormatter = createDateTimeFormatter(getLanguage(), format);
++  const dateFormatter = createDateTimeFormatter(toIntlLocale(getLanguage()), format);
+   return dateFormatter.formatRange(from, to);
+ };
+diff --git a/packages/grafana-i18n/src/i18n.tsx b/packages/grafana-i18n/src/i18n.tsx
+index 29ec49d..2d9e3ae 100644
+--- a/packages/grafana-i18n/src/i18n.tsx
++++ b/packages/grafana-i18n/src/i18n.tsx
+@@ -1,6 +1,7 @@
+ import i18n, { type InitOptions, type ReactOptions, type TFunction as I18NextTFunction } from 'i18next';
+ import LanguageDetector, { type DetectorOptions } from 'i18next-browser-languagedetector';
+ import React from 'react';
++import { toIntlLocale } from '@/i18n/languages';
+ // eslint-disable-next-line no-restricted-imports
+ import { initReactI18next, setDefaults, setI18n, Trans as I18NextTrans, getI18n } from 'react-i18next';
+ 
+@@ -20,14 +21,16 @@ const VALID_LANGUAGES = [
+ ];
+ 
+ function initTFuncAndTransComponent({ id, ns }: { id?: string; ns?: string[] } = {}) {
++  // The host uses zhCN/zhTW as resource identifiers; native plural and date APIs need valid language tags.
++  const languages = [toIntlLocale(getLanguage()) ?? DEFAULT_LANGUAGE];
+   if (id) {
+-    tFunc = getI18nInstance().getFixedT(null, id);
+-    transComponent = (props: TransProps) => <I18NextTrans shouldUnescape ns={id} {...props} />;
++    tFunc = getI18nInstance().getFixedT(languages, id);
++    transComponent = (props: TransProps) => <I18NextTrans shouldUnescape ns={id} {...props} tOptions={{ ...props.tOptions, lng: languages[0], lngs: languages }} />;
+     return;
+   }
+ 
+-  tFunc = getI18nInstance().getFixedT(null, ns ?? null);
+-  transComponent = (props: TransProps) => <I18NextTrans shouldUnescape ns={ns} {...props} />;
++  tFunc = getI18nInstance().getFixedT(languages, ns ?? null);
++  transComponent = (props: TransProps) => <I18NextTrans shouldUnescape ns={ns} {...props} tOptions={{ ...props.tOptions, lng: languages[0], lngs: languages }} />;
+ }
+ 
+ export async function loadNamespacedResources(namespace: string, language: string, loaders?: ResourceLoader[]) {
+@@ -87,7 +90,7 @@ export async function initPluginTranslations(id: string, loaders?: ResourceLoade
+   await initDefaultI18nInstance();
+   initDefaultReactI18nInstance();
+ 
+-  const language = getResolvedLanguage();
++  const language = toIntlLocale(getLanguage()) ?? DEFAULT_LANGUAGE;
+   initTFuncAndTransComponent({ id });
+ 
+   await loadNamespacedResources(id, language, loaders);
+@@ -214,7 +217,8 @@ export const t: TFunction = (id: string, defaultMessage: string, values?: Record
+     tFunc = getI18nInstance().t;
+   }
+ 
+-  return tFunc(id, defaultMessage, values);
++  const language = toIntlLocale(getLanguage()) ?? DEFAULT_LANGUAGE;
++  return tFunc(id, defaultMessage, { ...values, lng: language, lngs: [language] });
+ };
+ 
+ export function Trans(props: TransProps): React.ReactElement {
+diff --git a/packages/grafana-runtime/src/internal/openFeature/index.ts b/packages/grafana-runtime/src/internal/openFeature/index.ts
+index 65bd9c0..99174cb 100644
+--- a/packages/grafana-runtime/src/internal/openFeature/index.ts
++++ b/packages/grafana-runtime/src/internal/openFeature/index.ts
+@@ -1,105 +1,10 @@
+-import { LocalStorageProvider } from '@openfeature/localstorage-provider';
+-import { OFREPWebProvider } from '@openfeature/ofrep-web-provider';
+-import {
+-  OpenFeature,
+-  ProviderEvents,
+-  NOOP_PROVIDER,
+-  type EventDetails,
+-  MultiProvider,
+-  type Provider,
+-} from '@openfeature/react-sdk';
+-
+-import { config } from '../../config';
+-import { logError } from '../../utils/logging';
++import { OpenFeature } from '@openfeature/react-sdk';
+ 
+ // Ensure the module augmentation is pulled in
+ import './openfeature-types.gen.d.ts';
+ 
+-function checkDefaultProvider(event?: EventDetails) {
+-  if (event?.domain) {
+-    return;
+-  }
+-
+-  // Warn plugin developers if we've detected OpenFeature's default provider has been changed,
+-  //  as plugins should always be using a domain when setting a provider to avoid conflicts.
+-  if (OpenFeature.getProvider() !== NOOP_PROVIDER) {
+-    const err = new Error(
+-      'OpenFeature default domain provider has been unexpectedly changed. This may be caused by a plugin that is incorrectly using the default domain.',
+-      { cause: OpenFeature.getProvider() }
+-    );
+-    console.error(err);
+-    logError(err);
+-  }
+-}
+-
+-// The domain creates the unique instance of the OpenFeature client for Grafana core,
+-// with its own evaluation context and provider.
+-// Plugins should not use this client or domain, and instead create their own client
+-// with a different domain to avoid conflicts.
+-//
+-// If changing this, you MUST also update the same constant in packages/grafana-test-utils/src/utilities/featureFlags.ts
+-// to ensure tests work correctly.
++// Retain the native core client; the host supplies flags without Grafana's OFREP backend or developer overrides.
+ const GRAFANA_CORE_OPEN_FEATURE_DOMAIN = 'internal-grafana-core';
+-const GRAFANA_OPEN_FEATURE_LOCALSTORAGE_PREFIX = 'grafana.openfeature.';
+-
+-// Allow direct access to a singleton localStorage provider,
+-//  to allow the feature control developer UI to override flags via the provider
+-let localStorageProvider: LocalStorageProvider;
+-export function getLocalStorageProvider() {
+-  return (localStorageProvider ??= new LocalStorageProvider({
+-    prefix: GRAFANA_OPEN_FEATURE_LOCALSTORAGE_PREFIX,
+-  }));
+-}
+-
+-// Allow direct access to a singleton OFREP provider,
+-//  to allow the feature control developer UI to discover flags from the provider
+-let ofrepWebProvider: OFREPWebProvider;
+-export function getOFREPWebProvider() {
+-  return (ofrepWebProvider ??= new OFREPWebProvider({
+-    baseUrl: `${config.appSubUrl || ''}`,
+-    disableVisibilityRefresh: true, // Do not refresh
+-    cacheMode: 'disabled', // Do not write to localStorage
+-    timeoutMs: 5_000,
+-  }));
+-}
+-
+-export async function initOpenFeature() {
+-  OpenFeature.addHandler(ProviderEvents.Ready, checkDefaultProvider);
+-  OpenFeature.addHandler(ProviderEvents.Error, checkDefaultProvider);
+-
+-  const lsProvider = getLocalStorageProvider();
+-  const ofProvider = getOFREPWebProvider();
+-  let meticulousProvider: Provider | undefined;
+-
+-  if (window.Meticulous != null) {
+-    try {
+-      const { MeticulousProvider, createMeticulousReportingHook, isMeticulousReportingHook } = await import(
+-        /* webpackChunkName: "meticulous-openfeature" */ './meticulous'
+-      );
+-      meticulousProvider = new MeticulousProvider();
+-      if (!OpenFeature.getHooks().some(isMeticulousReportingHook)) {
+-        // Report the final value after all providers resolve, including caller defaults.
+-        OpenFeature.addHooks(createMeticulousReportingHook(GRAFANA_CORE_OPEN_FEATURE_DOMAIN));
+-      }
+-    } catch (error) {
+-      console.error('Failed to load Meticulous OpenFeature integration', error);
+-    }
+-  }
+-
+-  await OpenFeature.setProviderAndWait(
+-    GRAFANA_CORE_OPEN_FEATURE_DOMAIN,
+-    new MultiProvider([
+-      // Grafana core only: plugins must not copy the Meticulous provider because it is wired to the private core domain.
+-      ...(meticulousProvider ? [{ provider: meticulousProvider }] : []),
+-      { provider: lsProvider },
+-      { provider: ofProvider },
+-    ]),
+-    {
+-      targetingKey: config.namespace,
+-      ...config.openFeatureContext,
+-    }
+-  );
+-}
+ 
+ /**
+  * Get the OpenFeature client for Grafana core.
+diff --git a/packages/grafana-runtime/src/services/pluginMeta/hooks.tsx b/packages/grafana-runtime/src/services/pluginMeta/hooks.tsx
+index ab3e769..c804115 100644
+--- a/packages/grafana-runtime/src/services/pluginMeta/hooks.tsx
++++ b/packages/grafana-runtime/src/services/pluginMeta/hooks.tsx
+@@ -1,7 +1,5 @@
+ import { useAsync } from 'react-use';
+ 
+-import { getAppPluginMeta, getAppPluginMetas, getAppPluginVersion, isAppPluginInstalled } from './apps';
+-import { getDatasourcePluginMeta, getDatasourcePluginMetas } from './datasources';
+ import {
+   getListedPanelPluginIds,
+   getListedPanelPluginMetas,
+@@ -12,16 +10,6 @@ import {
+   isPanelPluginInstalled,
+ } from './panels';
+ 
+-export function useAppPluginMetas() {
+-  const { loading, error, value } = useAsync(async () => getAppPluginMetas());
+-  return { loading, error, value };
+-}
+-
+-export function useAppPluginMeta(pluginId: string) {
+-  const { loading, error, value } = useAsync(async () => getAppPluginMeta(pluginId), [pluginId]);
+-  return { loading, error, value };
+-}
+-
+ export function usePanelPluginMetas() {
+   const { loading, error, value } = useAsync(async () => getPanelPluginMetas());
+   return { loading, error, value };
+@@ -42,28 +30,6 @@ export function usePanelPluginMeta(pluginId: string) {
+   return { loading, error, value };
+ }
+ 
+-/**
+- * Hook that checks if an app plugin is installed. The hook does not check if the app plugin is enabled.
+- * @param pluginId - The ID of the app plugin.
+- * @returns loading, error, value of the app plugin installed status.
+- * The value is true if the app plugin is installed, false otherwise.
+- */
+-export function useAppPluginInstalled(pluginId: string) {
+-  const { loading, error, value } = useAsync(async () => isAppPluginInstalled(pluginId), [pluginId]);
+-  return { loading, error, value };
+-}
+-
+-/**
+- * Hook that gets the version of an app plugin.
+- * @param pluginId - The ID of the app plugin.
+- * @returns loading, error, value of the app plugin version.
+- * The value is the version of the app plugin, or null if the plugin is not installed.
+- */
+-export function useAppPluginVersion(pluginId: string) {
+-  const { loading, error, value } = useAsync(async () => getAppPluginVersion(pluginId), [pluginId]);
+-  return { loading, error, value };
+-}
+-
+ /**
+  * Hook that checks if a panel plugin is installed.
+  * @param pluginId - The ID of the panel plugin.
+@@ -95,12 +61,3 @@ export function useListedPanelPluginIds() {
+   return { loading, error, value };
+ }
+ 
+-export function useDatasourcePluginMetas() {
+-  const { loading, error, value } = useAsync(async () => getDatasourcePluginMetas());
+-  return { loading, error, value };
+-}
+-
+-export function useDatasourcePluginMeta(pluginId: string) {
+-  const { loading, error, value } = useAsync(async () => getDatasourcePluginMeta(pluginId), [pluginId]);
+-  return { loading, error, value };
+-}
+diff --git a/packages/grafana-runtime/src/services/pluginMeta/panels.ts b/packages/grafana-runtime/src/services/pluginMeta/panels.ts
+index f134e95..2315573 100644
+--- a/packages/grafana-runtime/src/services/pluginMeta/panels.ts
++++ b/packages/grafana-runtime/src/services/pluginMeta/panels.ts
+@@ -1,15 +1,9 @@
+-import { PluginType, type PanelPluginMeta } from '@grafana/data';
++import { type PanelPluginMeta } from '@grafana/data';
+ 
+ import { config } from '../../config';
+ import { getFeatureFlagClient } from '../../internal/openFeature';
+ import { FlagKeys } from '../../internal/openFeature/openfeature.gen';
+-import { getBackendSrv } from '../backendSrv';
+-
+-import { FALLBACK_TO_BOOTDATA_ERROR_WARNING, FALLBACK_TO_BOOTDATA_WARNING } from './constants';
+-import { logPluginMetaDebug, logPluginMetaError, logPluginMetaWarning } from './logging';
+-import { getPanelPluginMapper } from './mappers/mappers';
+-import { getPluginMetasUrl, initPluginMetas, refetchPluginMetas } from './plugins';
+-import type { PanelPluginMetas, PluginMetasResponse } from './types';
++import type { PanelPluginMetas } from './types';
+ 
+ let panels: PanelPluginMetas = {};
+ let panelsByAliasIDs: PanelPluginMetas = {};
+@@ -50,39 +44,14 @@ function setPanelsAndAliases(input: PanelPluginMetas) {
+   panelsByAliasIDs = resolveAliasIDs(panels);
+ }
+ 
+-function setMetas(metas: PluginMetasResponse | null) {
+-  if (!metas?.items.length) {
+-    // null means plugin meta failed to load, empty items means the API had nothing
+-    const message = metas ? FALLBACK_TO_BOOTDATA_WARNING : FALLBACK_TO_BOOTDATA_ERROR_WARNING;
+-    // eslint-disable-next-line @grafana/no-config-panels
+-    setPanelsAndAliases(config.panels);
+-    logPluginMetaWarning(message, { pluginType: PluginType.panel, requestUrl: getPluginMetasUrl() });
+-    return;
+-  }
+-
+-  const mapper = getPanelPluginMapper();
+-  setPanelsAndAliases(mapper(metas));
+-  logPluginMetaDebug('PluginMeta: initializing panel plugins cache with meta values', {});
+-}
+-
+ function seedFromBootData(): boolean {
+-  if (getFeatureFlagClient().getBooleanValue(FlagKeys.PluginsUseMTPlugins, false)) {
+-    return false;
+-  }
+-
+   // eslint-disable-next-line @grafana/no-config-panels
+   setPanelsAndAliases(config.panels);
+   return true;
+ }
+ 
+ async function initPanelPluginMetas(): Promise<void> {
+-  if (seedFromBootData()) {
+-    logPluginMetaDebug('PluginMeta: initializing panel plugins cache with bootdata values', {});
+-    return;
+-  }
+-
+-  const metas = await initPluginMetas();
+-  setMetas(metas);
++  seedFromBootData();
+ }
+ 
+ function getListedPanels(panels: PanelPluginMeta[]): PanelPluginMeta[] {
+@@ -117,11 +86,8 @@ export async function getPanelPluginMetasMap(): Promise<PanelPluginMetas> {
+  * @returns a map of panel plugins keyed by plugin id, empty if they have not been initialized yet
+  */
+ export function getPanelPluginMetasMapSync(): PanelPluginMetas {
+-  if (!initialized() && !seedFromBootData()) {
+-    logPluginMetaError(
+-      'PluginMeta: getPanelPluginMetasMapSync() was called before the panel plugins map was initialized',
+-      new Error('Panel plugin metas not initialized')
+-    );
++  if (!initialized()) {
++    seedFromBootData();
+   }
+ 
+   return structuredClone(panels);
+@@ -183,13 +149,3 @@ export function setPanelPluginMetas(override: PanelPluginMetas): void {
+   setPanelsAndAliases(structuredClone(override));
+ }
+ 
+-export async function refetchPanelPluginMetas(): Promise<void> {
+-  if (!getFeatureFlagClient().getBooleanValue(FlagKeys.PluginsUseMTPlugins, false)) {
+-    const settings = await getBackendSrv().get('/api/frontend/settings');
+-    setPanelsAndAliases(settings.panels);
+-    return;
+-  }
+-
+-  const metas = await refetchPluginMetas();
+-  setMetas(metas);
+-}
+diff --git a/packages/grafana-ui/src/components/Table/Cells/SparklineCell.tsx b/packages/grafana-ui/src/components/Table/Cells/SparklineCell.tsx
+index 2885d8a..ee23fe8 100644
+--- a/packages/grafana-ui/src/components/Table/Cells/SparklineCell.tsx
++++ b/packages/grafana-ui/src/components/Table/Cells/SparklineCell.tsx
+@@ -1,19 +1,6 @@
+-import * as React from 'react';
+-
+-import {
+-  FieldType,
+-  type FieldConfig,
+-  getMinMaxAndDelta,
+-  type FieldSparkline,
+-  isDataFrame,
+-  type Field,
+-  isDataFrameWithValue,
+-  formattedValueToString,
+-} from '@grafana/data';
+ import {
+   BarAlignment,
+   GraphDrawStyle,
+-  type GraphFieldConfig,
+   GraphGradientMode,
+   LineInterpolation,
+   type TableSparklineCellOptions,
+@@ -21,13 +8,6 @@ import {
+   VisibilityMode,
+ } from '@grafana/schema';
+ 
+-import { useTheme2 } from '../../../themes/ThemeContext';
+-import { measureText } from '../../../utils/measureText';
+-import { FormattedValueDisplay } from '../../FormattedValueDisplay/FormattedValueDisplay';
+-import { Sparkline } from '../../Sparkline/Sparkline';
+-import { getAlignmentFactor, getCellOptions } from '../cellUtils';
+-import { type TableCellProps } from '../types';
+-
+ export const defaultSparklineCellConfig: TableSparklineCellOptions = {
+   type: TableCellDisplayMode.Sparkline,
+   drawStyle: GraphDrawStyle.Line,
+@@ -40,121 +20,3 @@ export const defaultSparklineCellConfig: TableSparklineCellOptions = {
+   showPoints: VisibilityMode.Never,
+   hideValue: false,
+ };
+-
+-export const SparklineCell = (props: TableCellProps) => {
+-  const { field, innerWidth, tableStyles, cell, cellProps, timeRange } = props;
+-  const sparkline = getSparkline(cell.value);
+-  const theme = useTheme2();
+-
+-  if (!sparkline) {
+-    return (
+-      <div {...cellProps} className={tableStyles.cellContainer}>
+-        {field.config.noValue || 'no data'}
+-      </div>
+-    );
+-  }
+-
+-  // Get the step from the first two values to null-fill the x-axis based on timerange
+-  if (sparkline.x && !sparkline.x.config.interval && sparkline.x.values.length > 1) {
+-    sparkline.x.config.interval = sparkline.x.values[1] - sparkline.x.values[0];
+-  }
+-
+-  // Remove non-finite values, e.g: NaN, +/-Infinity
+-  sparkline.y.values = sparkline.y.values.map((v) => {
+-    if (!Number.isFinite(v)) {
+-      return null;
+-    } else {
+-      return v;
+-    }
+-  });
+-
+-  const range = getMinMaxAndDelta(sparkline.y);
+-  sparkline.y.config.min = range.min;
+-  sparkline.y.config.max = range.max;
+-  sparkline.y.state = { range };
+-  sparkline.timeRange = timeRange;
+-
+-  const cellOptions = getTableSparklineCellOptions(field);
+-
+-  const config: FieldConfig<GraphFieldConfig> = {
+-    color: field.config.color,
+-    thresholds: field.config.thresholds,
+-    custom: {
+-      ...defaultSparklineCellConfig,
+-      ...cellOptions,
+-    },
+-  };
+-
+-  const hideValue = field.config.custom?.cellOptions?.hideValue;
+-  let valueWidth = 0;
+-  let valueElement: React.ReactNode = null;
+-  if (!hideValue) {
+-    const value = isDataFrameWithValue(cell.value) ? cell.value.value : null;
+-    const displayValue = field.display!(value);
+-    const alignmentFactor = getAlignmentFactor(field, displayValue, cell.row.index);
+-
+-    valueWidth = measureText(formattedValueToString(alignmentFactor), 16).width + theme.spacing.gridSize;
+-
+-    valueElement = (
+-      <FormattedValueDisplay
+-        style={{
+-          width: `${valueWidth - theme.spacing.gridSize}px`,
+-          textAlign: 'right',
+-          marginRight: theme.spacing(1),
+-        }}
+-        value={displayValue}
+-      />
+-    );
+-  }
+-
+-  return (
+-    <div {...cellProps} className={tableStyles.cellContainer}>
+-      {valueElement}
+-      <div>
+-        <Sparkline
+-          width={innerWidth - valueWidth}
+-          height={tableStyles.cellHeightInner}
+-          sparkline={sparkline}
+-          config={config}
+-          theme={tableStyles.theme}
+-          showTooltip={cellOptions.showTooltip}
+-        />
+-      </div>
+-    </div>
+-  );
+-};
+-
+-function getSparkline(value: unknown): FieldSparkline | undefined {
+-  if (Array.isArray(value)) {
+-    return {
+-      y: {
+-        name: 'test',
+-        type: FieldType.number,
+-        values: value,
+-        config: {},
+-      },
+-    };
+-  }
+-
+-  if (isDataFrame(value)) {
+-    const timeField = value.fields.find((x) => x.type === FieldType.time);
+-    const numberField = value.fields.find((x) => x.type === FieldType.number);
+-
+-    if (timeField && numberField) {
+-      return { x: timeField, y: numberField };
+-    }
+-  }
+-
+-  return;
+-}
+-
+-function getTableSparklineCellOptions(field: Field): TableSparklineCellOptions {
+-  let options = getCellOptions(field);
+-  if (options.type === TableCellDisplayMode.Auto) {
+-    options = { ...options, type: TableCellDisplayMode.Sparkline };
+-  }
+-  if (options.type === TableCellDisplayMode.Sparkline) {
+-    return options;
+-  }
+-  throw new Error(`Expected options type ${TableCellDisplayMode.Sparkline} but got ${options.type}`);
+-}
+diff --git a/public/app/features/dashboard/components/PanelEditor/OptionsPaneCategory.tsx b/public/app/features/dashboard/components/PanelEditor/OptionsPaneCategory.tsx
+index 3adaa58..b6a24a2 100644
+--- a/public/app/features/dashboard/components/PanelEditor/OptionsPaneCategory.tsx
++++ b/public/app/features/dashboard/components/PanelEditor/OptionsPaneCategory.tsx
+@@ -9,7 +9,8 @@ import { t } from '@grafana/i18n';
+ import { Button, Counter, Icon, Tooltip, useStyles2 } from '@grafana/ui';
+ import { useQueryParams } from 'app/core/hooks/useQueryParams';
+ 
+-import { PANEL_EDITOR_UI_STATE_STORAGE_KEY } from './state/reducers';
++// The native Scene editor shares this UI preference without importing the legacy Redux editor.
++const PANEL_EDITOR_UI_STATE_STORAGE_KEY = 'grafana.dashboard.editor.ui';
+ 
+ export interface OptionsPaneCategoryProps {
+   id: string;
+diff --git a/public/app/features/dashboard/components/PanelEditor/OptionsPaneOptions.tsx b/public/app/features/dashboard/components/PanelEditor/OptionsPaneOptions.tsx
+index 13dcd0a..c911f86 100644
+--- a/public/app/features/dashboard/components/PanelEditor/OptionsPaneOptions.tsx
++++ b/public/app/features/dashboard/components/PanelEditor/OptionsPaneOptions.tsx
+@@ -1,133 +1,10 @@
+-import { css } from '@emotion/css';
+-import { useMemo, useState } from 'react';
+-import * as React from 'react';
+-
+-import { type GrafanaTheme2, type SelectableValue } from '@grafana/data';
+ import { t } from '@grafana/i18n';
+-import { FilterInput, RadioButtonGroup, ScrollContainer, useStyles2 } from '@grafana/ui';
+-
+-import { isPanelModelLibraryPanel } from '../../../library-panels/guard';
+ 
+ import { OptionsPaneCategory } from './OptionsPaneCategory';
+ import { type OptionsPaneCategoryDescriptor } from './OptionsPaneCategoryDescriptor';
+-import { getFieldOverrideCategories } from './getFieldOverrideElements';
+-import { getLibraryPanelOptionsCategory } from './getLibraryPanelOptions';
+-import { getPanelFrameCategory } from './getPanelFrameOptions';
+-import { getVisualizationOptions } from './getVisualizationOptions';
+ import { OptionSearchEngine } from './state/OptionSearchEngine';
+-import { getRecentOptions } from './state/getRecentOptions';
+-import { type OptionPaneRenderProps } from './types';
+-
+-export const OptionsPaneOptions = (props: OptionPaneRenderProps) => {
+-  const { plugin, panel } = props;
+-  const [searchQuery, setSearchQuery] = useState('');
+-  const [listMode, setListMode] = useState(OptionFilter.All);
+-  const styles = useStyles2(getStyles);
+-
+-  const [panelFrameOptions, vizOptions, libraryPanelOptions] = useMemo(
+-    () => [getPanelFrameCategory(props), getVisualizationOptions(props), getLibraryPanelOptionsCategory(props)],
+-
+-    // eslint-disable-next-line react-hooks/exhaustive-deps
+-    [panel.configRev, props.data, props.instanceState, searchQuery]
+-  );
+-
+-  const justOverrides = useMemo(
+-    () =>
+-      getFieldOverrideCategories(
+-        props.panel.fieldConfig,
+-        props.plugin.fieldConfigRegistry,
+-        props.data?.series ?? [],
+-        searchQuery,
+-        props.onFieldConfigsChange,
+-        props.panel.getOptions()
+-      ),
+-    // eslint-disable-next-line react-hooks/exhaustive-deps
+-    [panel.configRev, props.data, props.instanceState, searchQuery]
+-  );
+-
+-  const mainBoxElements: React.ReactNode[] = [];
+-  const isSearching = searchQuery.length > 0;
+-  const optionRadioFilters = useMemo(getOptionRadioFilters, []);
+-
+-  const allOptions = isPanelModelLibraryPanel(panel)
+-    ? [libraryPanelOptions, panelFrameOptions, ...vizOptions]
+-    : [panelFrameOptions, ...vizOptions];
+-
+-  if (isSearching) {
+-    mainBoxElements.push(renderSearchHits(allOptions, justOverrides, searchQuery));
+-  } else {
+-    switch (listMode) {
+-      case OptionFilter.All:
+-        if (isPanelModelLibraryPanel(panel)) {
+-          // Library Panel options first
+-          mainBoxElements.push(libraryPanelOptions.renderElement());
+-        }
+-        // Panel frame options second
+-        mainBoxElements.push(panelFrameOptions.renderElement());
+-
+-        // Then add all panel and field defaults
+-        for (const item of vizOptions) {
+-          mainBoxElements.push(item.renderElement());
+-        }
+-
+-        for (const item of justOverrides) {
+-          mainBoxElements.push(item.renderElement());
+-        }
+-        break;
+-      case OptionFilter.Overrides:
+-        for (const override of justOverrides) {
+-          mainBoxElements.push(override.renderElement());
+-        }
+-        break;
+-      case OptionFilter.Recent:
+-        mainBoxElements.push(
+-          <OptionsPaneCategory
+-            id="Recent options"
+-            title={t('dashboard.options-pane-options.Recent options-title-recent-options', 'Recent options')}
+-            key="Recent options"
+-            forceOpen={true}
+-          >
+-            {getRecentOptions(allOptions).map((item) => item.renderElement())}
+-          </OptionsPaneCategory>
+-        );
+-        break;
+-    }
+-  }
+-
+-  // only show radio buttons if we are searching or if the plugin has field config
+-  const showSearchRadioButtons = !isSearching && !plugin.fieldConfigRegistry.isEmpty();
+-
+-  return (
+-    <div className={styles.wrapper}>
+-      <div className={styles.formBox}>
+-        <div className={styles.formRow}>
+-          <FilterInput
+-            width={0}
+-            value={searchQuery}
+-            onChange={setSearchQuery}
+-            placeholder={t('dashboard.options-pane-options.placeholder-search-options', 'Search options')}
+-          />
+-        </div>
+-        {showSearchRadioButtons && (
+-          <div className={styles.formRow}>
+-            <RadioButtonGroup options={optionRadioFilters} value={listMode} fullWidth onChange={setListMode} />
+-          </div>
+-        )}
+-      </div>
+-      <ScrollContainer>
+-        <div className={styles.mainBox}>{mainBoxElements}</div>
+-      </ScrollContainer>
+-    </div>
+-  );
+-};
+-
+-function getOptionRadioFilters(): Array<SelectableValue<OptionFilter>> {
+-  return [
+-    { label: OptionFilter.All, value: OptionFilter.All },
+-    { label: OptionFilter.Overrides, value: OptionFilter.Overrides },
+-  ];
+-}
+ 
++// Retain the native search and filters used by the Scene editor, without the legacy DashboardModel editor.
+ export enum OptionFilter {
+   All = 'All',
+   Overrides = 'Overrides',
+@@ -161,50 +38,3 @@ export function renderSearchHits(
+     </div>
+   );
+ }
+-
+-const getStyles = (theme: GrafanaTheme2) => ({
+-  wrapper: css({
+-    height: '100%',
+-    display: 'flex',
+-    flexDirection: 'column',
+-    flex: '1 1 0',
+-
+-    '.search-fragment-highlight': {
+-      color: theme.colors.warning.text,
+-      background: 'transparent',
+-    },
+-  }),
+-  searchBox: css({
+-    display: 'flex',
+-    flexDirection: 'column',
+-    minHeight: 0,
+-  }),
+-  formRow: css({
+-    marginBottom: theme.spacing(1),
+-  }),
+-  formBox: css({
+-    padding: theme.spacing(1),
+-    background: theme.colors.background.primary,
+-    border: `1px solid ${theme.components.panel.borderColor}`,
+-    borderTopLeftRadius: theme.shape.borderRadius(1.5),
+-    borderBottom: 'none',
+-  }),
+-  closeButton: css({
+-    marginLeft: theme.spacing(1),
+-  }),
+-  searchHits: css({
+-    padding: theme.spacing(1, 1, 0, 1),
+-  }),
+-  searchNotice: css({
+-    fontSize: theme.typography.size.sm,
+-    color: theme.colors.text.secondary,
+-    padding: theme.spacing(1),
+-    textAlign: 'center',
+-  }),
+-  mainBox: css({
+-    background: theme.colors.background.primary,
+-    border: `1px solid ${theme.components.panel.borderColor}`,
+-    borderTop: 'none',
+-    flexGrow: 1,
+-  }),
+-});
+diff --git a/public/app/features/dashboard/components/PanelEditor/getVisualizationOptions.tsx b/public/app/features/dashboard/components/PanelEditor/getVisualizationOptions.tsx
+index ee19b02..67aef4d 100644
+--- a/public/app/features/dashboard/components/PanelEditor/getVisualizationOptions.tsx
++++ b/public/app/features/dashboard/components/PanelEditor/getVisualizationOptions.tsx
+@@ -16,16 +16,11 @@ import {
+ } from '@grafana/data';
+ import { t } from '@grafana/i18n';
+ import { type VizPanel } from '@grafana/scenes';
+-import { Input } from '@grafana/ui';
+-import { LibraryVizPanelInfo } from 'app/features/dashboard-scene/panel-edit/LibraryVizPanelInfo';
+-import { type LibraryPanelBehavior } from 'app/features/dashboard-scene/scene/LibraryPanelBehavior';
+-import { DashboardInteractions } from 'app/features/dashboard-scene/utils/interactions';
+ import { getDataLinksVariableSuggestions } from 'app/features/panel/panellinks/link_srv';
+ 
+ import { OptionsPaneCategoryDescriptor } from './OptionsPaneCategoryDescriptor';
+ import { OptionsPaneItemDescriptor } from './OptionsPaneItemDescriptor';
+ import { getOptionOverrides } from './state/getOptionOverrides';
+-import { type OptionPaneRenderProps } from './types';
+ import { setOptionImmutably, updateDefaultFieldConfigValue } from './utils';
+ 
+ type categoryGetter = (categoryNames?: string[]) => OptionsPaneCategoryDescriptor;
+@@ -36,7 +31,7 @@ interface GetStandardEditorContextProps {
+   options: Record<string, unknown>;
+   fieldConfig: FieldConfigSource;
+   eventBus: EventBus;
+-  instanceState: OptionPaneRenderProps['instanceState'];
++  instanceState: unknown;
+ }
+ 
+ export function getStandardEditorContext({
+@@ -94,136 +89,6 @@ export function isFieldConfigOptionVisible(
+   return Boolean(fieldOption.showIf(currentValue, data?.series, data?.annotations, context));
+ }
+ 
+-export function getVisualizationOptions(props: OptionPaneRenderProps): OptionsPaneCategoryDescriptor[] {
+-  const { plugin, panel, onPanelOptionsChanged, onFieldConfigsChange, data, dashboard, instanceState } = props;
+-  const currentOptions = panel.getOptions();
+-  const currentFieldConfig = panel.fieldConfig;
+-  const categoryIndex: Record<string, OptionsPaneCategoryDescriptor> = {};
+-
+-  const context = getStandardEditorContext({
+-    data,
+-    replaceVariables: panel.replaceVariables,
+-    options: currentOptions,
+-    fieldConfig: currentFieldConfig,
+-    eventBus: dashboard.events,
+-    instanceState,
+-  });
+-
+-  const getOptionsPaneCategory = (categoryNames?: string[]): OptionsPaneCategoryDescriptor => {
+-    const categoryName = (categoryNames && categoryNames[0]) ?? `${plugin.meta.name}`;
+-    const category = categoryIndex[categoryName];
+-
+-    if (category) {
+-      return category;
+-    }
+-
+-    return (categoryIndex[categoryName] = new OptionsPaneCategoryDescriptor({
+-      title: categoryName,
+-      id: categoryName,
+-      sandboxId: plugin.meta.id,
+-    }));
+-  };
+-
+-  const access: NestedValueAccess = {
+-    getValue: (path) => lodashGet(currentOptions, path),
+-    onChange: (path, value) => {
+-      const newOptions = setOptionImmutably(currentOptions, path, value);
+-      onPanelOptionsChanged(newOptions);
+-    },
+-  };
+-
+-  // Load the options into categories
+-  fillOptionsPaneItems('', plugin.getPanelOptionsSupplier(), access, getOptionsPaneCategory, context);
+-
+-  /**
+-   * Field options
+-   */
+-  for (const fieldOption of plugin.fieldConfigRegistry.list()) {
+-    if (!isFieldConfigOptionVisible(fieldOption, data, context)) {
+-      continue;
+-    }
+-
+-    const category = getOptionsPaneCategory(fieldOption.category);
+-    const Editor = fieldOption.editor;
+-
+-    const defaults = currentFieldConfig.defaults;
+-    const value = fieldOption.isCustom
+-      ? defaults.custom
+-        ? lodashGet(defaults.custom, fieldOption.path)
+-        : undefined
+-      : lodashGet(defaults, fieldOption.path);
+-
+-    if (fieldOption.getItemsCount) {
+-      category.props.itemsCount = fieldOption.getItemsCount(value);
+-    }
+-
+-    const htmlId = fieldOption.path;
+-
+-    category.addItem(
+-      new OptionsPaneItemDescriptor({
+-        title: fieldOption.name,
+-        id: htmlId,
+-        useFieldset: fieldOption.useFieldset,
+-        description: fieldOption.description,
+-        overrides: getOptionOverrides(fieldOption, currentFieldConfig, data?.series),
+-        render: function renderEditor() {
+-          const onChange = (v: unknown) => {
+-            onFieldConfigsChange(
+-              updateDefaultFieldConfigValue(currentFieldConfig, fieldOption.path, v, fieldOption.isCustom)
+-            );
+-          };
+-
+-          return <Editor value={value} onChange={onChange} item={fieldOption} context={context} id={htmlId} />;
+-        },
+-      })
+-    );
+-  }
+-
+-  return Object.values(categoryIndex);
+-}
+-
+-export function getLibraryVizPanelOptionsCategory(libraryPanel: LibraryPanelBehavior): OptionsPaneCategoryDescriptor {
+-  const descriptor = new OptionsPaneCategoryDescriptor({
+-    title: t(
+-      'dashboard.get-library-viz-panel-options-category.descriptor.title.library-panel-options',
+-      'Library panel options'
+-    ),
+-    id: 'Library panel options',
+-    isOpenDefault: true,
+-  });
+-
+-  descriptor
+-    .addItem(
+-      new OptionsPaneItemDescriptor({
+-        title: t('dashboard.get-library-viz-panel-options-category.title.name', 'Name'),
+-        id: 'library-panel-name',
+-        value: libraryPanel,
+-        popularRank: 1,
+-        render: function renderName(descriptor) {
+-          return (
+-            <Input
+-              id={descriptor.props.id}
+-              data-testid="library panel name input"
+-              defaultValue={libraryPanel.state.name}
+-              onBlur={(e) => libraryPanel.setState({ name: e.currentTarget.value })}
+-            />
+-          );
+-        },
+-      })
+-    )
+-    .addItem(
+-      new OptionsPaneItemDescriptor({
+-        title: t('dashboard.get-library-viz-panel-options-category.title.information', 'Information'),
+-        id: 'library-panel-information',
+-        render: function renderLibraryPanelInformation() {
+-          return <LibraryVizPanelInfo libraryPanel={libraryPanel} />;
+-        },
+-      })
+-    );
+-
+-  return descriptor;
+-}
+-
+ export interface OptionPaneRenderProps2 {
+   panel: VizPanel;
+   eventBus: EventBus;
+@@ -262,12 +127,6 @@ export function getVisualizationOptions2(props: OptionPaneRenderProps2): Options
+       // key — clearing requires setting it to undefined. Documented on StandardEditorProps.onChange.
+       // Switching to replace here would break editors that emit partial values for their own path.
+       panel.onOptionsChange(newOptions);
+-      // Record interaction for analytics
+-      DashboardInteractions.setVisualOption({
+-        ui: props.reportInteractionUI,
+-        option: path,
+-        value: JSON.stringify(value),
+-      });
+     },
+   };
+ 
+@@ -319,12 +178,6 @@ export function getVisualizationOptions2(props: OptionPaneRenderProps2): Options
+               true
+             );
+ 
+-            // Record interaction for analytics
+-            DashboardInteractions.setVisualOption({
+-              ui: props.reportInteractionUI,
+-              option: `?${fieldOption.isCustom ? 'custom.' : ''}${fieldOption.path}`,
+-              value: JSON.stringify(value),
+-            });
+           };
+ 
+           return <Editor value={value} onChange={onChange} item={fieldOption} context={context} id={htmlId} />;
+diff --git a/public/app/features/dashboard/components/PanelEditor/types.ts b/public/app/features/dashboard/components/PanelEditor/types.ts
+index fedd4d5..d8660a8 100644
+--- a/public/app/features/dashboard/components/PanelEditor/types.ts
++++ b/public/app/features/dashboard/components/PanelEditor/types.ts
+@@ -1,25 +1,9 @@
+-import { type FieldConfigSource, type PanelData, type PanelPlugin } from '@grafana/data';
+-
+-import { type DashboardModel } from '../../state/DashboardModel';
+-import { type PanelModel } from '../../state/PanelModel';
+-
+ export enum DisplayMode {
+   Fill = 0,
+   Fit = 1,
+   Exact = 2,
+ }
+ 
+-export interface OptionPaneRenderProps {
+-  panel: PanelModel;
+-  plugin: PanelPlugin;
+-  data?: PanelData;
+-  dashboard: DashboardModel;
+-  instanceState: unknown;
+-  onPanelConfigChange: <T extends keyof PanelModel>(configKey: T, value: PanelModel[T]) => void;
+-  onPanelOptionsChanged: (options: PanelModel['options']) => void;
+-  onFieldConfigsChange: (config: FieldConfigSource) => void;
+-}
+-
+ export interface OptionPaneItemOverrideInfo {
+   type: 'data' | 'rule';
+   onClick?: () => void;
+diff --git a/public/app/features/dashboard-scene/panel-edit/PanelDataPane/PanelDataPane.tsx b/public/app/features/dashboard-scene/panel-edit/PanelDataPane/PanelDataPane.tsx
+index 84f6095..3bda40e 100644
+--- a/public/app/features/dashboard-scene/panel-edit/PanelDataPane/PanelDataPane.tsx
++++ b/public/app/features/dashboard-scene/panel-edit/PanelDataPane/PanelDataPane.tsx
+@@ -1,9 +1,7 @@
+ import { css } from '@emotion/css';
+-import { useBooleanFlagValue } from '@openfeature/react-sdk';
+ 
+ import { type GrafanaTheme2 } from '@grafana/data';
+ import { selectors } from '@grafana/e2e-selectors';
+-import { t } from '@grafana/i18n';
+ import { useFlagGrafanaVisualDesignRefresh } from '@grafana/runtime/internal';
+ import {
+   type SceneComponentProps,
+@@ -14,21 +12,11 @@ import {
+   type SceneObjectUrlValues,
+   type VizPanel,
+ } from '@grafana/scenes';
+-import { Button, Container, ScrollContainer, TabContent, TabsBar, useStyles2 } from '@grafana/ui';
+-import { getConfig } from 'app/core/config';
+-import { contextSrv } from 'app/core/services/context_srv';
+-import { getRulesPermissions } from 'app/features/alerting/unified/utils/access-control';
+-import { GRAFANA_RULES_SOURCE_NAME } from 'app/features/alerting/unified/utils/datasource';
++import { Container, ScrollContainer, TabContent, TabsBar, useStyles2 } from '@grafana/ui';
+ 
+-import { trackSidebarViewChange } from '../PanelEditNext/tracking';
++import { type PanelDataPaneTab, TabId } from './types';
+ 
+-import { type PanelDataPaneTab, type PanelEditorInterface, TabId } from './types';
+-
+-function isPanelEditor(obj: object): obj is PanelEditorInterface {
+-  return 'onToggleQueryEditorVersion' in obj && typeof obj.onToggleQueryEditorVersion === 'function';
+-}
+-
+-const VALID_TAB_IDS: Set<string> = new Set(Object.values(TabId));
++const VALID_TAB_IDS: Set<string> = new Set([TabId.Queries]);
+ 
+ function isValidTabId(value: string): value is TabId {
+   return VALID_TAB_IDS.has(value);
+@@ -45,16 +33,9 @@ export class PanelDataPane extends SceneObjectBase<PanelDataPaneState> {
+   protected _urlSync = new SceneObjectUrlSyncConfig(this, { keys: ['tab'] });
+ 
+   public onChangeTab = (tab: PanelDataPaneTab) => {
+-    trackSidebarViewChange(tab.tabId, { silent: true });
+     this.setState({ tab: tab.tabId });
+   };
+ 
+-  public onTryNewEditor = () => {
+-    if (this.parent && isPanelEditor(this.parent)) {
+-      this.parent.onToggleQueryEditorVersion();
+-    }
+-  };
+-
+   public getUrlState() {
+     return { tab: this.state.tab };
+   }
+@@ -73,7 +54,6 @@ function PanelDataPaneRendered({ model }: SceneComponentProps<PanelDataPane>) {
+   const { tab, tabs } = model.useState();
+   const visualRefreshEnabled = useFlagGrafanaVisualDesignRefresh();
+   const styles = useStyles2(getStyles, visualRefreshEnabled);
+-  const showTryNewEditor = useBooleanFlagValue('queryEditorNext', false);
+ 
+   if (!tabs || !tabs.length) {
+     return;
+@@ -85,20 +65,6 @@ function PanelDataPaneRendered({ model }: SceneComponentProps<PanelDataPane>) {
+     <div className={styles.dataPane} data-testid={selectors.components.PanelEditor.DataPane.content}>
+       <TabsBar hideBorder className={styles.tabsBar}>
+         {tabs.map((t) => t.renderTab({ active: t.tabId === tab, onChangeTab: () => model.onChangeTab(t) }))}
+-        {showTryNewEditor && (
+-          <div className={styles.tryNewEditorWrapper}>
+-            <Button
+-              size="sm"
+-              fill="text"
+-              icon="flask"
+-              variant="primary"
+-              onClick={model.onTryNewEditor}
+-              tooltip={t('panel-data-pane.try-new-editor.tooltip', 'Switch to the new query editor experience')}
+-            >
+-              {t('panel-data-pane.try-new-editor.label', 'Try the new editor')}
+-            </Button>
+-          </div>
+-        )}
+       </TabsBar>
+       <div className={styles.tabBorder}>
+         <ScrollContainer>
+@@ -111,20 +77,6 @@ function PanelDataPaneRendered({ model }: SceneComponentProps<PanelDataPane>) {
+   );
+ }
+ 
+-export function shouldShowAlertingTab(pluginId: string) {
+-  const { unifiedAlertingEnabled = false } = getConfig();
+-  const hasRuleReadPermissions = contextSrv.hasPermission(getRulesPermissions(GRAFANA_RULES_SOURCE_NAME).read);
+-  const isAlertingAvailable = unifiedAlertingEnabled && hasRuleReadPermissions;
+-  if (!isAlertingAvailable) {
+-    return false;
+-  }
+-
+-  const isGraph = pluginId === 'graph';
+-  const isTimeseries = pluginId === 'timeseries';
+-
+-  return isGraph || isTimeseries;
+-}
+-
+ function getStyles(theme: GrafanaTheme2, visualRefreshEnabled: boolean) {
+   return {
+     dataPane: css({
+diff --git a/public/app/features/dashboard-scene/panel-edit/PanelDataPane/PanelDataPaneFactory.ts b/public/app/features/dashboard-scene/panel-edit/PanelDataPane/PanelDataPaneFactory.ts
+index 23d4cdf..982249c 100644
+--- a/public/app/features/dashboard-scene/panel-edit/PanelDataPane/PanelDataPaneFactory.ts
++++ b/public/app/features/dashboard-scene/panel-edit/PanelDataPane/PanelDataPaneFactory.ts
+@@ -1,11 +1,7 @@
+ import { type VizPanel } from '@grafana/scenes';
+ 
+-import { PanelDataPaneNext } from '../PanelEditNext/PanelDataPaneNext';
+-
+-import { PanelDataAlertingTab } from './PanelDataAlertingTab';
+-import { PanelDataPane, shouldShowAlertingTab } from './PanelDataPane';
++import { PanelDataPane } from './PanelDataPane';
+ import { PanelDataQueriesTab } from './PanelDataQueriesTab';
+-import { PanelDataTransformationsTab } from './PanelDataTransformationsTab';
+ import { type PanelDataPaneTab, TabId } from './types';
+ 
+ /**
+@@ -13,23 +9,11 @@ import { type PanelDataPaneTab, TabId } from './types';
+  * @param panel The VizPanel to create the data pane for
+  * @param useQueryEditorNext Signals whether to use the query editor v2 experience or the original (v1) experience.
+  */
+-export function createPanelDataPane(panel: VizPanel, useQueryEditorNext: boolean | undefined) {
++export function createPanelDataPane(panel: VizPanel, _useQueryEditorNext: boolean | undefined) {
+   const panelRef = panel.getRef();
+ 
+-  // Query experience v2
+-  if (useQueryEditorNext) {
+-    return new PanelDataPaneNext({ panelRef });
+-  }
+-
+-  // Original experience
+-  const tabs: PanelDataPaneTab[] = [
+-    new PanelDataQueriesTab({ panelRef }),
+-    new PanelDataTransformationsTab({ panelRef }),
+-  ];
+-
+-  if (shouldShowAlertingTab(panel.state.pluginId)) {
+-    tabs.push(new PanelDataAlertingTab({ panelRef }));
+-  }
++  // The host supplies business queries; Grafana alerting and arbitrary transformations are not registered.
++  const tabs: PanelDataPaneTab[] = [new PanelDataQueriesTab({ panelRef })];
+ 
+   return new PanelDataPane({
+     panelRef,
+diff --git a/public/app/features/dashboard-scene/panel-edit/PanelEditPanelWrapper.tsx b/public/app/features/dashboard-scene/panel-edit/PanelEditPanelWrapper.tsx
+index 01d6788..7112db1 100644
+--- a/public/app/features/dashboard-scene/panel-edit/PanelEditPanelWrapper.tsx
++++ b/public/app/features/dashboard-scene/panel-edit/PanelEditPanelWrapper.tsx
+@@ -1,38 +1,24 @@
+ import { css } from '@emotion/css';
+-import { useMemo } from 'react';
+ 
+ import { type GrafanaTheme2 } from '@grafana/data';
+ import { type VizPanel } from '@grafana/scenes';
+ import { useStyles2 } from '@grafana/ui';
+ 
+-import { type DashboardScene } from '../scene/DashboardScene';
+-import { SandboxConsentBanner } from '../scene/sandbox-consent/SandboxConsentBanner';
+-import { SoloPanelContextProvider, SoloPanelContextForPanelEdit } from '../solo/SoloPanelContext';
+-
+ interface PanelEditPanelWrapperProps {
+   panel: VizPanel;
+   tableView?: VizPanel;
+-  dashboard: DashboardScene;
+ }
+ 
+-export function PanelEditPanelWrapper({ panel, tableView, dashboard }: PanelEditPanelWrapperProps) {
++export function PanelEditPanelWrapper({ panel, tableView }: PanelEditPanelWrapperProps) {
+   const styles = useStyles2(getStyles);
+-  const soloPanelContext = useMemo(() => new SoloPanelContextForPanelEdit(panel), [panel]);
+ 
+   return (
+     <div className={styles.container}>
+-      <SandboxConsentBanner
+-        dashboardUid={dashboard.state.uid}
+-        panelId={panel.getLegacyPanelId()}
+-        className={styles.banner}
+-      />
+       <div className={styles.panel}>
+         {tableView ? (
+           <tableView.Component model={tableView} />
+         ) : (
+-          <SoloPanelContextProvider value={soloPanelContext} singleMatch={true} dashboard={dashboard}>
+-            <dashboard.state.body.Component model={dashboard.state.body} />
+-          </SoloPanelContextProvider>
++          <panel.Component model={panel} />
+         )}
+       </div>
+     </div>
+diff --git a/public/app/features/dashboard-scene/panel-edit/PanelEditor.tsx b/public/app/features/dashboard-scene/panel-edit/PanelEditor.tsx
+index 2fdbecb..244a2c2 100644
+--- a/public/app/features/dashboard-scene/panel-edit/PanelEditor.tsx
++++ b/public/app/features/dashboard-scene/panel-edit/PanelEditor.tsx
+@@ -5,7 +5,7 @@ import { debounce } from 'lodash';
+ import { type NavIndex, type PanelPlugin } from '@grafana/data';
+ import { t } from '@grafana/i18n';
+-import { config, locationService, reportInteraction } from '@grafana/runtime';
++import { config, reportInteraction } from '@grafana/runtime';
++import { locationService } from '../../../../../packages/grafana-runtime/src/services/LocationService';
+-import { FlagKeys, getFeatureFlagClient } from '@grafana/runtime/internal';
+ import {
+   NewSceneObjectAddedEvent,
+   PanelBuilders,
+@@ -19,37 +18,19 @@ import {
+   sceneUtils,
+   type VizPanel,
+ } from '@grafana/scenes';
+-import { type Panel } from '@grafana/schema';
+-import { createInfoNotification } from 'app/core/copy/appNotification';
+-import { notifyApp } from 'app/core/reducers/appNotification';
+-import { isDashboardNewLayoutsEnabled } from 'app/features/dashboard/api/utils';
+ import { OptionFilter } from 'app/features/dashboard/components/PanelEditor/OptionsPaneOptions';
+-import { getLastUsedDatasourceFromStorage } from 'app/features/dashboard/utils/dashboard';
+-import { saveLibPanel } from 'app/features/library-panels/state/api';
+-import { vizSuggestionsTracker } from 'app/features/panel/components/VizTypePicker/interactions';
+-import { TABLE_TRANSFORMATIONS_OWNER } from 'app/features/table/hooks';
+-import { dispatch } from 'app/store/store';
+ 
+ import { DashboardSceneChangeTracker } from '../saving/DashboardSceneChangeTracker';
+-import { type LibraryPanelBehavior } from '../scene/LibraryPanelBehavior';
+-import { UNCONFIGURED_PANEL_PLUGIN_ID } from '../scene/UnconfiguredPanel';
+-import { DashboardGridItem } from '../scene/layout-default/DashboardGridItem';
+ import { type DashboardLayoutItem, isDashboardLayoutItem } from '../scene/types/DashboardLayoutItem';
+ import { vizPanelToPanel } from '../serialization/transformSceneToSaveModel';
+ import { DashboardEditActionEvent } from '../sidebar/events';
+-import { SIDEBAR_COLLAPSED_KEY } from '../sidebar/shared';
+ import { findVizPanelByKey } from '../utils/findVizPanel';
+-import { getDashboardSceneFor, getLibraryPanelBehavior } from '../utils/utils';
++import { getDashboardSceneFor } from '../utils/utils';
+ import { getPanelIdForVizPanel } from '../utils/utils-panels';
+ 
+ import { DataProviderSharer } from './PanelDataPane/DataProviderSharer';
+ import { type PanelDataPane } from './PanelDataPane/PanelDataPane';
+ import { createPanelDataPane } from './PanelDataPane/PanelDataPaneFactory';
+-import { type PanelDataPaneNext } from './PanelEditNext/PanelDataPaneNext';
+-import { PanelEditorRendererNext } from './PanelEditNext/PanelEditorRendererNext';
+-import { QUERY_EDITOR_V2_PREFERENCE_KEY } from './PanelEditNext/constants';
+-import { getLocalStorageWithTTL, setLocalStorageWithTTL } from './PanelEditNext/localStorageWithTTL';
+-import { trackEditorVersionToggle } from './PanelEditNext/tracking';
+ import { PanelEditorRenderer } from './PanelEditorRenderer';
+ import { PanelOptionsPane } from './PanelOptionsPane';
+ 
+@@ -57,10 +38,8 @@ export interface PanelEditorState extends SceneObjectState {
+   isNewPanel: boolean;
+   isDirty?: boolean;
+   optionsPane?: PanelOptionsPane;
+-  dataPane?: PanelDataPane | PanelDataPaneNext;
++  dataPane?: PanelDataPane;
+   panelRef: SceneObjectRef<VizPanel>;
+-  showLibraryPanelSaveModal?: boolean;
+-  showLibraryPanelUnlinkModal?: boolean;
+   tableView?: VizPanel;
+   pluginLoadError?: string;
+   /**
+@@ -75,13 +54,12 @@ export interface PanelEditorState extends SceneObjectState {
+ 
+ export class PanelEditor extends SceneObjectBase<PanelEditorState> {
+   static Component = ({ model }: SceneComponentProps<PanelEditor>) => {
+-    const { useQueryExperienceNext } = model.useState();
+-    return useQueryExperienceNext ? <PanelEditorRendererNext model={model} /> : <PanelEditorRenderer model={model} />;
++    return <PanelEditorRenderer model={model} />;
+   };
+ 
+   private _layoutItemState?: SceneObjectState;
+   private _layoutItem: DashboardLayoutItem;
+-  private _originalSaveModel!: Panel;
++  private _originalSaveModel!: ReturnType<typeof vizPanelToPanel>;
+   private _changesHaveBeenMade = false;
+   private _tableViewPanelActivationAdded = false;
+ 
+@@ -104,34 +82,10 @@ export class PanelEditor extends SceneObjectBase<PanelEditorState> {
+     const panel = this.state.panelRef.resolve();
+     const dashboard = getDashboardSceneFor(this);
+ 
+-    const runtimeTransformations = panel.getRuntimeTransformations();
+-    const tableTransformations = runtimeTransformations.get(TABLE_TRANSFORMATIONS_OWNER);
+-    const pluginId = panel.state.pluginId;
+-    if (pluginId === 'table' && tableTransformations.length > 0) {
+-      runtimeTransformations.set(TABLE_TRANSFORMATIONS_OWNER, []);
+-      dispatch(
+-        notifyApp(
+-          createInfoNotification(
+-            t(
+-              'dashboard.panel-editor.ad-hoc-transformations-disabled',
+-              'Ad hoc transformations are disabled in edit mode'
+-            )
+-          )
+-        )
+-      );
+-    }
+-
+     // Clear any panel selection when entering panel edit mode.
+     // Need to clear selection here since selection is activated when panel edit mode is entered through the panel actions menu. This causes sidebar panel editor to be open when exiting panel edit mode
+     dashboard.state.sidebar.clearSelection();
+ 
+-    if (panel.state.pluginId === UNCONFIGURED_PANEL_PLUGIN_ID) {
+-      const isPaneCollapsed = sessionStorage.getItem(SIDEBAR_COLLAPSED_KEY) === 'true';
+-      if (isPaneCollapsed) {
+-        panel.changePluginType('timeseries');
+-      }
+-    }
+-
+     this._subs.add(
+       this._layoutItem.subscribeToEvent(DashboardEditActionEvent, ({ payload }) => {
+         // TODO add support for undo/redo within panel edit
+@@ -151,9 +105,6 @@ export class PanelEditor extends SceneObjectBase<PanelEditorState> {
+     this.waitForPlugin();
+ 
+     return () => {
+-      if (pluginId === panel.state.pluginId && tableTransformations.length > 0) {
+-        runtimeTransformations.set(TABLE_TRANSFORMATIONS_OWNER, tableTransformations);
+-      }
+       this.commitChanges();
+       reportInteraction('panel_edit_closed', {}, { silent: true });
+     };
+@@ -177,12 +128,6 @@ export class PanelEditor extends SceneObjectBase<PanelEditorState> {
+     const changedState = layoutItem.state;
+     const originalState = this._layoutItemState!;
+ 
+-    // Temp fix for old edit mode
+-    if (this._layoutItem instanceof DashboardGridItem && !isDashboardNewLayoutsEnabled()) {
+-      this._layoutItem.handleEditChange();
+-      return;
+-    }
+-
+     const editAction = new DashboardEditActionEvent({
+       meta: { actionId: 'panel.edit' },
+       description: t('dashboard.edit-actions.panel-edit', 'Panel changes'),
+@@ -276,7 +221,7 @@ export class PanelEditor extends SceneObjectBase<PanelEditorState> {
+         panelRef: this.state.panelRef,
+         searchQuery: '',
+         listMode: OptionFilter.All,
+-        isVizPickerOpen: panel.state.pluginId === UNCONFIGURED_PANEL_PLUGIN_ID,
++        isVizPickerOpen: false,
+         isNewPanel: this.state.isNewPanel,
+       });
+ 
+@@ -317,10 +262,7 @@ export class PanelEditor extends SceneObjectBase<PanelEditorState> {
+       }
+ 
+       if (!panel.state.$data) {
+-        let ds = getLastUsedDatasourceFromStorage(getDashboardSceneFor(this).state.uid!)?.datasourceUid;
+-        if (!ds) {
+-          ds = config.defaultDatasource;
+-        }
++        const ds = config.defaultDatasource;
+ 
+         panel.setState({
+           $data: new SceneDataTransformer({
+@@ -361,9 +303,6 @@ export class PanelEditor extends SceneObjectBase<PanelEditorState> {
+     const panel = this.state.panelRef.resolve();
+     const dashboard = getDashboardSceneFor(this);
+ 
+-    // clear pending suggestions
+-    vizSuggestionsTracker.record(panel.state.key!, undefined);
+-
+     if (this.state.isNewPanel) {
+       dashboard.removePanel(panel);
+     } else {
+@@ -382,43 +321,6 @@ export class PanelEditor extends SceneObjectBase<PanelEditorState> {
+     this._changesHaveBeenMade = true;
+   }
+ 
+-  public getLibraryPanelBehavior(): LibraryPanelBehavior | undefined {
+-    return getLibraryPanelBehavior(this.getPanel());
+-  }
+-
+-  public onSaveLibraryPanel = () => {
+-    this.setState({ showLibraryPanelSaveModal: true });
+-  };
+-
+-  public onConfirmSaveLibraryPanel = () => {
+-    saveLibPanel(this.state.panelRef.resolve());
+-    this.setState({ isDirty: false });
+-    locationService.partial({ editPanel: null });
+-  };
+-
+-  public onDismissLibraryPanelSaveModal = () => {
+-    this.setState({ showLibraryPanelSaveModal: false });
+-  };
+-
+-  public onUnlinkLibraryPanel = () => {
+-    this.setState({ showLibraryPanelUnlinkModal: true });
+-  };
+-
+-  public onDismissUnlinkLibraryPanelModal = () => {
+-    this.setState({ showLibraryPanelUnlinkModal: false });
+-  };
+-
+-  public onConfirmUnlinkLibraryPanel = () => {
+-    const libPanelBehavior = getLibraryPanelBehavior(this.getPanel());
+-    if (!libPanelBehavior) {
+-      return;
+-    }
+-
+-    libPanelBehavior.unlink();
+-
+-    this.setState({ showLibraryPanelUnlinkModal: false });
+-  };
+-
+   public onToggleTableView = () => {
+     if (this.state.tableView) {
+       this.setState({ tableView: undefined });
+@@ -448,35 +350,11 @@ export class PanelEditor extends SceneObjectBase<PanelEditorState> {
+     });
+   };
+ 
+-  /**
+-   * Toggle between v1 and v2 query editor.
+-   */
+-  public onToggleQueryEditorVersion = () => {
+-    const newUseQueryExperienceNext = !this.state.useQueryExperienceNext;
+-    trackEditorVersionToggle(newUseQueryExperienceNext ? 'upgrade' : 'downgrade');
+-    const dataPane = createPanelDataPane(this.getPanel(), newUseQueryExperienceNext);
+-
+-    setLocalStorageWithTTL(QUERY_EDITOR_V2_PREFERENCE_KEY, newUseQueryExperienceNext);
+-
+-    this.setState({
+-      useQueryExperienceNext: newUseQueryExperienceNext,
+-      dataPane,
+-    });
+-
+-    // This is to notify UrlSyncManager that a new object has been added to scene that requires url sync
+-    this.publishEvent(new NewSceneObjectAddedEvent(dataPane), true);
+-  };
+ }
+ 
+ export function buildPanelEditScene(panel: VizPanel, isNewPanel = false): PanelEditor {
+-  const isQueryEditorNextEnabled = getFeatureFlagClient().getBooleanValue(FlagKeys.QueryEditorNext, false);
+-  const storedPreference = isQueryEditorNextEnabled
+-    ? getLocalStorageWithTTL<boolean>(QUERY_EDITOR_V2_PREFERENCE_KEY)
+-    : null;
+-  const useQueryExperienceNext = storedPreference ?? isQueryEditorNextEnabled;
+-
+   return new PanelEditor({
+-    useQueryExperienceNext,
++    useQueryExperienceNext: false,
+     isInitializing: true,
+     panelRef: panel.getRef(),
+     isNewPanel,
+diff --git a/public/app/features/dashboard-scene/panel-edit/PanelEditorRenderer.tsx b/public/app/features/dashboard-scene/panel-edit/PanelEditorRenderer.tsx
+index 45a5a47..7eed539 100644
+--- a/public/app/features/dashboard-scene/panel-edit/PanelEditorRenderer.tsx
++++ b/public/app/features/dashboard-scene/panel-edit/PanelEditorRenderer.tsx
+@@ -13,7 +13,6 @@ import { MIN_SUGGESTIONS_PANE_WIDTH } from 'app/features/panel/suggestions/const
+ import { useSidebarCollapsed } from '../sidebar/shared';
+ import { getDashboardSceneFor } from '../utils/utils';
+ 
+-import { LibraryPanelEditModals } from './LibraryPanelEditModals';
+ import { PanelEditPanelWrapper } from './PanelEditPanelWrapper';
+ import { type PanelEditor } from './PanelEditor';
+ import { useSnappingSplitter } from './splitter/useSnappingSplitter';
+@@ -86,7 +85,6 @@ export function PanelEditorRenderer({ model }: SceneComponentProps<PanelEditor>)
+ 
+ function VizAndDataPane({ model }: SceneComponentProps<PanelEditor>) {
+   const visualRefreshEnabled = useFlagGrafanaVisualDesignRefresh();
+-  const dashboard = getDashboardSceneFor(model);
+   const { dataPane, tableView } = model.useState();
+   const panel = model.getPanel();
+   const styles = useStyles2(getStyles, visualRefreshEnabled);
+@@ -113,9 +111,8 @@ function VizAndDataPane({ model }: SceneComponentProps<PanelEditor>) {
+   return (
+     <div {...containerProps}>
+       <div {...primaryProps}>
+-        <PanelEditPanelWrapper panel={panel} tableView={tableView} dashboard={dashboard} />
++        <PanelEditPanelWrapper panel={panel} tableView={tableView} />
+       </div>
+-      <LibraryPanelEditModals model={model} />
+       {dataPane && (
+         <>
+           <div {...splitterProps} />
+@@ -133,7 +130,6 @@ function VizAndDataPane({ model }: SceneComponentProps<PanelEditor>) {
+                 />
+               </div>
+             )}
+-            {/* @ts-expect-error - dataPane is a union type of PanelDataPane and PanelDataPaneNext */}
+             {!splitterState.collapsed && <dataPane.Component model={dataPane} />}
+           </div>
+         </>
+diff --git a/public/app/features/dashboard-scene/panel-edit/PanelOptions.tsx b/public/app/features/dashboard-scene/panel-edit/PanelOptions.tsx
+index b041a4c..de33ad4 100644
+--- a/public/app/features/dashboard-scene/panel-edit/PanelOptions.tsx
++++ b/public/app/features/dashboard-scene/panel-edit/PanelOptions.tsx
+@@ -5,13 +5,7 @@ import { type PanelData } from '@grafana/data';
+ import { VizPanel } from '@grafana/scenes';
+ import { OptionFilter, renderSearchHits } from 'app/features/dashboard/components/PanelEditor/OptionsPaneOptions';
+ import { getFieldOverrideCategories } from 'app/features/dashboard/components/PanelEditor/getFieldOverrideElements';
+-import {
+-  getLibraryVizPanelOptionsCategory,
+-  getVisualizationOptions2,
+-} from 'app/features/dashboard/components/PanelEditor/getVisualizationOptions';
+-
+-import { LibraryPanelBehavior } from '../scene/LibraryPanelBehavior';
+-import { getLibraryPanelBehavior, isLibraryPanel } from '../utils/utils';
++import { getVisualizationOptions2 } from 'app/features/dashboard/components/PanelEditor/getVisualizationOptions';
+ 
+ import { getPanelFrameOptions, getPanelStylesOptions } from './getPanelFrameOptions';
+ 
+@@ -46,19 +40,6 @@ export const PanelOptions = React.memo<Props>(({ panel, searchQuery, listMode, d
+     });
+   }, [data, panel, options, fieldConfig, _pluginInstanceState]);
+ 
+-  const libraryPanelOptions = useMemo(() => {
+-    if (panel instanceof VizPanel && isLibraryPanel(panel)) {
+-      const behavior = getLibraryPanelBehavior(panel);
+-
+-      if (!(behavior instanceof LibraryPanelBehavior)) {
+-        return;
+-      }
+-
+-      return getLibraryVizPanelOptionsCategory(behavior);
+-    }
+-    return;
+-  }, [panel]);
+-
+   const justOverrides = useMemo(
+     () =>
+       getFieldOverrideCategories(
+@@ -83,7 +64,6 @@ export const PanelOptions = React.memo<Props>(({ panel, searchQuery, listMode, d
+         [
+           panelFrameOptions,
+           ...(panelStylesOptions ? [panelStylesOptions] : []),
+-          ...(libraryPanelOptions ? [libraryPanelOptions] : []),
+           ...(visualizationOptions ?? []),
+         ],
+         justOverrides,
+@@ -93,10 +73,6 @@ export const PanelOptions = React.memo<Props>(({ panel, searchQuery, listMode, d
+   } else {
+     switch (listMode) {
+       case OptionFilter.All:
+-        if (libraryPanelOptions) {
+-          // Library Panel options first
+-          mainBoxElements.push(libraryPanelOptions.renderElement());
+-        }
+         mainBoxElements.push(panelFrameOptions.renderElement());
+         if (panelStylesOptions) {
+           mainBoxElements.push(panelStylesOptions.renderElement());
+diff --git a/public/app/features/dashboard-scene/panel-edit/PanelOptionsPane.tsx b/public/app/features/dashboard-scene/panel-edit/PanelOptionsPane.tsx
+index 0ab0439..8408ffa 100644
+--- a/public/app/features/dashboard-scene/panel-edit/PanelOptionsPane.tsx
++++ b/public/app/features/dashboard-scene/panel-edit/PanelOptionsPane.tsx
+@@ -15,7 +15,8 @@ import {
+ import { selectors } from '@grafana/e2e-selectors';
+ import { t, Trans } from '@grafana/i18n';
+-import { locationService, reportInteraction } from '@grafana/runtime';
++import { reportInteraction } from '@grafana/runtime';
++import { locationService } from '../../../../../packages/grafana-runtime/src/services/LocationService';
+ import { useListedPanelPluginMetas } from '@grafana/runtime/internal';
+ import {
+   type DeepPartial,
+   type SceneComponentProps,
+@@ -28,7 +28,6 @@ import {
+ import { Button, FilterInput, ScrollContainer, Stack, ToolbarButton, useStyles2, Text } from '@grafana/ui';
+ import { OptionFilter } from 'app/features/dashboard/components/PanelEditor/OptionsPaneOptions';
+ import { getPanelPluginNotFound } from 'app/features/panel/components/PanelPluginError';
+-import { vizSuggestionsTracker } from 'app/features/panel/components/VizTypePicker/interactions';
+ import { type VizTypeChangeDetails } from 'app/features/panel/components/VizTypePicker/types';
+ 
+ import { PanelOptions } from './PanelOptions';
+@@ -77,13 +76,6 @@ export class PanelOptionsPane extends SceneObjectBase<PanelOptionsPaneState> {
+       from_suggestions: options.fromSuggestions ?? false,
+     });
+ 
+-    vizSuggestionsTracker.record(
+-      panel.state.key!,
+-      options.suggestionMetadata
+-        ? { pluginId: options.pluginId, isNewPanel: this.state.isNewPanel ?? false, ...options.suggestionMetadata }
+-        : undefined
+-    );
+-
+     // clear custom options
+     let newFieldConfig: FieldConfigSource = {
+       defaults: {
+diff --git a/public/app/features/dashboard-scene/panel-edit/PanelVizTypePicker.tsx b/public/app/features/dashboard-scene/panel-edit/PanelVizTypePicker.tsx
+index d642714..fdb0429 100644
+--- a/public/app/features/dashboard-scene/panel-edit/PanelVizTypePicker.tsx
++++ b/public/app/features/dashboard-scene/panel-edit/PanelVizTypePicker.tsx
+@@ -22,11 +22,9 @@ import {
+ } from '@grafana/ui';
+ import { LS_VISUALIZATION_SELECT_TAB_KEY } from 'app/core/constants';
+ import { VisualizationSelectPaneTab } from 'app/features/dashboard/components/PanelEditor/types';
+-import { VisualizationSuggestions } from 'app/features/panel/components/VizTypePicker/VisualizationSuggestions';
+ import { VizTypePicker } from 'app/features/panel/components/VizTypePicker/VizTypePicker';
+ import { type VizTypeChangeDetails } from 'app/features/panel/components/VizTypePicker/types';
+ 
+-import { PanelModelCompatibilityWrapper } from '../utils/PanelModelCompatibilityWrapper';
+ 
+ import { INTERACTION_EVENT_NAME, INTERACTION_ITEM } from './interaction';
+ 
+@@ -41,15 +39,11 @@ export interface Props {
+ }
+ 
+ const getTabs = (): Array<{ label: string; value: VisualizationSelectPaneTab }> => {
+-  const suggestionsTab = {
+-    label: t('dashboard-scene.panel-viz-type-picker.radio-options.label.suggestions', 'Suggestions'),
+-    value: VisualizationSelectPaneTab.Suggestions,
+-  };
+   const allVisualizationsTab = {
+     label: t('dashboard-scene.panel-viz-type-picker.radio-options.label.all-visualizations', 'All visualizations'),
+     value: VisualizationSelectPaneTab.Visualizations,
+   };
+-  return [suggestionsTab, allVisualizationsTab];
++  return [allVisualizationsTab];
+ };
+ 
+ export function PanelVizTypePicker({
+@@ -63,7 +57,6 @@ export function PanelVizTypePicker({
+ }: Props) {
+   const styles = useStyles2(getStyles);
+   const theme = useTheme2();
+-  const panelModel = useMemo(() => new PanelModelCompatibilityWrapper(panel), [panel]);
+   const filterId = useId();
+ 
+   const isMobile = useMedia(`(max-width: ${theme.breakpoints.values.sm}px)`);
+@@ -91,9 +84,7 @@ export function PanelVizTypePicker({
+   const defaultTab = tabs[0].value;
+   const [storedListMode, setStoredListMode] = useSessionStorage(LS_VISUALIZATION_SELECT_TAB_KEY, defaultTab);
+ 
+-  const shouldDefaultToSuggestions =
+-    (isNewPanel && !hasPickedViz) || storedListMode === VisualizationSelectPaneTab.Suggestions;
+-  const initialTab = shouldDefaultToSuggestions ? VisualizationSelectPaneTab.Suggestions : storedListMode;
++  const initialTab = VisualizationSelectPaneTab.Visualizations;
+   const [listMode, setListMode] = useState(initialTab);
+ 
+   const handleListModeChange = useCallback(
+@@ -170,15 +161,6 @@ export function PanelVizTypePicker({
+       <ScrollContainer>
+         <TabContent className={styles.tabContent}>
+           <Stack gap={1} direction="column">
+-            {listMode === VisualizationSelectPaneTab.Suggestions && (
+-              <VisualizationSuggestions
+-                onChange={onChange}
+-                panel={panelModel}
+-                data={data}
+-                searchQuery={searchQuery}
+-                isNewPanel={isNewPanel}
+-              />
+-            )}
+             {listMode === VisualizationSelectPaneTab.Visualizations && (
+               <VizTypePicker
+                 pluginId={panel.state.pluginId}
+diff --git a/public/app/features/dashboard-scene/panel-edit/getPanelFrameOptions.tsx b/public/app/features/dashboard-scene/panel-edit/getPanelFrameOptions.tsx
+index 89d1684..11b60b5 100644
+--- a/public/app/features/dashboard-scene/panel-edit/getPanelFrameOptions.tsx
++++ b/public/app/features/dashboard-scene/panel-edit/getPanelFrameOptions.tsx
+@@ -4,18 +4,13 @@ import { CoreApp, type FieldConfigSource, type PanelPluginVisualizationSuggestio
+ import { selectors } from '@grafana/e2e-selectors';
+ import { t, Trans } from '@grafana/i18n';
+ import { type VizPanel } from '@grafana/scenes';
+-import { DataLinksInlineEditor, Input, TextArea, Switch, Stack, Label, Field } from '@grafana/ui';
+-import { LazyGenAIPanelTitleButton } from 'app/features/dashboard/components/GenAI/LazyGenAIButtons';
++import { Input, TextArea, Switch, Stack, Label, Field } from '@grafana/ui';
+ import { OptionsPaneCategoryDescriptor } from 'app/features/dashboard/components/PanelEditor/OptionsPaneCategoryDescriptor';
+ import { OptionsPaneItemDescriptor } from 'app/features/dashboard/components/PanelEditor/OptionsPaneItemDescriptor';
+-import { getPanelLinksVariableSuggestions } from 'app/features/panel/panellinks/link_srv';
+ 
+ import { edit } from '../actions/utils/edit';
+-import { type VizPanelLinks } from '../scene/PanelLinks';
+ import { useSidebarInputAutoFocus } from '../scene/layouts-shared/utils';
+ import { isDashboardLayoutItem } from '../scene/types/DashboardLayoutItem';
+-import { vizPanelToPanel, transformSceneToSaveModel } from '../serialization/transformSceneToSaveModel';
+-import { dashboardSceneGraph } from '../utils/dashboardSceneGraph';
+ import { getDashboardSceneFor } from '../utils/utils';
+ 
+ import { PanelStylesSection } from './PanelStylesSection';
+@@ -66,9 +61,6 @@ export function getPanelFrameOptions(panel: VizPanel): OptionsPaneCategoryDescri
+     isOpenDefault: true,
+   });
+ 
+-  const panelLinksObject = dashboardSceneGraph.getPanelLinks(panel);
+-  const links = panelLinksObject?.state.rawLinks ?? [];
+-  const dashboard = getDashboardSceneFor(panel);
+   const layoutElement = panel.parent!;
+ 
+   descriptor
+@@ -81,13 +73,6 @@ export function getPanelFrameOptions(panel: VizPanel): OptionsPaneCategoryDescri
+         render: function renderTitle(descriptor) {
+           return <PanelFrameTitleInput id={descriptor.props.id} panel={panel} />;
+         },
+-        addon: (
+-          <LazyGenAIPanelTitleButton
+-            onGenerate={(title) => editPanelTitleAction(panel, title)}
+-            panel={vizPanelToPanel(panel)}
+-            dashboard={transformSceneToSaveModel(dashboard)}
+-          />
+-        ),
+       })
+     )
+     .addItem(
+@@ -109,20 +94,6 @@ export function getPanelFrameOptions(panel: VizPanel): OptionsPaneCategoryDescri
+           return <PanelBackgroundSwitch id={descriptor.props.id} panel={panel} />;
+         },
+       })
+-    )
+-    .addCategory(
+-      new OptionsPaneCategoryDescriptor({
+-        title: t('dashboard-scene.get-panel-frame-options.title.panel-links', 'Panel links'),
+-        id: 'Panel links',
+-        isOpenDefault: false,
+-        itemsCount: links?.length,
+-      }).addItem(
+-        new OptionsPaneItemDescriptor({
+-          title: t('dashboard-scene.get-panel-frame-options.title.panel-links', 'Panel links'),
+-          id: 'panel-frame-options-panel-links',
+-          render: () => <ScenePanelLinksEditor panelLinks={panelLinksObject ?? undefined} />,
+-        })
+-      )
+     );
+ 
+   if (isDashboardLayoutItem(layoutElement)) {
+@@ -143,23 +114,6 @@ export function getPanelStylesOptions(panel: VizPanel): OptionsPaneCategoryDescr
+   });
+ }
+ 
+-interface ScenePanelLinksEditorProps {
+-  panelLinks?: VizPanelLinks;
+-}
+-
+-function ScenePanelLinksEditor({ panelLinks }: ScenePanelLinksEditorProps) {
+-  const { rawLinks: links } = panelLinks ? panelLinks.useState() : { rawLinks: [] };
+-
+-  return (
+-    <DataLinksInlineEditor
+-      links={links}
+-      onChange={(links) => panelLinks?.setState({ rawLinks: links })}
+-      getSuggestions={getPanelLinksVariableSuggestions}
+-      data={[]}
+-    />
+-  );
+-}
+-
+ export function PanelFrameTitleInput({
+   panel,
+   isNewElement,
+diff --git a/public/app/features/panel/components/VizTypePicker/interactions.ts b/public/app/features/panel/components/VizTypePicker/interactions.ts
+index 82716c1..59e60ce 100644
+--- a/public/app/features/panel/components/VizTypePicker/interactions.ts
++++ b/public/app/features/panel/components/VizTypePicker/interactions.ts
+@@ -1,6 +1,4 @@
+ import { reportInteraction } from '@grafana/runtime';
+-import { appEvents } from 'app/core/app_events';
+-import { DashboardDiscardedEvent, DashboardSavedEvent } from 'app/types/events';
+ 
+ export const PANEL_STATES = {
+   UNCONFIGURED_PANEL: 'unconfigured_panel',
+@@ -40,32 +38,3 @@ const reportVizSuggestionsInteraction = (name: string, properties?: Record<strin
+   reportInteraction(`grafana_viz_${name}`, properties);
+ };
+ 
+-class VizSuggestionsDashboardSaveTracker {
+-  private _receipts = new Map<string, PanelSuggestionInfo>();
+-
+-  constructor() {
+-    appEvents?.subscribe?.(DashboardSavedEvent, this.onDashboardSaved);
+-    appEvents?.subscribe?.(DashboardDiscardedEvent, this.onDashboardDiscarded);
+-  }
+-
+-  record(panelKey: string, info: PanelSuggestionInfo | undefined) {
+-    if (info) {
+-      this._receipts.set(panelKey, info);
+-    } else {
+-      this._receipts.delete(panelKey);
+-    }
+-  }
+-
+-  private onDashboardSaved = () => {
+-    for (const info of this._receipts.values()) {
+-      VizSuggestionsInteractions.panelSaved(info);
+-    }
+-    this._receipts.clear();
+-  };
+-
+-  private onDashboardDiscarded = () => {
+-    this._receipts.clear();
+-  };
+-}
+-
+-export const vizSuggestionsTracker = new VizSuggestionsDashboardSaveTracker();
+diff --git a/public/app/features/query/state/runRequest.ts b/public/app/features/query/state/runRequest.ts
+index d47e6dc..574c1ad 100644
+--- a/public/app/features/query/state/runRequest.ts
++++ b/public/app/features/query/state/runRequest.ts
+@@ -1,7 +1,7 @@
+ // Libraries
+-import { isString, map as isArray } from 'lodash';
++import { isString, isArray } from 'lodash';
+ import { from, merge, type Observable, of, timer } from 'rxjs';
+-import { catchError, map, mapTo, mergeMap, share, takeUntil, tap } from 'rxjs/operators';
++import { catchError, map, mapTo, mergeMap, share, takeUntil } from 'rxjs/operators';
+ 
+ // Utils & Services
+ // Types
+@@ -18,14 +18,8 @@ import {
+   type PanelData,
+   type TimeRange,
+ } from '@grafana/data';
+-import { config, isMigrationHandler, migrateRequest, toDataQueryError, isExpressionReference } from '@grafana/runtime';
+-import { backendSrv } from 'app/core/services/backend_srv';
++import { isMigrationHandler, migrateRequest, toDataQueryError } from '@grafana/runtime';
+ import { queryIsEmpty } from 'app/core/utils/query';
+-import { dataSource as expressionDatasource } from 'app/features/expressions/ExpressionDatasource';
+-import { type ExpressionQuery } from 'app/features/expressions/types';
+-
+-import { cancelNetworkRequestsOnUnsubscribe } from './processing/canceler';
+-import { emitDataRequestEvent } from './queryAnalytics';
+ 
+ type MapOfResponsePackets = { [str: string]: DataQueryResponse };
+ 
+@@ -115,8 +109,8 @@ function getRequestTimeRange(request: DataQueryRequest, loadingState: LoadingSta
+  * This function handles the execution of requests & and processes the single or multiple response packets into
+  * a combined PanelData response. It will
+  *  Merge multiple responses into a single DataFrame array based on the packet key
+- *  Will emit a loading state if no response after 50ms
+- *  Cancel any still running network requests on unsubscribe (using request.requestId)
++ *  Will emit a loading state if no response after 200ms
++ *  Unsubscribe from the host data source when the consumer cancels
+  */
+ export function runRequest(
+   datasource: DataSourceApi,
+@@ -168,15 +162,11 @@ export function runRequest(
+         error: toDataQueryError(err),
+       });
+     }),
+-    tap(emitDataRequestEvent(datasource)),
+-    // finalize is triggered when subscriber unsubscribes
+-    // This makes sure any still running network requests are cancelled
+-    cancelNetworkRequestsOnUnsubscribe(backendSrv, request.requestId),
+     // this makes it possible to share this observable in takeUntil
+     share()
+   );
+ 
+-  // If 50ms without a response emit a loading state
++  // If 200ms without a response emit a loading state
+   // mapTo will translate the timer event into state.panelData (which has state set to loading)
+   // takeUntil will cancel the timer emit when first response packet is received on the dataObservable
+   return merge(timer(200).pipe(mapTo(state.panelData), takeUntil(dataObservable)), dataObservable);
+@@ -211,17 +201,6 @@ function callQueryMethod(
+       : t
+   );
+ 
+-  // If its a public datasource, just return the result. Expressions will be handled on the backend.
+-  if (config.publicDashboardAccessToken) {
+-    return from(datasource.query(request));
+-  }
+-
+-  for (const target of request.targets) {
+-    if (isExpressionReference(target.datasource)) {
+-      return expressionDatasource.query(request as DataQueryRequest<ExpressionQuery>);
+-    }
+-  }
+-
+   // do not filter queries in case a custom query function is provided (for example in variable queries)
+   if (!queryFunction) {
+     request.targets = request.targets.filter((t) => datasource.filterQuery?.(t) ?? true);

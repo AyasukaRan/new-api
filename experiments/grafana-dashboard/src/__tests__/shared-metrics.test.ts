@@ -1,0 +1,264 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { queryMetrics, streamMetrics } from "../dashboard-api";
+import { SharedMetrics, type MetricUpdate } from "../shared-metrics";
+import type { MetricBatch, MetricQueryRequest } from "../metrics";
+
+vi.mock("../dashboard-api", () => ({ queryMetrics: vi.fn(), streamMetrics: vi.fn() }));
+
+const request: MetricQueryRequest = {
+  from: 1000,
+  to: 4000,
+  interval_ms: 1000,
+  queries: [{ refId: "A", metric: "requests" }],
+};
+const subscriptions: Array<{ unsubscribe(): void }> = [];
+afterEach(() => {
+  subscriptions.splice(0).forEach((item) => item.unsubscribe());
+  vi.useRealTimers();
+  vi.clearAllMocks();
+});
+
+function snapshot(input: MetricQueryRequest): MetricBatch {
+  return {
+    from: input.from,
+    to: input.to,
+    coverage: input.queries.map((query) => ({
+      refId: query.refId,
+      metric: query.metric,
+      source: "logs",
+      status: "ok",
+      unit: "short",
+      effective_interval_ms: input.interval_ms,
+    })),
+    series: input.queries.map((query) => ({
+      refId: query.refId,
+      metric: query.metric,
+      labels: {},
+      points: [{ ts: input.from, value: 3 }],
+    })),
+  };
+}
+
+describe("shared dashboard metric transport", () => {
+  it("uses one live connection for multiple native panels and restores their local query IDs", async () => {
+    vi.mocked(streamMetrics).mockImplementation(async (input, signal, onEvent) => {
+      onEvent({ event: "snapshot", id: "1", data: JSON.stringify(snapshot(input)) });
+      await new Promise<void>((resolve) =>
+        signal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+    });
+    const transport = new SharedMetrics();
+    const first: MetricUpdate[] = [];
+    const second: MetricUpdate[] = [];
+    const longRef = "A".repeat(64);
+    subscriptions.push(
+      transport
+        .observe({ ...request, queries: [{ refId: longRef, metric: "requests" }] }, true)
+        .subscribe((value) => first.push(value)),
+    );
+    subscriptions.push(transport.observe(request, true).subscribe((value) => second.push(value)));
+    await vi.waitFor(() => expect(first).toHaveLength(1));
+    expect(streamMetrics).toHaveBeenCalledTimes(1);
+    expect(second[0].batch?.series[0].refId).toBe("A");
+    expect(first[0].batch?.series).toHaveLength(1);
+    expect(first[0].batch?.series[0].refId).toBe(longRef);
+    expect(first[0].batch?.coverage[0].refId).toBe(longRef);
+    expect(
+      vi
+        .mocked(streamMetrics)
+        .mock.calls[0][0].queries.every((query) =>
+          /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(query.refId),
+        ),
+    ).toBe(true);
+    const signal = vi.mocked(streamMetrics).mock.calls[0][1];
+    subscriptions.splice(0).forEach((item) => item.unsubscribe());
+    await vi.waitFor(() => expect(signal.aborted).toBe(true));
+  });
+
+  it("ignores duplicate and older event IDs without replacing newer values", async () => {
+    vi.mocked(streamMetrics).mockImplementation(async (input, signal, onEvent) => {
+      const batch = snapshot(input);
+      onEvent({ event: "snapshot", id: "1", data: JSON.stringify(batch) });
+      batch.series[0].points[0].value = 8;
+      onEvent({ event: "update", id: "2", data: JSON.stringify(batch) });
+      batch.series[0].points[0].value = 1;
+      onEvent({ event: "update", id: "2", data: JSON.stringify(batch) });
+      onEvent({ event: "update", id: "1", data: JSON.stringify(batch) });
+      await new Promise<void>((resolve) =>
+        signal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+    });
+    const values: MetricUpdate[] = [];
+    subscriptions.push(
+      new SharedMetrics().observe(request, true).subscribe((value) => values.push(value)),
+    );
+    await vi.waitFor(() => expect(values).toHaveLength(2));
+    expect(values.at(-1)?.batch?.series[0].points[0].value).toBe(8);
+  });
+
+  it("replaces an incomplete stream with a fresh snapshot when an event sequence is skipped", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    vi.setSystemTime(100000);
+    vi.mocked(streamMetrics)
+      .mockImplementationOnce(async (input, signal, onEvent) => {
+        onEvent({ event: "snapshot", id: "1", data: JSON.stringify(snapshot(input)) });
+        const delta = snapshot(input);
+        delta.series[0].points = [{ ts: input.from + 2000, value: 9 }];
+        onEvent({ event: "update", id: "3", data: JSON.stringify(delta) });
+        await new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+      })
+      .mockImplementation(async (input, signal, onEvent) => {
+        const recovered = snapshot(input);
+        recovered.series[0].points = [
+          { ts: input.from, value: 7 },
+          { ts: input.from + 1000, value: 9 },
+        ];
+        onEvent({ event: "snapshot", id: "1", data: JSON.stringify(recovered) });
+        await new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+      });
+    const values: MetricUpdate[] = [];
+    subscriptions.push(
+      new SharedMetrics().observe(request, true).subscribe((value) => values.push(value)),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(values.at(-1)?.error).toBeInstanceOf(Error);
+    expect(values.at(-1)?.batch?.series[0].points.map((point) => point.value)).toEqual([3]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(streamMetrics).toHaveBeenCalledTimes(2);
+    expect(values.at(-1)?.error).toBeUndefined();
+    expect(values.at(-1)?.batch?.series[0].points.map((point) => point.value)).toEqual([7, 9]);
+  });
+
+  it("counts server heartbeat IDs without emitting data or treating the next update as a gap", async () => {
+    vi.mocked(streamMetrics).mockImplementation(async (input, signal, onEvent) => {
+      const batch = snapshot(input);
+      onEvent({ event: "snapshot", id: "1", data: JSON.stringify(batch) });
+      onEvent({ event: "heartbeat", id: "2", data: "{}" });
+      batch.series[0].points[0].value = 8;
+      onEvent({ event: "update", id: "3", data: JSON.stringify(batch) });
+      await new Promise<void>((resolve) =>
+        signal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+    });
+    const values: MetricUpdate[] = [];
+    subscriptions.push(
+      new SharedMetrics().observe(request, true).subscribe((value) => values.push(value)),
+    );
+    await vi.waitFor(() => expect(values).toHaveLength(2));
+    expect(values.at(-1)?.error).toBeUndefined();
+    expect(values.at(-1)?.batch?.series[0].points[0].value).toBe(8);
+    expect(streamMetrics).toHaveBeenCalledTimes(1);
+  });
+
+  it("batches fixed historical queries without starting a live stream", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.mocked(queryMetrics).mockImplementation(async (input) => snapshot(input));
+    const transport = new SharedMetrics();
+    const complete = vi.fn();
+    // Native SceneQueryRunner schedules each panel's time-range change in its own task.
+    for (let panel = 0; panel < 4; panel++) {
+      setTimeout(() => {
+        subscriptions.push(transport.observe(request, false).subscribe({ complete }));
+      }, 0);
+    }
+    await vi.advanceTimersByTimeAsync(1);
+    expect(complete).toHaveBeenCalledTimes(4);
+    expect(queryMetrics).toHaveBeenCalledTimes(1);
+    expect(streamMetrics).not.toHaveBeenCalled();
+  });
+
+  it("keeps a panel subscribed when a superseded historical request resolves after cancellation", async () => {
+    const pending: Array<{
+      input: MetricQueryRequest;
+      signal: AbortSignal;
+      resolve(batch: MetricBatch): void;
+    }> = [];
+    vi.mocked(queryMetrics).mockImplementation(
+      (input, signal) => new Promise((resolve) => pending.push({ input, signal, resolve })),
+    );
+    const transport = new SharedMetrics();
+    const first = vi.fn();
+    const second = vi.fn();
+    const complete = vi.fn();
+    subscriptions.push(transport.observe(request, false).subscribe({ next: first, complete }));
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    subscriptions.push(transport.observe(request, false).subscribe({ next: second, complete }));
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+    expect(pending[0].signal.aborted).toBe(true);
+    pending[0].resolve(snapshot(pending[0].input));
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    expect(complete).not.toHaveBeenCalled();
+    pending[1].resolve(snapshot(pending[1].input));
+    await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(2));
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a late live event from a transport replaced when another panel subscribes", async () => {
+    const late: Array<() => void> = [];
+    vi.mocked(streamMetrics).mockImplementation(async (input, signal, onEvent) => {
+      onEvent({ event: "snapshot", id: "1", data: JSON.stringify(snapshot(input)) });
+      late.push(() => {
+        const old = snapshot(input);
+        old.series[0].points[0].value = 999;
+        onEvent({ event: "update", id: "2", data: JSON.stringify(old) });
+      });
+      await new Promise<void>((resolve) =>
+        signal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+    });
+    const transport = new SharedMetrics();
+    const values: MetricUpdate[] = [];
+    subscriptions.push(transport.observe(request, true).subscribe((value) => values.push(value)));
+    await vi.waitFor(() => expect(late).toHaveLength(1));
+    subscriptions.push(transport.observe(request, true).subscribe());
+    await vi.waitFor(() => expect(late).toHaveLength(2));
+    late[0]();
+    expect(values.at(-1)?.batch?.series[0].points[0].value).toBe(3);
+  });
+
+  it("reconnects with a fresh snapshot and a moving relative window, without retaining stale series", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    vi.setSystemTime(100000);
+    vi.mocked(streamMetrics)
+      .mockImplementationOnce(async (input, _signal, onEvent) => {
+        onEvent({ event: "snapshot", id: "7", data: JSON.stringify(snapshot(input)) });
+        throw new Error("disconnected");
+      })
+      .mockImplementation(async (input, signal, onEvent) => {
+        onEvent({
+          event: "snapshot",
+          id: "1",
+          data: JSON.stringify({ ...snapshot(input), series: [] }),
+        });
+        await new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+      });
+    const values: MetricUpdate[] = [];
+    subscriptions.push(
+      new SharedMetrics().observe(request, true).subscribe((value) => values.push(value)),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(values[0].batch?.series).toHaveLength(1);
+    expect(values[1].error?.message).toBe("disconnected");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(streamMetrics).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(streamMetrics).mock.calls[1][0]).toMatchObject({ from: 98000, to: 101000 });
+    expect(values.at(-1)?.batch?.series).toEqual([]);
+    expect(values.at(-1)?.error).toBeUndefined();
+  });
+
+  it("stops reconnecting after permission loss", async () => {
+    const denied = Object.assign(new Error("Forbidden"), { status: 403 });
+    vi.mocked(streamMetrics).mockRejectedValue(denied);
+    const error = vi.fn();
+    subscriptions.push(new SharedMetrics().observe(request, true).subscribe({ error }));
+    await vi.waitFor(() => expect(error).toHaveBeenCalledWith(denied));
+    expect(streamMetrics).toHaveBeenCalledTimes(1);
+  });
+});

@@ -1,0 +1,1748 @@
+{
+  "clipboard-button": {
+    "inline-toast": {
+      "success": "已复制"
+    }
+  },
+  "combobox": {
+    "async": {
+      "error": "加载选项时发生错误。"
+    },
+    "clear": {
+      "title": "清除值"
+    },
+    "custom-value": {
+      "description": "使用自定义值"
+    },
+    "options": {
+      "loading": "正在加载选项…",
+      "no-found": "未找到任何选项。"
+    }
+  },
+  "dashboard": {
+    "dynamic-config-value-editor": {
+      "render-label": {
+        "tooltip-remove-property": "移除属性"
+      }
+    },
+    "edit-actions": {
+      "panel-background": "面板背景更改",
+      "panel-description": "面板描述更改",
+      "panel-edit": "面板更改",
+      "panel-preset": "应用面板预设",
+      "panel-title": "面板标题更改"
+    },
+    "get-field-override-categories": {
+      "body-matcher-no-editor": "此覆盖处于活跃状态，但此匹配器类型只能在数据面板 JSON 中编辑。",
+      "body-unknown-matcher": "此覆盖没有效果。将其移除，或在数据面板 JSON 中更正匹配器 ID。",
+      "label-add-field-override": "添加字段覆盖",
+      "label-add-override-property": "添加覆盖属性",
+      "override-name": "覆盖 {{overrideNum}}",
+      "title": {
+        "add-button": "添加按钮"
+      },
+      "title-matcher-no-editor": "匹配器“{{matcherName}}”没有可视化编辑器",
+      "title-unknown-matcher": "未知匹配器类型“{{matcherId}}”"
+    },
+    "options-pane-category": {
+      "aria-label-collapse": "收起 {{title}} 类别",
+      "aria-label-expand": "展开 {{title}} 类别"
+    },
+    "options-pane-options": {
+      "title-matched_other": "匹配了 {{count}}/{{totalCount}} 个选项"
+    },
+    "override-category-title": {
+      "aria-label-remove-override": "移除覆盖",
+      "tooltip-remove-override": "移除覆盖"
+    },
+    "panel-edit": {
+      "only-overrides-button-tooltip": "仅显示覆盖",
+      "placeholder-search-options": "搜索选项",
+      "visualization-button-tooltip": "搜索选项"
+    },
+    "viz-panel": {
+      "options": {
+        "description": "描述",
+        "description-as-subtitle": "用作副标题"
+      }
+    }
+  },
+  "dashboard-scene": {
+    "get-panel-frame-options": {
+      "descriptor": {
+        "title": {
+          "panel-options": "面板选项"
+        }
+      },
+      "title": {
+        "description": "描述",
+        "panel-styles": "面板样式",
+        "title": "标题",
+        "transparent-background": "透明背景"
+      }
+    },
+    "panel-editor": {
+      "text": {
+        "edit-panel": "编辑面板"
+      }
+    },
+    "panel-editor-renderer": {
+      "aria-label-open-options-pane": "打开选项窗格",
+      "tooltip-open-options-pane": "打开选项窗格"
+    },
+    "panel-styles": {
+      "threshold-badge-tooltip": "此预设将修改阈值",
+      "title": "面板样式"
+    },
+    "panel-viz-type-picker": {
+      "button": {
+        "close": "返回"
+      },
+      "placeholder-search-for": "搜索...",
+      "radio-options": {
+        "label": {
+          "all-visualizations": "所有可视化"
+        }
+      },
+      "title-close": "关闭"
+    },
+    "visualization-button": {
+      "aria-label-change-visualization": "更改可视化",
+      "text": "更改"
+    },
+    "viz-and-data-pane": {
+      "aria-label-open-query-pane": "打开查询窗格",
+      "tooltip-open-query-pane": "打开查询窗格"
+    }
+  },
+  "dimensions": {
+    "threshold-editor": {
+      "tooltip-remove-threshold": "移除阈值 {{thresholdNumber}}"
+    },
+    "thresholds-editor": {
+      "add-threshold": "添加阈值",
+      "aria-label-threshold": "阈值 {{thresholdNumber}}",
+      "description-percentage-means-thresholds-relative": "百分比表示阈值相对于最小值和最大值的比例",
+      "modes": {
+        "description": {
+          "threshold-based-percent-between-minmax": "根据最小/最大值之间的百分比选择阈值",
+          "thresholds-based-absolute-values": "根据绝对值选择阈值"
+        },
+        "label": {
+          "absolute": "绝对",
+          "percentage": "百分比"
+        }
+      },
+      "thresholds-mode": "阈值模式",
+      "value-base": "基本"
+    },
+    "value-mapping-edit-row": {
+      "drag-handle-label": "重新排序值映射行",
+      "duplicate-value-mapping-aria-label-duplicate-value-mapping": "重复值映射",
+      "duplicate-value-mapping-tooltip-duplicate": "复制",
+      "placeholder-exact-value-to-match": "要匹配的精确值",
+      "placeholder-from": "来自",
+      "placeholder-optional-display-text": "可选显示文本",
+      "placeholder-regular-expression": "正则表达式",
+      "placeholder-to": "结束",
+      "remove-value-mapping-aria-label-delete-value-mapping": "删除值映射",
+      "remove-value-mapping-tooltip-delete": "删除",
+      "set-color": "设置颜色",
+      "special-match-options": {
+        "description": {
+          "boolean-false-values": "布尔值假值",
+          "boolean-true-values": "布尔值真值",
+          "empty-string": "空字符串",
+          "matches-against-number-na-n-not-a-number": "匹配 Number.NaN（非数字）",
+          "matches-null-and-undefined-values": "匹配 null 和未定义值",
+          "matches-null-undefined-and-na-n": "匹配 null、未定义和 NaN"
+        },
+        "label": {
+          "empty": "空"
+        }
+      },
+      "tooltip-remove-color": "移除颜色"
+    },
+    "value-mappings-editor": {
+      "add-value-mappings": "添加值映射",
+      "edit-value-mappings": "编辑值映射",
+      "title-value-mappings": "值映射"
+    },
+    "value-mappings-editor-modal": {
+      "cancel": "取消",
+      "color": "颜色",
+      "condition": "条件",
+      "display-text": "显示文字",
+      "icon": "图标",
+      "label-add-a-new-mapping": "添加一个新映射",
+      "mapping-types": {
+        "description": {
+          "match-a-numerical-range-of-values": "匹配数值范围",
+          "match-a-regular-expression-with-replacement": "匹配正则表达式并替换",
+          "match-a-specific-text-value": "匹配特定文本值",
+          "match-boolean-empty-values": "匹配 null、NaN、布尔值和空值"
+        },
+        "label": {
+          "range": "范围",
+          "regex": "正则表达式",
+          "special": "特殊",
+          "value": "值"
+        }
+      },
+      "update": "更新"
+    }
+  },
+  "grafana-data": {
+    "datetime": {
+      "rangeutils": {
+        "fewSecondsFuture": "几秒钟后",
+        "fewSecondsPast": "几秒钟前",
+        "getBaseRangeOptions": {
+          "dayBeforeYesterday": "前天",
+          "previousFiscalQuarter": "上一财季",
+          "previousFiscalYear": "上一财年",
+          "previousMonth": "上个月",
+          "previousWeek": "上周",
+          "previousYear": "上一年",
+          "thisDayLastWeek": "上周的今天",
+          "thisFiscalQuarter": "本财季",
+          "thisFiscalQuarterSoFar": "本财季到现在",
+          "thisFiscalYear": "本财年",
+          "thisFiscalYearSoFar": "本财年到现在",
+          "thisMonth": "本月",
+          "thisMonthSoFar": "本月到现在",
+          "thisWeek": "本周",
+          "thisWeekSoFar": "本周到现在",
+          "thisYear": "今年",
+          "thisYearSoFar": "今年到现在",
+          "today": "今天",
+          "todaySoFar": "今天到现在",
+          "yesterday": "昨天"
+        },
+        "lastNDays_other": "过去 {{count}} 天",
+        "lastNHours_other": "过去 {{count}} 小时",
+        "lastNMinutes_other": "过去 {{count}} 分钟",
+        "lastNMonths_other": "过去 {{count}} 个月",
+        "lastNYears_other": "过去 {{count}} 年",
+        "nextNDays_other": "接下来 {{count}} 天",
+        "nextNHours_other": "接下来 {{count}} 小时",
+        "nextNMinutes_other": "接下来 {{count}} 分钟",
+        "nextNMonths_other": "接下来 {{count}} 个月",
+        "nextNYears_other": "接下来 {{count}} 年"
+      }
+    },
+    "field": {
+      "fieldColor": {
+        "accessibleGroup": "可访问",
+        "experimentalGroup": "实验性",
+        "otherGroup": "其他"
+      }
+    },
+    "valueFormats": {
+      "categories": {
+        "acceleration": {
+          "formats": {
+            "name-feet-sec": "英尺/秒²",
+            "name-g-unit": "G 单位",
+            "name-meters-sec": "米/秒²"
+          },
+          "name": "加速度"
+        },
+        "angle": {
+          "formats": {
+            "name-arc-minutes": "弧分",
+            "name-arc-seconds": "弧秒",
+            "name-degrees": "度（°）",
+            "name-gradian": "百分度",
+            "name-radians": "弧度"
+          },
+          "name": "角度"
+        },
+        "area": {
+          "formats": {
+            "name-acres": "英亩 (ac)",
+            "name-hectares": "公顷 (ha)",
+            "name-square-feet": "平方英尺 (ft²)",
+            "name-square-meters": "平方米 (m²)",
+            "name-square-miles": "平方英里 (mi²)"
+          },
+          "name": "面积"
+        },
+        "boolean": {
+          "formats": {
+            "name-on-off": "开 / 关",
+            "name-true-false": "对 / 错",
+            "name-yes-no": "是 / 否"
+          },
+          "name": "布尔"
+        },
+        "computation": {
+          "formats": {
+            "name-eflops": "EFLOP/s",
+            "name-flops": "FLOP/s",
+            "name-gflops": "GFLOP/s",
+            "name-mflops": "MFLOP/s",
+            "name-pflops": "PFLOP/s",
+            "name-tflops": "TFLOP/s",
+            "name-yflops": "YFLOP/s",
+            "name-zflops": "ZFLOP/s"
+          },
+          "name": "计算"
+        },
+        "concentration": {
+          "formats": {
+            "name-g-m3": "克每立方米 (g/m³)",
+            "name-g-nm3": "克每标准立方米 (g/Nm³)",
+            "name-mg-dl": "毫克每分升 (mg/dL)",
+            "name-mg-m3": "毫克每立方米 (mg/m³)",
+            "name-mg-nm3": "毫克每标准立方米 (mg/Nm³)",
+            "name-mmol-l": "毫摩尔每升 (mmol/L)",
+            "name-ng-m3": "纳克每立方米 (ng/m³)",
+            "name-ng-nm3": "纳克每标准立方米 (ng/Nm³)",
+            "name-ppb": "十亿分之一 (ppb)",
+            "name-ppm": "百万分之一 (ppm)",
+            "name-ug-m3": "微克每立方米 (μg/m³)",
+            "name-ug-nm3": "微克每标准立方米 (μg/Nm³)"
+          },
+          "name": "浓度"
+        },
+        "currency": {
+          "formats": {
+            "name-bgn": "保加利亚列弗 (BGN)",
+            "name-brl": "雷亚尔 (R$)",
+            "name-btc": "比特币 (฿)",
+            "name-chf": "瑞士法郎 (CHF)",
+            "name-czk": "捷克克朗 (czk)",
+            "name-dkk": "丹麦克朗 (kr)",
+            "name-eur": "欧元 (€)",
+            "name-gbp": "英镑 (£)",
+            "name-idr": "印度尼西亚卢比 (Rp)",
+            "name-ils": "以色列新谢克尔 (₪)",
+            "name-inr": "印度卢比 (₹)",
+            "name-isk": "冰岛克朗 (kr)",
+            "name-jpy": "日元 (¥)",
+            "name-krw": "韩元 (₩)",
+            "name-mbtc": "毫比特币 (฿)",
+            "name-myr": "马来西亚林吉特 (RM)",
+            "name-nok": "挪威克朗 (kr)",
+            "name-php": "菲律宾比索 (PHP)",
+            "name-pln": "波兰兹罗提 (PLN)",
+            "name-pyg": "瓜拉尼 (₲)",
+            "name-rub": "卢布 (₽)",
+            "name-sek": "瑞典克朗 (kr)",
+            "name-try": "土耳其里拉 (₺)",
+            "name-uah": "格里夫纳 (₴)",
+            "name-ubtc": "微比特币 (฿)",
+            "name-usd": "美元 ($)",
+            "name-uyu": "乌拉圭比索 (UYU)",
+            "name-vnd": "越南盾 (VND)",
+            "name-xpf": "太平洋法郎 (XPF)",
+            "name-zar": "南非兰特 (R)"
+          },
+          "name": "货币"
+        },
+        "data": {
+          "formats": {
+            "name-bits-iec": "位(IEC)",
+            "name-bits-si": "位(SI)",
+            "name-bytes-iec": "字节(IEC)",
+            "name-bytes-si": "字节(SI)",
+            "name-gibibytes": "吉二进制字节",
+            "name-gigabytes": "千兆字节",
+            "name-kibibytes": "千二进制字节",
+            "name-kilobytes": "千字节",
+            "name-mebibytes": "兆二进制字节",
+            "name-megabytes": "兆字节",
+            "name-pebibytes": "拍二进制字节",
+            "name-petabytes": "拍字节",
+            "name-tebibytes": "太二进制字节",
+            "name-terabytes": "太字节"
+          },
+          "name": "数据"
+        },
+        "data-rate": {
+          "formats": {
+            "name-bits-sec-iec": "位/秒(IEC)",
+            "name-bits-sec-si": "位/秒(SI)",
+            "name-bytes-sec-iec": "字节/秒(IEC)",
+            "name-bytes-sec-si": "字节/秒(SI)",
+            "name-gibibits-sec": "吉二进制比特/秒",
+            "name-gibibytes-sec": "吉二进制字节/秒",
+            "name-gigabits-sec": "千兆比特/秒",
+            "name-gigabytes-sec": "千兆字节/秒",
+            "name-kibibits-sec": "千二进制比特/秒",
+            "name-kibibytes-sec": "千二进制字节/秒",
+            "name-kilobits-sec": "千比特/秒",
+            "name-kilobytes-sec": "千字节/秒",
+            "name-mebibits-sec": "兆二进制比特/秒",
+            "name-mebibytes-sec": "兆二进制字节/秒",
+            "name-megabits-sec": "兆比特/秒",
+            "name-megabytes-sec": "兆字节/秒",
+            "name-packets-sec": "数据包/秒",
+            "name-pebibits-sec": "拍二进制比特/秒",
+            "name-pebibytes-sec": "拍二进制字节/秒",
+            "name-petabits-sec": "拍比特/秒",
+            "name-petabytes-sec": "拍字节/秒",
+            "name-tebibits-sec": "太二进制比特/秒",
+            "name-tebibytes-sec": "太二进制字节/秒",
+            "name-terabits-sec": "太位/秒",
+            "name-terabytes-sec": "太字节/秒"
+          },
+          "name": "数据速率"
+        },
+        "date-time": {
+          "formats": {
+            "name-datetime-default": "日期时间默认",
+            "name-datetime-iso": "日期时间 ISO",
+            "name-datetime-iso-no-date": "日期时间 ISO（如果是今天则无日期）",
+            "name-datetime-local": "日期时间本地",
+            "name-datetime-local-no-date": "日期时间本地（如果是今天则无日期）",
+            "name-datetime-us": "日期时间美国",
+            "name-datetime-us-no-date": "日期时间美国（如果是今天则无日期）",
+            "name-from-now": "离现在"
+          },
+          "name": "日期与时间"
+        },
+        "energy": {
+          "formats": {
+            "name-ampere": "安培 (A)",
+            "name-ampere-hour": "安培-小时 (Ah)",
+            "name-decibel-milliwatt": "分贝毫瓦 (dBm)",
+            "name-electron-volt": "电子伏特 (eV)",
+            "name-farad": "法拉 (F)",
+            "name-femtofarad": "飞法拉 (fF)",
+            "name-gigawatt": "千兆瓦 (GW)",
+            "name-henry": "亨利 (H)",
+            "name-joule": "焦耳 (J)",
+            "name-kiloampere": "千安培 (kA)",
+            "name-kiloampere-hour": "千安培小时 (kAh)",
+            "name-kiloohm": "千欧姆 (kΩ)",
+            "name-kilovolt": "千伏 (kV)",
+            "name-kilovolt-ampere": "千伏安 (kVA)",
+            "name-kilovolt-ampere-reactive": "千伏安无功功率  (kVAr)",
+            "name-kilowatt": "千瓦 (kW)",
+            "name-kilowatt-hour": "千瓦时 (kWh)",
+            "name-kilowatt-min": "千瓦分钟 (kWm)",
+            "name-lumens": "流明 (Lm)",
+            "name-megaohm": "兆欧姆 (MΩ)",
+            "name-megawatt": "兆瓦 (MW)",
+            "name-megawatt-hour": "兆瓦时 (MWh)",
+            "name-microfarad": "微法拉 (µF)",
+            "name-microhenry": "微亨 (µH)",
+            "name-milliampere": "毫安 (mA)",
+            "name-milliampere-hour": "毫安时 (mAh)",
+            "name-millihenry": "毫亨 (mH)",
+            "name-milliohm": "毫欧姆 (mΩ)",
+            "name-millivolt": "毫伏 (mV)",
+            "name-milliwatt": "毫瓦 (mW)",
+            "name-nanofarad": "纳法拉 (nF)",
+            "name-ohm": "欧姆 (Ω)",
+            "name-picofarad": "皮法拉 (pF)",
+            "name-volt": "伏特 (V)",
+            "name-volt-ampere": "伏安 (VA)",
+            "name-volt-ampere-reactive": "伏安无功功率 (VAr)",
+            "name-watt": "瓦特 (W)",
+            "name-watt-hour": "瓦特时 (Wh)",
+            "name-watt-hour-per-kg": "瓦特时每千克 (Wh/kg)",
+            "name-watt-square-meter": "瓦特每平方米 (W/m²)"
+          },
+          "name": "能源"
+        },
+        "flow": {
+          "formats": {
+            "name-cubic-feet-min": "立方英尺/分钟 (cfm)",
+            "name-cubic-feet-sec": "立方英尺/秒 (cfs)",
+            "name-cubic-meters-sec": "立方米/秒 (cms)",
+            "name-gallons-min": "加仑/分钟 (gpm)",
+            "name-litre-hour": "升/小时",
+            "name-litre-min": "升/分钟 (L/min)",
+            "name-lux": "勒克斯 (lx)",
+            "name-millilitre-min": "毫升/分钟 (mL/min)"
+          },
+          "name": "流"
+        },
+        "force": {
+          "formats": {
+            "name-kilonewton-meters": "千牛顿米 (kNm)",
+            "name-kilonewtons": "千牛顿 (kN)",
+            "name-newton-meters": "牛顿米 (Nm)",
+            "name-newtons": "牛顿 (N)"
+          },
+          "name": "力"
+        },
+        "hash-rate": {
+          "formats": {
+            "name-exahashes-sec": "艾哈希/秒",
+            "name-gigahashes-sec": "吉哈希/秒",
+            "name-hashes-sec": "哈希/秒",
+            "name-kilohashes-sec": "千哈希/秒",
+            "name-megahashes-sec": "兆哈希/秒",
+            "name-petahashes-sec": "拍哈希/秒",
+            "name-terahashes-sec": "太哈希/秒"
+          },
+          "name": "哈希率"
+        },
+        "length": {
+          "formats": {
+            "name-centimeter": "厘米 (cm)",
+            "name-feet": "英尺 (ft)",
+            "name-inch": "英寸 (in)",
+            "name-kilometer": "公里 (km)",
+            "name-meter": "米 (m)",
+            "name-mile": "英里 (mi)",
+            "name-millimeter": "毫米 (mm)"
+          },
+          "name": "长度"
+        },
+        "mass": {
+          "formats": {
+            "name-gram": "克 (g)",
+            "name-kilogram": "千克 (kg)",
+            "name-metric-ton": "公吨 (t)",
+            "name-milligram": "毫克 (mg)",
+            "name-pound": "磅 (lb)"
+          },
+          "name": "质量"
+        },
+        "misc": {
+          "formats": {
+            "name-candala": "坎德拉 (cd)",
+            "name-decibel": "分贝",
+            "name-hexadecimal": "十六进制",
+            "name-hexadecimal-0x": "十六进制 (0x)",
+            "name-humidity": "湿度 (%H)",
+            "name-locale": "区域格式",
+            "name-number": "数量",
+            "name-ordinal": "序数（第 1、第 2、第 3）",
+            "name-percent-1": "百分比 (0.0-1.0)",
+            "name-percent-100": "百分比 (0-100)",
+            "name-pixels": "像素",
+            "name-scientific": "科学记数法",
+            "name-short": "短",
+            "name-si-short": "SI 短",
+            "name-string": "字符串"
+          },
+          "name": "其他"
+        },
+        "pressure": {
+          "formats": {
+            "name-bars": "条形",
+            "name-hectopascals": "百帕",
+            "name-inches-mercury": "英寸汞柱",
+            "name-kilobars": "千巴",
+            "name-kilopascals": "千帕斯卡",
+            "name-millibars": "毫巴",
+            "name-pascals": "帕斯卡",
+            "name-psi": "PSI"
+          },
+          "name": "压力"
+        },
+        "radiation": {
+          "formats": {
+            "name-becquerel": "贝克勒尔 (Bq)",
+            "name-curie": "居里 (Ci)",
+            "name-exposure": "曝光 (C/kg)",
+            "name-gray": "戈瑞 (Gy)",
+            "name-microsievert": "微西弗特 (µSv)",
+            "name-microsievert-hour": "微西弗特/小时 (µSv/h)",
+            "name-millisievert": "毫西弗特 (mSv)",
+            "name-millisievert-hour": "毫西弗特/小时 (mSv/h)",
+            "name-rad": "弧度",
+            "name-rem": "雷姆",
+            "name-roentgen": "伦琴 (R)",
+            "name-sievert": "希沃特 (Sv)",
+            "name-sievert-hour": "西弗特/小时 (Sv/h)"
+          },
+          "name": "辐射"
+        },
+        "rotational-speed": {
+          "formats": {
+            "name-degrees-sec": "度每秒 (°/s)",
+            "name-gigahertz": "千兆赫兹 (GHz)",
+            "name-hertz": "赫兹 (Hz)",
+            "name-kilohertz": "千赫兹 (kHz)",
+            "name-megahertz": "兆赫兹 (MHz)",
+            "name-radians-sec": "弧度每秒 (rad/s)",
+            "name-rpm": "每分钟转数 (rpm)"
+          },
+          "name": "转动速度"
+        },
+        "temperature": {
+          "formats": {
+            "name-celsius": "摄氏 (°C)",
+            "name-fahrenheit": "华氏 (°F)",
+            "name-kelvin": "开尔文 (K)"
+          },
+          "name": "温度"
+        },
+        "throughput": {
+          "formats": {
+            "name-counts-min": "次/分钟 (cpm)",
+            "name-counts-sec": "次/秒钟 (cps)",
+            "name-events-min": "事件/分钟 (epm)",
+            "name-events-sec": "事件/秒钟 (eps)",
+            "name-io-ops-sec": "I/O 操作/秒 (iops)",
+            "name-messages-min": "消息/分钟 (mpm)",
+            "name-messages-sec": "消息/秒 (mps)",
+            "name-ops-min": "操作/分钟 (opm)",
+            "name-ops-sec": "操作/秒钟 (ops)",
+            "name-reads-min": "读取/分钟 (rpm)",
+            "name-reads-sec": "读取/秒钟 (rps)",
+            "name-records-min": "记录/分钟 (rpm)",
+            "name-records-sec": "记录/秒钟 (rps)",
+            "name-requests-min": "请求/分钟 (rpm)",
+            "name-requests-sec": "请求/秒钟 (rps)",
+            "name-rows-min": "行/分钟 (rpm)",
+            "name-rows-sec": "行/秒钟 (rps)",
+            "name-writes-min": "写入/分钟 (wpm)",
+            "name-writes-sec": "写入/秒钟 (wps)"
+          },
+          "name": "吞吐量"
+        },
+        "time": {
+          "formats": {
+            "name-clock-ms": "时钟（毫秒）",
+            "name-clock-s": "时钟（秒）",
+            "name-days": "天 (d)",
+            "name-duration-dhms": "持续时间（天 时:分:秒）",
+            "name-duration-hms": "持续时间（时:分:秒）",
+            "name-duration-ms": "持续时间 (ms)",
+            "name-duration-s": "持续时间 (s)",
+            "name-hertz": "赫兹 (1/s)",
+            "name-hours": "小时 (h)",
+            "name-microseconds": "微秒 (µs)",
+            "name-milliseconds": "毫秒 (ms)",
+            "name-minutes": "分钟 (m)",
+            "name-nanoseconds": "纳秒 (ns)",
+            "name-seconds": "秒 (s)",
+            "name-timeticks": "时间刻度 (s/100)"
+          },
+          "name": "时间"
+        },
+        "velocity": {
+          "formats": {
+            "name-kilometers-hour": "公里/小时 (km/h)",
+            "name-knot": "节 (kn)",
+            "name-meters-second": "米/秒 (m/s)",
+            "name-miles-hour": "英里/小时 (mph)"
+          },
+          "name": "速度"
+        },
+        "volume": {
+          "formats": {
+            "name-cubic-decimeter": "立方分米",
+            "name-cubic-meter": "立方米",
+            "name-gallons": "加仑",
+            "name-litre": "升 (L)",
+            "name-millilitre": "毫升 (mL)",
+            "name-normal-cubic-meter": "标准立方米"
+          },
+          "name": "容量"
+        }
+      },
+      "ordinal-suffix_ordinal_other": ""
+    }
+  },
+  "grafana-scenes": {
+    "components": {
+      "adhoc-filter-pill": {
+        "all-values": "全部",
+        "edit-filter-with-key": "使用 {{keyLabel}} 键编辑筛选器",
+        "managed-filter": "{{origin}} 托管筛选器",
+        "non-applicable": "筛选条件不适用",
+        "remove-filter-with-key": "使用 {{keyLabel}} 键移除筛选器"
+      },
+      "adhoc-filters-combobox": {
+        "all-values": "全部",
+        "remove-filter-value": "移除筛选器值 - {{itemLabel}}",
+        "use-custom-value": "使用自定义值：{{itemLabel}}"
+      },
+      "base-pill": {
+        "remove": "移除{{label}}"
+      },
+      "drilldown-recommendations": {
+        "recent": "最近",
+        "recent-empty": "无最近的值",
+        "recommended": "推荐",
+        "recommended-empty": "无推荐的值",
+        "tooltip": "显示建议"
+      },
+      "group-by-pill": {
+        "applied-by-default": "在此数据面板中默认应用。如果编辑，它将转移到其他数据面板。",
+        "group-by-key": "按{{keyLabel}}分组",
+        "remove-group-by-key": "按{{keyLabel}}移除分组"
+      },
+      "layout": {
+        "grid": {
+          "scene-grid-layout": {
+            "move-panel": "移动面板",
+            "resize-panel": "调整面板大小"
+          }
+        }
+      },
+      "scene-grid-row": {
+        "collapse-row": "收起带标题{{title}}的行",
+        "expand-row": "展开带标题{{title}}的行"
+      },
+      "time-picker": {
+        "move-backward-tooltip": "后退{{moveBackwardDuration}}",
+        "move-forward-tooltip": "前进{{moveForwardDuration}}"
+      },
+      "viz-panel": {
+        "title": {
+          "title": "标题"
+        }
+      },
+      "viz-panel-renderer": {
+        "loading-plugin-panel": "正在加载插件面板…",
+        "outdated-plugin-error": "发生意外错误。尝试将“{{pluginName}}”插件更新到最新版或许就能解决问题。",
+        "panel-plugin-has-no-panel-component": "面板插件没有面板组件"
+      },
+      "viz-panel-series-limit": {
+        "content-rendering-series-single-panel-impact-performance": "在单个面板中呈现太多序列可能会影响性能，并使数据难以阅读。",
+        "warning-message": "仅显示 {{seriesLimit}} 个序列"
+      }
+    },
+    "utils": {
+      "controls-label": {
+        "tooltip-remove": "移除"
+      },
+      "loading-indicator": {
+        "content-cancel-query": "取消查询"
+      }
+    },
+    "variables": {
+      "ad-hoc-combobox": {
+        "aria-label-edit-filter-operator": "编辑筛选器运算符"
+      },
+      "ad-hoc-filter-builder": {
+        "aria-label-add-filter": "添加筛选条件",
+        "title-add-filter": "添加筛选条件"
+      },
+      "ad-hoc-filter-renderer": {
+        "aria-label-remove-filter": "移除筛选条件",
+        "key-select": {
+          "placeholder-select-label": "选择标签"
+        },
+        "label-select-label": "选择标签",
+        "title-remove-filter": "移除筛选条件",
+        "value-select": {
+          "placeholder-select-value": "选择值"
+        }
+      },
+      "adhoc-filters-combobox-renderer": {
+        "clear-all": "全部清除",
+        "collapse": "收起",
+        "collapse-filters": "收起筛选器",
+        "expand-filters": "展开筛选器",
+        "group-by-label": "分组方式：",
+        "restore-default-group-by": "还原此数据面板设置的分组。",
+        "show-more-filters_other": "显示另外 {{count}} 个筛选器",
+        "show-more-group-by_other": "按键显示另外 {{count}} 个分组"
+      },
+      "default-group-by-custom-indicator-container": {
+        "aria-label-clear": "清除",
+        "tooltip": "在此数据面板中默认应用。如果编辑，它将转移到其他数据面板。",
+        "tooltip-restore-groupby-set-by-this-dashboard": "还原此数据面板设置的分组。"
+      },
+      "expression-hint-placeholder": {
+        "press-enter-to-apply": "按回车键确认应用"
+      },
+      "format-registry": {
+        "formats": {
+          "description": {
+            "commaseparated-values": "逗号分隔值",
+            "double-quoted-values": "双引号值",
+            "format-date-in-different-ways": "以不同方式格式化日期",
+            "format-multivalued-variables-using-syntax-example": "使用 glob 语法格式化多值变量，例如 {value1,value2}",
+            "html-escaping-of-values": "值的 HTML 转义",
+            "join-values-with-a-comma": "用逗号连接值",
+            "json-stringify-value": "JSON 字符串化值",
+            "keep-value-as-is": "保持值不变",
+            "multiple-values-are-formatted-like-variablevalue": "多个值的格式为 variable=value",
+            "single-quoted-values": "单引号值",
+            "useful-escaping-values-taking-syntax-characters": "用于 URL 转义值，采用 URI 语法字符",
+            "useful-for-url-escaping-values": "适用于 URL 转义值",
+            "values-are-separated-by-character": "值由 | 字符分隔"
+          }
+        }
+      },
+      "group-by-variable-renderer": {
+        "aria-label-group-by-selector": "按选择器分组",
+        "placeholder-group-by-label": "按标签分组"
+      },
+      "interval-variable": {
+        "placeholder-select-value": "选择值"
+      },
+      "loading-options-placeholder": {
+        "loading-options": "正在加载选项…"
+      },
+      "multi-value-apply-button": {
+        "apply": "应用"
+      },
+      "no-options-placeholder": {
+        "no-options-found": "未找到选项"
+      },
+      "options-error-placeholder": {
+        "error-occurred-fetching-labels-click-retry": "获取标签时发生错误。单击重试"
+      },
+      "variable-value-select": {
+        "all-label": "全部",
+        "placeholder-select-value": "选择值"
+      }
+    }
+  },
+  "grafana-ui": {
+    "alert": {
+      "close-button": "关闭提醒"
+    },
+    "axis-builder": {
+      "linear-threshold": {
+        "label": "线性阈值",
+        "warning": {
+          "nan": "线性阈值必须是数字",
+          "zero": "线性阈值不能为零"
+        }
+      },
+      "log-base": "记录基础"
+    },
+    "builder": {
+      "axis": {
+        "category-axis": "轴",
+        "color-label": "颜色",
+        "color-options": {
+          "label-series": "序列",
+          "label-text": "文字"
+        },
+        "grid-line-options": {
+          "label-auto": "自动",
+          "label-off": "关",
+          "label-on": "开"
+        },
+        "name-centered-zero": "居中零",
+        "name-grid-lines": "显示栅格线",
+        "name-label": "标签",
+        "name-placement": "放置",
+        "name-scale": "比例",
+        "name-show-border": "显示边框",
+        "name-soft-max": "软上限",
+        "name-soft-min": "软下限",
+        "name-width": "宽度",
+        "placeholder-label": "可选文字",
+        "placeholder-soft-max": "请参阅：标准选项 > 最大",
+        "placeholder-soft-min": "请参阅：标准选项 > 最小",
+        "placeholder-width": "自动",
+        "scale-distribution-editor": {
+          "distribution-options": {
+            "label-linear": "线性",
+            "label-log": "对数图",
+            "label-symlog": "对称对数"
+          }
+        }
+      },
+      "legend": {
+        "category": "图例",
+        "description-limit": "限制默认情况下显示的项目数量",
+        "description-values": "选择要在图例中显示的值或计算",
+        "mode-options": {
+          "label-list": "列表",
+          "label-table": "表格"
+        },
+        "name-limit": "限制",
+        "name-mode": "模式",
+        "name-overflow": "溢出",
+        "name-placement": "放置",
+        "name-values": "值",
+        "name-visibility": "可见度",
+        "name-width": "宽度",
+        "overflow-options": {
+          "label-ellipsis": "省略",
+          "label-wrap": "环绕"
+        },
+        "placeholder-width": "自动、px 或 %（例如 220 或 35%）",
+        "placement-options": {
+          "label-bottom": "底部",
+          "label-right": "右侧"
+        }
+      },
+      "stacking": {
+        "name-stack-series": "堆叠序列"
+      },
+      "text": {
+        "category-text-size": "文字大小",
+        "name-percent-change": "百分比变化",
+        "name-title": "标题",
+        "name-value": "值",
+        "placeholder-percent-change": "自动",
+        "placeholder-title": "自动",
+        "placeholder-value": "自动"
+      },
+      "tooltip": {
+        "category": "工具提示",
+        "description-hover-proximity": "光标必须多么靠近某个点才能触发工具提示，以像素为单位",
+        "modeOptions": {
+          "label-all": "全部",
+          "label-hidden": "隐藏",
+          "label-single": "单一"
+        },
+        "name-hide-zeros": "隐藏零",
+        "name-hover-proximity": "悬停接近",
+        "name-max-height": "最大高度",
+        "name-max-width": "最大宽度",
+        "name-tooltip-mode": "工具提示模式",
+        "name-values-sort-order": "值排序顺序",
+        "sortOptions": {
+          "label-ascending": "升序",
+          "label-descending": "降序",
+          "label-none": "无"
+        }
+      }
+    },
+    "cascader": {
+      "clear-button": "清除选择"
+    },
+    "color-picker": {
+      "input-label": "RGBA 值"
+    },
+    "color-picker-popover": {
+      "palette-tab": "颜色",
+      "spectrum-tab": "自定义"
+    },
+    "color-swatch": {
+      "aria-label-default": "选择颜色",
+      "aria-label-selected-color": "{{colorLabel}} 颜色"
+    },
+    "components": {
+      "sparkline": {
+        "warning": {
+          "too-few-values": "迷你图需要至少两个值才能渲染。"
+        }
+      }
+    },
+    "date-time-pickers": {
+      "month-options": {
+        "label-april": "四月",
+        "label-august": "八月",
+        "label-december": "十二月",
+        "label-february": "二月",
+        "label-january": "一月",
+        "label-july": "七月",
+        "label-june": "六月",
+        "label-march": "三月",
+        "label-may": "五月",
+        "label-november": "十一月",
+        "label-october": "十月",
+        "label-september": "九月"
+      },
+      "quick-options": {
+        "day-before-yesterday": "前天",
+        "last-1-hour": "最近 1 个小时",
+        "last-1-year": "最近 1 年",
+        "last-12-hours": "最近 12 小时",
+        "last-15-mins": "最近 15 分钟",
+        "last-2-days": "最近 2 天",
+        "last-2-years": "最近 2 年",
+        "last-24-hours": "最近 24 小时",
+        "last-3-hours": "最近 3 小时",
+        "last-30-days": "最近 30 天",
+        "last-30-mins": "最近 30 分钟",
+        "last-5-mins": "最近 5 分钟",
+        "last-5-years": "最近 5 年",
+        "last-6-hours": "最近 6 小时",
+        "last-6-months": "最近 6 个月",
+        "last-7-days": "最近 7 天",
+        "last-90-days": "最近 90 天",
+        "previous-fiscal-quarter": "上一财季",
+        "previous-fiscal-year": "上一财年",
+        "previous-month": "上个月",
+        "previous-week": "上周",
+        "previous-year": "上一年",
+        "this-day-last-week": "上周的今天",
+        "this-fiscal-quarter": "本财季",
+        "this-fiscal-quarter-so-far": "本财季到现在",
+        "this-fiscal-year": "本财年",
+        "this-fiscal-year-so-far": "本财年到现在",
+        "this-month": "本月",
+        "this-month-so-far": "本月到现在",
+        "this-week": "本周",
+        "this-week-so-far": "本周到现在",
+        "this-year": "今年",
+        "this-year-so-far": "今年到现在",
+        "today": "今天",
+        "today-so-far": "今天到现在",
+        "yesterday": "昨天"
+      }
+    },
+    "drawer": {
+      "close": "关闭"
+    },
+    "error-boundary": {
+      "title": "发生意外错误"
+    },
+    "field-name-by-regex-matcher": {
+      "input-placeholder": "输入正则表达式",
+      "scope": "目标字段"
+    },
+    "field-value-matcher": {
+      "operator-label": "比较运算符",
+      "reducer-value-label": "归约值",
+      "select-field-placeholder": "选择字段归约器"
+    },
+    "filter-input": {
+      "clear": "清除"
+    },
+    "matchers": {
+      "groups": {
+        "annotation": "注释",
+        "annotation-description": "此面板的注释系列。",
+        "exemplar": "范例",
+        "exemplar-description": "此面板的跟踪示例。",
+        "nested": "嵌套",
+        "nested-description": "来自嵌套数据帧的字段。",
+        "series": "数据框",
+        "series-description": "来自此面板中数据帧的字段。"
+      },
+      "labels": {
+        "base-field-name": "{{name}}（基本字段名称）",
+        "not-found": "{{name}}（找不到）"
+      }
+    },
+    "matchers-ui": {
+      "description-field-name-by-regex-matcher": "为名称与正则表达式匹配的字段设置属性",
+      "description-fields-by-query": "为特定查询中的字段设置属性",
+      "description-fields-with-name": "为特定字段设置属性",
+      "description-fields-with-type": "为特定类型（数字、字符串、布尔值）的字段设置属性",
+      "description-fields-with-value": "为具有缩减条件的字段设置属性",
+      "field-name-picker": {
+        "placeholder": "选择字段"
+      },
+      "get-all-field-type-icon-options": {
+        "label-boolean": "布尔",
+        "label-enum": "枚举",
+        "label-number": "数量",
+        "label-other": "其他",
+        "label-string": "字符串",
+        "label-time": "时间",
+        "label-traces": "跟踪"
+      },
+      "get-list-of-query-ref-ids": {
+        "description": "帧 ({{framesCount}})：{{framesNames}}",
+        "label": "查询：{{refId}}",
+        "label-missing-ref-id": "查询：（缺少 refId）"
+      },
+      "name-field-name-by-regex-matcher": "名称匹配正则表达式的字段",
+      "name-fields-by-query": "查询返回的字段",
+      "name-fields-with-name": "带名称的字段",
+      "name-fields-with-type": "带类型的字段",
+      "name-fields-with-value": "带值的字段"
+    },
+    "menu-item": {
+      "keyboard-shortcut-label": "键盘快捷键"
+    },
+    "modal": {
+      "close-tooltip": "关闭"
+    },
+    "monaco": {
+      "error-label": "React Monaco 编辑器加载失败",
+      "loading-placeholder": "正在加载编辑器"
+    },
+    "named-colors-palette": {
+      "text-color-swatch": "文本颜色",
+      "transparent-swatch": "透明"
+    },
+    "pagination": {
+      "next-page": "下一页",
+      "previous-page": "上一页"
+    },
+    "panel-chrome": {
+      "aria-label-toggle-collapse": "切换折叠面板",
+      "ariaLabel-panel-loading": "面板加载栏",
+      "ariaLabel-panel-status": "面板状态",
+      "explain-with-assistant": "使用助手解释",
+      "fix-with-assistant": "使用助手修复",
+      "inspect": "检查",
+      "tooltip-cancel": "取消查询",
+      "tooltip-cancel-loading": "取消查询",
+      "tooltip-stop-streaming": "停止流媒体传输",
+      "tooltip-streaming": "流媒体传输"
+    },
+    "panel-menu": {
+      "label": "面板 {{ title }} 的菜单",
+      "title": "菜单"
+    },
+    "row-expander": {
+      "aria-label-expand": "展开行"
+    },
+    "row-expander-ng": {
+      "aria-label-collapse": "折叠行"
+    },
+    "select": {
+      "clear-value": "清除值",
+      "default-create-label": "按 Enter 键以添加",
+      "empty-options": "未提供选项",
+      "menu-label": "选择选项菜单",
+      "multi-value-remove": "删除",
+      "no-options-label": "未找到选项",
+      "placeholder": "选择"
+    },
+    "series-color-picker-popover": {
+      "y-axis-usage": "使用右侧 Y 轴"
+    },
+    "slider": {
+      "drag-handle-aria-label": "使用箭头键更改值"
+    },
+    "spinner": {
+      "aria-label": "正在加载"
+    },
+    "stacking-builder": {
+      "group": "组",
+      "group-tooltip": "堆叠组的名称"
+    },
+    "stats-picker": {
+      "placeholder": "选择"
+    },
+    "table": {
+      "add-to-assistant": "添加到助手",
+      "cell-actions": "单元格操作",
+      "cell-filter-on": "筛选值",
+      "cell-filter-out": "筛除值",
+      "cell-inspect-tooltip": "检查值",
+      "cell-preview": "单元格预览",
+      "cell-warnings": "单元格警告",
+      "close-column-visibility": "关闭列显隐面板",
+      "column-menu-filter": "筛选值",
+      "column-menu-hide": "隐藏列",
+      "column-menu-label": "{{name}} 的列选项",
+      "column-menu-manage-columns": "管理列",
+      "column-menu-update-filter": "更新筛选条件",
+      "column-visibility": "列显隐",
+      "columns": "列",
+      "copy": "复制到剪贴板",
+      "edit-column-filter": "编辑 {{name}} 的筛选条件",
+      "field-warnings": "字段警告",
+      "filter": {
+        "add-all": "将所有显示的值添加到筛选条件",
+        "blanks": "（空白）",
+        "button": "筛选条件 {{name}}",
+        "operator": {
+          "contains": "包含",
+          "equals": "等于",
+          "expression": "表达式",
+          "expression-description": "布尔表达式（字符 $ 表示表达式中的列值，例如“$ >= 10 && $ <= 12”）",
+          "greater": "大于",
+          "greater-or-equal": "大于或等于",
+          "less": "小于",
+          "less-or-equal": "小于或等于",
+          "not-equals": "不等于"
+        },
+        "remove-all": "从筛选条件中移除所有显示的值",
+        "select-all": "全选",
+        "selected": "已选择 {{ numSelected }} 个",
+        "selected-some-hidden": "已选择 {{ numSelected }} 个（已隐藏 {{ numHidden }} 个）"
+      },
+      "filter-popup-apply": "好",
+      "filter-popup-aria-label-match-case": "区分大小写",
+      "filter-popup-cancel": "取消",
+      "filter-popup-clear": "清除筛选器",
+      "filter-popup-input-placeholder": "筛选值",
+      "footer": {
+        "reducer": {
+          "count": "数量"
+        }
+      },
+      "hide-column-label": "隐藏 {{columnName}}",
+      "hover-expansion-disabled-warning": "内容过长，无法悬停展开。请使用“检查值”查看完整内容。",
+      "inspect-drawer-title": "检查值",
+      "nested-table": {
+        "expander-column-name": "展开嵌套行",
+        "no-data": "无数据"
+      },
+      "no-rows": "没有行",
+      "no-values-label": "没有值",
+      "pagination-summary": "第 {{itemsRangeStart}} - {{displayedEnd}} 行，共 {{numRows}} 行",
+      "reorder-column-label": "调整 {{columnName}} 的顺序",
+      "show-column-label": "显示 {{columnName}}",
+      "sparkline": {
+        "no-data": "无数据"
+      },
+      "tooltip": {
+        "trigger": "切换工具提示"
+      },
+      "wrapping-disabled-warning": "该列存在过长的值，已禁用自动换行。请使用“检查值”查看完整内容。"
+    },
+    "time-sync-button": {
+      "aria-label-sync": "同步次数",
+      "aria-label-unsync": "取消同步次数"
+    },
+    "toggletip": {
+      "close": "关闭"
+    },
+    "u-plot": {
+      "config": {
+        "get-graph-field-options": {
+          "axis-placement": {
+            "description-auto": "第一个字段在左侧，其他全部靠右排列",
+            "label-auto": "自动",
+            "label-hidden": "隐藏",
+            "label-left": "左侧",
+            "label-right": "右侧"
+          },
+          "bar-alignment": {
+            "description-after": "之后",
+            "description-before": "之前",
+            "description-center": "中心"
+          },
+          "draw-style": {
+            "label-bars": "条形",
+            "label-lines": "线",
+            "label-points": "点"
+          },
+          "fill-gradient": {
+            "description-hue": "小色调渐变",
+            "description-opacity": "启用填充不透明度渐变",
+            "description-scheme": "使用配色方案定义渐变",
+            "label-hue": "色调",
+            "label-none": "无",
+            "label-opacity": "不透明度",
+            "label-scheme": "方案"
+          },
+          "line-interpolation": {
+            "description-linear": "线性",
+            "description-smooth": "顺滑",
+            "description-step-after": "后续步骤",
+            "description-step-before": "前导步骤"
+          },
+          "show-points": {
+            "description-auto": "密度低时显示点",
+            "label-always": "始终",
+            "label-auto": "自动",
+            "label-never": "从不"
+          },
+          "stacking": {
+            "label-100": "100%",
+            "label-normal": "正常",
+            "label-off": "关"
+          },
+          "thresholds-display-mode": {
+            "label-dashed-lines": "作为线（虚线）",
+            "label-filled-regions": "作为填充区域",
+            "label-filled-regions-and-dashed-lines": "作为填充区域和线（虚线）",
+            "label-filled-regions-and-lines": "作为填充区域和线",
+            "label-lines": "作为线",
+            "label-off": "关"
+          }
+        }
+      }
+    },
+    "unit-picker": {
+      "placeholder": "选择"
+    },
+    "value-pill": {
+      "remove-button": "移除 {{children}}"
+    },
+    "viz-legend": {
+      "all-series-selected": "已选择所有序列",
+      "clear-filters": "全部清除",
+      "color-picker": "编辑 {{seriesName}} ",
+      "faceted-by-labels": "按标签",
+      "faceted-by-name": "按名称",
+      "faceted-deselect-all": "取消全选",
+      "faceted-select-all": "全选",
+      "only-this-series-selected": "仅选择了{{label}}",
+      "pin-filter": "固定到侧边栏",
+      "right-axis-indicator": "（右侧 Y 轴）",
+      "series-visibility": "序列可见性",
+      "unpin-sidebar": "取消固定"
+    },
+    "viz-tooltip": {
+      "footer-add-annotation": "添加注释",
+      "footer-apply-series-as-filter": "筛选此值",
+      "footer-apply-series-as-inverse-filter": "筛除此值",
+      "footer-filter-for-value": "筛选“{{value}}”",
+      "timestamp": "时间戳"
+    },
+    "week-start-picker": {
+      "weekStarts-label-default": "默认",
+      "weekStarts-label-monday": "星期一",
+      "weekStarts-label-saturday": "星期六",
+      "weekStarts-label-sunday": "星期日"
+    }
+  },
+  "legend": {
+    "container": {
+      "series-color-and-icon": "序列颜色",
+      "show-all-series": "显示全部 {{total}} 个项目"
+    }
+  },
+  "multicombobox": {
+    "all": {
+      "title-deselect": "取消全选",
+      "title-deselect-filtered": "取消全选（已过滤）",
+      "title-select": "全选",
+      "title-select-filtered": "全选（已过滤）"
+    },
+    "clear": {
+      "title": "全部清除"
+    }
+  },
+  "options-ui": {
+    "color": {
+      "clear-tooltip": "清除设置",
+      "swatch-aria-label": "选择一个颜色，当前所选 {{color}}",
+      "swatch-placeholder-aria-label": "选择一个颜色，{{placeholder}}"
+    },
+    "field-color": {
+      "color-by-label": "为序列添加颜色的方式"
+    },
+    "number-input": {
+      "error-out-of-range": "超出范围。{{range}}",
+      "error-out-of-range-generic": "超出范围",
+      "range-max": "最大值：{{max}}",
+      "range-min": "最小值：{{min}}",
+      "range-min-max": "范围：{{min}} 至 {{max}}"
+    },
+    "registry": {
+      "get-all-option-editors": {
+        "description-time-zone": "时区选择",
+        "name-time-zone": "时区"
+      },
+      "standard-field-configs": {
+        "category": "标准选项",
+        "category-thresholds": "阈值",
+        "category-value-mappings": "值映射",
+        "description-ad-hoc": "允许查看者通过此面板更新看板筛选条件。",
+        "description-display-name": "更改字段或序列名称",
+        "description-field-min-max": "按字段计算最小值和最大值",
+        "description-max": "留空以根据所有值计算",
+        "description-min": "留空以根据所有值计算",
+        "description-no-value": "没有值时要显示的内容",
+        "description-value-mappings": "根据输入值修改显示文字",
+        "name-ad-hoc": "按值筛选",
+        "name-color-scheme": "配色方案",
+        "name-decimals": "小数点位数",
+        "name-display-name": "显示名称",
+        "name-field-min-max": "字段最小/最大值",
+        "name-max": "最大",
+        "name-min": "最小",
+        "name-no-value": "无值",
+        "name-thresholds": "阈值",
+        "name-unit": "单位",
+        "name-value-mappings": "值映射",
+        "placeholder-decimals": "自动",
+        "placeholder-display-name": "无",
+        "placeholder-max": "自动",
+        "placeholder-min": "自动",
+        "placeholder-unit": "无"
+      }
+    },
+    "units": {
+      "clear-tooltip": "清除单位选择"
+    }
+  },
+  "panel": {
+    "get-data-links-variable-suggestions": {
+      "value-time-var": {
+        "label": {
+          "time": "时间"
+        }
+      }
+    },
+    "get-field-vars": {
+      "label": {
+        "display-name": "显示名称",
+        "name": "名称"
+      }
+    },
+    "get-panel-links-variable-suggestions": {
+      "label": {
+        "all-variables": "所有变量"
+      }
+    },
+    "panel-plugin-error": {
+      "text-load-error": "请检查服务器启动日志以获取更多信息。<br/>如果此插件是从 Git 加载的，请确保它已编译。",
+      "title-load-error": "加载时出错：{{panelId}}",
+      "title-not-found": "找不到面板插件：{{id}}"
+    },
+    "panel-renderer": {
+      "failed-to-load-plugin": "加载插件失败：{{error}}",
+      "loading-plugin-panel": "正在加载插件面板...",
+      "no-panel-component": "您尝试加载的插件似乎没有面板组件。",
+      "no-panel-data": "无面板数据"
+    },
+    "panel-type-card": {
+      "aria-label-delete-button-on-panel-type-card": "面板类型卡上的删除按钮",
+      "title-click-to-close": "再次点击以关闭此部分",
+      "tooltip-delete": "删除"
+    },
+    "visualization-suggestions": {
+      "unknown-viz-type": "未知可视化类型"
+    },
+    "viz-type-picker": {
+      "could-anything-matching-query": "找不到与您的查询匹配的内容"
+    }
+  },
+  "plugins": {
+    "get-feature-state-info": {
+      "text": {
+        "alpha": "Alpha",
+        "beta": "Beta 测试版",
+        "deprecated": "已弃用"
+      }
+    }
+  },
+  "select": {
+    "select-menu": {
+      "selected-count": "已选择"
+    }
+  },
+  "stat": {
+    "add-orientation-option": {
+      "description-orientation": "布局朝向",
+      "name-orientation": "朝向",
+      "orientation-options": {
+        "label-auto": "自动",
+        "label-horizontal": "水平",
+        "label-vertical": "垂直"
+      }
+    },
+    "add-standard-data-reduce-options": {
+      "category-value-options": "值选项",
+      "description-calculation": "选择一个归约器函数/计算",
+      "description-fields": "选择应包含在面板中的字段",
+      "description-limit": "可显示的最大行数",
+      "description-show": "计算每列或序列的单个值或显示每一行",
+      "fields-options": {
+        "label-all-fields": "所有字段",
+        "label-numeric-fields": "数字字段"
+      },
+      "name-calculation": "计算",
+      "name-fields": "字段",
+      "name-limit": "限制",
+      "name-show": "显示",
+      "show-options": {
+        "label-all-values": "所有值",
+        "label-calculate": "计算"
+      }
+    },
+    "category-stat-styles": "统计样式",
+    "color-mode-options": {
+      "label-background-gradient": "背景渐变",
+      "label-background-solid": "背景纯色",
+      "label-none": "无",
+      "label-value": "值"
+    },
+    "description-graph-mode": "统计面板图表/迷你图模式",
+    "description-text-mode": "控制是显示名称和值还是仅显示名称",
+    "graph-mode": {
+      "options": {
+        "label-area": "面积",
+        "label-none": "无"
+      }
+    },
+    "name-color-modcolor-mode-options": {
+      "label": "颜色模式"
+    },
+    "name-graph-mode": "图形模式",
+    "name-show-percent-change": "显示百分比变化",
+    "name-text-alignment": "文字对齐",
+    "name-text-mode": "文字模式",
+    "name-wide-layout": "宽布局",
+    "percent-change-color-mode": "百分比变化颜色模式",
+    "percent-change-color-mode-options": {
+      "label-inverted": "反转",
+      "label-same-as-value": "与值相同",
+      "label-standard": "标准"
+    },
+    "presets": {
+      "horizontal-threshold-value": "水平阈值",
+      "horizontal-threshold-value-desc": "水平，根据阈值确定值颜色，无迷你图",
+      "horizontal-threshold-value-sparkline": "带迷你图的水平阈值",
+      "horizontal-threshold-value-sparkline-desc": "水平，根据阈值确定值颜色，区域迷你图",
+      "list": "列表",
+      "list_desc": "紧凑型水平列表，居中，名称和值，迷你图",
+      "threshold-background": "阈值背景",
+      "threshold-background-desc": "根据阈值确定背景颜色，无迷你图",
+      "threshold-background-sparkline": "阈值背景，带迷你图",
+      "threshold-background-sparkline-desc": "根据阈值确定背景颜色，区域迷你图",
+      "threshold-value": "阈值",
+      "threshold-value-desc": "根据阈值确定值颜色，无迷你图",
+      "threshold-value-sparkline": "阈值，带迷你图",
+      "threshold-value-sparkline-desc": "根据阈值确定值颜色，区域迷你图",
+      "wide-list": "宽列表",
+      "wide-list-desc": "水平，名称和值，区域迷你图，单色"
+    },
+    "suggestions": {
+      "stat": "统计",
+      "stat-color-background": "统计 - 颜色背景",
+      "stat-discrete-values": "统计 - 离散值",
+      "stat-discrete-values-color-background": "统计 - 离散值 - 颜色背景",
+      "stat-single-string": "统计 - 单个字符串"
+    },
+    "text-alignment-options": {
+      "label-auto": "自动",
+      "label-center": "中心"
+    },
+    "text-mode-options": {
+      "label-auto": "自动",
+      "label-name": "名称",
+      "label-none": "无",
+      "label-value": "值",
+      "label-value-and-name": "值和名称"
+    },
+    "wide-layout-options": {
+      "label-off": "关",
+      "label-on": "开"
+    }
+  },
+  "table": {
+    "bar-gauge-cell-options-editor": {
+      "label-gauge-display-mode": "仪表显示模式",
+      "label-value-display": "值显示"
+    },
+    "category-cell-options": "单元格选项",
+    "category-table": "表格",
+    "category-table-footer": "表格页脚",
+    "cell-height-options": {
+      "label-large": "大",
+      "label-medium": "中",
+      "label-small": "小"
+    },
+    "cell-types": {
+      "auto": "自动",
+      "color-background": "彩色背景",
+      "color-text": "彩色文本",
+      "gauge": "仪表",
+      "json": "JSON 视图",
+      "pill": "圆形",
+      "sparkline": "迷你图"
+    },
+    "color-background-cell-options-editor": {
+      "description-apply-to-entire-row": "如果选中，整行将按此单元格的颜色显示。",
+      "label-apply-to-entire-row": "应用到整行",
+      "label-background-display-mode": "背景显示模式"
+    },
+    "column-alignment-options": {
+      "label-auto": "自动",
+      "label-center": "中心",
+      "label-left": "左侧",
+      "label-right": "右侧"
+    },
+    "description-calculation": "选择一个归约器函数/计算",
+    "description-cell-value-inspect": "在模态窗口中启用单元格值检查",
+    "description-column-filter": "启用/禁用表格中的字段筛选条件",
+    "description-frozen-columns": "从表格左侧开始冻结列",
+    "description-min-column-width": "列自动调整大小的最小宽度",
+    "description-page-size": "每页行数。为空时，页面大小基于面板高度。",
+    "description-show-columns-sidebar": "打开面板时同时显示列管理侧栏",
+    "description-styling-from-field": "包含具有 CSS 属性的 JSON 对象的字段",
+    "description-tooltip-from-field": "在悬浮提示中显示指定字段的单元格，该字段可以隐藏",
+    "description-zebra-striping": "每隔一行交替背景颜色",
+    "frame-picker": {
+      "label": "查询"
+    },
+    "json-cell-options": {
+      "syntax-highlighting": "语法高亮"
+    },
+    "link-wrapper": {
+      "menu": "查看数据链接和操作"
+    },
+    "name-calculation": "计算",
+    "name-cell-height": "单元格高度",
+    "name-cell-type": "单元格类型",
+    "name-cell-value-inspect": "单元格值检查",
+    "name-column-alignment": "列对齐",
+    "name-column-filter": "列筛选",
+    "name-column-width": "列宽度",
+    "name-enable-pagination": "启用分页",
+    "name-frozen-columns": "冻结列",
+    "name-hide-in-table": "在表格中隐藏",
+    "name-max-height": "最大行高",
+    "name-min-column-width": "最小列宽",
+    "name-page-size": "页面大小",
+    "name-show-columns-sidebar": "显示列管理侧栏",
+    "name-show-table-header": "显示表格表头",
+    "name-sparkline-show-tooltip": "显示悬浮提示",
+    "name-styling-from-field": "字段中的样式",
+    "name-tooltip-from-field": "提示内容字段",
+    "name-tooltip-placement": "提示位置",
+    "name-wrap-header-text": "表头文字换行",
+    "name-wrap-text": "自动换行",
+    "name-zebra-striping": "斑马条纹",
+    "no-value-placeholder": "没有行",
+    "placeholder-column-width": "自动",
+    "placeholder-frozen-columns": "无",
+    "placeholder-max-height": "无",
+    "placeholder-page-size": "自动",
+    "tooltip-placement-options": {
+      "label-auto": "自动",
+      "label-bottom": "底部",
+      "label-left": "左侧",
+      "label-right": "右侧",
+      "label-top": "顶部"
+    }
+  },
+  "time-picker": {
+    "absolute": {
+      "recent-title": "最近使用的绝对范围",
+      "title": "绝对时间范围"
+    },
+    "calendar": {
+      "apply-button": "应用时间范围",
+      "cancel-button": "取消",
+      "close": "关闭日历",
+      "next-month": "下个月",
+      "previous-month": "上个月",
+      "select-time": "选择时间范围"
+    },
+    "content": {
+      "empty-recent-list-docs": "<0><0>阅读文档</0><1>，了解如何输入自定义时间范围的更多信息。</1></0>",
+      "empty-recent-list-info": "看起来您之前没有使用过这个时间选择器。一旦您输入了某些时间间隔，最近使用的间隔就会出现在此处。",
+      "filter-placeholder": "搜索快速范围"
+    },
+    "copy-paste": {
+      "tooltip-copy": "将时间范围复制到剪贴板",
+      "tooltip-paste": "粘贴时间范围"
+    },
+    "footer": {
+      "change-settings-button": "更改时间设置",
+      "fiscal-year-option": "财政年度",
+      "fiscal-year-start": "财政年度起始月",
+      "time-zone-option": "时区",
+      "time-zone-selection": "时区选择"
+    },
+    "range-content": {
+      "apply-button": "应用时间范围",
+      "default-error": "输入日期 ({{dateExample}}) 或相对时间 ({{relativeTimeExample1}}, {{relativeTimeExample2}})",
+      "fiscal-year": "财政年度：{{from}} - {{to}}",
+      "from-input": "来自",
+      "open-input-calendar": "打开日历",
+      "range-error": "“开始”日期必须早于“结束”日期",
+      "to-input": "结束"
+    },
+    "range-picker": {
+      "backwards-time-aria-label": "向后移动时间范围",
+      "current-time-selected": "选择的时间范围：{{currentTimeRange}}",
+      "dialog-label": "时间范围选择器",
+      "forwards-time-aria-label": "向前移动时间范围",
+      "to": "至",
+      "zoom-out-button": "缩放时间范围",
+      "zoom-out-tooltip-new": "时间范围拉宽 <br/> t -"
+    },
+    "time-range": {
+      "aria-role": "时间范围选择",
+      "default-title": "时间范围"
+    },
+    "zone": {
+      "select-aria-label": "时区选择器",
+      "select-search-input": "输入以搜索（城市、缩写）"
+    }
+  },
+  "timeseries": {
+    "category-axis": "轴",
+    "config": {
+      "get-graph-field-config": {
+        "aria-label-bar-width-factor": "条宽度系数",
+        "aria-label-fill-opacity": "填充不透明度",
+        "aria-label-line-width": "线宽度",
+        "aria-label-point-size": "点大小",
+        "category-graph-styles": "图表样式",
+        "category-thresholds": "阈值",
+        "name-bar-alignment": "条对齐",
+        "name-bar-width-factor": "条宽度系数",
+        "name-connect-nulls": "连接空值",
+        "name-disconnect-values": "断开值",
+        "name-fill-below-to": "将以下内容填充至",
+        "name-fill-opacity": "填充不透明度",
+        "name-gradient-mode": "渐变模式",
+        "name-line-interpolation": "线插值",
+        "name-line-style": "线样式",
+        "name-line-width": "线宽度",
+        "name-point-size": "点大小",
+        "name-show-points": "显示点",
+        "name-show-thresholds": "显示阈值",
+        "name-show-values": "显示值",
+        "name-style": "样式",
+        "name-transform": "转换",
+        "transform-options": {
+          "description-constant": "第一个值将显示为一条固定线",
+          "description-style": "将结果翻转为 y 轴上的负值",
+          "label-constant": "固定",
+          "label-style": "负 Y"
+        }
+      }
+    },
+    "insert-nulls-editor": {
+      "disconnect-options": {
+        "label-never": "从不",
+        "label-threshold": "阈值"
+      }
+    },
+    "legend": {
+      "category": "图例",
+      "description-faceted-filter": "启用筛选条件，以便根据标签或名称显示序列",
+      "name-faceted-filter": "序列可见性"
+    },
+    "line-style-editor": {
+      "description-dash-pattern": "以逗号或空格分隔的长度。示例：10, 20",
+      "label-dash-pattern": "虚线样式",
+      "line-fill-options": {
+        "label-accessible": "可访问",
+        "label-dash": "控制板",
+        "label-dots": "点",
+        "label-solid": "纯色"
+      },
+      "title-the-input-expects-a-segment-list": "输入应为一个线段列表",
+      "tooltip-help": "帮助"
+    },
+    "name-time-zone": "时区",
+    "nulls-threshold-input": {
+      "placeholder-never": "从不"
+    },
+    "outside-range-plugin": {
+      "data-outside-time-range": "数据超出时间范围",
+      "zoom-to-data": "缩放到数据"
+    },
+    "presets": {
+      "multi-many-points": "带点的线条",
+      "multi-many-points-stacked": "堆叠线条",
+      "multi-many-points-stacked-pct": "100% 堆叠",
+      "multi-points": "带点的线条",
+      "multi-stacked-bars": "堆叠条形",
+      "multi-stacked-points": "堆叠线条",
+      "single-bars": "条形",
+      "single-bars-scheme": "条形图方案",
+      "single-dashed-threshold": "虚线阈值",
+      "single-few-points": "单一填充",
+      "single-many-points-fill": "线条填充",
+      "single-many-points-hue": "线条色调",
+      "single-many-points-scheme": "线条方案",
+      "single-many-points-threshold-scheme": "阈值方案",
+      "single-smooth-scheme": "顺滑方案",
+      "single-step-fill": "步长填充"
+    },
+    "span-nulls-editor": {
+      "gaps-options": {
+        "label-always": "始终",
+        "label-never": "从不",
+        "label-threshold": "阈值"
+      }
+    },
+    "suggestions": {
+      "area": "面积图",
+      "area-stacked": "面积图 - 堆叠",
+      "area-stacked-percentage": "面积图 - 按百分比堆叠",
+      "bar": "条形图",
+      "bar-stacked": "条形图 - 堆叠",
+      "bar-stacked-percent": "条形图 - 按百分比堆叠",
+      "line": "折线图"
+    },
+    "time-series-panel": {
+      "null-time-value": "查询返回了一个包含空值的时间字段；筛选掉时间戳为空的行",
+      "null-time-value-query": "查询 {{refId}} 返回了一个包含空值的时间字段；筛选掉时间戳为空的行"
+    },
+    "timezones-editor": {
+      "tooltip-add-timezone": "添加时区",
+      "tooltip-remove-timezone": "移除时区"
+    }
+  }
+}

@@ -1,0 +1,1787 @@
+{
+  "clipboard-button": {
+    "inline-toast": {
+      "success": "Скопировано"
+    }
+  },
+  "combobox": {
+    "async": {
+      "error": "Ошибка при загрузке параметров."
+    },
+    "clear": {
+      "title": "Очистка значения"
+    },
+    "custom-value": {
+      "description": "Использовать пользовательское значение"
+    },
+    "options": {
+      "loading": "Загрузка параметров...",
+      "no-found": "Параметры не найдены."
+    }
+  },
+  "dashboard": {
+    "dynamic-config-value-editor": {
+      "render-label": {
+        "tooltip-remove-property": "Удалить свойство"
+      }
+    },
+    "edit-actions": {
+      "panel-background": "изменение фона панели",
+      "panel-description": "изменение описания панели",
+      "panel-edit": "Изменения в панели",
+      "panel-preset": "Применить предустановку панели",
+      "panel-title": "изменение заголовка панели"
+    },
+    "get-field-override-categories": {
+      "body-matcher-no-editor": "Переопределение действует, но тип сопоставления можно редактировать только в JSON дашборда.",
+      "body-unknown-matcher": "Переопределение не дает результата. Удалите его или исправьте идентификатор сопоставления в JSON дашборда.",
+      "label-add-field-override": "Добавить переопределение полей",
+      "label-add-override-property": "Добавить свойство переопределения",
+      "override-name": "Переопределение {{overrideNum}}",
+      "title": {
+        "add-button": "добавить кнопку"
+      },
+      "title-matcher-no-editor": "Для сопоставления «{{matcherName}}» нет визуального редактора",
+      "title-unknown-matcher": "Неизвестный тип сопоставления «{{matcherId}}»"
+    },
+    "options-pane-category": {
+      "aria-label-collapse": "Свернуть категорию «{{title}}»",
+      "aria-label-expand": "Развернуть категорию «{{title}}»"
+    },
+    "options-pane-options": {
+      "title-matched_few": "Совпадение: {{count}}/{{totalCount}} параметров",
+      "title-matched_many": "Совпадение: {{count}}/{{totalCount}} параметров",
+      "title-matched_one": "Совпадение: {{count}}/{{totalCount}} параметра",
+      "title-matched_other": "Совпадение: {{count}}/{{totalCount}} параметра"
+    },
+    "override-category-title": {
+      "aria-label-remove-override": "Удалить переопределение",
+      "tooltip-remove-override": "Удалить переопределение"
+    },
+    "panel-edit": {
+      "only-overrides-button-tooltip": "Показывать только переопределения",
+      "placeholder-search-options": "Поиск параметров",
+      "visualization-button-tooltip": "Поиск параметров"
+    },
+    "viz-panel": {
+      "options": {
+        "description": "Описание",
+        "description-as-subtitle": "Использовать как подзаголовок"
+      }
+    }
+  },
+  "dashboard-scene": {
+    "get-panel-frame-options": {
+      "descriptor": {
+        "title": {
+          "panel-options": "Параметры панели"
+        }
+      },
+      "title": {
+        "description": "Описание",
+        "panel-styles": "Стили панелей",
+        "title": "Заголовок",
+        "transparent-background": "Прозрачный фон"
+      }
+    },
+    "panel-editor": {
+      "text": {
+        "edit-panel": "Редактировать панель"
+      }
+    },
+    "panel-editor-renderer": {
+      "aria-label-open-options-pane": "Открыть область параметров",
+      "tooltip-open-options-pane": "Открыть область параметров"
+    },
+    "panel-styles": {
+      "threshold-badge-tooltip": "Эта предустановка изменит пороговые значения",
+      "title": "Стили панелей"
+    },
+    "panel-viz-type-picker": {
+      "button": {
+        "close": "Назад"
+      },
+      "placeholder-search-for": "Поиск...",
+      "radio-options": {
+        "label": {
+          "all-visualizations": "Все визуализации"
+        }
+      },
+      "title-close": "Закрыть"
+    },
+    "visualization-button": {
+      "aria-label-change-visualization": "Изменить визуализацию",
+      "text": "Изменить"
+    },
+    "viz-and-data-pane": {
+      "aria-label-open-query-pane": "Открыть панель запросов",
+      "tooltip-open-query-pane": "Открыть панель запросов"
+    }
+  },
+  "dimensions": {
+    "threshold-editor": {
+      "tooltip-remove-threshold": "Удалить пороговое значение {{thresholdNumber}}"
+    },
+    "thresholds-editor": {
+      "add-threshold": "Добавить пороговое значение",
+      "aria-label-threshold": "Пороговое значение {{thresholdNumber}}",
+      "description-percentage-means-thresholds-relative": "Процент означает пороговые значения относительно минимального и максимального значения.",
+      "modes": {
+        "description": {
+          "threshold-based-percent-between-minmax": "Выбрать пороговое значение на основе процентного соотношения между мин. и макс.",
+          "thresholds-based-absolute-values": "Выбрать пороговые значения на основе абсолютных значений"
+        },
+        "label": {
+          "absolute": "Абсолютные",
+          "percentage": "В процентах"
+        }
+      },
+      "thresholds-mode": "Режим пороговых значений",
+      "value-base": "Базовое"
+    },
+    "value-mapping-edit-row": {
+      "drag-handle-label": "Изменить порядок строки сопоставления значений",
+      "duplicate-value-mapping-aria-label-duplicate-value-mapping": "Сопоставление повторяющихся значений",
+      "duplicate-value-mapping-tooltip-duplicate": "Дублировать",
+      "placeholder-exact-value-to-match": "Точное значение для сопоставления",
+      "placeholder-from": "Время начала",
+      "placeholder-optional-display-text": "Отображаемый текст (необязательно)",
+      "placeholder-regular-expression": "Регулярное выражение",
+      "placeholder-to": "Время окончания",
+      "remove-value-mapping-aria-label-delete-value-mapping": "Удалить сопоставление значений",
+      "remove-value-mapping-tooltip-delete": "Удалить",
+      "set-color": "Установить цвет",
+      "special-match-options": {
+        "description": {
+          "boolean-false-values": "Ложные логические значения",
+          "boolean-true-values": "Истинные логические значения",
+          "empty-string": "Пустая строка",
+          "matches-against-number-na-n-not-a-number": "Сопоставление с числами и нечислами",
+          "matches-null-and-undefined-values": "Сопоставление с нулем и неопределенными значениями",
+          "matches-null-undefined-and-na-n": "Сопоставление с нулем, неопределенными значениями и нечислами"
+        },
+        "label": {
+          "empty": "Пусто"
+        }
+      },
+      "tooltip-remove-color": "Удалить цвет"
+    },
+    "value-mappings-editor": {
+      "add-value-mappings": "Добавить сопоставления значений",
+      "edit-value-mappings": "Редактировать сопоставления значений",
+      "title-value-mappings": "Сопоставления значений"
+    },
+    "value-mappings-editor-modal": {
+      "cancel": "Отмена",
+      "color": "Цвет",
+      "condition": "Условие",
+      "display-text": "Показать текст",
+      "icon": "Значок",
+      "label-add-a-new-mapping": "Добавить новое сопоставление",
+      "mapping-types": {
+        "description": {
+          "match-a-numerical-range-of-values": "Сопоставление с числовым диапазоном значений",
+          "match-a-regular-expression-with-replacement": "Сопоставление с регулярным выражением с заменой",
+          "match-a-specific-text-value": "Сопоставление с определенным текстовым значением",
+          "match-boolean-empty-values": "Сопоставление с нулем, нечислами, логическими и пустыми значениями"
+        },
+        "label": {
+          "range": "Диапазон",
+          "regex": "Регулярное выражение",
+          "special": "Особые",
+          "value": "Значение"
+        }
+      },
+      "update": "Обновить"
+    }
+  },
+  "grafana-data": {
+    "datetime": {
+      "rangeutils": {
+        "fewSecondsFuture": "через несколько секунд",
+        "fewSecondsPast": "несколько секунд назад",
+        "getBaseRangeOptions": {
+          "dayBeforeYesterday": "Позавчера",
+          "previousFiscalQuarter": "Предыдущий финансовый квартал",
+          "previousFiscalYear": "Предыдущий финансовый год",
+          "previousMonth": "Предыдущий месяц",
+          "previousWeek": "Предыдущая неделя",
+          "previousYear": "Предыдущий год",
+          "thisDayLastWeek": "Этот день на прошлой неделе",
+          "thisFiscalQuarter": "Текущий финансовый квартал",
+          "thisFiscalQuarterSoFar": "Текущий финансовый квартал по состоянию на настоящий момент",
+          "thisFiscalYear": "Текущий финансовый год",
+          "thisFiscalYearSoFar": "Текущий финансовый год по состоянию на настоящий момент",
+          "thisMonth": "Текущий месяц",
+          "thisMonthSoFar": "Текущий месяц по состоянию на настоящий момент",
+          "thisWeek": "Текущая неделя",
+          "thisWeekSoFar": "Текущая неделя по состоянию на настоящий момент",
+          "thisYear": "Текущий год",
+          "thisYearSoFar": "Текущий год по состоянию на настоящий момент",
+          "today": "Сегодня",
+          "todaySoFar": "Сегодня по состоянию на настоящий момент",
+          "yesterday": "Вчера"
+        },
+        "lastNDays_few": "Последние {{count}} дня",
+        "lastNDays_many": "Последние {{count}} дней",
+        "lastNDays_one": "Последний {{count}} день",
+        "lastNDays_other": "Последние {{count}} дня",
+        "lastNHours_few": "Последние {{count}} часа",
+        "lastNHours_many": "Последние {{count}} часов",
+        "lastNHours_one": "Последний {{count}} час",
+        "lastNHours_other": "Последние {{count}} часа",
+        "lastNMinutes_few": "Последние {{count}} минуты",
+        "lastNMinutes_many": "Последние {{count}} минут",
+        "lastNMinutes_one": "Последняя {{count}} минута",
+        "lastNMinutes_other": "Последние {{count}} минуты",
+        "lastNMonths_few": "Последние {{count}} месяца",
+        "lastNMonths_many": "Последние {{count}} месяцев",
+        "lastNMonths_one": "Последний {{count}} месяц",
+        "lastNMonths_other": "Последние {{count}} месяца",
+        "lastNYears_few": "Последние {{count}} года",
+        "lastNYears_many": "Последние {{count}} лет",
+        "lastNYears_one": "Последний {{count}} год",
+        "lastNYears_other": "Последние {{count}} года",
+        "nextNDays_few": "Следующие {{count}} дня",
+        "nextNDays_many": "Следующие {{count}} дней",
+        "nextNDays_one": "Следующий {{count}} день",
+        "nextNDays_other": "Следующие {{count}} дня",
+        "nextNHours_few": "Следующие {{count}} часа",
+        "nextNHours_many": "Следующие {{count}} часов",
+        "nextNHours_one": "Следующий {{count}} час",
+        "nextNHours_other": "Следующие {{count}} часа",
+        "nextNMinutes_few": "Следующие {{count}} минуты",
+        "nextNMinutes_many": "Следующие {{count}} минут",
+        "nextNMinutes_one": "Следующая {{count}} минута",
+        "nextNMinutes_other": "Следующие {{count}} минуты",
+        "nextNMonths_few": "Следующие {{count}} месяца",
+        "nextNMonths_many": "Следующие {{count}} месяцев",
+        "nextNMonths_one": "Следующий {{count}} месяц",
+        "nextNMonths_other": "Следующие {{count}} месяца",
+        "nextNYears_few": "Следующие {{count}} года",
+        "nextNYears_many": "Следующие {{count}} лет",
+        "nextNYears_one": "Следующий {{count}} год",
+        "nextNYears_other": "Следующие {{count}} года"
+      }
+    },
+    "field": {
+      "fieldColor": {
+        "accessibleGroup": "Доступно",
+        "experimentalGroup": "Экспериментальный",
+        "otherGroup": "Прочее"
+      }
+    },
+    "valueFormats": {
+      "categories": {
+        "acceleration": {
+          "formats": {
+            "name-feet-sec": "Фут/с²",
+            "name-g-unit": "Единица ускорения свободного падения (G)",
+            "name-meters-sec": "М/с²"
+          },
+          "name": "Ускорение"
+        },
+        "angle": {
+          "formats": {
+            "name-arc-minutes": "Угловые минуты",
+            "name-arc-seconds": "Угловые секунды",
+            "name-degrees": "Градусы (°)",
+            "name-gradian": "Градиан",
+            "name-radians": "Радианы"
+          },
+          "name": "Угол"
+        },
+        "area": {
+          "formats": {
+            "name-acres": "Акры (акр)",
+            "name-hectares": "Гектары (га)",
+            "name-square-feet": "Квадратные футы (фут²)",
+            "name-square-meters": "Квадратные метры (м²)",
+            "name-square-miles": "Квадратные мили (миля²)"
+          },
+          "name": "Площадь"
+        },
+        "boolean": {
+          "formats": {
+            "name-on-off": "Вкл. / Выкл.",
+            "name-true-false": "Истина / Ложь",
+            "name-yes-no": "Да / Нет"
+          },
+          "name": "Логическое значение"
+        },
+        "computation": {
+          "formats": {
+            "name-eflops": "Эксафлоп/с",
+            "name-flops": "Флоп/с",
+            "name-gflops": "Гигафлоп/с",
+            "name-mflops": "Мегафлоп/с",
+            "name-pflops": "Петафлоп/с",
+            "name-tflops": "Терафлоп/с",
+            "name-yflops": "Йоттафлоп/с",
+            "name-zflops": "Зеттафлоп/с"
+          },
+          "name": "Вычислительная мощность"
+        },
+        "concentration": {
+          "formats": {
+            "name-g-m3": "грамм на кубический метр (г/м³)",
+            "name-g-nm3": "грамм на нормальный кубический метр (г/Нм³)",
+            "name-mg-dl": "миллиграмм на децилитр (мг/дл)",
+            "name-mg-m3": "миллиграмм на кубический метр (мг/м³)",
+            "name-mg-nm3": "миллиграмм на нормальный кубический метр (мг/Нм³)",
+            "name-mmol-l": "миллимоль на литр (ммоль/л)",
+            "name-ng-m3": "нанограмм на кубический метр (нг/м³)",
+            "name-ng-nm3": "нанограмм на нормальный кубический метр (нг/Нм³)",
+            "name-ppb": "частей на миллиард (ppb)",
+            "name-ppm": "частей на миллион (ppm)",
+            "name-ug-m3": "микрограмм на кубический метр (мкг/м³)",
+            "name-ug-nm3": "микрограмм на нормальный кубический метр (мкг/Нм³)"
+          },
+          "name": "Концентрация"
+        },
+        "currency": {
+          "formats": {
+            "name-bgn": "Болгарский лев (BGN)",
+            "name-brl": "Бразильский реал (R$)",
+            "name-btc": "Биткоин (฿)",
+            "name-chf": "Швейцарский франк (CHF)",
+            "name-czk": "Чешская крона (CZK)",
+            "name-dkk": "Датская крона (kr)",
+            "name-eur": "Евро (€)",
+            "name-gbp": "Фунт стерлингов (£)",
+            "name-idr": "Индонезийская рупия (Rp)",
+            "name-ils": "Новый израильский шекель (₪)",
+            "name-inr": "Индийская рупия (₹)",
+            "name-isk": "Исландская крона (kr)",
+            "name-jpy": "Йена (¥)",
+            "name-krw": "Южнокорейская вона (₩)",
+            "name-mbtc": "Миллибиткоин (฿)",
+            "name-myr": "Малайзийский ринггит (RM)",
+            "name-nok": "Норвежская крона (kr)",
+            "name-php": "Филиппинское песо (PHP)",
+            "name-pln": "Польский злотый (PLN)",
+            "name-pyg": "Парагвайский гуарани (₲)",
+            "name-rub": "Российский рубль (₽)",
+            "name-sek": "Шведская крона (kr)",
+            "name-try": "Турецкая лира (₺)",
+            "name-uah": "Украинская гривна (₴)",
+            "name-ubtc": "Микробиткоин (฿)",
+            "name-usd": "Доллар США ($)",
+            "name-uyu": "Уругвайское песо (UYU)",
+            "name-vnd": "Вьетнамский донг (VND)",
+            "name-xpf": "Тихоокеанский франк (XPF)",
+            "name-zar": "Южноафриканский рэнд (R)"
+          },
+          "name": "Валюта"
+        },
+        "data": {
+          "formats": {
+            "name-bits-iec": "биты (МЭК)",
+            "name-bits-si": "биты (СИ)",
+            "name-bytes-iec": "байты (МЭК)",
+            "name-bytes-si": "байты (СИ)",
+            "name-gibibytes": "гибибайты",
+            "name-gigabytes": "гигабайты",
+            "name-kibibytes": "кибибайты",
+            "name-kilobytes": "килобайты",
+            "name-mebibytes": "мебибайты",
+            "name-megabytes": "мегабайты",
+            "name-pebibytes": "пебибайты",
+            "name-petabytes": "петабайты",
+            "name-tebibytes": "тебибайты",
+            "name-terabytes": "терабайты"
+          },
+          "name": "Данные"
+        },
+        "data-rate": {
+          "formats": {
+            "name-bits-sec-iec": "бит/с (МЭК)",
+            "name-bits-sec-si": "бит/с (СИ)",
+            "name-bytes-sec-iec": "байт/с (МЭК)",
+            "name-bytes-sec-si": "байт/с (СИ)",
+            "name-gibibits-sec": "гибибит/с",
+            "name-gibibytes-sec": "гибибайт/с",
+            "name-gigabits-sec": "гигабит/с",
+            "name-gigabytes-sec": "гигабайт/с",
+            "name-kibibits-sec": "кибибит/с",
+            "name-kibibytes-sec": "кибибайт/с",
+            "name-kilobits-sec": "килобит/с",
+            "name-kilobytes-sec": "килобайт/с",
+            "name-mebibits-sec": "мебибит/с",
+            "name-mebibytes-sec": "мебибайт/с",
+            "name-megabits-sec": "мегабит/с",
+            "name-megabytes-sec": "мегабайт/с",
+            "name-packets-sec": "пакеты/с",
+            "name-pebibits-sec": "пебибит/с",
+            "name-pebibytes-sec": "пебибайт/с",
+            "name-petabits-sec": "петабит/с",
+            "name-petabytes-sec": "петабайт/с",
+            "name-tebibits-sec": "тебибит/с",
+            "name-tebibytes-sec": "тебибайт/с",
+            "name-terabits-sec": "терабит/с",
+            "name-terabytes-sec": "терабайт/с"
+          },
+          "name": "Скорость передачи данных"
+        },
+        "date-time": {
+          "formats": {
+            "name-datetime-default": "Дата и время по умолчанию",
+            "name-datetime-iso": "Дата и время в формате ISO",
+            "name-datetime-iso-no-date": "Дата и время в формате ISO (без даты, если сегодня)",
+            "name-datetime-local": "Дата и время в местном формате",
+            "name-datetime-local-no-date": "Дата и время в местном формате (без даты, если сегодня)",
+            "name-datetime-us": "Дата и время в американском формате",
+            "name-datetime-us-no-date": "Дата и время в американском формате (без даты, если сегодня)",
+            "name-from-now": "С настоящего момента"
+          },
+          "name": "Дата и время"
+        },
+        "energy": {
+          "formats": {
+            "name-ampere": "Ампер (А)",
+            "name-ampere-hour": "Ампер-час (А·ч)",
+            "name-decibel-milliwatt": "Децибел-милливатт (дБм)",
+            "name-electron-volt": "Электрон-вольт (эВ)",
+            "name-farad": "Фарад (Ф)",
+            "name-femtofarad": "Фемтофарад (фФ)",
+            "name-gigawatt": "Гигаватт (ГВт)",
+            "name-henry": "Генри (Гн)",
+            "name-joule": "Джоуль (Дж)",
+            "name-kiloampere": "Килоампер (кА)",
+            "name-kiloampere-hour": "Килоампер-час (кА·ч)",
+            "name-kiloohm": "Килоом (кОм)",
+            "name-kilovolt": "Киловольт (кВ)",
+            "name-kilovolt-ampere": "Киловольт-ампер (кВА)",
+            "name-kilovolt-ampere-reactive": "Киловольт-ампер реактивный (кВАр)",
+            "name-kilowatt": "Киловатт (кВт)",
+            "name-kilowatt-hour": "Киловатт-час (кВт·ч)",
+            "name-kilowatt-min": "Киловатт-минут (кВт·мин)",
+            "name-lumens": "Люмен (лм)",
+            "name-megaohm": "Мегаом (МОм)",
+            "name-megawatt": "Мегаватт (МВт)",
+            "name-megawatt-hour": "Мегаватт-час (МВт·ч)",
+            "name-microfarad": "Микрофарад (мкФ)",
+            "name-microhenry": "Микрогенри (мкГн)",
+            "name-milliampere": "Миллиампер (мА)",
+            "name-milliampere-hour": "Миллиампер-час (мА·ч)",
+            "name-millihenry": "Миллигенри (мГн)",
+            "name-milliohm": "Миллиом (мОм)",
+            "name-millivolt": "Милливольт (мВ)",
+            "name-milliwatt": "Милливатт (мВт)",
+            "name-nanofarad": "Нанофарад (нФ)",
+            "name-ohm": "Ом (Ом)",
+            "name-picofarad": "Пикофарад (пФ)",
+            "name-volt": "Вольт (В)",
+            "name-volt-ampere": "Вольт-ампер (ВА)",
+            "name-volt-ampere-reactive": "Вольт-ампер реактивный (ВАр)",
+            "name-watt": "Ватт (Вт)",
+            "name-watt-hour": "Ватт-час (Вт·ч)",
+            "name-watt-hour-per-kg": "Ватт-час на килограмм (Вт·ч/кг)",
+            "name-watt-square-meter": "Ватт на квадратный метр (Вт/м²)"
+          },
+          "name": "Энергия"
+        },
+        "flow": {
+          "formats": {
+            "name-cubic-feet-min": "Кубический фут/мин (куб. фут/мин)",
+            "name-cubic-feet-sec": "Кубический фут/с (куб. фут/с)",
+            "name-cubic-meters-sec": "Кубический метр/с (куб. м/с)",
+            "name-gallons-min": "Галлон/мин (гал/мин)",
+            "name-litre-hour": "Литр/час",
+            "name-litre-min": "Литр/мин (л/мин)",
+            "name-lux": "Люкс (лк)",
+            "name-millilitre-min": "миллилитр/мин (мл/мин)"
+          },
+          "name": "Расход"
+        },
+        "force": {
+          "formats": {
+            "name-kilonewton-meters": "Килоньютон-метр (кН·м)",
+            "name-kilonewtons": "Килоньютон (кН)",
+            "name-newton-meters": "Ньютон-метр (Н·м)",
+            "name-newtons": "Ньютон (Н)"
+          },
+          "name": "Сила"
+        },
+        "hash-rate": {
+          "formats": {
+            "name-exahashes-sec": "эксахеш/сек",
+            "name-gigahashes-sec": "гигахеш/сек",
+            "name-hashes-sec": "хеш/сек",
+            "name-kilohashes-sec": "килохеш/сек",
+            "name-megahashes-sec": "мегахеш/сек",
+            "name-petahashes-sec": "петахеш/сек",
+            "name-terahashes-sec": "терахеш/сек"
+          },
+          "name": "Хешрейт"
+        },
+        "length": {
+          "formats": {
+            "name-centimeter": "сантиметр (см)",
+            "name-feet": "фут (фут)",
+            "name-inch": "дюйм (дюйм)",
+            "name-kilometer": "километр (км)",
+            "name-meter": "метр (м)",
+            "name-mile": "миля (миля)",
+            "name-millimeter": "миллиметр (мм)"
+          },
+          "name": "Длина"
+        },
+        "mass": {
+          "formats": {
+            "name-gram": "грамм (г)",
+            "name-kilogram": "килограмм (кг)",
+            "name-metric-ton": "метрическая тонна (т)",
+            "name-milligram": "миллиграмм (мг)",
+            "name-pound": "фунт (фунт)"
+          },
+          "name": "Масса"
+        },
+        "misc": {
+          "formats": {
+            "name-candala": "Кандела (кд)",
+            "name-decibel": "Децибел",
+            "name-hexadecimal": "Шестнадцатеричный",
+            "name-hexadecimal-0x": "Шестнадцатеричный (0x)",
+            "name-humidity": "Влажность (%H)",
+            "name-locale": "Формат локали",
+            "name-number": "Число",
+            "name-ordinal": "Порядковое число (1-й, 2-й, 3-й)",
+            "name-percent-1": "Процент (0,0–1,0)",
+            "name-percent-100": "Процент (0–100)",
+            "name-pixels": "Пиксели",
+            "name-scientific": "Экспоненциальное представление",
+            "name-short": "краткий",
+            "name-si-short": "краткий СИ",
+            "name-string": "Строка"
+          },
+          "name": "Прочее"
+        },
+        "pressure": {
+          "formats": {
+            "name-bars": "Столбцы",
+            "name-hectopascals": "Гектопаскаль",
+            "name-inches-mercury": "Дюймы ртутного столба",
+            "name-kilobars": "Килобар",
+            "name-kilopascals": "Килопаскаль",
+            "name-millibars": "Миллибар",
+            "name-pascals": "Паскаль",
+            "name-psi": "PSI"
+          },
+          "name": "Давление"
+        },
+        "radiation": {
+          "formats": {
+            "name-becquerel": "Беккерель (Бк)",
+            "name-curie": "кюри (Ки)",
+            "name-exposure": "Экспозиционная доза (Кл/кг)",
+            "name-gray": "Грей (Гр)",
+            "name-microsievert": "микрозиверт (мкЗв)",
+            "name-microsievert-hour": "микрозиверт/час (мкЗв/ч)",
+            "name-millisievert": "миллизиверт (мЗв)",
+            "name-millisievert-hour": "миллизиверт/час (мЗв/ч)",
+            "name-rad": "рад",
+            "name-rem": "бэр",
+            "name-roentgen": "рентген (Р)",
+            "name-sievert": "Зиверт (Зв)",
+            "name-sievert-hour": "Зиверт/час (Зв/ч)"
+          },
+          "name": "Излучение"
+        },
+        "rotational-speed": {
+          "formats": {
+            "name-degrees-sec": "Градусы в секунду (°/с)",
+            "name-gigahertz": "Гигагерц (ГГц)",
+            "name-hertz": "Герц (Гц)",
+            "name-kilohertz": "Килогерц (кГц)",
+            "name-megahertz": "Мегагерц (МГц)",
+            "name-radians-sec": "Радиан в секунду (рад/с)",
+            "name-rpm": "Обороты в минуту (об/мин)"
+          },
+          "name": "Скорость вращения"
+        },
+        "temperature": {
+          "formats": {
+            "name-celsius": "Градусы Цельсия (°C)",
+            "name-fahrenheit": "Градусы Фаренгейта (°F)",
+            "name-kelvin": "Кельвин (К)"
+          },
+          "name": "Температура"
+        },
+        "throughput": {
+          "formats": {
+            "name-counts-min": "число отсчетов в минуту (cpm)",
+            "name-counts-sec": "число отсчетов в секунду (cps)",
+            "name-events-min": "число событий в минуту (epm)",
+            "name-events-sec": "число событий в секунду (eps)",
+            "name-io-ops-sec": "число операций ввода/вывода в секунду (iops)",
+            "name-messages-min": "число сообщений в минуту (mpm)",
+            "name-messages-sec": "число сообщений в секунду (mps)",
+            "name-ops-min": "число операций в минуту (opm)",
+            "name-ops-sec": "число операций в секунду (ops)",
+            "name-reads-min": "число считываний в минуту (rpm)",
+            "name-reads-sec": "число считываний в секунду (rps)",
+            "name-records-min": "число записей в минуту (rpm)",
+            "name-records-sec": "число записей в секунду (rps)",
+            "name-requests-min": "число запросов в минуту (rpm)",
+            "name-requests-sec": "число запросов в секунду (rps)",
+            "name-rows-min": "число строк в минуту (rpm)",
+            "name-rows-sec": "число строк в секунду (rps)",
+            "name-writes-min": "число записей в минуту (wpm)",
+            "name-writes-sec": "число записей в секунду (wps)"
+          },
+          "name": "Пропускная способность"
+        },
+        "time": {
+          "formats": {
+            "name-clock-ms": "время (мс)",
+            "name-clock-s": "время (с)",
+            "name-days": "дни (д)",
+            "name-duration-dhms": "продолжительность (д чч:мм:сс)",
+            "name-duration-hms": "продолжительность (чч:мм:сс)",
+            "name-duration-ms": "продолжительность (мс)",
+            "name-duration-s": "продолжительность (с)",
+            "name-hertz": "Герц (1/с)",
+            "name-hours": "часы (ч)",
+            "name-microseconds": "микросекунды (мкс)",
+            "name-milliseconds": "миллисекунды (мс)",
+            "name-minutes": "минуты (мин)",
+            "name-nanoseconds": "наносекунды (нс)",
+            "name-seconds": "секунды (с)",
+            "name-timeticks": "Отметки времени (с/100)"
+          },
+          "name": "Время"
+        },
+        "velocity": {
+          "formats": {
+            "name-kilometers-hour": "километров в час (км/ч)",
+            "name-knot": "узел (уз)",
+            "name-meters-second": "метров в секунду (м/с)",
+            "name-miles-hour": "миль в час (миль/ч)"
+          },
+          "name": "Скорость"
+        },
+        "volume": {
+          "formats": {
+            "name-cubic-decimeter": "кубический дециметр",
+            "name-cubic-meter": "кубический метр",
+            "name-gallons": "галлоны",
+            "name-litre": "литр (л)",
+            "name-millilitre": "миллилитр (мл)",
+            "name-normal-cubic-meter": "Нормальный кубический метр"
+          },
+          "name": "Объем"
+        }
+      },
+      "ordinal-suffix_ordinal_other": ""
+    }
+  },
+  "grafana-scenes": {
+    "components": {
+      "adhoc-filter-pill": {
+        "all-values": "Все",
+        "edit-filter-with-key": "Редактировать фильтр с ключом {{keyLabel}}",
+        "managed-filter": "фильтр, управляемый {{origin}}",
+        "non-applicable": "Фильтр не применим",
+        "remove-filter-with-key": "Удалить фильтр с ключом {{keyLabel}}"
+      },
+      "adhoc-filters-combobox": {
+        "all-values": "Все",
+        "remove-filter-value": "Удалить значение фильтра ({{itemLabel}})",
+        "use-custom-value": "Использовать пользовательское значение: {{itemLabel}}"
+      },
+      "base-pill": {
+        "remove": "Удалить {{label}}"
+      },
+      "drilldown-recommendations": {
+        "recent": "Последние",
+        "recent-empty": "Нет последних значений",
+        "recommended": "Рекомендуемые",
+        "recommended-empty": "Нет рекомендуемых значений",
+        "tooltip": "Показать рекомендации"
+      },
+      "group-by-pill": {
+        "applied-by-default": "Применяется по умолчанию на этом дашборде. При редактировании переносится на другие дашборды.",
+        "group-by-key": "Группировать по {{keyLabel}}",
+        "remove-group-by-key": "Удалить группу по {{keyLabel}}"
+      },
+      "layout": {
+        "grid": {
+          "scene-grid-layout": {
+            "move-panel": "Переместить панель",
+            "resize-panel": "Изменить размер панели"
+          }
+        }
+      },
+      "scene-grid-row": {
+        "collapse-row": "Свернуть строку с заголовком {{title}}",
+        "expand-row": "Развернуть строку с заголовком {{title}}"
+      },
+      "time-picker": {
+        "move-backward-tooltip": "Перейти на {{moveBackwardDuration}} назад",
+        "move-forward-tooltip": "Перейти на {{moveForwardDuration}} вперед"
+      },
+      "viz-panel": {
+        "title": {
+          "title": "Заголовок"
+        }
+      },
+      "viz-panel-renderer": {
+        "loading-plugin-panel": "Загрузка панели плагинов...",
+        "outdated-plugin-error": "Непредвиденная ошибка. Обновление плагина «{{pluginName}}» до последней версии может решить проблему.",
+        "panel-plugin-has-no-panel-component": "Плагин не имеет свойства панели"
+      },
+      "viz-panel-series-limit": {
+        "content-rendering-series-single-panel-impact-performance": "Отображение слишком большого количества рядов на одной панели может повлиять на производительность и затруднить чтение данных.",
+        "warning-message": "Макс. количество отображаемых рядов: {{seriesLimit}}"
+      }
+    },
+    "utils": {
+      "controls-label": {
+        "tooltip-remove": "Удалить"
+      },
+      "loading-indicator": {
+        "content-cancel-query": "Отмена запроса"
+      }
+    },
+    "variables": {
+      "ad-hoc-combobox": {
+        "aria-label-edit-filter-operator": "Оператор редактирования фильтра"
+      },
+      "ad-hoc-filter-builder": {
+        "aria-label-add-filter": "Добавить фильтр",
+        "title-add-filter": "Добавить фильтр"
+      },
+      "ad-hoc-filter-renderer": {
+        "aria-label-remove-filter": "Удалить фильтр",
+        "key-select": {
+          "placeholder-select-label": "Выбрать метку"
+        },
+        "label-select-label": "Выбрать метку",
+        "title-remove-filter": "Удалить фильтр",
+        "value-select": {
+          "placeholder-select-value": "Выбрать значение"
+        }
+      },
+      "adhoc-filters-combobox-renderer": {
+        "clear-all": "Очистить всё",
+        "collapse": "Свернуть",
+        "collapse-filters": "Свернуть фильтры",
+        "expand-filters": "Развернуть фильтры",
+        "group-by-label": "Группировать по:",
+        "restore-default-group-by": "Восстановить критерий группирования, заданный этим дашбордом.",
+        "show-more-filters_few": "Показать еще {{count}} фильтра",
+        "show-more-filters_many": "Показать еще {{count}} фильтров",
+        "show-more-filters_one": "Показать еще {{count}} фильтр",
+        "show-more-filters_other": "Показать еще {{count}} фильтра",
+        "show-more-group-by_few": "Показать еще {{count}} группы по ключам",
+        "show-more-group-by_many": "Показать еще {{count}} групп по ключам",
+        "show-more-group-by_one": "Показать еще {{count}} группу по ключам",
+        "show-more-group-by_other": "Показать еще {{count}} группы по ключам"
+      },
+      "default-group-by-custom-indicator-container": {
+        "aria-label-clear": "очистить",
+        "tooltip": "Применяется по умолчанию на этом дашборде. При редактировании переносится на другие дашборды.",
+        "tooltip-restore-groupby-set-by-this-dashboard": "Восстановить критерий группирования, заданный этим дашбордом."
+      },
+      "expression-hint-placeholder": {
+        "press-enter-to-apply": "Чтобы применить, нажмите Enter"
+      },
+      "format-registry": {
+        "formats": {
+          "description": {
+            "commaseparated-values": "Значения, разделенные запятыми",
+            "double-quoted-values": "Значения в двойных кавычках",
+            "format-date-in-different-ways": "Форматируйте дату разными способами",
+            "format-multivalued-variables-using-syntax-example": "Форматируйте многозначные переменные с использованием синтаксиса glob, например {value1,value2}",
+            "html-escaping-of-values": "HTML-экранирование значений",
+            "join-values-with-a-comma": "Объединяйте значения через запятую",
+            "json-stringify-value": "Значение преобразования JSON в строку",
+            "keep-value-as-is": "Сохраните значение как есть",
+            "multiple-values-are-formatted-like-variablevalue": "Несколько значений форматируются как «переменная=значение»",
+            "single-quoted-values": "Значения в одинарных кавычках",
+            "useful-escaping-values-taking-syntax-characters": "Функция удобна при URL-экранировании значений с учетом символов синтаксиса URI",
+            "useful-for-url-escaping-values": "Функция удобна при URL-экранировании значений",
+            "values-are-separated-by-character": "Значения разделяются символом |"
+          }
+        }
+      },
+      "group-by-variable-renderer": {
+        "aria-label-group-by-selector": "Группировать по селектору",
+        "placeholder-group-by-label": "Группировать по меткам"
+      },
+      "interval-variable": {
+        "placeholder-select-value": "Выбрать значение"
+      },
+      "loading-options-placeholder": {
+        "loading-options": "Загрузка параметров..."
+      },
+      "multi-value-apply-button": {
+        "apply": "Применить"
+      },
+      "no-options-placeholder": {
+        "no-options-found": "Параметры не найдены"
+      },
+      "options-error-placeholder": {
+        "error-occurred-fetching-labels-click-retry": "Ошибка при получении меток. Нажмите, чтобы повторить попытку"
+      },
+      "variable-value-select": {
+        "all-label": "Все",
+        "placeholder-select-value": "Выбрать значение"
+      }
+    }
+  },
+  "grafana-ui": {
+    "alert": {
+      "close-button": "Закрыть уведомление"
+    },
+    "axis-builder": {
+      "linear-threshold": {
+        "label": "Линейный порог",
+        "warning": {
+          "nan": "Линейный порог должен быть числом",
+          "zero": "Линейный порог не может быть равен нулю"
+        }
+      },
+      "log-base": "База журналов"
+    },
+    "builder": {
+      "axis": {
+        "category-axis": "Ось",
+        "color-label": "Цвет",
+        "color-options": {
+          "label-series": "Ряды",
+          "label-text": "Текст"
+        },
+        "grid-line-options": {
+          "label-auto": "Авто",
+          "label-off": "Выкл.",
+          "label-on": "Вкл."
+        },
+        "name-centered-zero": "Центр на нуле",
+        "name-grid-lines": "Показывать линии сетки",
+        "name-label": "Метка",
+        "name-placement": "Размещение",
+        "name-scale": "Шкала",
+        "name-show-border": "Показывать границу",
+        "name-soft-max": "Мягкий макс.",
+        "name-soft-min": "Мягкий мин.",
+        "name-width": "Ширина",
+        "placeholder-label": "Дополнительный текст",
+        "placeholder-soft-max": "См. «Стандартные параметры > Макс.»",
+        "placeholder-soft-min": "См. «Стандартные параметры > Мин.»",
+        "placeholder-width": "Авто",
+        "scale-distribution-editor": {
+          "distribution-options": {
+            "label-linear": "Линейная",
+            "label-log": "Логарифмическая",
+            "label-symlog": "Симметричная логарифмическая"
+          }
+        }
+      },
+      "legend": {
+        "category": "Условные обозначения",
+        "description-limit": "Ограничивает количество элементов, отображаемых по умолчанию",
+        "description-values": "Выберите значения или расчеты для отображения в условных обозначениях",
+        "mode-options": {
+          "label-list": "Список",
+          "label-table": "Таблица"
+        },
+        "name-limit": "Лимит",
+        "name-mode": "Режим",
+        "name-overflow": "Переполнение",
+        "name-placement": "Размещение",
+        "name-values": "Значения",
+        "name-visibility": "Видимость",
+        "name-width": "Ширина",
+        "overflow-options": {
+          "label-ellipsis": "Многоточие",
+          "label-wrap": "Перенос"
+        },
+        "placeholder-width": "Авто, px или % (например, 220 или 35%)",
+        "placement-options": {
+          "label-bottom": "Снизу",
+          "label-right": "Справа"
+        }
+      },
+      "stacking": {
+        "name-stack-series": "Располагать ряды в стеке"
+      },
+      "text": {
+        "category-text-size": "Размер текста",
+        "name-percent-change": "Процентное изменение",
+        "name-title": "Заголовок",
+        "name-value": "Значение",
+        "placeholder-percent-change": "Авто",
+        "placeholder-title": "Авто",
+        "placeholder-value": "Авто"
+      },
+      "tooltip": {
+        "category": "Подсказка",
+        "description-hover-proximity": "Насколько близко курсор должен быть к точке, чтобы вызвать всплывающую подсказку, в пикселях",
+        "modeOptions": {
+          "label-all": "Все",
+          "label-hidden": "Скрыты",
+          "label-single": "Один"
+        },
+        "name-hide-zeros": "Скрывать нули",
+        "name-hover-proximity": "Близость наведения",
+        "name-max-height": "Макс. высота",
+        "name-max-width": "Макс. ширина",
+        "name-tooltip-mode": "Режим подсказок",
+        "name-values-sort-order": "Порядок сортировки значений",
+        "sortOptions": {
+          "label-ascending": "По возрастанию",
+          "label-descending": "По убыванию",
+          "label-none": "Нет"
+        }
+      }
+    },
+    "cascader": {
+      "clear-button": "Очистить выбор"
+    },
+    "color-picker": {
+      "input-label": "Значение RGBA"
+    },
+    "color-picker-popover": {
+      "palette-tab": "Цвета",
+      "spectrum-tab": "Пользовательский"
+    },
+    "color-swatch": {
+      "aria-label-default": "Выбрать цвет",
+      "aria-label-selected-color": "{{colorLabel}} цвет"
+    },
+    "components": {
+      "sparkline": {
+        "warning": {
+          "too-few-values": "Для визуализации спарклайна требуется как минимум два значения."
+        }
+      }
+    },
+    "date-time-pickers": {
+      "month-options": {
+        "label-april": "Апрель",
+        "label-august": "Август",
+        "label-december": "Декабрь",
+        "label-february": "Февраль",
+        "label-january": "Январь",
+        "label-july": "Июль",
+        "label-june": "Июнь",
+        "label-march": "Март",
+        "label-may": "Май",
+        "label-november": "Ноябрь",
+        "label-october": "Октябрь",
+        "label-september": "Сентябрь"
+      },
+      "quick-options": {
+        "day-before-yesterday": "Позавчера",
+        "last-1-hour": "Последний час",
+        "last-1-year": "Последний год",
+        "last-12-hours": "Последние 12 часов",
+        "last-15-mins": "Последние 15 минут",
+        "last-2-days": "Последние 2 дня",
+        "last-2-years": "Последние 2 года",
+        "last-24-hours": "Последние 24 часа",
+        "last-3-hours": "Последние 3 часа",
+        "last-30-days": "Последние 30 дней",
+        "last-30-mins": "Последние 30 минут",
+        "last-5-mins": "Последние 5 минут",
+        "last-5-years": "Последние 5 лет",
+        "last-6-hours": "Последние 6 часов",
+        "last-6-months": "Последние 6 месяцев",
+        "last-7-days": "Последние 7 дней",
+        "last-90-days": "Последние 90 дней",
+        "previous-fiscal-quarter": "Предыдущий финансовый квартал",
+        "previous-fiscal-year": "Предыдущий финансовый год",
+        "previous-month": "Предыдущий месяц",
+        "previous-week": "Предыдущая неделя",
+        "previous-year": "Предыдущий год",
+        "this-day-last-week": "Этот день на прошлой неделе",
+        "this-fiscal-quarter": "Текущий финансовый квартал",
+        "this-fiscal-quarter-so-far": "Текущий финансовый квартал по состоянию на настоящий момент",
+        "this-fiscal-year": "Текущий финансовый год",
+        "this-fiscal-year-so-far": "Текущий финансовый год по состоянию на настоящий момент",
+        "this-month": "Текущий месяц",
+        "this-month-so-far": "Текущий месяц по состоянию на настоящий момент",
+        "this-week": "Текущая неделя",
+        "this-week-so-far": "Текущая неделя по состоянию на настоящий момент",
+        "this-year": "Текущий год",
+        "this-year-so-far": "Текущий год по состоянию на настоящий момент",
+        "today": "Сегодня",
+        "today-so-far": "Сегодня по состоянию на настоящий момент",
+        "yesterday": "Вчера"
+      }
+    },
+    "drawer": {
+      "close": "Закрыть"
+    },
+    "error-boundary": {
+      "title": "Непредвиденная ошибка"
+    },
+    "field-name-by-regex-matcher": {
+      "input-placeholder": "Ввести регулярное выражение",
+      "scope": "Целевые поля"
+    },
+    "field-value-matcher": {
+      "operator-label": "Оператор сравнения",
+      "reducer-value-label": "Значение преобразования",
+      "select-field-placeholder": "Выбрать редуктор полей"
+    },
+    "filter-input": {
+      "clear": "Очистить"
+    },
+    "matchers": {
+      "groups": {
+        "annotation": "Аннотации",
+        "annotation-description": "Серии аннотаций для этой панели.",
+        "exemplar": "Образцы",
+        "exemplar-description": "Экземпляры трейсов для этой панели.",
+        "nested": "Вложенные",
+        "nested-description": "Поля из вложенных фреймов данных.",
+        "series": "Фрейм данных",
+        "series-description": "Поля из фреймов данных на этой панели."
+      },
+      "labels": {
+        "base-field-name": "{{name}} (имя базового поля)",
+        "not-found": "{{name}} (не найдено)"
+      }
+    },
+    "matchers-ui": {
+      "description-field-name-by-regex-matcher": "Установить свойства для полей с именами, соответствующими регулярному выражению",
+      "description-fields-by-query": "Установить свойства для полей из определенного запроса",
+      "description-fields-with-name": "Установить свойства для определенного поля",
+      "description-fields-with-type": "Установить свойства для полей определенного типа (число, строка, логическое значение)",
+      "description-fields-with-value": "Установить свойства для полей с условием преобразования",
+      "field-name-picker": {
+        "placeholder": "Выбрать поле"
+      },
+      "get-all-field-type-icon-options": {
+        "label-boolean": "Логическое значение",
+        "label-enum": "Перечисление",
+        "label-number": "Число",
+        "label-other": "Прочее",
+        "label-string": "Строка",
+        "label-time": "Время",
+        "label-traces": "Трассировки"
+      },
+      "get-list-of-query-ref-ids": {
+        "description": "Фреймы ({{framesCount}}): {{framesNames}}",
+        "label": "Запрос: {{refId}}",
+        "label-missing-ref-id": "Запрос: (отсутствует идентификатор ссылки)"
+      },
+      "name-field-name-by-regex-matcher": "Поля с именем, соответствующим регулярному выражению",
+      "name-fields-by-query": "Поля, возвращенные запросом",
+      "name-fields-with-name": "Поля с именем",
+      "name-fields-with-type": "Поля с типом",
+      "name-fields-with-value": "Поля со значениями"
+    },
+    "menu-item": {
+      "keyboard-shortcut-label": "Сочетание клавиш"
+    },
+    "modal": {
+      "close-tooltip": "Закрыть"
+    },
+    "monaco": {
+      "error-label": "Не удалось загрузить редактор React Monaco Editor",
+      "loading-placeholder": "Загрузка редактора"
+    },
+    "named-colors-palette": {
+      "text-color-swatch": "Цвет текста",
+      "transparent-swatch": "Прозрачный"
+    },
+    "pagination": {
+      "next-page": "следующая страница",
+      "previous-page": "предыдущая страница"
+    },
+    "panel-chrome": {
+      "aria-label-toggle-collapse": "включить сворачивание панели",
+      "ariaLabel-panel-loading": "Полоса загрузки панели",
+      "ariaLabel-panel-status": "Статус панели",
+      "explain-with-assistant": "Объяснить с помощью Assistant",
+      "fix-with-assistant": "Исправить с помощью Assistant",
+      "inspect": "Проверить",
+      "tooltip-cancel": "Отмена запроса",
+      "tooltip-cancel-loading": "Отмена запроса",
+      "tooltip-stop-streaming": "Остановка потоковой передачи",
+      "tooltip-streaming": "Потоковая передача"
+    },
+    "panel-menu": {
+      "label": "Меню для панели {{ title }}",
+      "title": "Меню"
+    },
+    "row-expander": {
+      "aria-label-expand": "Развернуть строку"
+    },
+    "row-expander-ng": {
+      "aria-label-collapse": "Свернуть строку"
+    },
+    "select": {
+      "clear-value": "Очистить значение",
+      "default-create-label": "Нажмите Enter, чтобы добавить",
+      "empty-options": "Параметры не предоставлены",
+      "menu-label": "Выбрать меню параметров",
+      "multi-value-remove": "Удалить",
+      "no-options-label": "Параметры не найдены",
+      "placeholder": "Выбрать"
+    },
+    "series-color-picker-popover": {
+      "y-axis-usage": "Использовать правую ось y"
+    },
+    "slider": {
+      "drag-handle-aria-label": "Используйте клавиши со стрелками для изменения значения"
+    },
+    "spinner": {
+      "aria-label": "Загрузка"
+    },
+    "stacking-builder": {
+      "group": "Группа",
+      "group-tooltip": "Имя группы стекирования"
+    },
+    "stats-picker": {
+      "placeholder": "Выбрать"
+    },
+    "table": {
+      "add-to-assistant": "Добавить в помощник",
+      "cell-actions": "Действия с ячейками",
+      "cell-filter-on": "Фильтровать по значению",
+      "cell-filter-out": "Отсеять значение",
+      "cell-inspect-tooltip": "Проверить значение",
+      "cell-preview": "Предпросмотр ячейки",
+      "cell-warnings": "Предупреждения ячейки",
+      "close-column-visibility": "Закрыть настройки видимости столбцов",
+      "column-menu-filter": "Значения фильтра",
+      "column-menu-hide": "Скрыть столбец",
+      "column-menu-label": "Параметры столбцов для {{name}}",
+      "column-menu-manage-columns": "Управление столбцами",
+      "column-menu-update-filter": "Обновить фильтр",
+      "column-visibility": "Видимость столбцов",
+      "columns": "Столбцы",
+      "copy": "Копировать в буфер обмена",
+      "edit-column-filter": "Редактировать фильтр для {{name}}",
+      "field-warnings": "Предупреждения поля",
+      "filter": {
+        "add-all": "Добавить все отображаемые значения в фильтр",
+        "blanks": "(Пустые ячейки)",
+        "button": "Фильтр {{name}}",
+        "operator": {
+          "contains": "Содержит",
+          "equals": "Равно",
+          "expression": "Выражение",
+          "expression-description": "Логическое выражение (символ $ — это значение столбца в выражении, например $ >= 10 && $ <= 12)",
+          "greater": "Больше",
+          "greater-or-equal": "Больше или равно",
+          "less": "Меньше",
+          "less-or-equal": "Меньше или равно",
+          "not-equals": "Не равно"
+        },
+        "remove-all": "Удалить все отображаемые значения из фильтра",
+        "select-all": "Выбрать все",
+        "selected": "Выбрано: {{ numSelected }}",
+        "selected-some-hidden": "Выбрано: {{ numSelected }} (скрыто: {{ numHidden }})"
+      },
+      "filter-popup-apply": "Ок",
+      "filter-popup-aria-label-match-case": "С учетом регистра",
+      "filter-popup-cancel": "Отмена",
+      "filter-popup-clear": "Очистить фильтр",
+      "filter-popup-input-placeholder": "Значения фильтра",
+      "footer": {
+        "reducer": {
+          "count": "Количество"
+        }
+      },
+      "hide-column-label": "Скрыть {{columnName}}",
+      "hover-expansion-disabled-warning": "Содержимое слишком длинное для раскрытия при наведении. Используйте «Просмотр значения», чтобы увидеть его полностью.",
+      "inspect-drawer-title": "Проверить значение",
+      "nested-table": {
+        "expander-column-name": "Развернуть вложенные строки",
+        "no-data": "Нет данных"
+      },
+      "no-rows": "Нет строк",
+      "no-values-label": "Нет значений",
+      "pagination-summary": "Строки: {{itemsRangeStart}} - {{displayedEnd}} из {{numRows}}",
+      "reorder-column-label": "Изменить порядок {{columnName}}",
+      "show-column-label": "Показать {{columnName}}",
+      "sparkline": {
+        "no-data": "нет данных"
+      },
+      "tooltip": {
+        "trigger": "Переключить подсказку"
+      },
+      "wrapping-disabled-warning": "Перенос текста в этом столбце отключён из-за слишком длинного значения. Используйте «Просмотр значения», чтобы увидеть содержимое полностью."
+    },
+    "time-sync-button": {
+      "aria-label-sync": "Синхронизировать время",
+      "aria-label-unsync": "Не синхронизировать время"
+    },
+    "toggletip": {
+      "close": "Закрыть"
+    },
+    "u-plot": {
+      "config": {
+        "get-graph-field-options": {
+          "axis-placement": {
+            "description-auto": "Первое поле слева, всё остальное справа",
+            "label-auto": "Авто",
+            "label-hidden": "Скрыты",
+            "label-left": "Слева",
+            "label-right": "Справа"
+          },
+          "bar-alignment": {
+            "description-after": "После",
+            "description-before": "Перед",
+            "description-center": "По центру"
+          },
+          "draw-style": {
+            "label-bars": "Столбцы",
+            "label-lines": "Линии",
+            "label-points": "Точки"
+          },
+          "fill-gradient": {
+            "description-hue": "Небольшой градиент оттенка цвета",
+            "description-opacity": "Включить градиент прозрачности заливки",
+            "description-scheme": "Использовать цветовую схему для определения градиента",
+            "label-hue": "Оттенок",
+            "label-none": "Нет",
+            "label-opacity": "Прозрачность",
+            "label-scheme": "Схема"
+          },
+          "line-interpolation": {
+            "description-linear": "Линейная",
+            "description-smooth": "Гладкая",
+            "description-step-after": "Шаг после",
+            "description-step-before": "Шаг до"
+          },
+          "show-points": {
+            "description-auto": "Показывать точки при низкой плотности",
+            "label-always": "Всегда",
+            "label-auto": "Авто",
+            "label-never": "Никогда"
+          },
+          "stacking": {
+            "label-100": "100%",
+            "label-normal": "Нормальное",
+            "label-off": "Выкл."
+          },
+          "thresholds-display-mode": {
+            "label-dashed-lines": "В виде линий (пунктирных)",
+            "label-filled-regions": "В виде заполненных областей",
+            "label-filled-regions-and-dashed-lines": "В виде заполненных областей и линий (пунктирных)",
+            "label-filled-regions-and-lines": "В виде заполненных областей и линий",
+            "label-lines": "В виде линий",
+            "label-off": "Выкл."
+          }
+        }
+      }
+    },
+    "unit-picker": {
+      "placeholder": "Выбрать"
+    },
+    "value-pill": {
+      "remove-button": "Удалить {{children}}"
+    },
+    "viz-legend": {
+      "all-series-selected": "Выбраны все ряды",
+      "clear-filters": "Очистить все",
+      "color-picker": "Изменить цвет для {{seriesName}}",
+      "faceted-by-labels": "По меткам",
+      "faceted-by-name": "По имени",
+      "faceted-deselect-all": "Отменить все",
+      "faceted-select-all": "Выбрать все",
+      "only-this-series-selected": "Выбрана только {{label}}",
+      "pin-filter": "Закрепить на боковой панели",
+      "right-axis-indicator": "(правая ось y)",
+      "series-visibility": "Видимость рядов",
+      "unpin-sidebar": "Открепить"
+    },
+    "viz-tooltip": {
+      "footer-add-annotation": "Добавить аннотацию",
+      "footer-apply-series-as-filter": "Фильтровать по этому значению",
+      "footer-apply-series-as-inverse-filter": "Отфильтровать это значение",
+      "footer-filter-for-value": "Фильтр по «{{value}}»",
+      "timestamp": "Метка времени"
+    },
+    "week-start-picker": {
+      "weekStarts-label-default": "По умолчанию",
+      "weekStarts-label-monday": "Понедельник",
+      "weekStarts-label-saturday": "Суббота",
+      "weekStarts-label-sunday": "Воскресенье"
+    }
+  },
+  "legend": {
+    "container": {
+      "series-color-and-icon": "Цвет ряда",
+      "show-all-series": "... показать все элементы ({{total}})"
+    }
+  },
+  "multicombobox": {
+    "all": {
+      "title-deselect": "Снять все выделения",
+      "title-deselect-filtered": "Снять выделение со всех отфильтрованных",
+      "title-select": "Выделить всё",
+      "title-select-filtered": "Выделить все отфильтрованные"
+    },
+    "clear": {
+      "title": "Очистить всё"
+    }
+  },
+  "options-ui": {
+    "color": {
+      "clear-tooltip": "Очистить параметры",
+      "swatch-aria-label": "Выбрать цвет, текущий выбор: {{color}}",
+      "swatch-placeholder-aria-label": "Выбрать цвет, {{placeholder}}"
+    },
+    "field-color": {
+      "color-by-label": "Цветовые ряды по"
+    },
+    "number-input": {
+      "error-out-of-range": "Значение вне допустимого диапазона ({{range}})",
+      "error-out-of-range-generic": "Значение вне допустимого диапазона",
+      "range-max": "Максимальное значение: {{max}}",
+      "range-min": "Минимальное значение: {{min}}",
+      "range-min-max": "Диапазон: от {{min}} до {{max}}"
+    },
+    "registry": {
+      "get-all-option-editors": {
+        "description-time-zone": "Выбор часового пояса",
+        "name-time-zone": "Часовой пояс"
+      },
+      "standard-field-configs": {
+        "category": "Стандартные параметры",
+        "category-thresholds": "Пороговые значения",
+        "category-value-mappings": "Сопоставления значений",
+        "description-ad-hoc": "Разрешить зрителям менять фильтры дашборда через этот виджет.",
+        "description-display-name": "Изменить имя поля или ряда",
+        "description-field-min-max": "Рассчитать мин. и макс. на поле",
+        "description-max": "Оставить пустым, чтобы рассчитать на основе всех значений",
+        "description-min": "Оставить пустым, чтобы рассчитать на основе всех значений",
+        "description-no-value": "Что показывать, когда нет значения",
+        "description-value-mappings": "Изменить отображаемый текст на основе введенного значения",
+        "name-ad-hoc": "Фильтрация по значениям",
+        "name-color-scheme": "Цветовая схема",
+        "name-decimals": "Кол-во знаков после запятой",
+        "name-display-name": "Отображаемое имя",
+        "name-field-min-max": "Мин./макс. поля",
+        "name-max": "Макс.",
+        "name-min": "Мин.",
+        "name-no-value": "Нет значений",
+        "name-thresholds": "Пороговые значения",
+        "name-unit": "Единица",
+        "name-value-mappings": "Сопоставления значений",
+        "placeholder-decimals": "авто",
+        "placeholder-display-name": "нет",
+        "placeholder-max": "авто",
+        "placeholder-min": "авто",
+        "placeholder-unit": "нет"
+      }
+    },
+    "units": {
+      "clear-tooltip": "Очистить выбор единицы"
+    }
+  },
+  "panel": {
+    "get-data-links-variable-suggestions": {
+      "value-time-var": {
+        "label": {
+          "time": "Время"
+        }
+      }
+    },
+    "get-field-vars": {
+      "label": {
+        "display-name": "Отображаемое имя",
+        "name": "Имя"
+      }
+    },
+    "get-panel-links-variable-suggestions": {
+      "label": {
+        "all-variables": "Все переменные"
+      }
+    },
+    "panel-plugin-error": {
+      "text-load-error": "Дополнительную информацию см. в журналах запуска сервера. <br/>Если плагин загружен из Git, убедитесь, что он был скомпилирован.",
+      "title-load-error": "Ошибка при загрузке: {{panelId}}",
+      "title-not-found": "Плагин панели {{id}} не найден"
+    },
+    "panel-renderer": {
+      "failed-to-load-plugin": "Не удалось загрузить плагин: {{error}}",
+      "loading-plugin-panel": "Загрузка панели плагинов...",
+      "no-panel-component": "Похоже, что плагин, который вы пытаетесь загрузить, не имеет панельного компонента.",
+      "no-panel-data": "Нет данных о панели"
+    },
+    "panel-type-card": {
+      "aria-label-delete-button-on-panel-type-card": "Удалить кнопку на карточке типа панели",
+      "title-click-to-close": "Нажмите еще раз, чтобы закрыть этот раздел",
+      "tooltip-delete": "Удалить"
+    },
+    "visualization-suggestions": {
+      "unknown-viz-type": "Неизвестный тип визуализации"
+    },
+    "viz-type-picker": {
+      "could-anything-matching-query": "Не удалось найти данные, соответствующие вашему запросу"
+    }
+  },
+  "plugins": {
+    "get-feature-state-info": {
+      "text": {
+        "alpha": "Альфа",
+        "beta": "Бета",
+        "deprecated": "Устаревший"
+      }
+    }
+  },
+  "select": {
+    "select-menu": {
+      "selected-count": "Выбрано"
+    }
+  },
+  "stat": {
+    "add-orientation-option": {
+      "description-orientation": "Ориентация макета",
+      "name-orientation": "Ориентация",
+      "orientation-options": {
+        "label-auto": "Авто",
+        "label-horizontal": "Горизонтальная",
+        "label-vertical": "Вертикальная"
+      }
+    },
+    "add-standard-data-reduce-options": {
+      "category-value-options": "Параметры значений",
+      "description-calculation": "Выбрать функцию преобразования / расчета",
+      "description-fields": "Выбрать поля для включения на панель",
+      "description-limit": "Макс. количество строк для отображения",
+      "description-show": "Рассчитать одно значение для столбца или ряда или показать каждую строку",
+      "fields-options": {
+        "label-all-fields": "Все поля",
+        "label-numeric-fields": "Числовые поля"
+      },
+      "name-calculation": "Расчет",
+      "name-fields": "Поля",
+      "name-limit": "Лимит",
+      "name-show": "Показать",
+      "show-options": {
+        "label-all-values": "Все значения",
+        "label-calculate": "Рассчитать"
+      }
+    },
+    "category-stat-styles": "Стили статистики",
+    "color-mode-options": {
+      "label-background-gradient": "Градиент фона",
+      "label-background-solid": "Сплошной фон",
+      "label-none": "Нет",
+      "label-value": "Значение"
+    },
+    "description-graph-mode": "Граф панели статистики / режим спарклайна",
+    "description-text-mode": "Управление отображением имени и значения или только имени",
+    "graph-mode": {
+      "options": {
+        "label-area": "Область",
+        "label-none": "Нет"
+      }
+    },
+    "name-color-modcolor-mode-options": {
+      "label": "Цветовой режим"
+    },
+    "name-graph-mode": "Режим графа",
+    "name-show-percent-change": "Показать процентное изменение",
+    "name-text-alignment": "Выравнивание текста",
+    "name-text-mode": "Текстовый режим",
+    "name-wide-layout": "Широкий макет",
+    "percent-change-color-mode": "Цветовой режим процентного изменения",
+    "percent-change-color-mode-options": {
+      "label-inverted": "Инвертированный",
+      "label-same-as-value": "Аналогичный значению",
+      "label-standard": "Стандартный"
+    },
+    "presets": {
+      "horizontal-threshold-value": "Горизонтальная ориентация, пороговое значение",
+      "horizontal-threshold-value-desc": "Горизонтальная ориентация, цвет значений в зависимости от пороговых значений, без спарклайна",
+      "horizontal-threshold-value-sparkline": "Горизонтальная ориентация, пороговое значение, со спарклайном",
+      "horizontal-threshold-value-sparkline-desc": "Горизонтальная ориентация, цвет значений в зависимости от пороговых значений, область со спарклайном",
+      "list": "Список",
+      "list_desc": "Компактный горизонтальный список, по центру, имя и значение, спарклайн",
+      "threshold-background": "Пороговое значение, фон",
+      "threshold-background-desc": "Цвет фона в зависимости от пороговых значений, без спарклайна",
+      "threshold-background-sparkline": "Пороговое значение, фон, со спарклайном",
+      "threshold-background-sparkline-desc": "Цвет фона в зависимости от пороговых значений, область со спарклайном",
+      "threshold-value": "Пороговое значение",
+      "threshold-value-desc": "Цвет значений в зависимости от пороговых значений, без спарклайна",
+      "threshold-value-sparkline": "Пороговое значение, со спарклайном",
+      "threshold-value-sparkline-desc": "Цвет значений в зависимости от пороговых значений, область со спарклайном",
+      "wide-list": "Широкий список",
+      "wide-list-desc": "Горизонтальная ориентация, имя и значение, область со спарклайном, один цвет"
+    },
+    "suggestions": {
+      "stat": "Статистика",
+      "stat-color-background": "Статистика: цветной фон",
+      "stat-discrete-values": "Статистика: дискретные значения",
+      "stat-discrete-values-color-background": "Статистика: дискретные значения, цветной фон",
+      "stat-single-string": "Статистика: одна строка"
+    },
+    "text-alignment-options": {
+      "label-auto": "Авто",
+      "label-center": "По центру"
+    },
+    "text-mode-options": {
+      "label-auto": "Авто",
+      "label-name": "Имя",
+      "label-none": "Нет",
+      "label-value": "Значение",
+      "label-value-and-name": "Значение и имя"
+    },
+    "wide-layout-options": {
+      "label-off": "Выкл.",
+      "label-on": "Вкл."
+    }
+  },
+  "table": {
+    "bar-gauge-cell-options-editor": {
+      "label-gauge-display-mode": "Режим отображения индикатора",
+      "label-value-display": "Отображаемое значение"
+    },
+    "category-cell-options": "Параметры ячеек",
+    "category-table": "Таблица",
+    "category-table-footer": "Футер таблицы",
+    "cell-height-options": {
+      "label-large": "Большая",
+      "label-medium": "Средняя",
+      "label-small": "Малая"
+    },
+    "cell-types": {
+      "auto": "Авто",
+      "color-background": "Цветной фон",
+      "color-text": "Цветной текст",
+      "gauge": "Индикатор",
+      "json": "Представление JSON",
+      "pill": "Скругленный прямоугольник",
+      "sparkline": "Спарклайн"
+    },
+    "color-background-cell-options-editor": {
+      "description-apply-to-entire-row": "При выборе этого параметра вся строка будет окрашена аналогично этой ячейке.",
+      "label-apply-to-entire-row": "Применить ко всей строке",
+      "label-background-display-mode": "Режим отображения фона"
+    },
+    "column-alignment-options": {
+      "label-auto": "Авто",
+      "label-center": "По центру",
+      "label-left": "Слева",
+      "label-right": "Справа"
+    },
+    "description-calculation": "Выбрать функцию преобразования / расчета",
+    "description-cell-value-inspect": "Включить проверку значений ячеек в модальном окне",
+    "description-column-filter": "Включает/отключает фильтры полей в таблице",
+    "description-frozen-columns": "Столбцы зафиксированы с левой стороны таблицы",
+    "description-min-column-width": "Минимальная ширина для автоматического изменения размера столбцов",
+    "description-page-size": "Количество строк на странице. Если значение не указано, размер страницы определяется на основе высоты панели.",
+    "description-show-columns-sidebar": "Открывать боковую панель управления столбцами вместе с виджетом, а не через меню столбца",
+    "description-styling-from-field": "Поле, содержащее объекты JSON со свойствами CSS",
+    "description-tooltip-from-field": "Отобразите ячейку из поля (скрытого или видимого) в подсказке",
+    "description-zebra-striping": "Чередовать цвет фона каждой второй строки",
+    "frame-picker": {
+      "label": "Запрос"
+    },
+    "json-cell-options": {
+      "syntax-highlighting": "Выделение синтаксиса"
+    },
+    "link-wrapper": {
+      "menu": "просмотр ссылок на данные и действий"
+    },
+    "name-calculation": "Расчет",
+    "name-cell-height": "Высота ячеек",
+    "name-cell-type": "Тип ячеек",
+    "name-cell-value-inspect": "Проверка значений ячеек",
+    "name-column-alignment": "Выравнивание столбцов",
+    "name-column-filter": "Фильтр столбцов",
+    "name-column-width": "Ширина столбца",
+    "name-enable-pagination": "Включить нумерацию страниц",
+    "name-frozen-columns": "Зафиксированные столбцы",
+    "name-hide-in-table": "Скрыть в таблице",
+    "name-max-height": "Максимальная высота строки",
+    "name-min-column-width": "Минимальная ширина столбца",
+    "name-page-size": "Размер страницы",
+    "name-show-columns-sidebar": "Показать боковую панель столбцов",
+    "name-show-table-header": "Показать заголовок таблицы",
+    "name-sparkline-show-tooltip": "Показывать подсказку при наведении",
+    "name-styling-from-field": "Стилевое оформление из поля",
+    "name-tooltip-from-field": "Подсказка из поля",
+    "name-tooltip-placement": "Размещение подсказки",
+    "name-wrap-header-text": "Перенос текста заголовка",
+    "name-wrap-text": "Перенос текста",
+    "name-zebra-striping": "Чередование цветов строк",
+    "no-value-placeholder": "Нет строк",
+    "placeholder-column-width": "авто",
+    "placeholder-frozen-columns": "нет",
+    "placeholder-max-height": "нет",
+    "placeholder-page-size": "автоматически",
+    "tooltip-placement-options": {
+      "label-auto": "Автоматически",
+      "label-bottom": "Снизу",
+      "label-left": "Слева",
+      "label-right": "Справа",
+      "label-top": "Сверху"
+    }
+  },
+  "time-picker": {
+    "absolute": {
+      "recent-title": "Последние использованные абсолютные диапазоны",
+      "title": "Абсолютный временной диапазон"
+    },
+    "calendar": {
+      "apply-button": "Применить временной диапазон",
+      "cancel-button": "Отмена",
+      "close": "Закрыть календарь",
+      "next-month": "Следующий месяц",
+      "previous-month": "Предыдущий месяц",
+      "select-time": "Выбрать временной диапазон"
+    },
+    "content": {
+      "empty-recent-list-docs": "Чтобы узнать, как вводить пользовательские временные диапазоны, <0><0>ознакомьтесь с документацией</0><1>.</1></0>",
+      "empty-recent-list-info": "Похоже, вы еще не пользовались этой функцией. Как только вы укажете временные интервалы, здесь отобразятся последние использованные значения.",
+      "filter-placeholder": "Поиск быстрых диапазонов"
+    },
+    "copy-paste": {
+      "tooltip-copy": "Копировать временной диапазон в буфер обмена",
+      "tooltip-paste": "Вставить временной диапазон"
+    },
+    "footer": {
+      "change-settings-button": "Изменить параметры времени",
+      "fiscal-year-option": "Отчетный год",
+      "fiscal-year-start": "Месяц начала отчетного года",
+      "time-zone-option": "Часовой пояс",
+      "time-zone-selection": "Выбор часового пояса"
+    },
+    "range-content": {
+      "apply-button": "Применить временной диапазон",
+      "default-error": "Введите дату ({{dateExample}}) или относительное время ({{relativeTimeExample1}}, {{relativeTimeExample2}})",
+      "fiscal-year": "Отчетный год: {{from}} – {{to}}",
+      "from-input": "Время начала",
+      "open-input-calendar": "Открыть календарь",
+      "range-error": "Дата начала должна быть раньше даты окончания",
+      "to-input": "Время окончания"
+    },
+    "range-picker": {
+      "backwards-time-aria-label": "Переместить временной диапазон назад",
+      "current-time-selected": "Выбранный временной диапазон: {{currentTimeRange}}",
+      "dialog-label": "Выбор временного диапазона",
+      "forwards-time-aria-label": "Переместить временной диапазон вперед",
+      "to": "на",
+      "zoom-out-button": "Уменьшение масштаба временного диапазона",
+      "zoom-out-tooltip-new": "Уменьшение временного диапазона <br/> t -"
+    },
+    "time-range": {
+      "aria-role": "Выбор временного диапазона",
+      "default-title": "Временные диапазоны"
+    },
+    "zone": {
+      "select-aria-label": "Указатель часового пояса",
+      "select-search-input": "Введите объект для поиска (город, аббревиатуру)"
+    }
+  },
+  "timeseries": {
+    "category-axis": "Ось",
+    "config": {
+      "get-graph-field-config": {
+        "aria-label-bar-width-factor": "Коэффициент ширины столбца",
+        "aria-label-fill-opacity": "Прозрачность заливки",
+        "aria-label-line-width": "Ширина линии",
+        "aria-label-point-size": "Размер точек",
+        "category-graph-styles": "Стили графов",
+        "category-thresholds": "Пороговые значения",
+        "name-bar-alignment": "Выравнивание столбцов",
+        "name-bar-width-factor": "Коэффициент ширины столбца",
+        "name-connect-nulls": "Соединить нулевые значения",
+        "name-disconnect-values": "Отсоединить значения",
+        "name-fill-below-to": "Заполнить до",
+        "name-fill-opacity": "Прозрачность заливки",
+        "name-gradient-mode": "Режим градиента",
+        "name-line-interpolation": "Интерполяция линии",
+        "name-line-style": "Стиль линии",
+        "name-line-width": "Ширина линии",
+        "name-point-size": "Размер точек",
+        "name-show-points": "Показывать точки",
+        "name-show-thresholds": "Показывать пороговые значения",
+        "name-show-values": "Показывать значения",
+        "name-style": "Стиль",
+        "name-transform": "Преобразовать",
+        "transform-options": {
+          "description-constant": "Первое значение будет отображаться в виде постоянной линии",
+          "description-style": "Изменить результаты на отрицательные значения по оси y",
+          "label-constant": "Постоянная",
+          "label-style": "Отрицательные для оси Y"
+        }
+      }
+    },
+    "insert-nulls-editor": {
+      "disconnect-options": {
+        "label-never": "Никогда",
+        "label-threshold": "Пороговое значение"
+      }
+    },
+    "legend": {
+      "category": "Условные обозначения",
+      "description-faceted-filter": "Включить фильтр для отображения рядов на основе меток или имен",
+      "name-faceted-filter": "Видимость рядов"
+    },
+    "line-style-editor": {
+      "description-dash-pattern": "Значения длины, разделенные запятыми или пробелами. Пример: 10, 20",
+      "label-dash-pattern": "Шаблон дашборда",
+      "line-fill-options": {
+        "label-accessible": "Доступно",
+        "label-dash": "Тире",
+        "label-dots": "Точки",
+        "label-solid": "Сплошная"
+      },
+      "title-the-input-expects-a-segment-list": "Ввод ожидает список сегментов",
+      "tooltip-help": "Справка"
+    },
+    "name-time-zone": "Часовой пояс",
+    "nulls-threshold-input": {
+      "placeholder-never": "Бессрочно"
+    },
+    "outside-range-plugin": {
+      "data-outside-time-range": "Данные за пределами временного диапазона",
+      "zoom-to-data": "Масштабировать по данным"
+    },
+    "presets": {
+      "multi-many-points": "Линии с точками",
+      "multi-many-points-stacked": "Линии с накоплением",
+      "multi-many-points-stacked-pct": "Нормированный с накоплением",
+      "multi-points": "Линии с точками",
+      "multi-stacked-bars": "Столбцы с накоплением",
+      "multi-stacked-points": "Линии с накоплением",
+      "single-bars": "Столбцы",
+      "single-bars-scheme": "Столбцы, схема",
+      "single-dashed-threshold": "Пунктирный, пороговое значение",
+      "single-few-points": "Одиночный, с заливкой",
+      "single-many-points-fill": "Линейный, с заливкой",
+      "single-many-points-hue": "Линейный, с оттенками",
+      "single-many-points-scheme": "Линейный, схема",
+      "single-many-points-threshold-scheme": "Пороговое значение, схема",
+      "single-smooth-scheme": "Сглаженный, схема",
+      "single-step-fill": "Ступенчатый, с заливкой"
+    },
+    "span-nulls-editor": {
+      "gaps-options": {
+        "label-always": "Всегда",
+        "label-never": "Никогда",
+        "label-threshold": "Пороговое значение"
+      }
+    },
+    "suggestions": {
+      "area": "Диаграмма с областями",
+      "area-stacked": "Диаграмма с областями: с накоплением",
+      "area-stacked-percentage": "Диаграмма с областями: с накоплением по процентам",
+      "bar": "Гистограмма",
+      "bar-stacked": "Гистограмма: с накоплением",
+      "bar-stacked-percent": "Гистограмма: с накоплением по процентам",
+      "line": "Линейная диаграмма"
+    },
+    "time-series-panel": {
+      "null-time-value": "Запрос вернул поле времени со значениями null. Отфильтруйте строки с пустыми метками времени",
+      "null-time-value-query": "Запрос {{refId}} вернул поле времени со значениями null. Отфильтруйте строки с пустыми метками времени"
+    },
+    "timezones-editor": {
+      "tooltip-add-timezone": "Добавить часовой пояс",
+      "tooltip-remove-timezone": "Удалить часовой пояс"
+    }
+  }
+}

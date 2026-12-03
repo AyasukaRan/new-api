@@ -1,0 +1,122 @@
+import { describe, expect, it } from "vitest";
+import { mergeMetricBatch, metricSeriesKey, parseMetricBatch, type MetricBatch } from "../metrics";
+
+const initial: MetricBatch = {
+  from: 1000,
+  to: 4000,
+  coverage: [
+    {
+      refId: "A",
+      metric: "requests",
+      source: "logs",
+      status: "ok",
+      unit: "short",
+      effective_interval_ms: 1000,
+    },
+  ],
+  series: [
+    {
+      refId: "A",
+      metric: "requests",
+      labels: { model: "example", node: "home" },
+      points: [
+        { ts: 1000, value: 3 },
+        { ts: 2000, value: null },
+      ],
+    },
+  ],
+};
+
+describe("metric data protocol", () => {
+  it("sorts and deduplicates server points while preserving unknown and zero values", () => {
+    const input = structuredClone(initial);
+    input.series[0].points = [
+      { ts: 2000, value: null },
+      { ts: 1000, value: 2 },
+      { ts: 1000, value: 0 },
+    ];
+    expect(parseMetricBatch(input).series[0].points).toEqual([
+      { ts: 1000, value: 0 },
+      { ts: 2000, value: null },
+    ]);
+  });
+
+  it.each([NaN, Infinity, "12", undefined])(
+    "rejects an invalid point value %s instead of rendering zero",
+    (value) => {
+      const input = structuredClone(initial);
+      Object.assign(input.series[0].points[0], { value });
+      expect(() => parseMetricBatch(input)).toThrow("Invalid metric point");
+    },
+  );
+
+  it("merges corrected and out-of-order timestamps and prunes expired buckets", () => {
+    const delta = structuredClone(initial);
+    delta.from = 2000;
+    delta.to = 5000;
+    delta.series[0].points = [
+      { ts: 4000, value: 4 },
+      { ts: 2000, value: 2 },
+    ];
+    expect(mergeMetricBatch(initial, delta, false).series[0].points).toEqual([
+      { ts: 2000, value: 2 },
+      { ts: 4000, value: 4 },
+    ]);
+    expect(initial.series[0].points[1].value).toBeNull();
+  });
+
+  it("identifies a series independently of label insertion order and removes it by identity", () => {
+    const reversed = { ...initial.series[0], labels: { node: "home", model: "example" } };
+    expect(metricSeriesKey(initial.series[0])).toBe(metricSeriesKey(reversed));
+    expect(
+      mergeMetricBatch(initial, { ...initial, series: [], removed_series: [reversed] }, false)
+        .series,
+    ).toEqual([]);
+  });
+
+  it("drops a point at the exclusive end when the query window moves backwards", () => {
+    const current = structuredClone(initial);
+    current.series[0].points.push({ ts: 3000, value: 5 });
+    const incoming = { ...initial, from: 2000, to: 3000, series: [] };
+    expect(mergeMetricBatch(current, incoming, false).series[0].points).toEqual([
+      { ts: 2000, value: null },
+    ]);
+  });
+
+  it("replaces stale state with an empty reconnect snapshot", () => {
+    expect(mergeMetricBatch(initial, { ...initial, series: [] }, true).series).toEqual([]);
+  });
+
+  it("rejects malformed coverage instead of claiming precise or complete samples", () => {
+    expect(() =>
+      parseMetricBatch({ ...initial, coverage: [{ ...initial.coverage[0], status: "invented" }] }),
+    ).toThrow("Invalid metric coverage");
+  });
+
+  it("preserves the actual observation window without extending it to the requested range", () => {
+    const coverage = {
+      ...initial.coverage[0],
+      source: "request_observations",
+      observed_from: 2000,
+      observed_until: 3000,
+    };
+    expect(parseMetricBatch({ ...initial, coverage: [coverage] }).coverage[0]).toEqual(coverage);
+    expect(parseMetricBatch(initial).coverage[0].observed_from).toBeUndefined();
+  });
+
+  it.each([
+    { observed_from: -1, observed_until: 3000 },
+    { observed_from: 2000.5, observed_until: 3000 },
+    { observed_from: 2000, observed_until: 1000 },
+    { observed_from: 2000, observed_until: 2000 },
+    { observed_from: 500, observed_until: 3000 },
+    { observed_from: 2000, observed_until: 5000 },
+    { observed_from: 2000, observed_until: "3000" },
+    { observed_from: 2000 },
+    { observed_until: 3000 },
+  ])("rejects invalid or incomplete observation windows %j", (window) => {
+    expect(() =>
+      parseMetricBatch({ ...initial, coverage: [{ ...initial.coverage[0], ...window }] }),
+    ).toThrow("Invalid metric observation window");
+  });
+});

@@ -5,8 +5,10 @@ import { defineConfig, loadEnv } from '@rsbuild/core'
 import { pluginReact } from '@rsbuild/plugin-react'
 import { pluginTailwindcss } from '@rsbuild/plugin-tailwindcss'
 import { tanstackRouter } from '@tanstack/router-plugin/rspack'
+import { nativeDashboardBuildOptions } from '../experiments/grafana-dashboard/build-options'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const native = nativeDashboardBuildOptions(__dirname)
 
 export default defineConfig(({ envMode }) => {
   const env = loadEnv({ mode: envMode, prefixes: ['VITE_'] })
@@ -65,11 +67,13 @@ export default defineConfig(({ envMode }) => {
         index: './src/main.tsx',
       },
       define: {
+        ...native.define,
         'import.meta.env.VITE_BASE_PATH': JSON.stringify(basePath),
       },
     },
     resolve: {
       alias: {
+        ...native.alias,
         '@': path.resolve(__dirname, './src'),
       },
     },
@@ -83,6 +87,7 @@ export default defineConfig(({ envMode }) => {
       proxy: devProxy,
     },
     output: {
+      copy: native.copy,
       // Pairs with src/lib/base-path.ts: emitted assets and the rspack runtime
       // publicPath get the sub-path prefix so the browser requests them from
       // /<prefix>/static/... instead of the domain root.
@@ -104,6 +109,7 @@ export default defineConfig(({ envMode }) => {
     },
     tools: {
       rspack: {
+        resolve: { modules: native.modules },
         plugins: [
           tanstackRouter({
             target: 'react',

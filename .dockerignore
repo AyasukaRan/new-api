@@ -7,6 +7,14 @@ Makefile
 docs
 .eslintcache
 .gocache
-/web/node_modules
+**/node_modules
 /web/dist
+/.cache
+/experiments/**/.cache
+/experiments/**/dist
+/experiments/**/output
+/experiments/**/.state
+/experiments/**/.upstream-editor-work
 !THIRD-PARTY-LICENSES.md
+# The source lock covers upstream notices and license exceptions too.
+!experiments/grafana-dashboard/vendor/**

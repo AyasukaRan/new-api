@@ -16,6 +16,8 @@ import (
 )
 
 func SetApiRouter(router *gin.Engine) {
+	router.GET("/internal/dashboard/observations", gzip.Gzip(gzip.BestSpeed), controller.ExportDashboardObservations)
+	router.POST("/internal/dashboard/business", gzip.Gzip(gzip.BestSpeed), controller.ExportDashboardBusiness)
 	apiRouter := router.Group("/api")
 	if common.IsSatellite() {
 		apiRouter.GET("/status", controller.GetStatus)
@@ -23,7 +25,7 @@ func SetApiRouter(router *gin.Engine) {
 	}
 	apiRouter.Use(middleware.RouteTag("api"))
 	// This gzip version does not flush compressed streams incrementally.
-	apiRouter.Use(gzip.Gzip(gzip.DefaultCompression, gzip.WithExcludedPathsRegexs([]string{`^/api/log/trace/body$`, `^/api/log/(self/)?stream$`})))
+	apiRouter.Use(gzip.Gzip(gzip.DefaultCompression, gzip.WithExcludedPathsRegexs([]string{`^/api/log/trace/body$`, `^/api/log/(self/)?stream$`, `^/api/dashboard/stream$`})))
 	apiRouter.Use(middleware.AccessTokenAudit())
 	apiRouter.Use(middleware.BodyStorageCleanup()) // 清理请求体存储
 	apiRouter.Use(middleware.GlobalAPIRateLimit())
@@ -35,6 +37,11 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.GET("/uptime/status", controller.GetUptimeKumaStatus)
 		apiRouter.GET("/models", middleware.UserAuth(), controller.DashboardListModels)
 		apiRouter.GET("/status/test", middleware.AdminAuth(), controller.TestStatus)
+		apiRouter.GET("/dashboard", middleware.DisableCache(), middleware.AdminAuth(), controller.GetDashboard)
+		apiRouter.PUT("/dashboard", middleware.DisableCache(), middleware.AdminAuth(), controller.SaveDashboard)
+		apiRouter.POST("/dashboard/query", middleware.DisableCache(), middleware.AdminAuth(), controller.QueryDashboard)
+		apiRouter.POST("/dashboard/stream", middleware.DisableCache(), middleware.AdminAuth(), controller.StreamDashboard)
+		apiRouter.GET("/dashboard/variables", middleware.DisableCache(), middleware.AdminAuth(), controller.DashboardVariables)
 		apiRouter.GET("/notice", controller.GetNotice)
 		apiRouter.GET("/user-agreement", controller.GetUserAgreement)
 		apiRouter.GET("/privacy-policy", controller.GetPrivacyPolicy)

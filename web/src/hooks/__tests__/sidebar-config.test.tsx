@@ -202,6 +202,31 @@ describe('audit log sidebar entry', () => {
   })
 })
 
+describe('native dashboard sidebar', () => {
+  it('opens the native dashboard and keeps its existing analytics sections selected', () => {
+    const { result } = sidebarFor()
+    const dashboard = result.current
+      .flatMap((group) => group.items)
+      .find((item) => item.title === 'Dashboard')
+    expect(dashboard).toMatchObject({
+      url: '/dashboard/custom',
+      requiredRole: ROLE.ADMIN,
+    })
+    if (!dashboard) throw new Error('Dashboard entry is missing')
+    for (const section of ['custom', 'models', 'flow', 'users']) {
+      expect(checkIsActive(`/dashboard/${section}`, dashboard)).toBe(true)
+    }
+    expect(checkIsActive('/dashboard/overview', dashboard)).toBe(false)
+  })
+
+  it('honors the existing dashboard visibility setting after changing its URL', () => {
+    const { result } = sidebarFor({ console: { enabled: true, detail: false } })
+    expect(
+      result.current.flatMap((group) => group.items).map((item) => item.title)
+    ).not.toContain('Dashboard')
+  })
+})
+
 describe('model pricing badge', () => {
   function issue(modelName: string, pluginKey: string): ModelPricingIssue {
     return {

@@ -1,0 +1,427 @@
+package controller
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net"
+	"net/http"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/middleware"
+	"github.com/QuantumNous/new-api/model"
+	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
+	"github.com/gin-gonic/gin"
+	"golang.org/x/sync/singleflight"
+)
+
+// This private telemetry route reuses the home's metrics credential contract.
+// It grants read-only measurements, never console login or configuration writes.
+var dashboardExportSlots = make(chan struct{}, 2)
+
+func authorizeDashboardTelemetry(c *gin.Context) bool {
+	c.Header("Cache-Control", "no-store")
+	secret := os.Getenv("METRICS_TOKEN")
+	if len(secret) < 32 || common.NodeName == "" {
+		c.Status(http.StatusNotFound)
+		return false
+	}
+	host, _, err := net.SplitHostPort(c.Request.RemoteAddr)
+	if c.Request.TLS == nil && (err != nil || !net.ParseIP(host).IsLoopback()) {
+		c.Status(http.StatusForbidden)
+		return false
+	}
+	raw, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
+	expected, provided := sha256.Sum256([]byte(secret)), sha256.Sum256([]byte(raw))
+	if !ok || subtle.ConstantTimeCompare(expected[:], provided[:]) != 1 {
+		c.Status(http.StatusUnauthorized)
+		return false
+	}
+	return true
+}
+
+func ExportDashboardObservations(c *gin.Context) {
+	if !authorizeDashboardTelemetry(c) {
+		return
+	}
+	cursor, err := strconv.ParseInt(c.DefaultQuery("cursor", "0"), 10, 64)
+	generation := c.Query("generation")
+	if err != nil || cursor < 0 || len(generation) > 64 {
+		c.Status(http.StatusBadRequest)
+		return
+	}
+	select {
+	case dashboardExportSlots <- struct{}{}:
+		defer func() { <-dashboardExportSlots }()
+	default:
+		c.Header("Retry-After", "1")
+		c.Status(http.StatusTooManyRequests)
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+	defer cancel()
+	batch, err := model.ExportDashboardObservations(ctx, common.NodeName, generation, cursor)
+	if err != nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+	c.JSON(http.StatusOK, batch)
+}
+
+func ExportDashboardBusiness(c *gin.Context) {
+	if !authorizeDashboardTelemetry(c) {
+		return
+	}
+	source, err := perfmetrics.DashboardLocalBusinessSource()
+	if err != nil || source == nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+	mediaType, _, err := mime.ParseMediaType(c.GetHeader("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		c.Status(http.StatusUnsupportedMediaType)
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, model.DashboardMaxBytes))
+	if err != nil {
+		c.Status(http.StatusRequestEntityTooLarge)
+		return
+	}
+	var query model.DashboardQuery
+	if common.Unmarshal(body, &query) != nil || model.ValidateDashboardQuery(&query) != nil {
+		c.Status(http.StatusBadRequest)
+		return
+	}
+	select {
+	case dashboardExportSlots <- struct{}{}:
+		defer func() { <-dashboardExportSlots }()
+	default:
+		c.Header("Retry-After", "1")
+		c.Status(http.StatusTooManyRequests)
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+	defer cancel()
+	batch, err := model.QueryDashboardBusiness(ctx, query, *source)
+	if err != nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+	c.JSON(http.StatusOK, batch)
+}
+
+var dashboardQueries = struct {
+	sync.Mutex
+	entries map[[32]byte]dashboardQueryCacheEntry
+	flights singleflight.Group
+	slots   chan struct{}
+}{entries: map[[32]byte]dashboardQueryCacheEntry{}, slots: make(chan struct{}, 2)}
+
+type dashboardQueryCacheEntry struct {
+	result  *model.DashboardQueryResult
+	expires time.Time
+}
+
+func readDashboardQuery(c *gin.Context) (model.DashboardQuery, bool) {
+	// These POST endpoints are read-only; do not create an operation audit entry
+	// for each metric snapshot. The existing token access audit remains active.
+	common.SetContextKey(c, constant.ContextKeyAuditLogged, true)
+	var query model.DashboardQuery
+	mediaType, _, err := mime.ParseMediaType(c.GetHeader("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		common.ApiErrorStatus(c, http.StatusUnsupportedMediaType, common.NewMessage("Invalid parameters"))
+		return query, false
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, model.DashboardMaxBytes))
+	if err != nil {
+		status := http.StatusBadRequest
+		var oversized *http.MaxBytesError
+		if errors.As(err, &oversized) {
+			status = http.StatusRequestEntityTooLarge
+		}
+		common.ApiErrorStatus(c, status, common.NewMessage("Invalid parameters"))
+		return query, false
+	}
+	if common.Unmarshal(body, &query) != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
+		return query, false
+	}
+	if err := model.ValidateDashboardQuery(&query); err != nil {
+		if errors.Is(err, model.ErrDashboardQueryLimit) {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Dashboard query limit exceeded. Reduce the time range, panels, or distinct filters and groups."), gin.H{"code": "dashboard_query_limit", "max_combinations": model.DashboardMaxQueryCombinations})
+		} else {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"), gin.H{"code": "dashboard_query_invalid"})
+		}
+		return query, false
+	}
+	if c.GetInt("role") < common.RoleRootUser {
+		for _, target := range query.Queries {
+			if target.GroupBy == "node" || len(target.Filters.Nodes) > 0 {
+				common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Unauthorized, insufficient privileges"))
+				return query, false
+			}
+		}
+	}
+	return query, true
+}
+
+func cachedDashboardQuery(ctx context.Context, query model.DashboardQuery) (*model.DashboardQueryResult, error) {
+	encoded, err := common.Marshal(query)
+	if err != nil {
+		return nil, err
+	}
+	key := sha256.Sum256(append([]byte(fmt.Sprintf("%p/%p/%s/%s/", model.DB, model.LOG_DB, os.Getenv("DASHBOARD_BUSINESS_SOURCE"), os.Getenv("DASHBOARD_METRIC_NODES"))), encoded...))
+	now := time.Now()
+	dashboardQueries.Lock()
+	if entry, found := dashboardQueries.entries[key]; found && entry.expires.After(now) {
+		dashboardQueries.Unlock()
+		return entry.result, nil
+	}
+	dashboardQueries.Unlock()
+	result := dashboardQueries.flights.DoChan(fmt.Sprintf("%x", key), func() (any, error) {
+		work, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		select {
+		case dashboardQueries.slots <- struct{}{}:
+			defer func() { <-dashboardQueries.slots }()
+		case <-work.Done():
+			return nil, work.Err()
+		}
+		data, err := perfmetrics.QueryDashboardFederatedData(work, query)
+		if err != nil {
+			return nil, err
+		}
+		dashboardQueries.Lock()
+		for old, entry := range dashboardQueries.entries {
+			if entry.expires.Before(time.Now()) || len(dashboardQueries.entries) >= 32 {
+				delete(dashboardQueries.entries, old)
+			}
+		}
+		dashboardQueries.entries[key] = dashboardQueryCacheEntry{result: data, expires: time.Now().Add(4 * time.Second)}
+		dashboardQueries.Unlock()
+		return data, nil
+	})
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case value := <-result:
+		if value.Err != nil {
+			return nil, value.Err
+		}
+		return value.Val.(*model.DashboardQueryResult), nil
+	}
+}
+
+func QueryDashboard(c *gin.Context) {
+	query, ok := readDashboardQuery(c)
+	if !ok {
+		return
+	}
+	data, err := cachedDashboardQuery(c.Request.Context(), query)
+	if err != nil {
+		if errors.Is(err, model.ErrDashboardQueryLimit) {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Dashboard query limit exceeded. Reduce the time range, panels, or distinct filters and groups."), gin.H{"code": "dashboard_query_limit", "max_combinations": model.DashboardMaxQueryCombinations})
+			return
+		}
+		common.ApiErrorStatus(c, http.StatusServiceUnavailable, common.NewMessage("Failed to load"))
+		return
+	}
+	common.ApiSuccess(c, data)
+}
+
+func DashboardVariables(c *gin.Context) {
+	dimension := c.Query("dimension")
+	if dimension == "nodes" && c.GetInt("role") < common.RoleRootUser {
+		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Unauthorized, insufficient privileges"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+	defer cancel()
+	options, err := model.GetDashboardVariableOptions(ctx, dimension)
+	if err == nil && dimension == "nodes" {
+		var nodes []string
+		nodes, err = perfmetrics.DashboardBusinessNodes()
+		for _, node := range nodes {
+			if !slices.ContainsFunc(options, func(option model.DashboardVariableOption) bool { return option.Value == node }) {
+				options = append(options, model.DashboardVariableOption{Text: node, Value: node})
+			}
+		}
+		slices.SortFunc(options, func(a, b model.DashboardVariableOption) int { return strings.Compare(a.Value, b.Value) })
+	}
+	if errors.Is(err, model.ErrDashboardInvalid) {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
+		return
+	}
+	if err != nil {
+		common.ApiErrorStatus(c, http.StatusServiceUnavailable, common.NewMessage("Failed to load"))
+		return
+	}
+	common.ApiSuccess(c, options)
+}
+
+type dashboardSeriesIdentity struct {
+	RefID  string            `json:"refId"`
+	Metric string            `json:"metric"`
+	Labels map[string]string `json:"labels"`
+}
+
+type dashboardDataUpdate struct {
+	*model.DashboardQueryResult
+	RemovedSeries []dashboardSeriesIdentity `json:"removed_series"`
+}
+
+func dashboardSeriesKey(series model.DashboardSeries) string {
+	labels, _ := common.Marshal(series.Labels)
+	return series.RefID + "|" + series.Metric + "|" + string(labels)
+}
+
+// Each update contains only point upserts and deleted series. Window trimming
+// uses from/to; reconnecting begins with a replacement snapshot.
+func dashboardDataDelta(previous, next *model.DashboardQueryResult) dashboardDataUpdate {
+	update := dashboardDataUpdate{DashboardQueryResult: &model.DashboardQueryResult{From: next.From, To: next.To, Series: []model.DashboardSeries{}, Coverage: next.Coverage}, RemovedSeries: []dashboardSeriesIdentity{}}
+	oldSeries := map[string]model.DashboardSeries{}
+	for _, series := range previous.Series {
+		oldSeries[dashboardSeriesKey(series)] = series
+	}
+	for _, series := range next.Series {
+		key := dashboardSeriesKey(series)
+		old, exists := oldSeries[key]
+		delete(oldSeries, key)
+		if !exists {
+			update.Series = append(update.Series, series)
+			continue
+		}
+		points := map[int64]*float64{}
+		for _, point := range old.Points {
+			points[point.Ts] = point.Value
+		}
+		changed := series
+		changed.Points = []model.DashboardPoint{}
+		for _, point := range series.Points {
+			value, found := points[point.Ts]
+			delete(points, point.Ts)
+			if !found || (value == nil) != (point.Value == nil) || (value != nil && point.Value != nil && *value != *point.Value) {
+				changed.Points = append(changed.Points, point)
+			}
+		}
+		// A point may disappear while its series survives (retention, corrected
+		// source coverage). Replace that series so clients cannot retain stale data.
+		reset := false
+		for timestamp := range points {
+			if timestamp >= next.From && timestamp < next.To {
+				reset = true
+				break
+			}
+		}
+		if reset {
+			update.RemovedSeries = append(update.RemovedSeries, dashboardSeriesIdentity{RefID: series.RefID, Metric: series.Metric, Labels: series.Labels})
+			update.Series = append(update.Series, series)
+			continue
+		}
+		if len(changed.Points) > 0 {
+			update.Series = append(update.Series, changed)
+		}
+	}
+	for _, series := range oldSeries {
+		update.RemovedSeries = append(update.RemovedSeries, dashboardSeriesIdentity{RefID: series.RefID, Metric: series.Metric, Labels: series.Labels})
+	}
+	return update
+}
+
+func StreamDashboard(c *gin.Context) {
+	query, ok := readDashboardQuery(c)
+	if !ok {
+		return
+	}
+	lifetime := 10 * time.Minute
+	if expires := middleware.DashboardAccessTokenExpiry(c); expires > 0 {
+		lifetime = min(lifetime, time.Until(time.Unix(expires, 0)))
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), lifetime)
+	defer cancel()
+	liveLogStreamsMu.Lock()
+	generation := liveLogShutdown
+	liveLogStreamsMu.Unlock()
+	stopShutdown := context.AfterFunc(generation, cancel)
+	defer stopShutdown()
+	initial, err := cachedDashboardQuery(ctx, query)
+	if err != nil {
+		if errors.Is(err, model.ErrDashboardQueryLimit) {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Dashboard query limit exceeded. Reduce the time range, panels, or distinct filters and groups."), gin.H{"code": "dashboard_query_limit", "max_combinations": model.DashboardMaxQueryCombinations})
+			return
+		}
+		common.ApiErrorStatus(c, http.StatusServiceUnavailable, common.NewMessage("Failed to load"))
+		return
+	}
+	c.Header("Content-Type", "text/event-stream")
+	c.Header("Cache-Control", "no-store, no-transform")
+	c.Header("X-Accel-Buffering", "no")
+	writer := http.NewResponseController(c.Writer)
+	var cursor uint64
+	write := func(event string, data any) bool {
+		if ctx.Err() != nil || !middleware.RevalidateDashboardStream(c) {
+			return false
+		}
+		encoded, err := common.Marshal(data)
+		if err != nil {
+			return false
+		}
+		cursor++
+		_ = writer.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		if _, err = fmt.Fprintf(c.Writer, "id: %d\nevent: %s\ndata: %s\n\n", cursor, event, encoded); err != nil {
+			return false
+		}
+		err = writer.Flush()
+		_ = writer.SetWriteDeadline(time.Time{})
+		return err == nil
+	}
+	if !write("snapshot", initial) {
+		return
+	}
+	previous := initial
+	live := query.To >= time.Now().Add(-time.Minute).UnixMilli()
+	width := query.To - query.From
+	updates := time.NewTicker(5 * time.Second)
+	heartbeat := time.NewTicker(15 * time.Second)
+	defer updates.Stop()
+	defer heartbeat.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-heartbeat.C:
+			if !write("heartbeat", struct{}{}) {
+				return
+			}
+		case <-updates.C:
+			if !middleware.RevalidateDashboardStream(c) {
+				return
+			}
+			if live {
+				query.To = time.Now().UnixMilli()
+				query.From = query.To - width
+			}
+			next, err := cachedDashboardQuery(ctx, query)
+			if err != nil {
+				write("error", gin.H{"code": "dashboard_query_unavailable"})
+				return
+			}
+			delta := dashboardDataDelta(previous, next)
+			if !write("update", delta) {
+				return
+			}
+			previous = next
+		}
+	}
+}

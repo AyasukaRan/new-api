@@ -40,6 +40,7 @@ func Init() {
 		exportedMetrics = newPrometheusMetrics(secret)
 	}
 	gatewayLoad.start()
+	StartDashboardObservations(context.Background())
 	liveMetrics.start()
 	go flushLoop()
 }

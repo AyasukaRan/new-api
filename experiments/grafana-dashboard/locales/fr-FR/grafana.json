@@ -1,0 +1,1775 @@
+{
+  "clipboard-button": {
+    "inline-toast": {
+      "success": "Copié"
+    }
+  },
+  "combobox": {
+    "async": {
+      "error": "Une erreur s'est produite lors du chargement des options."
+    },
+    "clear": {
+      "title": "Effacer la valeur"
+    },
+    "custom-value": {
+      "description": "Utiliser une valeur personnalisée"
+    },
+    "options": {
+      "loading": "Chargement des options…",
+      "no-found": "Aucune option trouvée."
+    }
+  },
+  "dashboard": {
+    "dynamic-config-value-editor": {
+      "render-label": {
+        "tooltip-remove-property": "Supprimer la propriété"
+      }
+    },
+    "edit-actions": {
+      "panel-background": "changement de l’arrière-plan du panneau",
+      "panel-description": "changement de la description du panneau",
+      "panel-edit": "Modifications du panneau",
+      "panel-preset": "Appliquer le préréglage du panneau",
+      "panel-title": "changement du titre du panneau"
+    },
+    "get-field-override-categories": {
+      "body-matcher-no-editor": "Ce remplacement est actif, mais ce type de matcher ne peut être modifié que dans le JSON du tableau de bord.",
+      "body-unknown-matcher": "Ce remplacement n’a aucun effet. Supprimez-le ou corrigez l’identifiant du matcher dans le JSON du tableau de bord.",
+      "label-add-field-override": "Ajouter un remplacement de champ",
+      "label-add-override-property": "Ajouter une propriété de remplacement",
+      "override-name": "Remplacer {{overrideNum}}",
+      "title": {
+        "add-button": "ajouter un bouton"
+      },
+      "title-matcher-no-editor": "Le matcher « {{matcherName}} » n’a pas d’éditeur visuel",
+      "title-unknown-matcher": "Type de matcher inconnu : « {{matcherId}} »"
+    },
+    "options-pane-category": {
+      "aria-label-collapse": "Replier la catégorie {{title}}",
+      "aria-label-expand": "Développer la catégorie {{title}}"
+    },
+    "options-pane-options": {
+      "title-matched_many": "{{count}} option(s)/{{totalCount}} mise(s) en correspondance",
+      "title-matched_one": "{{count}} option(s)/{{totalCount}} mise(s) en correspondance",
+      "title-matched_other": "{{count}} option(s)/{{totalCount}} mise(s) en correspondance"
+    },
+    "override-category-title": {
+      "aria-label-remove-override": "Retirer le remplacement",
+      "tooltip-remove-override": "Retirer le remplacement"
+    },
+    "panel-edit": {
+      "only-overrides-button-tooltip": "Afficher uniquement les remplacements",
+      "placeholder-search-options": "Options de recherche",
+      "visualization-button-tooltip": "Options de recherche"
+    },
+    "viz-panel": {
+      "options": {
+        "description": "Description",
+        "description-as-subtitle": "Utiliser comme sous-titre"
+      }
+    }
+  },
+  "dashboard-scene": {
+    "get-panel-frame-options": {
+      "descriptor": {
+        "title": {
+          "panel-options": "Options du panneau"
+        }
+      },
+      "title": {
+        "description": "Description",
+        "panel-styles": "Styles de panneau",
+        "title": "Titre",
+        "transparent-background": "Arrière-plan transparent"
+      }
+    },
+    "panel-editor": {
+      "text": {
+        "edit-panel": "Modifier le panneau"
+      }
+    },
+    "panel-editor-renderer": {
+      "aria-label-open-options-pane": "Ouvrir le volet d'options",
+      "tooltip-open-options-pane": "Ouvrir le volet d'options"
+    },
+    "panel-styles": {
+      "threshold-badge-tooltip": "Ce préréglage modifiera les seuils",
+      "title": "Styles de panneau"
+    },
+    "panel-viz-type-picker": {
+      "button": {
+        "close": "Retour"
+      },
+      "placeholder-search-for": "Rechercher…",
+      "radio-options": {
+        "label": {
+          "all-visualizations": "Toutes les visualisations"
+        }
+      },
+      "title-close": "Fermer"
+    },
+    "visualization-button": {
+      "aria-label-change-visualization": "Modifier la visualisation",
+      "text": "Modifier"
+    },
+    "viz-and-data-pane": {
+      "aria-label-open-query-pane": "Ouvrir le volet de requête",
+      "tooltip-open-query-pane": "Ouvrir le volet de requête"
+    }
+  },
+  "dimensions": {
+    "threshold-editor": {
+      "tooltip-remove-threshold": "Supprimer le seuil {{thresholdNumber}}"
+    },
+    "thresholds-editor": {
+      "add-threshold": "Ajouter un seuil",
+      "aria-label-threshold": "Seuil {{thresholdNumber}}",
+      "description-percentage-means-thresholds-relative": "Pourcentage signifie des seuils par rapport au minimum et au maximum",
+      "modes": {
+        "description": {
+          "threshold-based-percent-between-minmax": "Définir le seuil en fonction du pourcentage entre le minimum et le maximum",
+          "thresholds-based-absolute-values": "Définir les seuils en fonction des valeurs absolues"
+        },
+        "label": {
+          "absolute": "Absolu",
+          "percentage": "Pourcentage"
+        }
+      },
+      "thresholds-mode": "Mode seuils",
+      "value-base": "Base"
+    },
+    "value-mapping-edit-row": {
+      "drag-handle-label": "Réorganiser la ligne de mappage des valeurs",
+      "duplicate-value-mapping-aria-label-duplicate-value-mapping": "Dupliquer le mappage de valeur",
+      "duplicate-value-mapping-tooltip-duplicate": "Dupliquer",
+      "placeholder-exact-value-to-match": "Valeur exacte à faire correspondre",
+      "placeholder-from": "Depuis",
+      "placeholder-optional-display-text": "Texte d’affichage facultatif",
+      "placeholder-regular-expression": "Expression régulière",
+      "placeholder-to": "À",
+      "remove-value-mapping-aria-label-delete-value-mapping": "Supprimer le mappage de valeur",
+      "remove-value-mapping-tooltip-delete": "Supprimer",
+      "set-color": "Définir la couleur",
+      "special-match-options": {
+        "description": {
+          "boolean-false-values": "Valeurs booléennes fausses",
+          "boolean-true-values": "Valeurs booléennes vraies",
+          "empty-string": "Chaîne vide",
+          "matches-against-number-na-n-not-a-number": "Correspond à Number.NaN (pas un nombre)",
+          "matches-null-and-undefined-values": "Correspond aux valeurs nulles et non définies",
+          "matches-null-undefined-and-na-n": "Correspond aux valeurs nulles, non définies et NaN"
+        },
+        "label": {
+          "empty": "Vide"
+        }
+      },
+      "tooltip-remove-color": "Supprimer la couleur"
+    },
+    "value-mappings-editor": {
+      "add-value-mappings": "Ajouter des mappages de valeurs",
+      "edit-value-mappings": "Modifier les mappages de valeurs",
+      "title-value-mappings": "Mappages de valeurs"
+    },
+    "value-mappings-editor-modal": {
+      "cancel": "Annuler",
+      "color": "Couleur",
+      "condition": "Condition",
+      "display-text": "Afficher le texte",
+      "icon": "Icône",
+      "label-add-a-new-mapping": "Ajouter un nouveau mappage",
+      "mapping-types": {
+        "description": {
+          "match-a-numerical-range-of-values": "Correspondance à une plage numérique de valeurs",
+          "match-a-regular-expression-with-replacement": "Correspondance à une expression régulière avec remplacement",
+          "match-a-specific-text-value": "Correspondance à une valeur de texte spécifique",
+          "match-boolean-empty-values": "Correspondance sur les valeurs nulles, NaN, booléennes et vides"
+        },
+        "label": {
+          "range": "Plage",
+          "regex": "Expression régulière",
+          "special": "Spécial",
+          "value": "Valeur"
+        }
+      },
+      "update": "Mettre à jour"
+    }
+  },
+  "grafana-data": {
+    "datetime": {
+      "rangeutils": {
+        "fewSecondsFuture": "dans quelques secondes",
+        "fewSecondsPast": "il y a quelques secondes",
+        "getBaseRangeOptions": {
+          "dayBeforeYesterday": "Avant-hier",
+          "previousFiscalQuarter": "Trimestre fiscal précédent",
+          "previousFiscalYear": "Exercice fiscal précédent",
+          "previousMonth": "Mois précédent",
+          "previousWeek": "Semaine précédente",
+          "previousYear": "Année précédente",
+          "thisDayLastWeek": "Ce jour-là, la semaine dernière",
+          "thisFiscalQuarter": "Trimestre fiscal en cours",
+          "thisFiscalQuarterSoFar": "Trimestre fiscal en cours (jusqu’à présent)",
+          "thisFiscalYear": "Exercice fiscal en cours",
+          "thisFiscalYearSoFar": "Exercice fiscal en cours (jusqu’à présent)",
+          "thisMonth": "Mois en cours",
+          "thisMonthSoFar": "Mois en cours (jusqu’à présent)",
+          "thisWeek": "Semaine en cours",
+          "thisWeekSoFar": "Semaine en cours (jusqu’à présent)",
+          "thisYear": "Année en cours",
+          "thisYearSoFar": "Année en cours (jusqu’à présent)",
+          "today": "Aujourd’hui",
+          "todaySoFar": "Aujourd’hui (jusqu’à présent)",
+          "yesterday": "Hier"
+        },
+        "lastNDays_many": "Depuis {{count}} jours",
+        "lastNDays_one": "Depuis {{count}} jour",
+        "lastNDays_other": "Depuis {{count}} jours",
+        "lastNHours_many": "Depuis {{count}} heures",
+        "lastNHours_one": "Depuis {{count}} heure",
+        "lastNHours_other": "Depuis {{count}} heures",
+        "lastNMinutes_many": "Depuis {{count}} minutes",
+        "lastNMinutes_one": "Depuis {{count}} minute",
+        "lastNMinutes_other": "Depuis {{count}} minutes",
+        "lastNMonths_many": "Depuis {{count}} mois",
+        "lastNMonths_one": "Depuis {{count}} mois",
+        "lastNMonths_other": "Depuis {{count}} mois",
+        "lastNYears_many": "Depuis {{count}} ans",
+        "lastNYears_one": "Depuis {{count}} an",
+        "lastNYears_other": "Depuis {{count}} ans",
+        "nextNDays_many": "D’ici {{count}} jours",
+        "nextNDays_one": "D’ici {{count}} jour",
+        "nextNDays_other": "D’ici {{count}} jours",
+        "nextNHours_many": "D’ici {{count}} heures",
+        "nextNHours_one": "D’ici {{count}} heure",
+        "nextNHours_other": "D’ici {{count}} heures",
+        "nextNMinutes_many": "D’ici {{count}} minutes",
+        "nextNMinutes_one": "D’ici {{count}} minute",
+        "nextNMinutes_other": "D’ici {{count}} minutes",
+        "nextNMonths_many": "D’ici {{count}} mois",
+        "nextNMonths_one": "D’ici {{count}} mois",
+        "nextNMonths_other": "D’ici {{count}} mois",
+        "nextNYears_many": "D’ici {{count}} ans",
+        "nextNYears_one": "D’ici {{count}} an",
+        "nextNYears_other": "D’ici {{count}} ans"
+      }
+    },
+    "field": {
+      "fieldColor": {
+        "accessibleGroup": "Accessible",
+        "experimentalGroup": "Expérimental",
+        "otherGroup": "Autres"
+      }
+    },
+    "valueFormats": {
+      "categories": {
+        "acceleration": {
+          "formats": {
+            "name-feet-sec": "Pieds/s²",
+            "name-g-unit": "Unité G",
+            "name-meters-sec": "Mètres/s²"
+          },
+          "name": "Accélération"
+        },
+        "angle": {
+          "formats": {
+            "name-arc-minutes": "Minutes d’arc",
+            "name-arc-seconds": "Secondes d’arc",
+            "name-degrees": "Degrés (°)",
+            "name-gradian": "Grade",
+            "name-radians": "Radians"
+          },
+          "name": "Angle"
+        },
+        "area": {
+          "formats": {
+            "name-acres": "Acres (ac)",
+            "name-hectares": "Hectares (ha)",
+            "name-square-feet": "Pieds carrés (pi²)",
+            "name-square-meters": "Mètres carrés (m²)",
+            "name-square-miles": "Miles carrés (mi²)"
+          },
+          "name": "Surface"
+        },
+        "boolean": {
+          "formats": {
+            "name-on-off": "Activé/désactivé",
+            "name-true-false": "Vrai/faux",
+            "name-yes-no": "Oui/non"
+          },
+          "name": "Booléen"
+        },
+        "computation": {
+          "formats": {
+            "name-eflops": "EFLOP/s",
+            "name-flops": "FLOP/s",
+            "name-gflops": "GFLOP/s",
+            "name-mflops": "MFLOP/s",
+            "name-pflops": "PFLOP/s",
+            "name-tflops": "TFLOP/s",
+            "name-yflops": "YFLOP/s",
+            "name-zflops": "ZFLOP/s"
+          },
+          "name": "Calcul"
+        },
+        "concentration": {
+          "formats": {
+            "name-g-m3": "gramme par mètre cube (g/m³)",
+            "name-g-nm3": "gramme par mètre cube normal (g/Nm³)",
+            "name-mg-dl": "milligrammes par décilitre (mg/dL)",
+            "name-mg-m3": "milligramme par mètre cube (mg/m³)",
+            "name-mg-nm3": "milligramme par mètre cube normal (mg/Nm³)",
+            "name-mmol-l": "millimoles par litre (mmol/L)",
+            "name-ng-m3": "nanogramme par mètre cube (ng/m³)",
+            "name-ng-nm3": "nanogramme par mètre cube normal (ng/Nm³)",
+            "name-ppb": "parties par milliard (ppb)",
+            "name-ppm": "parties par million (ppm)",
+            "name-ug-m3": "microgramme par mètre cube (μg/m³)",
+            "name-ug-nm3": "microgramme par mètre cube normal (μg/Nm³)"
+          },
+          "name": "Concentration"
+        },
+        "currency": {
+          "formats": {
+            "name-bgn": "Lev bulgare (BGN)",
+            "name-brl": "Réal (R$)",
+            "name-btc": "Bitcoin (฿)",
+            "name-chf": "Franc suisse (CHF)",
+            "name-czk": "Couronne tchèque (CZK)",
+            "name-dkk": "Couronne danoise (kr)",
+            "name-eur": "Euro (€)",
+            "name-gbp": "Livres sterling (£)",
+            "name-idr": "Roupie indonésienne (Rp)",
+            "name-ils": "Nouveau shekel israélien (₪)",
+            "name-inr": "Roupie indienne (₹)",
+            "name-isk": "Couronne islandaise (kr)",
+            "name-jpy": "Yen (¥)",
+            "name-krw": "Won sud-coréen (₩)",
+            "name-mbtc": "MilliBitcoin (m฿)",
+            "name-myr": "Ringgit malaisien (RM)",
+            "name-nok": "Couronne norvégienne (kr)",
+            "name-php": "Peso philippin (PHP)",
+            "name-pln": "Złoty polonais (PLN)",
+            "name-pyg": "Guaraní (₲)",
+            "name-rub": "Rouble (₽)",
+            "name-sek": "Couronne suédoise (kr)",
+            "name-try": "Livre turque (₺)",
+            "name-uah": "Hryvnia (₴)",
+            "name-ubtc": "MicroBitcoin (μ฿)",
+            "name-usd": "Dollar ($)",
+            "name-uyu": "Peso uruguayen (UYU)",
+            "name-vnd": "Dong vietnamien (VND)",
+            "name-xpf": "Franc CFP (XPF)",
+            "name-zar": "Rand sud-africain (R)"
+          },
+          "name": "Devise"
+        },
+        "data": {
+          "formats": {
+            "name-bits-iec": "bits (IEC)",
+            "name-bits-si": "bits (SI)",
+            "name-bytes-iec": "octets (IEC)",
+            "name-bytes-si": "octets (SI)",
+            "name-gibibytes": "gibioctets",
+            "name-gigabytes": "gigaoctets",
+            "name-kibibytes": "kibioctets",
+            "name-kilobytes": "kilooctets",
+            "name-mebibytes": "mébioctets",
+            "name-megabytes": "mégaoctets",
+            "name-pebibytes": "pébioctets",
+            "name-petabytes": "pétaoctets",
+            "name-tebibytes": "tébioctets",
+            "name-terabytes": "téraoctets"
+          },
+          "name": "Données"
+        },
+        "data-rate": {
+          "formats": {
+            "name-bits-sec-iec": "bits/s (IEC)",
+            "name-bits-sec-si": "bits/s (SI)",
+            "name-bytes-sec-iec": "octets/s (IEC)",
+            "name-bytes-sec-si": "octets/s (SI)",
+            "name-gibibits-sec": "gibibits/s",
+            "name-gibibytes-sec": "gibioctets/s",
+            "name-gigabits-sec": "gigabits/s",
+            "name-gigabytes-sec": "gigaoctets/s",
+            "name-kibibits-sec": "kibibits/s",
+            "name-kibibytes-sec": "kibioctets/s",
+            "name-kilobits-sec": "kilobits/s",
+            "name-kilobytes-sec": "kilooctets/s",
+            "name-mebibits-sec": "mébibits/s",
+            "name-mebibytes-sec": "mébioctets/s",
+            "name-megabits-sec": "mégabits/s",
+            "name-megabytes-sec": "mégaoctets/s",
+            "name-packets-sec": "paquets/s",
+            "name-pebibits-sec": "pébibits/s",
+            "name-pebibytes-sec": "pébioctets/s",
+            "name-petabits-sec": "pétabits/s",
+            "name-petabytes-sec": "pétaoctets/s",
+            "name-tebibits-sec": "tébibits/s",
+            "name-tebibytes-sec": "tébioctets/s",
+            "name-terabits-sec": "térabits/s",
+            "name-terabytes-sec": "téraoctets/s"
+          },
+          "name": "Débit de données"
+        },
+        "date-time": {
+          "formats": {
+            "name-datetime-default": "Date/heure par défaut",
+            "name-datetime-iso": "Date/heure ISO",
+            "name-datetime-iso-no-date": "Date/heure ISO (pas de date si aujourd’hui)",
+            "name-datetime-local": "Date/heure locale",
+            "name-datetime-local-no-date": "Date/heure locale (pas de date si aujourd’hui)",
+            "name-datetime-us": "Date/heure US",
+            "name-datetime-us-no-date": "Date/heure US (pas de date si aujourd’hui)",
+            "name-from-now": "Depuis maintenant"
+          },
+          "name": "Date et heure"
+        },
+        "energy": {
+          "formats": {
+            "name-ampere": "Ampère (A)",
+            "name-ampere-hour": "Ampère-heure (Ah)",
+            "name-decibel-milliwatt": "Décibel-milliwatt (dBm)",
+            "name-electron-volt": "Électron-volt (eV)",
+            "name-farad": "Farad (F)",
+            "name-femtofarad": "Femtofarad (fF)",
+            "name-gigawatt": "Gigawatt (GW)",
+            "name-henry": "Henry (H)",
+            "name-joule": "Joule (J)",
+            "name-kiloampere": "Kiloampère (kA)",
+            "name-kiloampere-hour": "Kiloampère-heure (kAh)",
+            "name-kiloohm": "Kiloohm (kΩ)",
+            "name-kilovolt": "Kilovolt (kV)",
+            "name-kilovolt-ampere": "Kilovolt-ampère (kVA)",
+            "name-kilovolt-ampere-reactive": "Kilovolt-ampère réactif (kVAr)",
+            "name-kilowatt": "Kilowatt (kW)",
+            "name-kilowatt-hour": "Kilowatt-heure (kWh)",
+            "name-kilowatt-min": "Kilowatt-minute (kWm)",
+            "name-lumens": "Lumens (Lm)",
+            "name-megaohm": "Mégaohm (MΩ)",
+            "name-megawatt": "Mégawatt (MW)",
+            "name-megawatt-hour": "Mégawattheure (MWh)",
+            "name-microfarad": "Microfarad (µF)",
+            "name-microhenry": "Microhenry (µH)",
+            "name-milliampere": "Milliampère (mA)",
+            "name-milliampere-hour": "Milliampère-heure (mAh)",
+            "name-millihenry": "Millihenry (mH)",
+            "name-milliohm": "Milliohm (mΩ)",
+            "name-millivolt": "Millivolt (mV)",
+            "name-milliwatt": "Milliwatt (mW)",
+            "name-nanofarad": "Nanofarad (nF)",
+            "name-ohm": "Ohm (Ω)",
+            "name-picofarad": "Picofarad (pF)",
+            "name-volt": "Volt (V)",
+            "name-volt-ampere": "Volt-ampère (VA)",
+            "name-volt-ampere-reactive": "Volt-ampère réactif (VAr)",
+            "name-watt": "Watt (W)",
+            "name-watt-hour": "Wattheure (Wh)",
+            "name-watt-hour-per-kg": "Wattheure par kilogramme (Wh/kg)",
+            "name-watt-square-meter": "Watt par mètre carré (W/m²)"
+          },
+          "name": "Énergie"
+        },
+        "flow": {
+          "formats": {
+            "name-cubic-feet-min": "Pieds cubes/min (cfm)",
+            "name-cubic-feet-sec": "Pieds cubes/s (cfs)",
+            "name-cubic-meters-sec": "Mètres cubes/s (cms)",
+            "name-gallons-min": "Gallons/min (gpm)",
+            "name-litre-hour": "Litres/heure",
+            "name-litre-min": "Litres/min (L/min)",
+            "name-lux": "Lux (lx)",
+            "name-millilitre-min": "millilitres/min (mL/min)"
+          },
+          "name": "Débit"
+        },
+        "force": {
+          "formats": {
+            "name-kilonewton-meters": "Kilonewton-mètres (kNm)",
+            "name-kilonewtons": "Kilonewtons (kN)",
+            "name-newton-meters": "Newton-mètre (Nm)",
+            "name-newtons": "Newton (N)"
+          },
+          "name": "Force"
+        },
+        "hash-rate": {
+          "formats": {
+            "name-exahashes-sec": "exahashes/s",
+            "name-gigahashes-sec": "gigahashes/s",
+            "name-hashes-sec": "hashes/s",
+            "name-kilohashes-sec": "kilohashes/s",
+            "name-megahashes-sec": "megahashes/s",
+            "name-petahashes-sec": "petahashes/s",
+            "name-terahashes-sec": "terahashes/s"
+          },
+          "name": "Taux de hachage"
+        },
+        "length": {
+          "formats": {
+            "name-centimeter": "centimètre (cm)",
+            "name-feet": "pieds (pi)",
+            "name-inch": "pouces (po)",
+            "name-kilometer": "kilomètre (km)",
+            "name-meter": "mètre (m)",
+            "name-mile": "mile (mi)",
+            "name-millimeter": "millimètre (mm)"
+          },
+          "name": "Longueur"
+        },
+        "mass": {
+          "formats": {
+            "name-gram": "gramme (g)",
+            "name-kilogram": "kilogramme (kg)",
+            "name-metric-ton": "tonne métrique (t)",
+            "name-milligram": "milligramme (mg)",
+            "name-pound": "livre (lb)"
+          },
+          "name": "Masse"
+        },
+        "misc": {
+          "formats": {
+            "name-candala": "Candela (cd)",
+            "name-decibel": "Décibel",
+            "name-hexadecimal": "Hexadécimal",
+            "name-hexadecimal-0x": "Hexadécimal (0x)",
+            "name-humidity": "Humidité (%H)",
+            "name-locale": "Format local",
+            "name-number": "Nombre",
+            "name-ordinal": "Ordinal (1er, 2e, 3e)",
+            "name-percent-1": "Pourcentage (0,0-1,0)",
+            "name-percent-100": "Pourcentage (0-100)",
+            "name-pixels": "Pixels",
+            "name-scientific": "Notation scientifique",
+            "name-short": "abrégé",
+            "name-si-short": "abrégé SI",
+            "name-string": "Chaîne de caractères"
+          },
+          "name": "Divers"
+        },
+        "pressure": {
+          "formats": {
+            "name-bars": "Bars",
+            "name-hectopascals": "Hectopascals",
+            "name-inches-mercury": "Pouces de mercure",
+            "name-kilobars": "Kilobars",
+            "name-kilopascals": "Kilopascals",
+            "name-millibars": "Millibars",
+            "name-pascals": "Pascals",
+            "name-psi": "PSI"
+          },
+          "name": "Pression"
+        },
+        "radiation": {
+          "formats": {
+            "name-becquerel": "Becquerel (Bq)",
+            "name-curie": "curie (Ci)",
+            "name-exposure": "Exposition (C/kg)",
+            "name-gray": "Gray (Gy)",
+            "name-microsievert": "microsievert (µSv)",
+            "name-microsievert-hour": "microsievert/heure (µSv/h)",
+            "name-millisievert": "millisievert (mSv)",
+            "name-millisievert-hour": "millisievert/heure (mSv/h)",
+            "name-rad": "rad",
+            "name-rem": "rem",
+            "name-roentgen": "roentgen (R)",
+            "name-sievert": "Sievert (Sv)",
+            "name-sievert-hour": "Sievert/heure (Sv/h)"
+          },
+          "name": "Radiation"
+        },
+        "rotational-speed": {
+          "formats": {
+            "name-degrees-sec": "Degrés par seconde (°/s)",
+            "name-gigahertz": "Gigahertz (GHz)",
+            "name-hertz": "Hertz (Hz)",
+            "name-kilohertz": "Kilohertz (kHz)",
+            "name-megahertz": "Mégahertz (MHz)",
+            "name-radians-sec": "Radians par seconde (rad/s)",
+            "name-rpm": "Tours par minute (tr/min)"
+          },
+          "name": "Vitesse de rotation"
+        },
+        "temperature": {
+          "formats": {
+            "name-celsius": "Celsius (°C)",
+            "name-fahrenheit": "Fahrenheit (°F)",
+            "name-kelvin": "Kelvin (K)"
+          },
+          "name": "Température"
+        },
+        "throughput": {
+          "formats": {
+            "name-counts-min": "comptes/minute (cpm)",
+            "name-counts-sec": "comptes/seconde (cps)",
+            "name-events-min": "événements/minute (epm)",
+            "name-events-sec": "événements/seconde (eps)",
+            "name-io-ops-sec": "opérations E/S par seconde (iops)",
+            "name-messages-min": "messages/minute (mpm)",
+            "name-messages-sec": "messages/seconde (mps)",
+            "name-ops-min": "opérations/minute (opm)",
+            "name-ops-sec": "opérations/seconde (ops)",
+            "name-reads-min": "lectures/minute (rpm)",
+            "name-reads-sec": "lectures/seconde (rps)",
+            "name-records-min": "enregistrements/minute (rpm)",
+            "name-records-sec": "enregistrements/seconde (rps)",
+            "name-requests-min": "requêtes/minute (rpm)",
+            "name-requests-sec": "requêtes/seconde (rps)",
+            "name-rows-min": "lignes/minute (rpm)",
+            "name-rows-sec": "lignes/seconde (rps)",
+            "name-writes-min": "écritures/minute (wpm)",
+            "name-writes-sec": "écritures/seconde (wps)"
+          },
+          "name": "Débit"
+        },
+        "time": {
+          "formats": {
+            "name-clock-ms": "horloge (ms)",
+            "name-clock-s": "horloge (s)",
+            "name-days": "jours (j)",
+            "name-duration-dhms": "durée (j hh:mm:ss)",
+            "name-duration-hms": "durée (hh:mm:ss)",
+            "name-duration-ms": "durée (ms)",
+            "name-duration-s": "durée (s)",
+            "name-hertz": "Hertz (1/s)",
+            "name-hours": "heures (h)",
+            "name-microseconds": "microsecondes (µs)",
+            "name-milliseconds": "millisecondes (ms)",
+            "name-minutes": "minutes (m)",
+            "name-nanoseconds": "nanosecondes (ns)",
+            "name-seconds": "secondes (s)",
+            "name-timeticks": "Tics d’horloge (s/100)"
+          },
+          "name": "Temps"
+        },
+        "velocity": {
+          "formats": {
+            "name-kilometers-hour": "kilomètres/heure (km/h)",
+            "name-knot": "nœuds (kn)",
+            "name-meters-second": "mètres/seconde (m/s)",
+            "name-miles-hour": "miles/heure (mph)"
+          },
+          "name": "Vitesse"
+        },
+        "volume": {
+          "formats": {
+            "name-cubic-decimeter": "décimètre cube",
+            "name-cubic-meter": "mètre cube",
+            "name-gallons": "gallons",
+            "name-litre": "litre (L)",
+            "name-millilitre": "millilitre (mL)",
+            "name-normal-cubic-meter": "Mètre cube normal"
+          },
+          "name": "Volume"
+        }
+      },
+      "ordinal-suffix_ordinal_one": "",
+      "ordinal-suffix_ordinal_other": ""
+    }
+  },
+  "grafana-scenes": {
+    "components": {
+      "adhoc-filter-pill": {
+        "all-values": "Tout",
+        "edit-filter-with-key": "Modifier le filtre ayant pour clé {{keyLabel}}",
+        "managed-filter": "Filtre géré {{origin}}",
+        "non-applicable": "Filtre non applicable",
+        "remove-filter-with-key": "Supprimer le filtre ayant pour clé {{keyLabel}}"
+      },
+      "adhoc-filters-combobox": {
+        "all-values": "Tout",
+        "remove-filter-value": "Supprimer la valeur du filtre – {{itemLabel}}",
+        "use-custom-value": "Utiliser une valeur personnalisée : {{itemLabel}}"
+      },
+      "base-pill": {
+        "remove": "Supprimer {{label}}"
+      },
+      "drilldown-recommendations": {
+        "recent": "Récent",
+        "recent-empty": "Aucune valeur récente",
+        "recommended": "Recommandé",
+        "recommended-empty": "Aucune valeur recommandée",
+        "tooltip": "Afficher les recommandations"
+      },
+      "group-by-pill": {
+        "applied-by-default": "Appliqué par défaut dans ce tableau de bord. En cas de modification, s’applique aussi aux autres tableaux de bord.",
+        "group-by-key": "Regrouper par {{keyLabel}}",
+        "remove-group-by-key": "Supprimer le regroupement par {{keyLabel}}"
+      },
+      "layout": {
+        "grid": {
+          "scene-grid-layout": {
+            "move-panel": "Déplacer le panneau",
+            "resize-panel": "Redimensionner le panneau"
+          }
+        }
+      },
+      "scene-grid-row": {
+        "collapse-row": "Réduire la ligne avec le titre {{title}}",
+        "expand-row": "Développer la ligne avec le titre {{title}}"
+      },
+      "time-picker": {
+        "move-backward-tooltip": "Reculer de {{moveBackwardDuration}}",
+        "move-forward-tooltip": "Avancer de {{moveForwardDuration}}"
+      },
+      "viz-panel": {
+        "title": {
+          "title": "Titre"
+        }
+      },
+      "viz-panel-renderer": {
+        "loading-plugin-panel": "Chargement du panneau du plugin…",
+        "outdated-plugin-error": "Une erreur inattendue est survenue. La mise à niveau du plugin « {{pluginName}} » vers sa version la plus récente peut résoudre le problème.",
+        "panel-plugin-has-no-panel-component": "Le plugin de panneau ne contient aucun composant de panneau"
+      },
+      "viz-panel-series-limit": {
+        "content-rendering-series-single-panel-impact-performance": "Le rendu d’un trop grand nombre de séries dans un seul panneau peut nuire aux performances et rendre les données plus difficiles à lire.",
+        "warning-message": "Affichage limité à {{seriesLimit}} séries"
+      }
+    },
+    "utils": {
+      "controls-label": {
+        "tooltip-remove": "Supprimer"
+      },
+      "loading-indicator": {
+        "content-cancel-query": "Annuler la requête"
+      }
+    },
+    "variables": {
+      "ad-hoc-combobox": {
+        "aria-label-edit-filter-operator": "Modifier l’opérateur du filtre"
+      },
+      "ad-hoc-filter-builder": {
+        "aria-label-add-filter": "Ajouter un filtre",
+        "title-add-filter": "Ajouter un filtre"
+      },
+      "ad-hoc-filter-renderer": {
+        "aria-label-remove-filter": "Supprimer le filtre",
+        "key-select": {
+          "placeholder-select-label": "Sélectionner une étiquette"
+        },
+        "label-select-label": "Sélectionner une étiquette",
+        "title-remove-filter": "Supprimer le filtre",
+        "value-select": {
+          "placeholder-select-value": "Sélectionner une valeur"
+        }
+      },
+      "adhoc-filters-combobox-renderer": {
+        "clear-all": "Tout effacer",
+        "collapse": "Réduire",
+        "collapse-filters": "Réduire les filtres",
+        "expand-filters": "Développer les filtres",
+        "group-by-label": "Regrouper par :",
+        "restore-default-group-by": "Restaurer le groupage défini par ce tableau de bord.",
+        "show-more-filters_many": "Afficher {{count}} filtres supplémentaires",
+        "show-more-filters_one": "Afficher {{count}} filtres supplémentaires",
+        "show-more-filters_other": "Afficher {{count}} filtres supplémentaires",
+        "show-more-group-by_many": "Afficher {{count}} clés de regroupement supplémentaires",
+        "show-more-group-by_one": "Afficher {{count}} clés de regroupement supplémentaires",
+        "show-more-group-by_other": "Afficher {{count}} clés de regroupement supplémentaires"
+      },
+      "default-group-by-custom-indicator-container": {
+        "aria-label-clear": "effacer",
+        "tooltip": "Appliqué par défaut dans ce tableau de bord. En cas de modification, s’applique aussi aux autres tableaux de bord.",
+        "tooltip-restore-groupby-set-by-this-dashboard": "Restaurer le groupage défini par ce tableau de bord."
+      },
+      "expression-hint-placeholder": {
+        "press-enter-to-apply": "Appuyez sur Entrée pour appliquer"
+      },
+      "format-registry": {
+        "formats": {
+          "description": {
+            "commaseparated-values": "Valeurs séparées par des virgules",
+            "double-quoted-values": "Valeurs entre guillemets doubles",
+            "format-date-in-different-ways": "Formater la date de différentes façons",
+            "format-multivalued-variables-using-syntax-example": "Formater les variables à valeurs multiples avec la syntaxe glob : exemple {value1,value2}",
+            "html-escaping-of-values": "Échappement HTML des valeurs",
+            "join-values-with-a-comma": "Séparer les valeurs par une virgule",
+            "json-stringify-value": "Valeur au format JSON (stringify)",
+            "keep-value-as-is": "Conserver la valeur telle quelle",
+            "multiple-values-are-formatted-like-variablevalue": "Plusieurs valeurs sont formatées ainsi : variable=valeur",
+            "single-quoted-values": "Valeurs entre guillemets simples",
+            "useful-escaping-values-taking-syntax-characters": "Utile pour l’échappement des valeurs dans les URL en tenant compte des caractères de syntaxe URI",
+            "useful-for-url-escaping-values": "Utile pour l’échappement des valeurs dans les URL",
+            "values-are-separated-by-character": "Les valeurs sont séparées par le caractère « | »"
+          }
+        }
+      },
+      "group-by-variable-renderer": {
+        "aria-label-group-by-selector": "Sélecteur de regroupement",
+        "placeholder-group-by-label": "Regrouper par étiquette"
+      },
+      "interval-variable": {
+        "placeholder-select-value": "Sélectionner une valeur"
+      },
+      "loading-options-placeholder": {
+        "loading-options": "Chargement des options..."
+      },
+      "multi-value-apply-button": {
+        "apply": "Appliquer"
+      },
+      "no-options-placeholder": {
+        "no-options-found": "Aucune option trouvée"
+      },
+      "options-error-placeholder": {
+        "error-occurred-fetching-labels-click-retry": "Une erreur est survenue lors de la récupération des étiquettes. Cliquez pour réessayer"
+      },
+      "variable-value-select": {
+        "all-label": "Tout",
+        "placeholder-select-value": "Sélectionner une valeur"
+      }
+    }
+  },
+  "grafana-ui": {
+    "alert": {
+      "close-button": "Fermer l'alerte"
+    },
+    "axis-builder": {
+      "linear-threshold": {
+        "label": "Seuil linéaire",
+        "warning": {
+          "nan": "Le seuil linéaire doit être un nombre",
+          "zero": "Le seuil linéaire ne peut pas être égal à zéro"
+        }
+      },
+      "log-base": "Base du journal"
+    },
+    "builder": {
+      "axis": {
+        "category-axis": "Axe",
+        "color-label": "Couleur",
+        "color-options": {
+          "label-series": "Séries",
+          "label-text": "Texte"
+        },
+        "grid-line-options": {
+          "label-auto": "Auto",
+          "label-off": "Désactivé",
+          "label-on": "Activé"
+        },
+        "name-centered-zero": "Zéro centré",
+        "name-grid-lines": "Afficher les lignes de la grille",
+        "name-label": "Étiquette",
+        "name-placement": "Placement",
+        "name-scale": "Échelle",
+        "name-show-border": "Afficher la bordure",
+        "name-soft-max": "Maximum souple",
+        "name-soft-min": "Minimum souple",
+        "name-width": "Largeur",
+        "placeholder-label": "Texte facultatif",
+        "placeholder-soft-max": "Voir : Options standard > Max.",
+        "placeholder-soft-min": "Voir : Options standard > Min.",
+        "placeholder-width": "Auto",
+        "scale-distribution-editor": {
+          "distribution-options": {
+            "label-linear": "Linéaire",
+            "label-log": "Logarithmique",
+            "label-symlog": "Symlog"
+          }
+        }
+      },
+      "legend": {
+        "category": "Légende",
+        "description-limit": "Limite le nombre d’éléments affichés par défaut",
+        "description-values": "Sélectionner les valeurs ou les calculs à afficher dans la légende",
+        "mode-options": {
+          "label-list": "Liste",
+          "label-table": "Tableau"
+        },
+        "name-limit": "Limiter",
+        "name-mode": "Mode",
+        "name-overflow": "Débordement",
+        "name-placement": "Placement",
+        "name-values": "Valeurs",
+        "name-visibility": "Visibilité",
+        "name-width": "Largeur",
+        "overflow-options": {
+          "label-ellipsis": "Points de suspension",
+          "label-wrap": "Retour à la ligne"
+        },
+        "placeholder-width": "Auto, px ou % (par ex. 220 ou 35 %)",
+        "placement-options": {
+          "label-bottom": "Bas",
+          "label-right": "Aligné à droite"
+        }
+      },
+      "stacking": {
+        "name-stack-series": "Stack de séries"
+      },
+      "text": {
+        "category-text-size": "Taille du texte",
+        "name-percent-change": "Variation en pourcentage",
+        "name-title": "Titre",
+        "name-value": "Valeur",
+        "placeholder-percent-change": "Auto",
+        "placeholder-title": "Auto",
+        "placeholder-value": "Auto"
+      },
+      "tooltip": {
+        "category": "Infobulle",
+        "description-hover-proximity": "Distance maximale du curseur par rapport à un point pour afficher l’infobulle (en pixels)",
+        "modeOptions": {
+          "label-all": "Toutes",
+          "label-hidden": "Masquée",
+          "label-single": "Unique"
+        },
+        "name-hide-zeros": "Masquer les zéros",
+        "name-hover-proximity": "Proximité de survol",
+        "name-max-height": "Hauteur maximale",
+        "name-max-width": "Largeur maximale",
+        "name-tooltip-mode": "Mode d’affichage de l’infobulle",
+        "name-values-sort-order": "Ordre de tri des valeurs",
+        "sortOptions": {
+          "label-ascending": "Croissant",
+          "label-descending": "Décroissant",
+          "label-none": "Aucun"
+        }
+      }
+    },
+    "cascader": {
+      "clear-button": "Effacer la sélection"
+    },
+    "color-picker": {
+      "input-label": "Valeur RVBA"
+    },
+    "color-picker-popover": {
+      "palette-tab": "Couleurs",
+      "spectrum-tab": "Personnalisé"
+    },
+    "color-swatch": {
+      "aria-label-default": "Choisir une couleur",
+      "aria-label-selected-color": "Couleur {{colorLabel}}"
+    },
+    "components": {
+      "sparkline": {
+        "warning": {
+          "too-few-values": "La sparkline nécessite au moins deux valeurs pour être affichée."
+        }
+      }
+    },
+    "date-time-pickers": {
+      "month-options": {
+        "label-april": "Avril",
+        "label-august": "Août",
+        "label-december": "Décembre",
+        "label-february": "Février",
+        "label-january": "Janvier",
+        "label-july": "Juillet",
+        "label-june": "Juin",
+        "label-march": "Mars",
+        "label-may": "Mai",
+        "label-november": "Novembre",
+        "label-october": "Octobre",
+        "label-september": "Septembre"
+      },
+      "quick-options": {
+        "day-before-yesterday": "Avant-hier",
+        "last-1-hour": "Dernière heure",
+        "last-1-year": "Dernière année",
+        "last-12-hours": "12 dernières heures",
+        "last-15-mins": "15 dernières minutes",
+        "last-2-days": "2 derniers jours",
+        "last-2-years": "2 dernières années",
+        "last-24-hours": "24 dernières heures",
+        "last-3-hours": "3 dernières heures",
+        "last-30-days": "30 derniers jours",
+        "last-30-mins": "30 dernières minutes",
+        "last-5-mins": "5 dernières minutes",
+        "last-5-years": "5 dernières années",
+        "last-6-hours": "6 dernières heures",
+        "last-6-months": "6 derniers mois",
+        "last-7-days": "7 derniers jours",
+        "last-90-days": "90 derniers jours",
+        "previous-fiscal-quarter": "Trimestre fiscal précédent",
+        "previous-fiscal-year": "Exercice fiscal précédent",
+        "previous-month": "Mois précédent",
+        "previous-week": "Semaine précédente",
+        "previous-year": "Année précédente",
+        "this-day-last-week": "Ce jour-là, la semaine dernière",
+        "this-fiscal-quarter": "Trimestre fiscal en cours",
+        "this-fiscal-quarter-so-far": "Trimestre fiscal en cours (jusqu’à présent)",
+        "this-fiscal-year": "Exercice fiscal en cours",
+        "this-fiscal-year-so-far": "Exercice fiscal en cours (jusqu’à présent)",
+        "this-month": "Mois en cours",
+        "this-month-so-far": "Mois en cours (jusqu’à présent)",
+        "this-week": "Semaine en cours",
+        "this-week-so-far": "Semaine en cours (jusqu’à présent)",
+        "this-year": "Année en cours",
+        "this-year-so-far": "Année en cours (jusqu’à présent)",
+        "today": "Aujourd’hui",
+        "today-so-far": "Aujourd’hui (jusqu’à présent)",
+        "yesterday": "Hier"
+      }
+    },
+    "drawer": {
+      "close": "Fermer"
+    },
+    "error-boundary": {
+      "title": "Une erreur inattendue s’est produite"
+    },
+    "field-name-by-regex-matcher": {
+      "input-placeholder": "Saisir une expression régulière",
+      "scope": "Champs cibles"
+    },
+    "field-value-matcher": {
+      "operator-label": "Opérateur de comparaison",
+      "reducer-value-label": "Valeur du réducteur",
+      "select-field-placeholder": "Sélectionner le réducteur de champ"
+    },
+    "filter-input": {
+      "clear": "Effacer"
+    },
+    "matchers": {
+      "groups": {
+        "annotation": "Annotations",
+        "annotation-description": "Séries d’annotations pour ce panneau.",
+        "exemplar": "Exemples",
+        "exemplar-description": "Exemplars de trace pour ce panneau.",
+        "nested": "Imbriqué",
+        "nested-description": "Champs issus de dataframes imbriqués.",
+        "series": "Trame de données",
+        "series-description": "Champs issus des dataframes de ce panneau."
+      },
+      "labels": {
+        "base-field-name": "{{name}} (nom du champ de base)",
+        "not-found": "{{name}} (introuvable)"
+      }
+    },
+    "matchers-ui": {
+      "description-field-name-by-regex-matcher": "Définir les propriétés pour les champs dont le nom correspond à une expression régulière",
+      "description-fields-by-query": "Définir les propriétés pour les champs d’une requête spécifique",
+      "description-fields-with-name": "Définir les propriétés pour un champ spécifique",
+      "description-fields-with-type": "Définir les propriétés pour les champs d’un type spécifique (nombre, chaîne de caractères, booléen)",
+      "description-fields-with-value": "Définir les propriétés pour les champs selon une condition de réduction",
+      "field-name-picker": {
+        "placeholder": "Sélectionner un champ"
+      },
+      "get-all-field-type-icon-options": {
+        "label-boolean": "Booléen",
+        "label-enum": "Énumération",
+        "label-number": "Nombre",
+        "label-other": "Autre",
+        "label-string": "Chaîne de caractères",
+        "label-time": "Temps",
+        "label-traces": "Traces"
+      },
+      "get-list-of-query-ref-ids": {
+        "description": "Images ({{framesCount}}) : {{framesNames}}",
+        "label": "Requête : {{refId}}",
+        "label-missing-ref-id": "Requête : (refId manquant)"
+      },
+      "name-field-name-by-regex-matcher": "Champs dont le nom correspond à une expression régulière",
+      "name-fields-by-query": "Champs retournés par la requête",
+      "name-fields-with-name": "Champs avec ce nom",
+      "name-fields-with-type": "Champs de ce type",
+      "name-fields-with-value": "Champs avec ces valeurs"
+    },
+    "menu-item": {
+      "keyboard-shortcut-label": "Raccourci clavier"
+    },
+    "modal": {
+      "close-tooltip": "Fermer"
+    },
+    "monaco": {
+      "error-label": "Échec du chargement de l'éditeur React Monaco",
+      "loading-placeholder": "Chargement de l'éditeur"
+    },
+    "named-colors-palette": {
+      "text-color-swatch": "Couleur du texte",
+      "transparent-swatch": "Transparent"
+    },
+    "pagination": {
+      "next-page": "page suivante",
+      "previous-page": "page précédente"
+    },
+    "panel-chrome": {
+      "aria-label-toggle-collapse": "basculer pour réduire le panneau",
+      "ariaLabel-panel-loading": "Barre de chargement du panneau",
+      "ariaLabel-panel-status": "État du panneau",
+      "explain-with-assistant": "Expliquer avec l’assistant",
+      "fix-with-assistant": "Corriger avec l’assistant",
+      "inspect": "Inspecter",
+      "tooltip-cancel": "Annuler une requête",
+      "tooltip-cancel-loading": "Annuler une requête",
+      "tooltip-stop-streaming": "Arrêter la diffusion",
+      "tooltip-streaming": "Diffusion"
+    },
+    "panel-menu": {
+      "label": "Menu pour le panneau {{ title }}",
+      "title": "Menu"
+    },
+    "row-expander": {
+      "aria-label-expand": "Développer la ligne"
+    },
+    "row-expander-ng": {
+      "aria-label-collapse": "Réduire la ligne"
+    },
+    "select": {
+      "clear-value": "Effacer la valeur",
+      "default-create-label": "Appuyer sur entrée pour ajouter",
+      "empty-options": "Aucune option fournie",
+      "menu-label": "Sélectionner le menu des options",
+      "multi-value-remove": "Supprimer",
+      "no-options-label": "Aucune option trouvée",
+      "placeholder": "Choisir"
+    },
+    "series-color-picker-popover": {
+      "y-axis-usage": "Utiliser l'axe y droit"
+    },
+    "slider": {
+      "drag-handle-aria-label": "Utilisez les touches fléchées pour modifier la valeur"
+    },
+    "spinner": {
+      "aria-label": "Chargement en cours"
+    },
+    "stacking-builder": {
+      "group": "Groupe",
+      "group-tooltip": "Nom du groupe de regroupement"
+    },
+    "stats-picker": {
+      "placeholder": "Choisir"
+    },
+    "table": {
+      "add-to-assistant": "Ajouter à l’assistant",
+      "cell-actions": "Actions sur les cellules",
+      "cell-filter-on": "Filtrer par valeur",
+      "cell-filter-out": "Filtrer la valeur",
+      "cell-inspect-tooltip": "Inspecter la valeur",
+      "cell-preview": "Aperçu de cellule",
+      "cell-warnings": "Avertissements de cellule",
+      "close-column-visibility": "Fermer la visibilité des colonnes",
+      "column-menu-filter": "Filtrer les valeurs",
+      "column-menu-hide": "Masquer la colonne",
+      "column-menu-label": "Options de colonne pour {{name}}",
+      "column-menu-manage-columns": "Gérer les colonnes",
+      "column-menu-update-filter": "Mettre à jour le filtre",
+      "column-visibility": "Visibilité des colonnes",
+      "columns": "Colonnes",
+      "copy": "Copier dans le presse-papier",
+      "edit-column-filter": "Modifier le filtre sur {{name}}",
+      "field-warnings": "Avertissements de champ",
+      "filter": {
+        "add-all": "Ajouter toutes les valeurs affichées au filtre",
+        "blanks": "(Vides)",
+        "button": "Filtrer {{name}}",
+        "operator": {
+          "contains": "Contient",
+          "equals": "Égal à",
+          "expression": "Expression",
+          "expression-description": "Expression booléenne (le caractère $ représente la valeur de la colonne dans l’expression, par exemple « $ ≥ 10 && $ ≤ 12 »)",
+          "greater": "Supérieur",
+          "greater-or-equal": "Supérieur ou égal",
+          "less": "Inférieur",
+          "less-or-equal": "Inférieur ou égal",
+          "not-equals": "Inégaux"
+        },
+        "remove-all": "Supprimer toutes les valeurs affichées du filtre",
+        "select-all": "Tout sélectionner",
+        "selected": "{{ numSelected }} sélectionnés",
+        "selected-some-hidden": "{{ numSelected }} sélectionnés ({{ numHidden }} masqués)"
+      },
+      "filter-popup-apply": "Ok",
+      "filter-popup-aria-label-match-case": "Respecter la casse",
+      "filter-popup-cancel": "Annuler",
+      "filter-popup-clear": "Effacer le filtre",
+      "filter-popup-input-placeholder": "Filtrer les valeurs",
+      "footer": {
+        "reducer": {
+          "count": "Nombre"
+        }
+      },
+      "hide-column-label": "Masquer {{columnName}}",
+      "hover-expansion-disabled-warning": "Le contenu est trop long pour être développé au survol. Utilisez « Inspecter la valeur » pour le voir en entier.",
+      "inspect-drawer-title": "Inspecter la valeur",
+      "nested-table": {
+        "expander-column-name": "Développer les lignes imbriquées",
+        "no-data": "Aucune donnée disponible"
+      },
+      "no-rows": "Aucune ligne",
+      "no-values-label": "Aucune valeur",
+      "pagination-summary": "{{itemsRangeStart}} – {{displayedEnd}} sur {{numRows}} lignes",
+      "reorder-column-label": "Déplacer {{columnName}}",
+      "show-column-label": "Afficher {{columnName}}",
+      "sparkline": {
+        "no-data": "aucune donnée"
+      },
+      "tooltip": {
+        "trigger": "Activer/désactiver l’infobulle"
+      },
+      "wrapping-disabled-warning": "Le retour à la ligne est désactivé dans cette colonne car une valeur est trop longue. Utilisez « Inspecter la valeur » pour voir tout le contenu."
+    },
+    "time-sync-button": {
+      "aria-label-sync": "Synchroniser les horaires",
+      "aria-label-unsync": "Désynchroniser les horaires"
+    },
+    "toggletip": {
+      "close": "Fermer"
+    },
+    "u-plot": {
+      "config": {
+        "get-graph-field-options": {
+          "axis-placement": {
+            "description-auto": "Premier champ à gauche, tous les autres à droite",
+            "label-auto": "Auto",
+            "label-hidden": "Masqué",
+            "label-left": "Gauche",
+            "label-right": "Aligné à droite"
+          },
+          "bar-alignment": {
+            "description-after": "Après",
+            "description-before": "Avant",
+            "description-center": "Centré"
+          },
+          "draw-style": {
+            "label-bars": "Barres",
+            "label-lines": "Lignes",
+            "label-points": "Points"
+          },
+          "fill-gradient": {
+            "description-hue": "Dégradé léger de teinte",
+            "description-opacity": "Activer le dégradé d’opacité de remplissage",
+            "description-scheme": "Utiliser une palette de couleurs pour définir le dégradé",
+            "label-hue": "Teinte",
+            "label-none": "Aucun",
+            "label-opacity": "Opacité",
+            "label-scheme": "Palette"
+          },
+          "line-interpolation": {
+            "description-linear": "Linéaire",
+            "description-smooth": "Lissé",
+            "description-step-after": "À la suite",
+            "description-step-before": "Avant la transition"
+          },
+          "show-points": {
+            "description-auto": "Afficher les points lorsque la densité est faible",
+            "label-always": "Toujours",
+            "label-auto": "Auto",
+            "label-never": "Jamais"
+          },
+          "stacking": {
+            "label-100": "100 %",
+            "label-normal": "Normal",
+            "label-off": "Désactivé"
+          },
+          "thresholds-display-mode": {
+            "label-dashed-lines": "En lignes (pointillées)",
+            "label-filled-regions": "En zones remplies",
+            "label-filled-regions-and-dashed-lines": "En zones remplies et lignes (pointillées)",
+            "label-filled-regions-and-lines": "En zones remplies et lignes",
+            "label-lines": "En lignes",
+            "label-off": "Désactivé"
+          }
+        }
+      }
+    },
+    "unit-picker": {
+      "placeholder": "Choisir"
+    },
+    "value-pill": {
+      "remove-button": "Supprimer {{children}}"
+    },
+    "viz-legend": {
+      "all-series-selected": "Toutes les séries sélectionnées",
+      "clear-filters": "Tout effacer",
+      "color-picker": "Modifier la couleur pour {{seriesName}}",
+      "faceted-by-labels": "Par étiquettes",
+      "faceted-by-name": "Par nom",
+      "faceted-deselect-all": "Tout désélectionner",
+      "faceted-select-all": "Tout sélectionner",
+      "only-this-series-selected": "Seulement {{label}} sélectionné",
+      "pin-filter": "Épingler dans la barre latérale",
+      "right-axis-indicator": "(axe y droit)",
+      "series-visibility": "Visibilité des séries",
+      "unpin-sidebar": "Désépingler"
+    },
+    "viz-tooltip": {
+      "footer-add-annotation": "Ajouter une annotation",
+      "footer-apply-series-as-filter": "Filtrer sur cette valeur",
+      "footer-apply-series-as-inverse-filter": "Exclure cette valeur",
+      "footer-filter-for-value": "Filtrer par « {{value}} »",
+      "timestamp": "Horodatage"
+    },
+    "week-start-picker": {
+      "weekStarts-label-default": "Par défaut",
+      "weekStarts-label-monday": "Lundi",
+      "weekStarts-label-saturday": "Samedi",
+      "weekStarts-label-sunday": "Dimanche"
+    }
+  },
+  "legend": {
+    "container": {
+      "series-color-and-icon": "Couleur de la série",
+      "show-all-series": "…afficher les {{total}} éléments"
+    }
+  },
+  "multicombobox": {
+    "all": {
+      "title-deselect": "Tout désélectionner",
+      "title-deselect-filtered": "Tout désélectionner (éléments filtrés)",
+      "title-select": "Tout sélectionner",
+      "title-select-filtered": "Tout sélectionner (éléments filtrés)"
+    },
+    "clear": {
+      "title": "Tout effacer"
+    }
+  },
+  "options-ui": {
+    "color": {
+      "clear-tooltip": "Effacer les paramètres",
+      "swatch-aria-label": "Choisir une couleur, sélection actuelle {{color}}",
+      "swatch-placeholder-aria-label": "Choisir une couleur, {{placeholder}}"
+    },
+    "field-color": {
+      "color-by-label": "Série de couleurs par"
+    },
+    "number-input": {
+      "error-out-of-range": "Hors de la plage. {{range}}",
+      "error-out-of-range-generic": "Hors plage",
+      "range-max": "Maximum : {{max}}",
+      "range-min": "Minimum : {{min}}",
+      "range-min-max": "Plage : {{min}} à {{max}}"
+    },
+    "registry": {
+      "get-all-option-editors": {
+        "description-time-zone": "Sélection du fuseau horaire",
+        "name-time-zone": "Fuseau horaire"
+      },
+      "standard-field-configs": {
+        "category": "Options standard",
+        "category-thresholds": "Seuils",
+        "category-value-mappings": "Correspondances de valeurs",
+        "description-ad-hoc": "Autoriser les lecteurs à modifier les filtres du tableau de bord depuis ce panneau.",
+        "description-display-name": "Modifier le nom du champ ou de la série",
+        "description-field-min-max": "Calculer les minimums et maximums par champ",
+        "description-max": "Laisser vide pour effectuer le calcul sur l’ensemble des valeurs",
+        "description-min": "Laisser vide pour effectuer le calcul sur l’ensemble des valeurs",
+        "description-no-value": "Que faire lorsqu’aucune valeur n’est disponible ?",
+        "description-value-mappings": "Adapter le texte affiché en fonction de la valeur d’entrée",
+        "name-ad-hoc": "Filtrer depuis les valeurs",
+        "name-color-scheme": "Palette de couleurs",
+        "name-decimals": "Décimales",
+        "name-display-name": "Nom affiché",
+        "name-field-min-max": "Min./max. du champ",
+        "name-max": "Max.",
+        "name-min": "Min.",
+        "name-no-value": "Aucune valeur",
+        "name-thresholds": "Seuils",
+        "name-unit": "Unité",
+        "name-value-mappings": "Correspondances de valeurs",
+        "placeholder-decimals": "auto",
+        "placeholder-display-name": "aucune",
+        "placeholder-max": "auto",
+        "placeholder-min": "auto",
+        "placeholder-unit": "aucune"
+      }
+    },
+    "units": {
+      "clear-tooltip": "Effacer la sélection de l’unité"
+    }
+  },
+  "panel": {
+    "get-data-links-variable-suggestions": {
+      "value-time-var": {
+        "label": {
+          "time": "Heure"
+        }
+      }
+    },
+    "get-field-vars": {
+      "label": {
+        "display-name": "Nom affiché",
+        "name": "Nom"
+      }
+    },
+    "get-panel-links-variable-suggestions": {
+      "label": {
+        "all-variables": "Tous les variables"
+      }
+    },
+    "panel-plugin-error": {
+      "text-load-error": "Consultez les journaux de démarrage du serveur pour plus d’informations. <br/>Si ce plugin a été chargé depuis Git, assurez-vous qu’il a été compilé.",
+      "title-load-error": "Erreur lors du chargement : {{panelId}}",
+      "title-not-found": "Plugin de panneau introuvable : {{id}}"
+    },
+    "panel-renderer": {
+      "failed-to-load-plugin": "Échec du chargement du plugin : {{error}}",
+      "loading-plugin-panel": "Chargement du panneau du plugin…",
+      "no-panel-component": "Il semble que le plugin que vous essayez de charger n’ait pas de composant de panneau.",
+      "no-panel-data": "Aucune donnée de panneau"
+    },
+    "panel-type-card": {
+      "aria-label-delete-button-on-panel-type-card": "Supprimer le bouton sur la carte de type de panneau",
+      "title-click-to-close": "Cliquez à nouveau pour fermer cette section",
+      "tooltip-delete": "Supprimer"
+    },
+    "visualization-suggestions": {
+      "unknown-viz-type": "Type de visualisation inconnu"
+    },
+    "viz-type-picker": {
+      "could-anything-matching-query": "Impossible de trouver quoi que ce soit correspondant à votre requête"
+    }
+  },
+  "plugins": {
+    "get-feature-state-info": {
+      "text": {
+        "alpha": "Alpha",
+        "beta": "Bêta",
+        "deprecated": "Obsolète"
+      }
+    }
+  },
+  "select": {
+    "select-menu": {
+      "selected-count": "Sélectionné"
+    }
+  },
+  "stat": {
+    "add-orientation-option": {
+      "description-orientation": "Orientation de la mise en page",
+      "name-orientation": "Orientation",
+      "orientation-options": {
+        "label-auto": "Auto",
+        "label-horizontal": "Horizontale",
+        "label-vertical": "Verticale"
+      }
+    },
+    "add-standard-data-reduce-options": {
+      "category-value-options": "Options de valeur",
+      "description-calculation": "Choisissez une fonction de réduction ou de calcul",
+      "description-fields": "Sélectionnez les champs à inclure dans le panneau",
+      "description-limit": "Nombre maximal de lignes à afficher",
+      "description-show": "Calculer une seule valeur par colonne ou par série, ou afficher chaque ligne",
+      "fields-options": {
+        "label-all-fields": "Tous les champs",
+        "label-numeric-fields": "Champs numériques"
+      },
+      "name-calculation": "Calcul",
+      "name-fields": "Champs",
+      "name-limit": "Limite",
+      "name-show": "Afficher",
+      "show-options": {
+        "label-all-values": "Toutes les valeurs",
+        "label-calculate": "Calculer"
+      }
+    },
+    "category-stat-styles": "Styles de statistiques",
+    "color-mode-options": {
+      "label-background-gradient": "Dégradé en arrière-plan",
+      "label-background-solid": "Arrière-plan uni",
+      "label-none": "Aucun",
+      "label-value": "Valeur"
+    },
+    "description-graph-mode": "Mode graphique/sparkline du panneau de statistiques",
+    "description-text-mode": "Définir si le nom et la valeur doivent être affichés ou uniquement le nom",
+    "graph-mode": {
+      "options": {
+        "label-area": "Zone",
+        "label-none": "Aucun"
+      }
+    },
+    "name-color-modcolor-mode-options": {
+      "label": "Mode couleur"
+    },
+    "name-graph-mode": "Mode graphique",
+    "name-show-percent-change": "Afficher la variation en pourcentage",
+    "name-text-alignment": "Alignement du texte",
+    "name-text-mode": "Mode texte",
+    "name-wide-layout": "Disposition large",
+    "percent-change-color-mode": "Mode de couleur pour la variation en pourcentage",
+    "percent-change-color-mode-options": {
+      "label-inverted": "Inversé",
+      "label-same-as-value": "Identique à la valeur",
+      "label-standard": "Standard"
+    },
+    "presets": {
+      "horizontal-threshold-value": "Valeur du seuil horizontal",
+      "horizontal-threshold-value-desc": "Horizontal, couleur de la valeur à partir des seuils, sans graphique sparkline",
+      "horizontal-threshold-value-sparkline": "Valeur du seuil horizontal avec graphique sparkline",
+      "horizontal-threshold-value-sparkline-desc": "Horizontal, couleur de la valeur à partir des seuils, graphique sparkline en aires",
+      "list": "Liste",
+      "list_desc": "Liste horizontale compacte, centrée, nom et valeur, graphique sparkline",
+      "threshold-background": "Arrière-plan du seuil",
+      "threshold-background-desc": "Couleur d’arrière-plan à partir des seuils, sans graphique sparkline",
+      "threshold-background-sparkline": "Arrière-plan du seuil avec graphique sparkline",
+      "threshold-background-sparkline-desc": "Couleur d’arrière-plan à partir des seuils, graphique sparkline en aires",
+      "threshold-value": "Valeur du seuil",
+      "threshold-value-desc": "Couleur de la valeur à partir des seuils, sans graphique sparkline",
+      "threshold-value-sparkline": "Valeur du seuil avec graphique sparkline",
+      "threshold-value-sparkline-desc": "Couleur de la valeur à partir des seuils, graphique sparkline en aires",
+      "wide-list": "Liste large",
+      "wide-list-desc": "Horizontal, nom et valeur, graphique sparkline en aires, couleur unique"
+    },
+    "suggestions": {
+      "stat": "Stat",
+      "stat-color-background": "Stat – arrière-plan coloré",
+      "stat-discrete-values": "Stat – valeurs discrètes",
+      "stat-discrete-values-color-background": "Stat – valeurs discrètes – arrière-plan coloré",
+      "stat-single-string": "Stat – chaîne de caractères unique"
+    },
+    "text-alignment-options": {
+      "label-auto": "Auto",
+      "label-center": "Centré"
+    },
+    "text-mode-options": {
+      "label-auto": "Auto",
+      "label-name": "Nom",
+      "label-none": "Aucun",
+      "label-value": "Valeur",
+      "label-value-and-name": "Valeur et nom"
+    },
+    "wide-layout-options": {
+      "label-off": "Désactivé",
+      "label-on": "Activé"
+    }
+  },
+  "table": {
+    "bar-gauge-cell-options-editor": {
+      "label-gauge-display-mode": "Mode d’affichage de la jauge",
+      "label-value-display": "Affichage de la valeur"
+    },
+    "category-cell-options": "Options de cellule",
+    "category-table": "Tableau",
+    "category-table-footer": "Pied de tableau",
+    "cell-height-options": {
+      "label-large": "Grand",
+      "label-medium": "Moyen",
+      "label-small": "Petit"
+    },
+    "cell-types": {
+      "auto": "Auto",
+      "color-background": "Arrière-plan coloré",
+      "color-text": "Texte coloré",
+      "gauge": "Jauge",
+      "json": "Vue JSON",
+      "pill": "Étiquette",
+      "sparkline": "Graphique sparkline"
+    },
+    "color-background-cell-options-editor": {
+      "description-apply-to-entire-row": "Si cette option est sélectionnée, toute la ligne sera colorée comme cette cellule.",
+      "label-apply-to-entire-row": "Appliquer à toute la ligne",
+      "label-background-display-mode": "Mode d’affichage de l’arrière-plan"
+    },
+    "column-alignment-options": {
+      "label-auto": "Auto",
+      "label-center": "Centré",
+      "label-left": "Aligné à gauche",
+      "label-right": "Aligné à droite"
+    },
+    "description-calculation": "Choisissez une fonction de réduction ou de calcul",
+    "description-cell-value-inspect": "Activer l’inspection de la valeur de cellule dans une fenêtre modale",
+    "description-column-filter": "Active ou désactive les filtres de champ dans le tableau",
+    "description-frozen-columns": "Les colonnes sont figées à partir de la gauche du tableau",
+    "description-min-column-width": "La largeur minimale pour le redimensionnement automatique des colonnes",
+    "description-page-size": "Nombre de lignes par page. Lorsque ce champ est vide, la taille de la page est basée sur la hauteur du panneau.",
+    "description-show-columns-sidebar": "Ouvrir la gestion des colonnes avec le panneau, sans passer par le menu d’une colonne",
+    "description-styling-from-field": "Un champ contenant des objets JSON avec des propriétés CSS",
+    "description-tooltip-from-field": "Afficher dans l’infobulle une cellule d’un champ, masqué ou visible",
+    "description-zebra-striping": "Alterner la couleur d’arrière-plan d’une ligne sur deux",
+    "frame-picker": {
+      "label": "Requête"
+    },
+    "json-cell-options": {
+      "syntax-highlighting": "Coloration syntaxique"
+    },
+    "link-wrapper": {
+      "menu": "afficher les liens et les actions de données"
+    },
+    "name-calculation": "Calcul",
+    "name-cell-height": "Hauteur de cellule",
+    "name-cell-type": "Type de cellule",
+    "name-cell-value-inspect": "Inspection de la valeur de cellule",
+    "name-column-alignment": "Alignement de la colonne",
+    "name-column-filter": "Filtre de colonne",
+    "name-column-width": "Largeur de colonne",
+    "name-enable-pagination": "Activer la pagination",
+    "name-frozen-columns": "Colonnes figées",
+    "name-hide-in-table": "Masquer dans le tableau",
+    "name-max-height": "Hauteur maximale des lignes",
+    "name-min-column-width": "Largeur minimale de colonne",
+    "name-page-size": "Taille de la page",
+    "name-show-columns-sidebar": "Afficher la gestion des colonnes",
+    "name-show-table-header": "Afficher l’en-tête du tableau",
+    "name-sparkline-show-tooltip": "Afficher l’infobulle au survol",
+    "name-styling-from-field": "Style basé sur le champ",
+    "name-tooltip-from-field": "Champ de l’infobulle",
+    "name-tooltip-placement": "Position de l’infobulle",
+    "name-wrap-header-text": "Retour à la ligne dans l’en-tête",
+    "name-wrap-text": "Renvoyer le texte à la ligne",
+    "name-zebra-striping": "Zebra striping",
+    "no-value-placeholder": "Aucune ligne",
+    "placeholder-column-width": "auto",
+    "placeholder-frozen-columns": "aucun",
+    "placeholder-max-height": "aucun",
+    "placeholder-page-size": "auto",
+    "tooltip-placement-options": {
+      "label-auto": "Automatique",
+      "label-bottom": "En bas",
+      "label-left": "À gauche",
+      "label-right": "À droite",
+      "label-top": "En haut"
+    }
+  },
+  "time-picker": {
+    "absolute": {
+      "recent-title": "Périodes absolues récemment utilisées",
+      "title": "Période temporelle absolue"
+    },
+    "calendar": {
+      "apply-button": "Appliquer la plage temporelle",
+      "cancel-button": "Annuler",
+      "close": "Fermer le calendrier",
+      "next-month": "Mois suivant",
+      "previous-month": "Mois précédent",
+      "select-time": "Sélectionner une plage de temps"
+    },
+    "content": {
+      "empty-recent-list-docs": "<0><0>Lisez la documentation</0><1> pour savoir comment entrer des plages de temps personnalisées.</1></0>",
+      "empty-recent-list-info": "Il semble que vous n'avez jamais utilisé ce sélecteur de temps dans le passé. Lorsque vous commencerez à utiliser des plages de temps, celles récemment utilisées apparaîtront ici.",
+      "filter-placeholder": "Rechercher dans les plages rapides"
+    },
+    "copy-paste": {
+      "tooltip-copy": "Copier l'intervalle de temps dans le presse-papiers",
+      "tooltip-paste": "Coller l'intervalle de temps"
+    },
+    "footer": {
+      "change-settings-button": "Modifier les paramètres de l'heure",
+      "fiscal-year-option": "Exercice fiscal",
+      "fiscal-year-start": "Mois de début de l'exercice fiscal",
+      "time-zone-option": "Fuseau horaire",
+      "time-zone-selection": "Sélection du fuseau horaire"
+    },
+    "range-content": {
+      "apply-button": "Appliquer la plage temporelle",
+      "default-error": "Saisissez une date ({{dateExample}}) ou une heure relative ({{relativeTimeExample1}}, {{relativeTimeExample2}})",
+      "fiscal-year": "Exercice fiscal : {{from}} - {{to}}",
+      "from-input": "De",
+      "open-input-calendar": "Ouvrir le calendrier",
+      "range-error": "La date « De » doit être antérieure à la date « À »",
+      "to-input": "À"
+    },
+    "range-picker": {
+      "backwards-time-aria-label": "Reculer la plage de temps",
+      "current-time-selected": "Plage de temps sélectionnée : {{currentTimeRange}}",
+      "dialog-label": "Sélecteur de période",
+      "forwards-time-aria-label": "Avancer la plage de temps",
+      "to": "à",
+      "zoom-out-button": "Dézoomer la plage de temps",
+      "zoom-out-tooltip-new": "Zoom arrière sur la plage de temps <br/> t -"
+    },
+    "time-range": {
+      "aria-role": "Sélection de la plage de temps",
+      "default-title": "Plages de temps"
+    },
+    "zone": {
+      "select-aria-label": "Outil de sélection du fuseau horaire",
+      "select-search-input": "Saisissez votre recherche (ville, abréviation)"
+    }
+  },
+  "timeseries": {
+    "category-axis": "Axe",
+    "config": {
+      "get-graph-field-config": {
+        "aria-label-bar-width-factor": "Facteur de largeur de barre",
+        "aria-label-fill-opacity": "Opacité de remplissage",
+        "aria-label-line-width": "Épaisseur de ligne",
+        "aria-label-point-size": "Taille des points",
+        "category-graph-styles": "Styles du graphique",
+        "category-thresholds": "Seuils",
+        "name-bar-alignment": "Alignement des barres",
+        "name-bar-width-factor": "Facteur de largeur de barre",
+        "name-connect-nulls": "Connecter les valeurs nulles",
+        "name-disconnect-values": "Déconnecter les valeurs",
+        "name-fill-below-to": "Remplissage vers le bas jusqu’à",
+        "name-fill-opacity": "Opacité de remplissage",
+        "name-gradient-mode": "Mode dégradé",
+        "name-line-interpolation": "Interpolation de ligne",
+        "name-line-style": "Style de ligne",
+        "name-line-width": "Épaisseur de ligne",
+        "name-point-size": "Taille des points",
+        "name-show-points": "Afficher les points",
+        "name-show-thresholds": "Afficher les seuils",
+        "name-show-values": "Afficher les valeurs",
+        "name-style": "Style",
+        "name-transform": "Transformer",
+        "transform-options": {
+          "description-constant": "La première valeur sera affichée comme une ligne constante",
+          "description-style": "Inverser les résultats en valeurs négatives sur l’axe Y",
+          "label-constant": "Ligne constante",
+          "label-style": "Axe Y négatif"
+        }
+      }
+    },
+    "insert-nulls-editor": {
+      "disconnect-options": {
+        "label-never": "Jamais",
+        "label-threshold": "Seuil"
+      }
+    },
+    "legend": {
+      "category": "Légende",
+      "description-faceted-filter": "Activez le filtre pour afficher les séries en fonction des étiquettes ou des noms",
+      "name-faceted-filter": "Visibilité des séries"
+    },
+    "line-style-editor": {
+      "description-dash-pattern": "Longueurs séparées par des virgules ou des espaces. Exemple : 10, 20",
+      "label-dash-pattern": "Motif de pointillés",
+      "line-fill-options": {
+        "label-accessible": "Accessible",
+        "label-dash": "Tirets",
+        "label-dots": "Points",
+        "label-solid": "Continu"
+      },
+      "title-the-input-expects-a-segment-list": "L’entrée requiert une liste de segments",
+      "tooltip-help": "Aide"
+    },
+    "name-time-zone": "Fuseau horaire",
+    "nulls-threshold-input": {
+      "placeholder-never": "Jamais"
+    },
+    "outside-range-plugin": {
+      "data-outside-time-range": "Données en dehors de la plage de temps",
+      "zoom-to-data": "Zoom sur les données"
+    },
+    "presets": {
+      "multi-many-points": "Lignes avec points",
+      "multi-many-points-stacked": "Lignes empilées",
+      "multi-many-points-stacked-pct": "Empilées 100 %",
+      "multi-points": "Lignes avec points",
+      "multi-stacked-bars": "Barres empilées",
+      "multi-stacked-points": "Lignes empilées",
+      "single-bars": "Barres",
+      "single-bars-scheme": "Schéma à barres",
+      "single-dashed-threshold": "Seuil en pointillés",
+      "single-few-points": "Remplissage unique",
+      "single-many-points-fill": "Remplissage de ligne",
+      "single-many-points-hue": "Teinte de ligne",
+      "single-many-points-scheme": "Schéma de ligne",
+      "single-many-points-threshold-scheme": "Schéma de seuil",
+      "single-smooth-scheme": "Schéma lissé",
+      "single-step-fill": "Remplissage d’étape"
+    },
+    "span-nulls-editor": {
+      "gaps-options": {
+        "label-always": "Toujours",
+        "label-never": "Jamais",
+        "label-threshold": "Seuil"
+      }
+    },
+    "suggestions": {
+      "area": "Graphique en aires",
+      "area-stacked": "Graphique en aires – empilé",
+      "area-stacked-percentage": "Graphique en aires – empilé en pourcentage",
+      "bar": "Graphique en barres",
+      "bar-stacked": "Graphique en barres – empilé",
+      "bar-stacked-percent": "Graphique en barres – empilé en pourcentage",
+      "line": "Graphique en lignes"
+    },
+    "time-series-panel": {
+      "null-time-value": "Une requête a renvoyé un champ temporel contenant des valeurs nulles ; filtrez les lignes dont les horodatages sont vides",
+      "null-time-value-query": "La requête {{refId}} a renvoyé un champ temporel contenant des valeurs nulles ; filtrez les lignes dont les horodatages sont vides"
+    },
+    "timezones-editor": {
+      "tooltip-add-timezone": "Ajouter le fuseau horaire",
+      "tooltip-remove-timezone": "Supprimer le fuseau horaire"
+    }
+  }
+}

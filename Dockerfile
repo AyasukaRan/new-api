@@ -6,9 +6,15 @@ FROM oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb472
 # bundle here, so changing it requires rebuilding the image.
 ARG VITE_BASE_PATH=""
 
+WORKDIR /build/experiments/grafana-dashboard
+COPY experiments/grafana-dashboard/package.json experiments/grafana-dashboard/bun.lock ./
+RUN --mount=type=cache,target=/root/.bun/install/cache bun install --frozen-lockfile
+COPY experiments/grafana-dashboard ./
+RUN bun scripts/sync-upstream.mjs verify
+
 WORKDIR /build/web
 COPY web/package.json web/bun.lock ./
-RUN bun install --frozen-lockfile
+RUN --mount=type=cache,target=/root/.bun/install/cache bun install --frozen-lockfile
 COPY ./web ./
 COPY ./VERSION /build/VERSION
 ARG WEB_BUILD_VERSION
