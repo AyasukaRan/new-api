@@ -22,6 +22,8 @@ import {
 } from "app/features/dashboard-scene/panel-edit/PanelDataPane/types";
 import {
   isChannelKeyMetric,
+  isMonitoringMetric,
+  isNodeWideMetric,
   metricLabels,
   metricNames,
   type MetricName,
@@ -99,6 +101,9 @@ function QueryTabRenderer(props: SceneComponentProps<PanelDataQueriesTab>) {
                       if (item.refId !== query.refId) return item;
                       const next = { ...item, metric: event.target.value as MetricName };
                       if (isChannelKeyMetric(next.metric)) next.groupBy = undefined;
+                      if (isNodeWideMetric(next.metric) && next.groupBy !== "node")
+                        next.groupBy = undefined;
+                      if (!isMonitoringMetric(next.metric)) next.instant = undefined;
                       return next;
                     }),
                   )
@@ -142,17 +147,57 @@ function QueryTabRenderer(props: SceneComponentProps<PanelDataQueriesTab>) {
                 <NativeSelectOption value="">{groupLabel}</NativeSelectOption>
                 {Object.entries(groupLabels)
                   .filter(([value]) => value !== "node" || canReadNodes || query.groupBy === "node")
+                  .filter(
+                    ([value]) =>
+                      !isNodeWideMetric(query.metric) ||
+                      value === "node" ||
+                      query.groupBy === value,
+                  )
+                  .filter(
+                    ([value]) =>
+                      !isMonitoringMetric(query.metric) ||
+                      value === "model" ||
+                      value === "channel" ||
+                      value === "node" ||
+                      query.groupBy === value,
+                  )
                   .map(([value, label]) => (
                     <NativeSelectOption
                       key={value}
                       value={value}
-                      disabled={value === "node" && !canReadNodes}
+                      disabled={
+                        (value === "node" && !canReadNodes) ||
+                        (isNodeWideMetric(query.metric) && value !== "node") ||
+                        (isMonitoringMetric(query.metric) &&
+                          (value === "user" || value === "group"))
+                      }
                     >
                       {t(label)}
                     </NativeSelectOption>
                   ))}
               </NativeSelect>
             </label>
+            {isMonitoringMetric(query.metric) && (
+              <label>
+                <span>{t("Query mode")}</span>
+                <NativeSelect
+                  value={query.instant ? "instant" : "range"}
+                  aria-label={`${query.refId} ${t("Query mode")}`}
+                  onChange={(event) =>
+                    update(
+                      targets.map((item) =>
+                        item.refId === query.refId
+                          ? { ...item, instant: event.target.value === "instant" }
+                          : item,
+                      ),
+                    )
+                  }
+                >
+                  <NativeSelectOption value="range">{t("Time series")}</NativeSelectOption>
+                  <NativeSelectOption value="instant">{t("Summary")}</NativeSelectOption>
+                </NativeSelect>
+              </label>
+            )}
             <Button
               variant="ghost"
               aria-label={`${t("Delete")} ${query.refId}`}

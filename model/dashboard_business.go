@@ -2,12 +2,91 @@ package model
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"gorm.io/gorm"
 )
+
+var ErrDashboardBusinessIndexPreparing = errors.New("dashboard business index is not ready")
+
+func DashboardBusinessIndexReady(ctx context.Context) (bool, error) {
+	db := LOG_DB.WithContext(ctx)
+	table := db.NamingStrategy.TableName("satellite_log_receipts")
+	index := db.NamingStrategy.IndexName(table, "kind_target_node")
+	if common.UsingLogDatabase(common.DatabaseTypePostgreSQL) {
+		var valid bool
+		err := db.Raw("SELECT COALESCE((SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass(?)), false)", index).Scan(&valid).Error
+		return valid, err
+	}
+	return db.Migrator().HasIndex(table, index), nil
+}
+
+// PrepareDashboardBusinessIndex runs outside startup migrations and the relay
+// path. PostgreSQL's concurrent build allows the serving instance to keep writing.
+func PrepareDashboardBusinessIndex(ctx context.Context) error {
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		return ErrDashboardBusinessIndexPreparing
+	}
+	db := LOG_DB.WithContext(ctx)
+	ready, err := DashboardBusinessIndexReady(ctx)
+	if err != nil || ready {
+		return err
+	}
+	table := db.NamingStrategy.TableName("satellite_log_receipts")
+	index := db.NamingStrategy.IndexName(table, "kind_target_node")
+	var quotedTable, quotedIndex strings.Builder
+	db.Dialector.QuoteTo(&quotedTable, table)
+	db.Dialector.QuoteTo(&quotedIndex, index)
+	columns := " (kind, target_id, source_node)"
+	if common.UsingLogDatabase(common.DatabaseTypePostgreSQL) {
+		return db.Connection(func(conn *gorm.DB) error {
+			var locked bool
+			if err := conn.Raw("SELECT pg_try_advisory_lock(hashtext(?))", index).Scan(&locked).Error; err != nil {
+				return err
+			}
+			if !locked {
+				return ErrDashboardBusinessIndexPreparing
+			}
+			defer conn.WithContext(context.Background()).Exec("SELECT pg_advisory_unlock(hashtext(?))", index)
+			var valid sql.NullBool
+			if err := conn.Raw("SELECT (SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass(?))", index).Row().Scan(&valid); err != nil {
+				return err
+			}
+			if valid.Bool {
+				return nil
+			}
+			if valid.Valid {
+				if err := conn.Exec("DROP INDEX CONCURRENTLY " + quotedIndex.String()).Error; err != nil {
+					return err
+				}
+			}
+			// Only model-log receipts participate. Trace/chunk receipts dominate
+			// this table and must not consume an index entry for dashboard queries.
+			return conn.Exec("CREATE INDEX CONCURRENTLY IF NOT EXISTS " + quotedIndex.String() + " ON " + quotedTable.String() + columns + " WHERE kind = 'log' AND target_id > 0").Error
+		})
+	}
+	if common.UsingLogDatabase(common.DatabaseTypeMySQL) {
+		// Refuse an unsupported online build instead of falling back to a table lock.
+		return db.Connection(func(conn *gorm.DB) error {
+			var lockWait int
+			if err := conn.Raw("SELECT @@session.lock_wait_timeout").Scan(&lockWait).Error; err != nil {
+				return err
+			}
+			if err := conn.Exec("SET SESSION lock_wait_timeout = 1").Error; err != nil {
+				return err
+			}
+			defer conn.WithContext(context.Background()).Exec("SET SESSION lock_wait_timeout = ?", lockWait)
+			return conn.Exec("ALTER TABLE " + quotedTable.String() + " ADD INDEX " + quotedIndex.String() + columns + ", ALGORITHM=INPLACE, LOCK=NONE").Error
+		})
+	}
+	return db.Exec("CREATE INDEX IF NOT EXISTS " + quotedIndex.String() + " ON " + quotedTable.String() + columns).Error
+}
 
 // A source identifies an authoritative dataset, not a server. Shared stores and
 // already-forwarded logs declare one identity so their rows are counted once.
@@ -46,6 +125,7 @@ type DashboardBusinessPart struct {
 	Source        string                  `json:"source"`
 	IntervalMS    int64                   `json:"interval_ms"`
 	Unpartitioned bool                    `json:"unpartitioned,omitempty"`
+	Unavailable   string                  `json:"unavailable,omitempty"`
 	Rows          []dashboardAggregateRow `json:"rows"`
 }
 
@@ -76,7 +156,21 @@ func QueryDashboardBusiness(ctx context.Context, query DashboardQuery, source Da
 	step := max((query.IntervalMS+999)/1000, (query.To-query.From+1_999_999)/2_000_000)
 	parts := map[string]int{}
 	count := 0
-	for _, original := range query.Queries {
+	// Historical duration distributions may be much larger than ordinary sums;
+	// exhausting their budget must not discard counts that can already be served.
+	targets := slices.Clone(query.Queries)
+	slices.SortStableFunc(targets, func(left, right DashboardTarget) int {
+		leftDuration := left.Metric == "avg_latency_ms" || left.Metric == "p95_latency_ms"
+		rightDuration := right.Metric == "avg_latency_ms" || right.Metric == "p95_latency_ms"
+		if leftDuration == rightDuration {
+			return 0
+		}
+		if leftDuration {
+			return 1
+		}
+		return -1
+	})
+	for _, original := range targets {
 		if original.Hide || !IsDashboardBusinessMetric(original.Metric) {
 			continue
 		}
@@ -124,11 +218,15 @@ func QueryDashboardBusiness(ctx context.Context, query DashboardQuery, source Da
 			return nil, err
 		}
 		key := dataSource + "|" + original.GroupBy + "|" + string(filters)
+		if original.Metric == "avg_latency_ms" || original.Metric == "p95_latency_ms" {
+			key += "|duration"
+		}
 		if i, ok := parts[key]; ok {
 			batch.Parts[i].Refs = append(batch.Parts[i].Refs, original.RefID)
 			continue
 		}
 		part := DashboardBusinessPart{Refs: []string{original.RefID}, Source: dataSource, IntervalMS: effectiveStep * 1000, Unpartitioned: unpartitioned, Rows: []dashboardAggregateRow{}}
+		var queryErr error
 		if !unpartitioned {
 			if dataSource == "logs" && source.LogLocalNode != "" && original.GroupBy == "node" {
 				for _, node := range target.Filters.Nodes {
@@ -136,21 +234,20 @@ func QueryDashboardBusiness(ctx context.Context, query DashboardQuery, source Da
 					nodeTarget.Filters.Nodes = []string{node}
 					rows, err := queryDashboardAggregateRows(ctx, query, nodeTarget, dataSource, effectiveStep, &source)
 					if err != nil {
-						return nil, err
+						queryErr = err
+						break
 					}
 					for i := range rows {
 						rows[i].Dimension = node
 					}
 					part.Rows = append(part.Rows, rows...)
 					if count+len(part.Rows) > 20_000 {
-						return nil, ErrDashboardQueryLimit
+						queryErr = ErrDashboardQueryLimit
+						break
 					}
 				}
 			} else {
-				part.Rows, err = queryDashboardAggregateRows(ctx, query, target, dataSource, effectiveStep, &source)
-				if err != nil {
-					return nil, err
-				}
+				part.Rows, queryErr = queryDashboardAggregateRows(ctx, query, target, dataSource, effectiveStep, &source)
 				if original.GroupBy == "node" && dataSource == "logs" {
 					for i := range part.Rows {
 						part.Rows[i].Dimension = source.Nodes[0]
@@ -158,10 +255,19 @@ func QueryDashboardBusiness(ctx context.Context, query DashboardQuery, source Da
 				}
 			}
 		}
-		count += len(part.Rows)
-		if count > 20_000 {
-			return nil, ErrDashboardQueryLimit
+		if count+len(part.Rows) > 20_000 {
+			queryErr = ErrDashboardQueryLimit
 		}
+		if queryErr != nil {
+			part.Rows = []dashboardAggregateRow{}
+			part.Unavailable = "business_nodes_unavailable"
+			if errors.Is(queryErr, ErrDashboardQueryLimit) {
+				part.Unavailable = "business_query_limit"
+			} else if errors.Is(queryErr, ErrDashboardBusinessIndexPreparing) {
+				part.Unavailable = "business_source_index_preparing"
+			}
+		}
+		count += len(part.Rows)
 		parts[key] = len(batch.Parts)
 		batch.Parts = append(batch.Parts, part)
 	}
@@ -171,7 +277,7 @@ func QueryDashboardBusiness(ctx context.Context, query DashboardQuery, source Da
 // ValidateDashboardBusinessBatch rejects a stale or incompatible response before
 // remote rows enter arithmetic. Quota remains in raw units until final output.
 func ValidateDashboardBusinessBatch(batch *DashboardBusinessBatch, query DashboardQuery, source DashboardBusinessSource) error {
-	if batch == nil || batch.Source.Validate() != nil || source.Validate() != nil || batch.Source.ID != source.ID || !slices.Equal(batch.Source.Nodes, source.Nodes) || batch.Source.LogLocalNode != source.LogLocalNode || batch.From != query.From || batch.To != query.To || batch.IntervalMS != query.IntervalMS || batch.CollectedAt < time.Now().Add(-10*time.Second).UnixMilli() || batch.CollectedAt > time.Now().Add(time.Minute).UnixMilli() || len(batch.Parts) > 64 || math.IsNaN(batch.QuotaPerUnit) || math.IsInf(batch.QuotaPerUnit, 0) || batch.QuotaPerUnit <= 0 {
+	if batch == nil || batch.Source.Validate() != nil || source.Validate() != nil || batch.Source.ID != source.ID || !slices.Equal(batch.Source.Nodes, source.Nodes) || batch.Source.LogLocalNode != source.LogLocalNode || batch.From != query.From || batch.To != query.To || batch.IntervalMS != query.IntervalMS || batch.CollectedAt < time.Now().Add(-10*time.Second).UnixMilli() || batch.CollectedAt > time.Now().Add(time.Minute).UnixMilli() || len(batch.Parts) > 3*DashboardMaxQueryCombinations || math.IsNaN(batch.QuotaPerUnit) || math.IsInf(batch.QuotaPerUnit, 0) || batch.QuotaPerUnit <= 0 {
 		return ErrDashboardInvalid
 	}
 	expected := map[string]DashboardTarget{}
@@ -183,7 +289,7 @@ func ValidateDashboardBusinessBatch(batch *DashboardBusinessBatch, query Dashboa
 	count := 0
 	step := max((query.IntervalMS+999)/1000, (query.To-query.From+1_999_999)/2_000_000)
 	for _, part := range batch.Parts {
-		if (part.Source != "logs" && part.Source != "quota_data") || len(part.Refs) == 0 || len(part.Refs) > 768 || (part.Unpartitioned && len(part.Rows) != 0) {
+		if (part.Source != "logs" && part.Source != "quota_data") || len(part.Refs) == 0 || len(part.Refs) > 768 || (part.Unpartitioned && len(part.Rows) != 0) || (part.Unavailable != "" && (len(part.Rows) != 0 || part.Unpartitioned || !slices.Contains([]string{"business_nodes_unavailable", "business_query_limit", "business_source_index_preparing"}, part.Unavailable))) {
 			return ErrDashboardInvalid
 		}
 		for _, ref := range part.Refs {
@@ -255,6 +361,8 @@ func MergeDashboardBusinessRows(query DashboardQuery, batches []*DashboardBusine
 				item.Rows = append(item.Rows, part.Rows...)
 				if part.Unpartitioned {
 					item.Missing, item.Unavailable, item.Reason = true, true, "business_source_unpartitioned"
+				} else if part.Unavailable != "" {
+					item.Missing, item.Unavailable, item.Reason = true, true, part.Unavailable
 				}
 				rows[ref] = item
 			}

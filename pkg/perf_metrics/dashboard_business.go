@@ -17,6 +17,39 @@ import (
 
 const DashboardBusinessPath = "/internal/dashboard/business"
 
+func startDashboardBusinessIndex(ctx context.Context, workers *sync.WaitGroup) {
+	source, err := DashboardLocalBusinessSource()
+	if err != nil || source == nil || source.LogLocalNode == "" || (!common.IsMasterNode && !common.IsSatellite()) {
+		return
+	}
+	workers.Go(func() {
+		defer func() {
+			if recover() != nil {
+				common.SysError("dashboard business index preparation stopped unexpectedly")
+			}
+		}()
+		for ctx.Err() == nil {
+			work, cancel := context.WithTimeout(ctx, 5*time.Minute)
+			err := model.PrepareDashboardBusinessIndex(work)
+			cancel()
+			if err == nil {
+				return
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			common.SysError("dashboard business index preparation is pending")
+			timer := time.NewTimer(30 * time.Second)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
+	})
+}
+
 type dashboardBusinessOwner struct {
 	source model.DashboardBusinessSource
 	peer   *DashboardObservationPeer

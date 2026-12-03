@@ -94,6 +94,7 @@ type DashboardTarget struct {
 	GroupBy    string               `json:"groupBy,omitempty"`
 	Datasource *DashboardDataSource `json:"datasource,omitempty"`
 	Hide       bool                 `json:"hide,omitempty"`
+	Instant    bool                 `json:"instant,omitempty"`
 }
 
 type DashboardFilters struct {
@@ -140,6 +141,14 @@ var dashboardMetrics = []string{
 	"cache_read_tokens_mean", "cache_read_tokens_p95", "cache_read_tokens_p99",
 	"cache_write_tokens_mean", "cache_write_tokens_p95", "cache_write_tokens_p99",
 	"channel_key_tokens", "channel_key_official_cost", "channel_account_balance_decrease",
+	"monitor_active_requests", "monitor_requests_rate", "monitor_success_rate",
+	"monitor_latency_mean_ms", "monitor_latency_p95_ms", "monitor_ttft_mean_ms", "monitor_ttft_p95_ms",
+	"monitor_output_tps", "monitor_input_tps", "monitor_input_tokens", "monitor_output_tokens",
+	"monitor_billed_cny", "monitor_billing_cny_per_minute", "monitor_upstream_attempts_rate",
+	"monitor_collector_up", "monitor_process_resident_memory_bytes", "monitor_process_heap_bytes", "monitor_process_cpu_cores",
+	"monitor_cache_read_tps", "monitor_cache_write_tps", "monitor_cache_hit_percent", "monitor_tasks_rate",
+	"monitor_network_receive_bytes_per_second", "monitor_network_transmit_bytes_per_second",
+	"monitor_network_receive_bytes", "monitor_network_transmit_bytes",
 }
 
 // Shared layouts with concrete node settings have the same Root boundary as

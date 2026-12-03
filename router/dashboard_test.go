@@ -956,6 +956,60 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 				require.NotNil(t, series.Points[0].Value)
 				assert.InDelta(t, map[string]float64{"requests": 2, "errors": 1, "tokens": 120, "input_tokens": 100, "output_tokens": 20, "quota": 7.3, "qps": 2.0 / 60, "rpm": 2, "tpm": 120, "success_rate": 50, "cache_read_tokens": 64, "cache_creation_tokens": 8, "avg_latency_ms": 3000, "p95_latency_ms": 4000}[series.Metric], *series.Points[0].Value, 0.000001, series.Metric)
 			}
+			// Counts and money transfer one row per bucket, regardless of how many
+			// durations occurred. Latency keeps its distribution in either query order.
+			for _, latencyFirst := range []bool{false, true} {
+				ordered := businessQuery
+				ordered.Queries = []model.DashboardTarget{
+					{RefID: "requests", Metric: "requests", Filters: alice},
+					{RefID: "quota", Metric: "quota", Filters: alice},
+					{RefID: "p95", Metric: "p95_latency_ms", Filters: alice},
+				}
+				if latencyFirst {
+					slices.Reverse(ordered.Queries)
+				}
+				batch, err := model.QueryDashboardBusiness(t.Context(), ordered, businessSource)
+				require.NoError(t, err)
+				require.NoError(t, model.ValidateDashboardBusinessBatch(batch, ordered, businessSource))
+				for _, part := range batch.Parts {
+					if slices.Contains(part.Refs, "requests") {
+						require.Len(t, part.Rows, 1, "Ordinary business buckets must not expand by request duration")
+						assert.Equal(t, int64(2), part.Rows[0].Records)
+					}
+				}
+				for _, federated := range []bool{false, true} {
+					var rows map[string]model.DashboardBusinessRows
+					if federated {
+						rows = model.MergeDashboardBusinessRows(ordered, []*model.DashboardBusinessBatch{batch}, nil)
+					}
+					result, err := model.QueryDashboardDataWithBusiness(t.Context(), ordered, rows)
+					require.NoError(t, err)
+					for _, series := range result.Series {
+						require.Len(t, series.Points, 1)
+						require.NotNil(t, series.Points[0].Value)
+						assert.InDelta(t, map[string]float64{"requests": 2, "quota": 7.3, "p95": 4000}[series.RefID], *series.Points[0].Value, 0.000001)
+					}
+				}
+				partial := *batch
+				partial.Parts = slices.Clone(batch.Parts)
+				for i := range partial.Parts {
+					if slices.Contains(partial.Parts[i].Refs, "p95") {
+						partial.Parts[i].Rows = nil
+						partial.Parts[i].Unavailable = "business_query_limit"
+					}
+				}
+				require.NoError(t, model.ValidateDashboardBusinessBatch(&partial, ordered, businessSource))
+				limited, err := model.QueryDashboardDataWithBusiness(t.Context(), ordered, model.MergeDashboardBusinessRows(ordered, []*model.DashboardBusinessBatch{&partial}, nil))
+				require.NoError(t, err)
+				for _, series := range limited.Series {
+					if series.RefID == "p95" {
+						assert.Nil(t, series.Points[0].Value, "An unavailable latency distribution must not become zero")
+						continue
+					}
+					require.NotNil(t, series.Points[0].Value)
+					assert.InDelta(t, map[string]float64{"requests": 2, "quota": 7.3}[series.RefID], *series.Points[0].Value, 0.000001)
+				}
+			}
 			legacyPerformance := businessQuery
 			legacyPerformance.Queries = []model.DashboardTarget{
 				{RefID: "ttft", Metric: "avg_ttft_ms", Filters: model.DashboardFilters{Models: []string{"m1"}}},
@@ -1133,16 +1187,42 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 			partitionSource := model.DashboardBusinessSource{ID: "partitioned-store", Nodes: []string{"main", "us2"}, LogLocalNode: "main"}
 			partitionQuery := businessQuery
 			partitionQuery.Queries = []model.DashboardTarget{{RefID: "nodes", Metric: "requests", Filters: alice, GroupBy: "node"}}
-			_, err = model.QueryDashboardBusiness(context.Background(), partitionQuery, partitionSource)
-			require.Error(t, err, "Missing receipts must not make every row look local")
+			missingIndex, err := model.QueryDashboardBusiness(context.Background(), partitionQuery, partitionSource)
+			require.NoError(t, err)
+			require.Len(t, missingIndex.Parts, 1)
+			assert.Equal(t, "business_source_index_preparing", missingIndex.Parts[0].Unavailable, "Missing receipts must not make every row look local")
 			require.NoError(t, db.AutoMigrate(&satelliteLogReceipt{}))
 			t.Cleanup(func() { assert.NoError(t, db.Migrator().DropTable(&satelliteLogReceipt{})) })
+			missingIndex, err = model.QueryDashboardBusiness(t.Context(), partitionQuery, partitionSource)
+			require.NoError(t, err)
+			assert.Equal(t, "business_source_index_preparing", missingIndex.Parts[0].Unavailable)
+			for range 2 {
+				require.NoError(t, model.PrepareDashboardBusinessIndex(t.Context()))
+			}
+			index := db.NamingStrategy.IndexName(db.NamingStrategy.TableName("satellite_log_receipts"), "kind_target_node")
+			require.NoError(t, db.Migrator().DropIndex(&satelliteLogReceipt{}, index))
+			foreign := model.Log{CreatedAt: start + 20, Type: model.LogTypeConsume, Username: "alice", ModelName: "m1", Group: "g1", ChannelId: 1, PromptTokens: 999, UseTime: 3}
+			require.NoError(t, db.Create(&foreign).Error)
 			require.NoError(t, db.Create(&[]satelliteLogReceipt{
 				{SourceNode: "us2", Kind: "log", SourceID: "original", TargetID: logs[1].Id},
 				{SourceNode: "us2", Kind: "log", SourceID: "duplicate-target", TargetID: logs[1].Id},
 				{SourceNode: "us2", Kind: "trace", SourceID: "same-integer-id", TargetID: logs[0].Id},
 				{SourceNode: "us2", Kind: "log", SourceID: "pending", TargetID: 0},
+				{SourceNode: "foreign-node", Kind: "log", SourceID: "outside-source", TargetID: foreign.Id},
+				{SourceNode: "foreign-node", Kind: "log", SourceID: "also-selected", TargetID: logs[1].Id},
 			}).Error)
+			// Upgrade the previous unindexed receipt schema without modifying its
+			// rows or keys, then prove a repeated startup retains the finished index.
+			for range 2 {
+				require.NoError(t, model.PrepareDashboardBusinessIndex(t.Context()))
+				require.NoError(t, db.AutoMigrate(&satelliteLogReceipt{}))
+				ready, err := model.DashboardBusinessIndexReady(t.Context())
+				require.NoError(t, err)
+				assert.True(t, ready)
+			}
+			var receiptCount int64
+			require.NoError(t, db.Model(&satelliteLogReceipt{}).Count(&receiptCount).Error)
+			assert.Equal(t, int64(6), receiptCount)
 			partitionBatch, err := model.QueryDashboardBusiness(context.Background(), partitionQuery, partitionSource)
 			require.NoError(t, err)
 			require.NoError(t, model.ValidateDashboardBusinessBatch(partitionBatch, partitionQuery, partitionSource))
@@ -1202,6 +1282,7 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 				require.NoError(t, separateLogs.Create(&logRows).Error)
 				require.NoError(t, separateLogs.Create(&satelliteLogReceipt{SourceNode: "us2", Kind: "log", SourceID: "separate", TargetID: logRows[1].Id}).Error)
 				model.LOG_DB = separateLogs
+				require.NoError(t, model.PrepareDashboardBusinessIndex(t.Context()))
 				t.Cleanup(func() {
 					model.LOG_DB = db
 					assert.NoError(t, separateLogs.Migrator().DropTable(&model.Log{}, &satelliteLogReceipt{}))
@@ -1708,6 +1789,7 @@ func TestDashboardObservationIndependentNodes(t *testing.T) {
 	// Home contains a partial mirror, while US remains authoritative. Late
 	// deliveries, duplicate target receipts and unrelated kinds cannot inflate it.
 	require.NoError(t, model.LOG_DB.AutoMigrate(&satelliteLogReceipt{}))
+	require.NoError(t, model.PrepareDashboardBusinessIndex(t.Context()))
 	require.NoError(t, model.LOG_DB.Create(&model.Log{CreatedAt: stamp + 40, Type: model.LogTypeConsume, Username: "mirror-user", ModelName: "m3", Group: "g3", ChannelId: 3, PromptTokens: 100, CompletionTokens: 20, Quota: 500000, UseTime: 10}).Error)
 	t.Setenv("DASHBOARD_BUSINESS_SOURCE", `{"id":"main-store","nodes":["isolated-main"],"log_local_node":"isolated-main"}`)
 	mirrorQuery := businessQuery

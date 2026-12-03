@@ -325,7 +325,7 @@ func queryPrometheus(ctx context.Context, base, expression string, start, end, s
 	return result.Data.Result, nil
 }
 
-func prometheusSample(pair []common.RawMessage) (int64, float64, bool) {
+func prometheusSample(pair []common.RawMessage, signed bool) (int64, float64, bool) {
 	if len(pair) != 2 {
 		return 0, 0, false
 	}
@@ -335,7 +335,7 @@ func prometheusSample(pair []common.RawMessage) (int64, float64, bool) {
 		return 0, 0, false
 	}
 	value, err := strconv.ParseFloat(text, 64)
-	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) || value < 0 || math.IsNaN(timestamp) || math.IsInf(timestamp, 0) || timestamp < 0 || timestamp > float64(math.MaxInt64) {
+	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) || (!signed && value < 0) || math.IsNaN(timestamp) || math.IsInf(timestamp, 0) || timestamp < 0 || timestamp > float64(math.MaxInt64) {
 		return 0, 0, false
 	}
 	return int64(timestamp), value, true
@@ -385,7 +385,7 @@ func queryPrometheusDashboard(ctx context.Context, base string, end, seconds, st
 		Monitoring: GlobalMonitoring{Scope: "global", Source: "prometheus", Approximate: true, ScrapeIntervalSeconds: 5, Coverage: MonitoringCoverage{State: "none", Nodes: []MonitoringNode{}, ResolutionSeconds: 5}}}
 	models := map[string]*GlobalLivePoint{}
 	for _, series := range summary {
-		_, value, ok := prometheusSample(series.Value)
+		_, value, ok := prometheusSample(series.Value, false)
 		if !ok {
 			continue
 		}
@@ -464,7 +464,7 @@ func queryPrometheusDashboard(ctx context.Context, base string, end, seconds, st
 	}
 	for _, series := range rows {
 		for _, pair := range series.Values {
-			ts, value, ok := prometheusSample(pair)
+			ts, value, ok := prometheusSample(pair, false)
 			if !ok {
 				continue
 			}

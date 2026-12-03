@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { queryMetrics, streamMetrics } from "../dashboard-api";
 import { SharedMetrics, type MetricUpdate } from "../shared-metrics";
 import type { MetricBatch, MetricQueryRequest } from "../metrics";
+import { createDashboard } from "../dashboard-config";
 
 vi.mock("../dashboard-api", () => ({ queryMetrics: vi.fn(), streamMetrics: vi.fn() }));
 
@@ -40,6 +41,30 @@ function snapshot(input: MetricQueryRequest): MetricBatch {
 }
 
 describe("shared dashboard metric transport", () => {
+  it("shares one connection across the complete monitoring layout including interval summaries", async () => {
+    vi.mocked(streamMetrics).mockImplementation(async (input, signal, onEvent) => {
+      onEvent({ event: "snapshot", id: "1", data: JSON.stringify(snapshot(input)) });
+      await new Promise<void>((resolve) =>
+        signal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+    });
+    const panels = createDashboard("Dashboard", true, true).panels;
+    const transport = new SharedMetrics();
+    const received = panels.map(() => vi.fn());
+    for (const [index, panel] of panels.entries()) {
+      subscriptions.push(
+        transport.observe({ ...request, queries: panel.targets }, true).subscribe(received[index]),
+      );
+    }
+    await vi.waitFor(() =>
+      expect(received.every((listener) => listener.mock.calls.length === 1)).toBe(true),
+    );
+    expect(streamMetrics).toHaveBeenCalledTimes(1);
+    const input = vi.mocked(streamMetrics).mock.calls[0][0];
+    expect(input.queries).toHaveLength(panels.flatMap((panel) => panel.targets).length);
+    expect(input.queries.filter((query) => query.instant)).toHaveLength(11);
+    expect(queryMetrics).not.toHaveBeenCalled();
+  });
   it("uses one live connection for multiple native panels and restores their local query IDs", async () => {
     vi.mocked(streamMetrics).mockImplementation(async (input, signal, onEvent) => {
       onEvent({ event: "snapshot", id: "1", data: JSON.stringify(snapshot(input)) });

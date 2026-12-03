@@ -11,7 +11,50 @@ export function isChannelKeyMetric(metric: string): boolean {
   return channelKeyMetricNames.some((value) => value === metric);
 }
 
+export const monitoringMetricNames = [
+  "monitor_active_requests",
+  "monitor_requests_rate",
+  "monitor_success_rate",
+  "monitor_latency_mean_ms",
+  "monitor_latency_p95_ms",
+  "monitor_ttft_mean_ms",
+  "monitor_ttft_p95_ms",
+  "monitor_output_tps",
+  "monitor_input_tokens",
+  "monitor_output_tokens",
+  "monitor_billed_cny",
+  "monitor_input_tps",
+  "monitor_billing_cny_per_minute",
+  "monitor_upstream_attempts_rate",
+  "monitor_collector_up",
+  "monitor_process_resident_memory_bytes",
+  "monitor_process_heap_bytes",
+  "monitor_process_cpu_cores",
+  "monitor_cache_read_tps",
+  "monitor_cache_write_tps",
+  "monitor_cache_hit_percent",
+  "monitor_tasks_rate",
+  "monitor_network_receive_bytes_per_second",
+  "monitor_network_transmit_bytes_per_second",
+  "monitor_network_receive_bytes",
+  "monitor_network_transmit_bytes",
+] as const;
+
+export function isMonitoringMetric(metric: string): boolean {
+  return monitoringMetricNames.some((value) => value === metric);
+}
+
+export function isNodeWideMetric(metric: string): boolean {
+  return (
+    metric === "monitor_active_requests" ||
+    metric === "monitor_collector_up" ||
+    metric.startsWith("monitor_process_") ||
+    metric.startsWith("monitor_network_")
+  );
+}
+
 export const metricNames = [
+  ...monitoringMetricNames,
   "requests",
   "errors",
   "tokens",
@@ -47,6 +90,32 @@ export const metricNames = [
 
 export type MetricName = (typeof metricNames)[number];
 export const metricLabels: Record<MetricName, string> = {
+  monitor_active_requests: "Active requests",
+  monitor_requests_rate: "Completed requests per second",
+  monitor_success_rate: "Success rate",
+  monitor_latency_mean_ms: "Average latency",
+  monitor_latency_p95_ms: "P95 latency",
+  monitor_ttft_mean_ms: "Average TTFT",
+  monitor_ttft_p95_ms: "P95 TTFT",
+  monitor_output_tps: "Output throughput",
+  monitor_input_tokens: "Input tokens",
+  monitor_output_tokens: "Output tokens",
+  monitor_billed_cny: "Billing",
+  monitor_input_tps: "Input throughput",
+  monitor_billing_cny_per_minute: "Billing per minute",
+  monitor_upstream_attempts_rate: "Upstream attempts per second",
+  monitor_collector_up: "Collector status",
+  monitor_process_resident_memory_bytes: "Resident memory",
+  monitor_process_heap_bytes: "Heap memory",
+  monitor_process_cpu_cores: "CPU cores used",
+  monitor_cache_read_tps: "Cache read throughput",
+  monitor_cache_write_tps: "Cache write throughput",
+  monitor_cache_hit_percent: "Cache hit rate",
+  monitor_tasks_rate: "Async tasks per second",
+  monitor_network_receive_bytes_per_second: "Network receive rate",
+  monitor_network_transmit_bytes_per_second: "Network transmit rate",
+  monitor_network_receive_bytes: "Received traffic",
+  monitor_network_transmit_bytes: "Transmitted traffic",
   requests: "Requests",
   errors: "Errors",
   tokens: "Tokens",
@@ -93,6 +162,7 @@ export interface MetricTarget extends DataQuery {
   filters?: MetricFilters;
   groupBy?: "user" | "model" | "group" | "channel" | "node";
   hide?: boolean;
+  instant?: boolean;
 }
 
 export interface DashboardPanel {
@@ -148,46 +218,129 @@ export function createPanel(id: number, type: PanelType, title: string): Dashboa
   };
 }
 
-export function createDashboard(title: string, canReadChannels = false): DashboardConfig {
-  const panels: DashboardPanel[] = (["requests", "tokens", "quota"] as const).map(
-    (metric, index) => ({
-      ...createPanel(index + 1, "stat", i18n.t(metricLabels[metric])),
-      gridPos: { x: index * 8, y: 0, w: 8, h: 4 },
-      targets: [{ refId: "A", metric }],
-      options: {
-        reduceOptions: { calcs: ["sum"], values: false },
-        graphMode: "none",
-        colorMode: "value",
+export function createDashboard(
+  title: string,
+  canReadChannels = false,
+  canReadNodes = false,
+): DashboardConfig {
+  const summaryMetrics = [
+    "monitor_active_requests",
+    "monitor_requests_rate",
+    "monitor_success_rate",
+    "monitor_latency_p95_ms",
+    "monitor_ttft_p95_ms",
+    "monitor_output_tps",
+    "monitor_input_tokens",
+    "monitor_output_tokens",
+    "monitor_billed_cny",
+  ] as const;
+  const panels: DashboardPanel[] = summaryMetrics.map((metric, index) => ({
+    ...createPanel(index + 1, "stat", i18n.t(metricLabels[metric])),
+    ...(isNodeWideMetric(metric)
+      ? { description: i18n.t("Node-wide metrics; model and channel filters do not apply.") }
+      : {}),
+    gridPos:
+      index < 6 ? { x: index * 4, y: 0, w: 4, h: 4 } : { x: (index - 6) * 8, y: 4, w: 8, h: 4 },
+    targets: [{ refId: "A", metric, instant: true }],
+    options: {
+      reduceOptions: { calcs: ["last"], values: false },
+      graphMode: "none",
+      colorMode: "value",
+    },
+    fieldConfig: {
+      defaults: {
+        color: {
+          mode: "fixed",
+          fixedColor: [
+            "green",
+            "blue",
+            "green",
+            "purple",
+            "blue",
+            "green",
+            "blue",
+            "purple",
+            "green",
+          ][index],
+        },
+        noValue: "—",
+        ...(metric === "monitor_billed_cny" ? { decimals: 4 } : {}),
       },
+      overrides: [],
+    },
+  }));
+  const monitoringPanels: Array<{ title: string; metrics: MetricName[]; model?: boolean }> = [
+    { title: "Concurrency", metrics: ["monitor_active_requests"] },
+    { title: "Completed requests per second", metrics: ["monitor_requests_rate"], model: true },
+    { title: "Success rate", metrics: ["monitor_success_rate"] },
+    { title: "Upstream attempts per second", metrics: ["monitor_upstream_attempts_rate"] },
+    { title: "Latency", metrics: ["monitor_latency_mean_ms", "monitor_latency_p95_ms"] },
+    { title: "First token latency", metrics: ["monitor_ttft_mean_ms", "monitor_ttft_p95_ms"] },
+    { title: "Output throughput", metrics: ["monitor_output_tps"], model: true },
+    { title: "Token throughput", metrics: ["monitor_input_tps", "monitor_output_tps"] },
+    { title: "Billing per minute", metrics: ["monitor_billing_cny_per_minute"] },
+    { title: "Collector status", metrics: ["monitor_collector_up"] },
+    { title: "CPU cores used", metrics: ["monitor_process_cpu_cores"] },
+    {
+      title: "Memory usage",
+      metrics: ["monitor_process_resident_memory_bytes", "monitor_process_heap_bytes"],
+    },
+    { title: "Cache throughput", metrics: ["monitor_cache_read_tps", "monitor_cache_write_tps"] },
+    { title: "Cache hit rate", metrics: ["monitor_cache_hit_percent"] },
+    { title: "Async tasks per second", metrics: ["monitor_tasks_rate"] },
+    {
+      title: "Network transfer rate",
+      metrics: [
+        "monitor_network_receive_bytes_per_second",
+        "monitor_network_transmit_bytes_per_second",
+      ],
+    },
+  ];
+  for (const [index, panel] of monitoringPanels.entries()) {
+    panels.push({
+      ...createPanel(index + 10, "timeseries", i18n.t(panel.title)),
+      ...(panel.metrics.some(isNodeWideMetric)
+        ? { description: i18n.t("Node-wide metrics; model and channel filters do not apply.") }
+        : {}),
+      gridPos: { x: (index % 2) * 12, y: 8 + Math.floor(index / 2) * 8, w: 12, h: 8 },
+      targets: panel.metrics.map((metric, targetIndex) => ({
+        refId: String.fromCharCode(65 + targetIndex),
+        metric,
+        ...(panel.model
+          ? { groupBy: "model" as const }
+          : canReadNodes
+            ? { groupBy: "node" as const }
+            : {}),
+      })),
       fieldConfig: {
         defaults: {
-          color: { mode: "fixed", fixedColor: ["blue", "purple", "green"][index] },
-          ...(metric === "quota" ? { decimals: 4 } : {}),
+          ...(panel.metrics.includes("monitor_billing_cny_per_minute") ? {} : { min: 0 }),
+          noValue: "—",
+          custom: { spanNulls: false },
         },
         overrides: [],
       },
-    }),
-  );
-  panels.push(
-    {
-      ...createPanel(4, "timeseries", i18n.t(metricLabels.requests)),
-      gridPos: { x: 0, y: 4, w: 12, h: 9 },
-      targets: [{ refId: "A", metric: "requests", groupBy: "model" }],
+    });
+  }
+  panels.push({
+    ...createPanel(26, "stat", i18n.t("Network traffic")),
+    description: i18n.t("Node-wide metrics; model and channel filters do not apply."),
+    gridPos: { x: 0, y: 72, w: 24, h: 4 },
+    targets: (["monitor_network_receive_bytes", "monitor_network_transmit_bytes"] as const).map(
+      (metric, index) => ({
+        refId: String.fromCharCode(65 + index),
+        metric,
+        instant: true,
+        ...(canReadNodes ? { groupBy: "node" as const } : {}),
+      }),
+    ),
+    options: {
+      reduceOptions: { calcs: ["last"], values: false },
+      graphMode: "none",
+      colorMode: "value",
     },
-    {
-      ...createPanel(5, "timeseries", i18n.t("Response performance")),
-      gridPos: { x: 12, y: 4, w: 12, h: 9 },
-      targets: [
-        { refId: "A", metric: "avg_latency_ms" },
-        { refId: "B", metric: "p95_latency_ms" },
-      ],
-    },
-    {
-      ...createPanel(6, "table", i18n.t("Model usage")),
-      gridPos: { x: 0, y: 13, w: 24, h: 9 },
-      targets: [{ refId: "A", metric: "tokens", groupBy: "model" }],
-    },
-  );
+    fieldConfig: { defaults: { noValue: "—" }, overrides: [] },
+  });
   for (const [index, [kind, label]] of (
     [
       ["input", "Input tokens per request"],
@@ -197,11 +350,11 @@ export function createDashboard(title: string, canReadChannels = false): Dashboa
     ] as const
   ).entries()) {
     panels.push({
-      ...createPanel(index + 7, "timeseries", i18n.t(label)),
+      ...createPanel(index + 27, "timeseries", i18n.t(label)),
       description: i18n.t(
         "Collected completed requests per time bucket; no historical backfill. Mean uses recorded usage; P95/P99 are merged histogram estimates. Input includes cache; absent cache fields count as zero. Missing, estimated or synthetic usage, Realtime sessions and async tasks are excluded.",
       ),
-      gridPos: { x: (index % 2) * 12, y: 22 + Math.floor(index / 2) * 8, w: 12, h: 8 },
+      gridPos: { x: (index % 2) * 12, y: 76 + Math.floor(index / 2) * 8, w: 12, h: 8 },
       targets: [
         { refId: "A", metric: `${kind}_tokens_mean` },
         { refId: "B", metric: `${kind}_tokens_p95` },
@@ -218,11 +371,11 @@ export function createDashboard(title: string, canReadChannels = false): Dashboa
     ];
     for (const [index, metric] of channelKeyMetricNames.entries()) {
       panels.push({
-        ...createPanel(index + 11, "timeseries", i18n.t(metricLabels[metric])),
+        ...createPanel(index + 31, "timeseries", i18n.t(metricLabels[metric])),
         description: i18n.t(descriptions[index]),
         gridPos: {
           x: (index % 2) * 12,
-          y: 38 + Math.floor(index / 2) * 8,
+          y: 92 + Math.floor(index / 2) * 8,
           w: index === 2 ? 24 : 12,
           h: 8,
         },

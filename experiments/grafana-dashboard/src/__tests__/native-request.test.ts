@@ -5,12 +5,15 @@ import i18n from "i18next";
 import {
   BusEventWithPayload,
   createDataFrame,
+  createTheme,
   dateTime,
   getValueFormat,
+  getFieldDisplayValues,
   LoadingState,
   type DataQueryRequest,
   type DataQueryResponse,
   type DataSourceApi,
+  type Field,
   type PanelData,
 } from "@grafana/data";
 import { getAppEvents } from "@grafana/runtime";
@@ -19,6 +22,13 @@ import { initializeNativeRuntime } from "../runtime";
 import { locationService } from "../adapters/location-service";
 import { NewApiDataSource } from "../metric-datasource";
 import { SharedMetrics } from "../shared-metrics";
+import {
+  CustomVariable,
+  EmbeddedScene,
+  SafeSerializableSceneObject,
+  SceneFlexLayout,
+  SceneVariableSet,
+} from "@grafana/scenes";
 import type { MetricName } from "../dashboard-config";
 
 vi.mock("../adapters/plugin-loader", () => ({
@@ -74,6 +84,197 @@ function frame(refId: string, value: number) {
 }
 
 describe("retained Grafana runRequest", () => {
+  it.each([
+    { values: [] as Array<number | null>, expected: [] },
+    { values: [null, null], expected: [] },
+    { values: [0, null], expected: [0, null] },
+    { values: [null, 7], expected: [null, 7] },
+  ])(
+    "keeps missing data out of numeric reducers without hiding actual zero: $values",
+    async ({ values, expected }) => {
+      const coverage = {
+        refId: "A",
+        metric: "requests" as const,
+        source: "logs" as const,
+        status: "partial" as const,
+        reason: "completed_log_records_include_retry_attempts",
+        effective_interval_ms: 1000,
+        unit: "short",
+      };
+      const transport = vi.spyOn(SharedMetrics.prototype, "observe").mockReturnValue(
+        of({
+          streaming: true,
+          batch: {
+            from: 0,
+            to: 60_000,
+            coverage: [coverage],
+            series: [
+              {
+                refId: "A",
+                metric: "requests",
+                labels: {},
+                points: values.map((value, index) => ({ ts: index * 1000, value })),
+              },
+            ],
+          },
+        }),
+      );
+      try {
+        const result = await firstValueFrom(
+          new NewApiDataSource().query({
+            ...request(),
+            targets: [{ refId: "A", metric: "requests" }],
+          }),
+        );
+        expect(
+          result.data[0].fields.find((field: Field) => field.type === "number")?.values ?? [],
+        ).toEqual(expected);
+        expect(result.data[0].length).toBe(expected.length);
+        if (!expected.length) expect(result.data[0].fields).toEqual([]);
+        const displayed = getFieldDisplayValues({
+          fieldConfig: { defaults: { noValue: "—" }, overrides: [] },
+          reduceOptions: { calcs: ["sum"], values: false },
+          replaceVariables: (value) => value,
+          theme: createTheme(),
+          data: result.data,
+        });
+        expect(displayed[0].display.text).toBe(
+          expected.length
+            ? String(
+                expected.filter((value) => value !== null).reduce((sum, value) => sum + value, 0),
+              )
+            : "—",
+        );
+        expect(result.data[0].meta?.custom?.coverage).toEqual(coverage);
+        expect(result.data[0].meta?.notices?.[0].severity).toBe("info");
+        expect(result.state).toBe(LoadingState.Streaming);
+      } finally {
+        transport.mockRestore();
+      }
+    },
+  );
+
+  it.each([
+    ["prometheus_sampled", "info"],
+    ["reported_request_token_usage", "info"],
+    ["observed_since_collection_started", "info"],
+    ["channel_key_aggregation_pending", "info"],
+    ["business_nodes_unavailable", "warning"],
+    ["business_sources_invalid", "warning"],
+    ["observation_queue_dropped", "warning"],
+    ["node_observations_incomplete", "warning"],
+  ] as const)(
+    "distinguishes coverage context from failed collection: %s",
+    async (reason, severity) => {
+      const transport = vi.spyOn(SharedMetrics.prototype, "observe").mockReturnValue(
+        of({
+          streaming: false,
+          batch: {
+            from: 0,
+            to: 60_000,
+            series: [],
+            coverage: [
+              {
+                refId: "A",
+                metric: "requests",
+                source: "logs",
+                status: "partial",
+                reason,
+                effective_interval_ms: 1000,
+                unit: "short",
+              },
+            ],
+          },
+        }),
+      );
+      try {
+        const result = await firstValueFrom(
+          new NewApiDataSource().query({
+            ...request(),
+            targets: [{ refId: "A", metric: "requests" }],
+          }),
+        );
+        expect(result.data).toHaveLength(1);
+        expect(result.data[0].fields).toEqual([]);
+        expect(result.data[0].meta?.notices?.[0].severity).toBe(severity);
+      } finally {
+        transport.mockRestore();
+      }
+    },
+  );
+
+  it("uses node-wide scope without silently removing user filters and forwards summary mode", async () => {
+    const scene = new EmbeddedScene({
+      body: new SceneFlexLayout({ children: [] }),
+      $variables: new SceneVariableSet({
+        variables: [
+          new CustomVariable({
+            name: "models",
+            query: "model-a",
+            value: ["model-a"],
+            text: ["model-a"],
+            isMulti: true,
+          }),
+          new CustomVariable({
+            name: "channels",
+            query: "2",
+            value: ["2"],
+            text: ["2"],
+            isMulti: true,
+          }),
+          new CustomVariable({
+            name: "users",
+            query: "alice",
+            value: ["alice"],
+            text: ["alice"],
+            isMulti: true,
+          }),
+        ],
+      }),
+    });
+    const transport = vi
+      .spyOn(SharedMetrics.prototype, "observe")
+      .mockReturnValue(of({ streaming: false }));
+    try {
+      await firstValueFrom(
+        new NewApiDataSource().query({
+          ...request(),
+          scopedVars: { __sceneObject: new SafeSerializableSceneObject(scene) },
+          targets: [
+            { refId: "A", metric: "monitor_active_requests", instant: true },
+            { refId: "B", metric: "monitor_network_receive_bytes", instant: true },
+            { refId: "C", metric: "monitor_latency_p95_ms", instant: true },
+          ],
+        }),
+      );
+      expect(transport.mock.calls[0][0].queries).toEqual([
+        {
+          refId: "A",
+          metric: "monitor_active_requests",
+          instant: true,
+          filters: { users: ["alice"] },
+          hide: false,
+        },
+        {
+          refId: "B",
+          metric: "monitor_network_receive_bytes",
+          instant: true,
+          filters: { users: ["alice"] },
+          hide: false,
+        },
+        {
+          refId: "C",
+          metric: "monitor_latency_p95_ms",
+          instant: true,
+          filters: { users: ["alice"], models: ["model-a"], channels: [2] },
+          hide: false,
+        },
+      ]);
+    } finally {
+      transport.mockRestore();
+    }
+  });
+
   it.each([
     {
       metric: "channel_key_tokens" as MetricName,

@@ -19,6 +19,7 @@ export interface MetricCoverage {
     | "perf_metrics"
     | "request_observations"
     | "channel_history"
+    | "prometheus"
     | "unavailable";
   status: "ok" | "partial" | "unavailable";
   reason?: string;
@@ -29,6 +30,14 @@ export interface MetricCoverage {
 }
 
 export const metricCoverageLabels: Record<string, string> = {
+  monitoring_source_unavailable: "Monitoring data is temporarily unavailable.",
+  monitoring_dimensions_unavailable: "Monitoring does not support the selected filters.",
+  monitoring_no_samples: "No monitoring samples are available.",
+  monitoring_partial_range: "Monitoring covers only part of the selected time range.",
+  prometheus_sampled: "Metrics are sampled from the monitored nodes.",
+  business_source_index_preparing:
+    "Business log index is being prepared. Existing requests are unaffected.",
+  business_query_limit: "Business query limit exceeded. Reduce the time range or grouping.",
   completed_log_records_include_retry_attempts: "Historical logs include retry attempts.",
   request_observation_dimensions_not_recorded: "These dimensions were not recorded.",
   node_dimension_not_recorded: "These dimensions were not recorded.",
@@ -138,6 +147,7 @@ export function parseMetricBatch(value: unknown): MetricBatch {
         "perf_metrics",
         "request_observations",
         "channel_history",
+        "prometheus",
         "unavailable",
       ].includes(String(entry.source)) ||
       !["ok", "partial", "unavailable"].includes(String(entry.status)) ||

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { mergeMetricBatch, metricSeriesKey, parseMetricBatch, type MetricBatch } from "../metrics";
+import { monitoringMetricNames } from "../dashboard-config";
 
 const initial: MetricBatch = {
   from: 1000,
@@ -28,6 +29,24 @@ const initial: MetricBatch = {
 };
 
 describe("metric data protocol", () => {
+  it.each(monitoringMetricNames)(
+    "accepts monitored %s without replacing missing samples",
+    (metric) => {
+      const points = [
+        { ts: 1000, value: 0 },
+        { ts: 2000, value: null },
+      ];
+      const parsed = parseMetricBatch({
+        ...initial,
+        series: [{ ...initial.series[0], metric, points }],
+        coverage: [
+          { ...initial.coverage[0], metric, source: "prometheus", reason: "prometheus_sampled" },
+        ],
+      });
+      expect(parsed.series[0].points).toEqual(points);
+      expect(parsed.coverage[0].source).toBe("prometheus");
+    },
+  );
   it.each([
     "input_tokens_mean",
     "input_tokens_p95",
