@@ -610,6 +610,12 @@ func validateSatelliteLogEvent(sourceNode string, event SatelliteLogEvent) error
 	return nil
 }
 
+type satelliteTraceImportBatch struct {
+	traces   []*RequestTrace
+	receipts []SatelliteLogReceipt
+	rowBytes []int
+}
+
 // ImportSatelliteTraceEvents commits one bounded payload batch before any ACK
 // or live notification. Model logs retain their independent accounting path.
 func ImportSatelliteTraceEvents(ctx context.Context, sourceNode string, events []SatelliteLogEvent) error {
@@ -630,32 +636,57 @@ func ImportSatelliteTraceEvents(ctx context.Context, sourceNode string, events [
 	if len(events) == 0 {
 		return nil
 	}
-	traces := make([]*RequestTrace, 0, len(events))
+	batch := &satelliteTraceImportBatch{}
 	err := satelliteLogStore(LOG_DB).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		wire := &satelliteTraceWireImport{}
 		for _, event := range events {
-			_, trace, err := importSatelliteLogEventWithWireTx(tx, sourceNode, event, wire)
+			_, _, err := importSatelliteLogEventWithWireTx(tx, sourceNode, event, wire, batch)
 			if err != nil {
 				return err
 			}
-			if trace != nil {
-				traces = append(traces, trace)
-			}
 		}
-		return nil
+		if len(batch.traces) == 0 {
+			return nil
+		}
+		// Bound both SQL parameters and text size, leaving room for MySQL
+		// escaping. One larger row remains deliverable as it was before batching.
+		for start := 0; start < len(batch.traces); {
+			end, size := start, 0
+			for end < len(batch.traces) && end-start < 16 {
+				if end > start && size+batch.rowBytes[end] > 1<<20 {
+					break
+				}
+				size += batch.rowBytes[end]
+				end++
+			}
+			rows := batch.traces[start:end]
+			if err := tx.Create(&rows).Error; err != nil {
+				return err
+			}
+			start = end
+		}
+		for i, trace := range batch.traces {
+			batch.receipts[i].TargetID = trace.Id
+		}
+		// Claims already belong to this transaction. Preserve their hash and
+		// timestamp; only attach the generated destination IDs in one statement.
+		return tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "source_node"}, {Name: "kind"}, {Name: "source_id"}},
+			DoUpdates: clause.AssignmentColumns([]string{"target_id"}),
+		}).Create(&batch.receipts).Error
 	})
 	if err != nil {
 		return errors.New("satellite trace import failed")
 	}
-	NotifyRetryTraceLogs(traces)
+	NotifyRetryTraceLogs(batch.traces)
 	return nil
 }
 
 func importSatelliteLogEventTx(tx *gorm.DB, sourceNode string, event SatelliteLogEvent) (*Log, *RequestTrace, error) {
-	return importSatelliteLogEventWithWireTx(tx, sourceNode, event, &satelliteTraceWireImport{})
+	return importSatelliteLogEventWithWireTx(tx, sourceNode, event, &satelliteTraceWireImport{}, nil)
 }
 
-func importSatelliteLogEventWithWireTx(tx *gorm.DB, sourceNode string, event SatelliteLogEvent, wire *satelliteTraceWireImport) (*Log, *RequestTrace, error) {
+func importSatelliteLogEventWithWireTx(tx *gorm.DB, sourceNode string, event SatelliteLogEvent, wire *satelliteTraceWireImport, batch *satelliteTraceImportBatch) (*Log, *RequestTrace, error) {
 	var wireManifest *requestTraceBodyManifest
 	legacyPayloadHash := ""
 	if event.Kind == "trace" {
@@ -758,6 +789,18 @@ func importSatelliteLogEventWithWireTx(tx *gorm.DB, sourceNode string, event Sat
 			if err := storeRequestTraceBody(tx, &row, row.Body, record.PayloadUserID); err != nil {
 				return nil, nil, err
 			}
+		}
+		if batch != nil {
+			// Include private conversation columns when sizing the SQL payload.
+			record.RequestTrace, record.BodyEncoding = row, row.BodyEncoding
+			storedPayload, err := common.Marshal(record)
+			if err != nil {
+				return nil, nil, err
+			}
+			batch.traces = append(batch.traces, &row)
+			batch.receipts = append(batch.receipts, receipt)
+			batch.rowBytes = append(batch.rowBytes, len(storedPayload))
+			return nil, &row, nil
 		}
 		if err := tx.Create(&row).Error; err != nil {
 			return nil, nil, err
