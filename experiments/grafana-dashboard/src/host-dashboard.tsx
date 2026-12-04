@@ -62,6 +62,20 @@ class BusinessQueryRunner extends SceneQueryRunner {
     super(state);
     this._variableDependency.getNames();
     this._variableDependency.setVariableNames(["users", "models", "groups", "channels", "nodes"]);
+    this.addActivationHandler(() => {
+      let panel: SceneObject | undefined = this.parent;
+      while (panel && !(panel instanceof VizPanel)) panel = panel.parent;
+      if (!(panel instanceof VizPanel)) return;
+      const subscription = panel.subscribeToState((state, previous) => {
+        if (
+          state.pluginId !== previous.pluginId &&
+          (state.pluginId === "sankey" || previous.pluginId === "sankey")
+        ) {
+          this.runQueries();
+        }
+      });
+      return () => subscription.unsubscribe();
+    });
   }
 }
 

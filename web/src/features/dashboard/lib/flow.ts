@@ -76,6 +76,7 @@ type FlowNodeRank = {
 
 type FlowPathContext = {
   deletedTokenLabel?: (tokenId: number) => string
+  unknownChannelKeyLabel?: string
 }
 
 type FlowGraphOptions = {
@@ -118,6 +119,7 @@ const FLOW_NODE_KINDS: readonly FlowNodeKind[] = [
   'group',
   'model',
   'channel',
+  'channel_key',
 ]
 const FLOW_NODE_KIND_SET = new Set<FlowNodeKind>(FLOW_NODE_KINDS)
 
@@ -128,6 +130,7 @@ const OTHER_FLOW_NODE_IDS: Record<FlowNodeKind, string> = {
   group: 'group:__other__',
   model: 'model:__other__',
   channel: 'channel:__other__',
+  channel_key: 'channel_key:__other__',
 }
 
 const DEFAULT_OTHER_FLOW_NODE_LABELS: Record<FlowNodeKind, string> = {
@@ -137,6 +140,7 @@ const DEFAULT_OTHER_FLOW_NODE_LABELS: Record<FlowNodeKind, string> = {
   group: 'Other groups',
   model: 'Other models',
   channel: 'Other channels',
+  channel_key: 'Other channel keys',
 }
 
 // Kinds whose labels can leak identity (people, keys, infra, business setup).
@@ -147,6 +151,7 @@ const SENSITIVE_FLOW_KINDS = new Set<FlowNodeKind>([
   'token',
   'group',
   'channel',
+  'channel_key',
 ])
 
 const OTHER_FLOW_NODE_ID_SET = new Set<string>(
@@ -275,6 +280,20 @@ function channelNode(row: FlowQuotaDataItem): FlowPathNode {
   }
 }
 
+function channelKeyNode(
+  row: FlowQuotaDataItem,
+  ctx: FlowPathContext
+): FlowPathNode {
+  return {
+    id: `channel_key:${numberValue(row.channel_id)}:${row.channel_key_identity || 'unknown'}`,
+    label:
+      row.channel_key_name && row.channel_key_name !== 'Unknown key'
+        ? row.channel_key_name
+        : (ctx.unknownChannelKeyLabel ?? 'Unknown key'),
+    kind: 'channel_key',
+  }
+}
+
 const NODE_BUILDERS: Record<
   FlowNodeKind,
   (row: FlowQuotaDataItem, ctx: FlowPathContext) => FlowPathNode
@@ -285,6 +304,7 @@ const NODE_BUILDERS: Record<
   group: groupNode,
   model: modelNode,
   channel: channelNode,
+  channel_key: channelKeyNode,
 }
 
 const ROLE_FLOW_STAGES: Record<FlowRole, FlowNodeKind[]> = {
@@ -297,15 +317,21 @@ const ROLE_FLOW_STAGES: Record<FlowRole, FlowNodeKind[]> = {
 // never collapse the path below this many columns.
 const MIN_FLOW_STAGES = 2
 
-export function getFlowStages(role: FlowRole): FlowNodeKind[] {
-  return ROLE_FLOW_STAGES[role] ?? ROLE_FLOW_STAGES.user
+export function getFlowStages(
+  role: FlowRole,
+  includeChannelKeys = false
+): FlowNodeKind[] {
+  const stages = ROLE_FLOW_STAGES[role] ?? ROLE_FLOW_STAGES.user
+  return includeChannelKeys && role !== 'user'
+    ? [...stages, 'channel_key']
+    : stages
 }
 
 function resolveVisibleStages(
   role: FlowRole,
   visibleStages?: FlowNodeKind[]
 ): FlowNodeKind[] {
-  const stages = getFlowStages(role)
+  const stages = getFlowStages(role, visibleStages?.includes('channel_key'))
   if (!visibleStages) return stages
   const visible = new Set(visibleStages)
   const filtered = stages.filter((stage) => visible.has(stage))
@@ -1029,6 +1055,7 @@ export function buildDashboardFlowData(
   const palette = options.colorPalette
   const ctx = {
     deletedTokenLabel: options.deletedTokenLabel,
+    unknownChannelKeyLabel: options.unknownChannelKeyLabel,
   }
   const stages = resolveVisibleStages(role, options.visibleStages)
   const userFilteredRows = filterRows(rows, options)

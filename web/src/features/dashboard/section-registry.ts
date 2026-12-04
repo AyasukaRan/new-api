@@ -75,6 +75,8 @@ export function getDashboardSectionNavItems(
   options?: { isAdmin?: boolean }
 ) {
   const all = dashboardRegistry.getSectionNavItems(t)
-  if (options?.isAdmin) return all
-  return all.filter((_, idx) => DASHBOARD_SECTIONS[idx].id === 'overview')
+  return all.filter((_, idx) => {
+    const section = DASHBOARD_SECTIONS[idx].id
+    return section === 'overview' || (options?.isAdmin && section === 'custom')
+  })
 }

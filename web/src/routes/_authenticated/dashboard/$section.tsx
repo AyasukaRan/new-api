@@ -39,6 +39,26 @@ export const Route = createFileRoute('/_authenticated/dashboard/$section')({
       throw redirect({
         to: '/dashboard/$section',
         params: { section: DASHBOARD_DEFAULT_SECTION },
+        replace: true,
+      })
+    }
+    if (
+      params.section === 'models' ||
+      params.section === 'flow' ||
+      params.section === 'users'
+    ) {
+      throw redirect({
+        to: '/dashboard/$section',
+        params: { section: 'custom' },
+        hash: params.section,
+        replace: true,
+        search: (previous) => {
+          const search: Record<string, unknown> = { ...previous }
+          delete search.editPanel
+          delete search.tab
+          delete search.viewPanel
+          return search
+        },
       })
     }
   },

@@ -1,11 +1,15 @@
 package controller
 
 import (
+	"context"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/authz"
 
 	"github.com/gin-gonic/gin"
 )
@@ -94,6 +98,47 @@ func GetAllFlowQuotaDates(c *gin.Context) {
 		return
 	}
 	username := c.Query("username")
+	if c.Query("include_channel_keys") == "1" {
+		role := c.GetInt("role")
+		if role < common.RoleAdminUser || !authz.Can(c.GetInt("id"), role, authz.ChannelRead) {
+			common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Unauthorized, insufficient privileges"))
+			return
+		}
+		filters := model.DashboardFilters{Users: logQueryValues(c, "users"), Models: logQueryValues(c, "models"), Groups: logQueryValues(c, "groups"), Nodes: logQueryValues(c, "nodes")}
+		if len(filters.Users) == 0 && username != "" {
+			filters.Users = []string{username}
+		}
+		if role < common.RoleRootUser && len(filters.Nodes) > 0 {
+			common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Unauthorized, insufficient privileges"))
+			return
+		}
+		for _, value := range logQueryValues(c, "channels") {
+			id, err := strconv.Atoi(value)
+			if err != nil {
+				common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
+				return
+			}
+			filters.Channels = append(filters.Channels, id)
+		}
+		if endTimestamp > time.Now().Add(time.Minute).Unix() {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
+			return
+		}
+		query := model.DashboardQuery{From: startTimestamp * 1000, To: (endTimestamp + 1) * 1000, IntervalMS: 1000, Queries: []model.DashboardTarget{{RefID: "flow", Metric: "requests", Filters: filters}}}
+		if err := model.ValidateDashboardQuery(&query); err != nil {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
+			return
+		}
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+		defer cancel()
+		flow, err := service.QueryChannelKeyFlow(ctx, query, role)
+		if err != nil {
+			common.ApiErrorStatus(c, http.StatusServiceUnavailable, common.NewMessage("Failed to load"))
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": flow.Data, "coverage": flow.Coverage})
+		return
+	}
 	dates, err := model.GetFlowQuotaData(startTimestamp, endTimestamp, username, 0, c.GetInt("role"))
 	if err == nil && c.GetInt("role") >= common.RoleAdminUser {
 		err = model.AttachFlowFinance(c.Request.Context(), dates, startTimestamp, endTimestamp, username, c.GetInt("role"))
@@ -111,6 +156,10 @@ func GetAllFlowQuotaDates(c *gin.Context) {
 }
 
 func GetUserFlowQuotaDates(c *gin.Context) {
+	if c.Query("include_channel_keys") == "1" {
+		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Unauthorized, insufficient privileges"))
+		return
+	}
 	userId := c.GetInt("id")
 	startTimestamp, endTimestamp, ok := parseFlowQuotaTimeRange(c)
 	if !ok {

@@ -178,6 +178,30 @@ func TestDashboardRouteAccessAndValidation(t *testing.T) {
 			d.Panels[0].FieldConfig["defaults"] = map[string]any{"mappings": []any{map[string]any{"icon": "external"}}}
 		}},
 		{"unknown panel", func(d *model.DashboardDocument) { d.Panels[0].Type = "text" }},
+		{"sankey cost is not a recorded Key measure", func(d *model.DashboardDocument) {
+			d.Panels[0].Type = "sankey"
+			d.Panels[0].Options = map[string]any{"metric": "cost"}
+		}},
+		{"sankey invalid dimension", func(d *model.DashboardDocument) {
+			d.Panels[0].Type = "sankey"
+			d.Panels[0].Options = map[string]any{"dimensions": []any{"user", "secret"}}
+		}},
+		{"sankey repeated dimension", func(d *model.DashboardDocument) {
+			d.Panels[0].Type = "sankey"
+			d.Panels[0].Options = map[string]any{"dimensions": []any{"user", "user"}}
+		}},
+		{"sankey unbounded nodes", func(d *model.DashboardDocument) {
+			d.Panels[0].Type = "sankey"
+			d.Panels[0].Options = map[string]any{"topNodeLimit": float64(51)}
+		}},
+		{"sankey fractional nodes", func(d *model.DashboardDocument) {
+			d.Panels[0].Type = "sankey"
+			d.Panels[0].Options = map[string]any{"topNodeLimit": 1.5}
+		}},
+		{"sankey invalid overflow", func(d *model.DashboardDocument) {
+			d.Panels[0].Type = "sankey"
+			d.Panels[0].Options = map[string]any{"overflowMode": "truncate"}
+		}},
 		{"duplicate panels", func(d *model.DashboardDocument) { d.Panels = append(d.Panels, d.Panels[0]) }},
 		{"outside grid", func(d *model.DashboardDocument) { d.Panels[0].GridPos.X = 20 }},
 		{"external datasource", func(d *model.DashboardDocument) { d.Panels[0].Datasource.UID = "prometheus" }},
@@ -496,6 +520,11 @@ func TestDashboardPersistenceDatabaseMatrix(t *testing.T) {
 					panel.Description = strings.Repeat("d", 3500)
 					document.Panels = append(document.Panels, panel)
 				}
+				flowPanel := document.Panels[0]
+				flowPanel.ID, flowPanel.Type, flowPanel.Title = 25, "sankey", "Flow"
+				flowPanel.GridPos.Y = 200
+				flowPanel.Options = map[string]any{"metric": "quota", "dimensions": []any{"user", "node", "token", "group", "model", "channel", "channel_key"}, "topNodeLimit": float64(50), "overflowMode": "aggregate"}
+				document.Panels = append(document.Panels, flowPanel)
 				encoded, err := common.Marshal(document)
 				require.NoError(t, err)
 				require.Greater(t, len(encoded), 65_535)
@@ -603,6 +632,109 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 				require.NoError(t, err)
 				require.Len(t, views, 2)
 				hour := time.Date(2026, 12, 2, 4, 0, 0, 0, time.UTC).Unix()
+				t.Run("joint Key flow preserves routes and unknown history", func(t *testing.T) {
+					require.NoError(t, db.AutoMigrate(&model.Token{}))
+					first := model.Channel{Id: 7011, Name: "First flow channel", Type: constant.ChannelTypeDeepSeek, Key: "sk-flow-one\nsk-flow-two", ChannelInfo: model.ChannelInfo{IsMultiKey: true}}
+					second := model.Channel{Id: 7012, Name: "Second flow channel", Type: constant.ChannelTypeDeepSeek, Key: "sk-flow-one"}
+					pending := model.Channel{Id: 7013, Name: "Pending flow channel", Type: constant.ChannelTypeDeepSeek, Key: "sk-flow-pending"}
+					require.NoError(t, db.Create(&[]model.Channel{first, second, pending}).Error)
+					require.NoError(t, db.Create(&[]model.Token{{Id: 8801, Key: "sk-client-private-a", Name: "Client A", UserId: 81}, {Id: 8802, Key: "sk-client-private-b", Name: "Client B", UserId: 82}}).Error)
+					t.Cleanup(func() {
+						assert.NoError(t, db.Where("channel_id IN ?", []int{7011, 7012, 7013}).Delete(&model.Log{}).Error)
+						assert.NoError(t, db.Where("id IN ?", []int{7011, 7012, 7013}).Delete(&model.Channel{}).Error)
+						assert.NoError(t, db.Where("id IN ?", []int{8801, 8802}).Delete(&model.Token{}).Error)
+					})
+					one, two, other := first.KeyIdentity("sk-flow-one"), first.KeyIdentity("sk-flow-two"), second.KeyIdentity(second.Key)
+					firstMeta := fmt.Sprintf(`{"root_info":{"node_name":"node-a"},"admin_info":{"official_usage_key_identity":%q}}`, one)
+					secondMeta := fmt.Sprintf(`{"root_info":{"node_name":"node-b"},"admin_info":{"key_routing":{"key_identity":%q}}}`, two)
+					fixtures := []model.Log{
+						{ChannelId: 7011, CreatedAt: hour + 10, Type: model.LogTypeConsume, UserId: 81, Username: "alice", TokenId: 8801, Group: "default", ModelName: "model-a", PromptTokens: 10, CompletionTokens: 1, Quota: 100, Other: firstMeta},
+						{ChannelId: 7011, CreatedAt: hour + 20, Type: model.LogTypeConsume, UserId: 82, Username: "bob", TokenId: 8802, Group: "premium", ModelName: "model-b", PromptTokens: 20, CompletionTokens: 2, Quota: 200, Other: secondMeta},
+						{ChannelId: 7011, CreatedAt: hour + 30, Type: model.LogTypeConsume, UserId: 81, Username: "alice", TokenId: 8801, Group: "default", ModelName: "model-a", PromptTokens: 30, CompletionTokens: 3, Other: `{"root_info":{"node_name":"node-a"}}`},
+						{ChannelId: 7012, CreatedAt: hour + 10, Type: model.LogTypeConsume, UserId: 81, Username: "alice", TokenId: 8801, Group: "default", ModelName: "model-a", PromptTokens: 40, CompletionTokens: 4, Quota: 50, Other: fmt.Sprintf(`{"root_info":{"node_name":"node-a"},"admin_info":{"official_usage_key_identity":%q}}`, other)},
+						{ChannelId: 7011, CreatedAt: hour + 11, Type: model.LogTypeError, UserId: 81, Username: "alice", TokenId: 8801, Group: "default", ModelName: "model-a", PromptTokens: 999, Other: firstMeta},
+						{ChannelId: 7011, CreatedAt: hour + 12, Type: model.LogTypeTestConsume, UserId: 81, Username: "alice", TokenId: 8801, Group: "default", ModelName: "model-a", PromptTokens: 999, Other: firstMeta},
+					}
+					require.NoError(t, db.Create(&fixtures).Error)
+					for _, id := range []int{7011, 7012} {
+						done, err := service.RefreshChannelKeyDashboardHour(context.Background(), id, hour, true)
+						require.NoError(t, err)
+						require.True(t, done)
+					}
+					query := model.DashboardQuery{From: hour * 1000, To: (hour + 3600) * 1000, IntervalMS: 1000, Queries: []model.DashboardTarget{{RefID: "flow", Metric: "requests", Filters: model.DashboardFilters{Channels: []int{7011, 7012}}}}}
+					result, err := service.QueryChannelKeyFlow(context.Background(), query, common.RoleRootUser)
+					require.NoError(t, err)
+					require.Len(t, result.Data, 4)
+					counts, tokens, quota := 0, 0, 0
+					for _, row := range result.Data {
+						counts += row.Count
+						tokens += row.TokenUsed
+						quota += row.Quota
+						assert.Nil(t, row.Finance)
+						if row.Username == "bob" {
+							assert.Equal(t, two, row.ChannelKeyIdentity)
+							assert.Equal(t, "node-b", row.NodeName)
+							assert.Equal(t, "Client B", row.TokenName)
+						} else {
+							assert.NotEqual(t, two, row.ChannelKeyIdentity)
+							assert.Equal(t, "Client A", row.TokenName)
+						}
+					}
+					assert.Equal(t, 4, counts)
+					assert.Equal(t, 110, tokens)
+					assert.Equal(t, 350, quota)
+					assert.Equal(t, "channel_key_identity_unknown", result.Coverage[0].Reason)
+					encoded, err := common.Marshal(result)
+					require.NoError(t, err)
+					assert.NotContains(t, string(encoded), "sk-flow-one")
+					assert.NotContains(t, string(encoded), "sk-client-private")
+					admin, err := service.QueryChannelKeyFlow(context.Background(), query, common.RoleAdminUser)
+					require.NoError(t, err)
+					require.Len(t, admin.Data, 4)
+					for _, row := range admin.Data {
+						assert.Empty(t, row.NodeName)
+						assert.Zero(t, row.TokenID)
+						assert.Empty(t, row.TokenName)
+					}
+					query.Queries[0].Filters = model.DashboardFilters{Channels: []int{7011}, Users: []string{"alice"}, Models: []string{"model-a"}, Groups: []string{"default"}, Nodes: []string{"node-a"}}
+					filtered, err := service.QueryChannelKeyFlow(context.Background(), query, common.RoleRootUser)
+					require.NoError(t, err)
+					require.Len(t, filtered.Data, 2)
+					_, err = service.QueryChannelKeyFlow(context.Background(), query, common.RoleAdminUser)
+					assert.ErrorIs(t, err, model.ErrDashboardInvalid)
+					query.Queries[0].Filters = model.DashboardFilters{Channels: []int{7011}}
+					query.From, query.To = (hour+15)*1000, (hour+25)*1000
+					edge, err := service.QueryChannelKeyFlow(context.Background(), query, common.RoleRootUser)
+					require.NoError(t, err)
+					require.Len(t, edge.Data, 1)
+					assert.Equal(t, "bob", edge.Data[0].Username)
+					query.From, query.To = hour*1000, (hour+3600)*1000
+					query.Queries[0].Filters.Channels = []int{7011, 7013}
+					partial, err := service.QueryChannelKeyFlow(context.Background(), query, common.RoleRootUser)
+					require.NoError(t, err)
+					assert.Len(t, partial.Data, 3)
+					require.Len(t, partial.Coverage, 2)
+					assert.Equal(t, "channel_key_aggregation_pending", partial.Coverage[1].Reason)
+					query.From = query.To - 31*24*3600*1000
+					limited, err := service.QueryChannelKeyFlow(context.Background(), query, common.RoleRootUser)
+					require.NoError(t, err)
+					assert.Empty(t, limited.Data)
+					require.Len(t, limited.Coverage, 1)
+					assert.Equal(t, "channel_key_scope_limit", limited.Coverage[0].Reason)
+					query.From, query.To = hour*1000, (hour+3600)*1000
+					query.Queries[0].Filters.Channels = []int{7011, 7012}
+					require.NoError(t, db.Create(&model.Log{ChannelId: 7012, CreatedAt: hour + 50, Type: model.LogTypeConsume, Group: "default", PromptTokens: -1, Other: `{}`}).Error)
+					done, err := service.RefreshChannelKeyDashboardHour(context.Background(), 7012, hour, true)
+					require.NoError(t, err)
+					require.True(t, done)
+					unknown, err := service.QueryChannelKeyFlow(context.Background(), query, common.RoleRootUser)
+					require.NoError(t, err)
+					require.Len(t, unknown.Data, 3)
+					for _, row := range unknown.Data {
+						assert.Equal(t, 7011, row.ChannelID)
+					}
+					assert.Equal(t, "channel_key_usage_unknown", unknown.Coverage[1].Reason)
+				})
 				metadata := fmt.Sprintf(`{"cache_tokens":20,"input_tokens_total":100,"request_path":"/v1/chat/completions","admin_info":{"official_usage_key_identity":%q,"usage_billing_path":"upstream","upstream_usage_verified":true}}`, views[0].KeyIdentity)
 				logs := []model.Log{
 					{Id: 700101, ChannelId: 7001, CreatedAt: hour + 10, Type: model.LogTypeConsume, ModelName: "deepseek-flash", PromptTokens: 100, CompletionTokens: 10, Other: metadata},
@@ -1469,6 +1601,20 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 				directory, err := model.ListChannelKeyDashboardChannels(t.Context(), []int{7010})
 				require.NoError(t, err)
 				assert.Equal(t, []model.ChannelKeyDashboardChannel{{ID: 7010, Name: directoryChannel.Name}}, directory)
+				require.NoError(t, db.AutoMigrate(&model.ChannelBalanceSample{}))
+				flowMetadata := fmt.Sprintf(`{"admin_info":{"official_usage_key_identity":%q}}`, directoryChannel.KeyIdentity(directoryChannel.Key))
+				require.NoError(t, separateLogs.Model(&model.Log{}).Where("id = ?", logRows[0].Id).Updates(map[string]any{"channel_id": 7010, "group": "default", "quota": 7, "other": flowMetadata}).Error)
+				require.NoError(t, db.Create(&model.Log{ChannelId: 7010, CreatedAt: start + 10, Type: model.LogTypeConsume, Username: "primary-only", Group: "default", PromptTokens: 900, Other: flowMetadata}).Error)
+				done, err := service.RefreshChannelKeyDashboardHour(t.Context(), 7010, start/3600*3600, true)
+				require.NoError(t, err)
+				require.True(t, done)
+				flow, err := service.QueryChannelKeyFlow(t.Context(), model.DashboardQuery{From: start * 1000, To: (start + 60) * 1000, IntervalMS: 1000, Queries: []model.DashboardTarget{{RefID: "flow", Metric: "requests", Filters: model.DashboardFilters{Channels: []int{7010}}}}}, common.RoleAdminUser)
+				require.NoError(t, err)
+				require.Len(t, flow.Data, 1)
+				assert.Equal(t, "split-user", flow.Data[0].Username)
+				assert.Equal(t, 10, flow.Data[0].TokenUsed)
+				assert.Equal(t, 7, flow.Data[0].Quota)
+				t.Cleanup(func() { assert.NoError(t, db.Where("channel_id = ?", 7010).Delete(&model.Log{}).Error) })
 				t.Cleanup(func() { assert.NoError(t, db.Migrator().DropTable(&model.Channel{})) })
 				require.NoError(t, model.PrepareDashboardBusinessIndex(t.Context()))
 				t.Cleanup(func() {
@@ -1546,7 +1692,7 @@ func TestDashboardQueryRouteAndStream(t *testing.T) {
 		hour := start - start%3600
 		for _, current := range []model.Channel{channel, otherChannel} {
 			metadata := fmt.Sprintf(`{"input_tokens_total":100,"admin_info":{"official_usage_key_identity":%q}}`, current.KeyIdentity(current.Key))
-			require.NoError(t, model.DB.Create(&model.Log{ChannelId: current.Id, CreatedAt: hour + 1, Type: model.LogTypeConsume, PromptTokens: 100, CompletionTokens: 10, Other: metadata}).Error)
+			require.NoError(t, model.DB.Create(&model.Log{ChannelId: current.Id, CreatedAt: hour + 1, Type: model.LogTypeConsume, UserId: users[0].Id, Username: users[0].Username, Group: "default", PromptTokens: 100, CompletionTokens: 10, Other: metadata}).Error)
 			done, err := service.RefreshChannelKeyDashboardHour(context.Background(), current.Id, hour)
 			require.NoError(t, err)
 			require.True(t, done)
@@ -1592,6 +1738,56 @@ func TestDashboardQueryRouteAndStream(t *testing.T) {
 				assert.NotContains(t, recorder.Body.String(), otherChannel.KeyIdentity(otherChannel.Key))
 			}
 		}
+		flowURL := fmt.Sprintf("/api/data/flow?include_channel_keys=1&start_timestamp=%d&end_timestamp=%d&channels=7002&channels=7004&users=%s", hour, hour+3599, users[0].Username)
+		for _, test := range []struct {
+			role int
+			path string
+			want int
+		}{
+			{common.RoleRootUser, flowURL, http.StatusOK},
+			{common.RoleAdminUser, flowURL, http.StatusForbidden},
+			{common.RoleCommonUser, flowURL, http.StatusForbidden},
+			{common.RoleCommonUser, strings.Replace(flowURL, "/flow?", "/flow/self?", 1), http.StatusForbidden},
+			{common.RoleRootUser, flowURL, http.StatusOK},
+		} {
+			request := httptest.NewRequest(http.MethodGet, test.path, nil)
+			request.Header.Set("Authorization", "Bearer "+sessions[test.role])
+			recorder := httptest.NewRecorder()
+			engine.ServeHTTP(recorder, request)
+			require.Equal(t, test.want, recorder.Code, recorder.Body.String())
+			assert.NotContains(t, recorder.Body.String(), channel.Key)
+			if test.want == http.StatusOK {
+				var response service.ChannelKeyFlowResult
+				require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+				require.Len(t, response.Data, 2)
+				for _, row := range response.Data {
+					assert.Equal(t, 1, row.Count)
+					assert.Equal(t, 110, row.TokenUsed)
+					assert.Nil(t, row.Finance)
+				}
+			} else {
+				assert.NotContains(t, recorder.Body.String(), channel.KeyIdentity(channel.Key))
+			}
+		}
+		require.NoError(t, authz.SetUserPermissions(users[1].Id, authz.PermissionsMap{authz.ResourceChannel: {authz.ActionRead: true}}))
+		allowed := httptest.NewRequest(http.MethodGet, flowURL, nil)
+		allowed.Header.Set("Authorization", "Bearer "+sessions[common.RoleAdminUser])
+		allowedRecorder := httptest.NewRecorder()
+		engine.ServeHTTP(allowedRecorder, allowed)
+		require.Equal(t, http.StatusOK, allowedRecorder.Code, allowedRecorder.Body.String())
+		var safeFlow service.ChannelKeyFlowResult
+		require.NoError(t, common.Unmarshal(allowedRecorder.Body.Bytes(), &safeFlow))
+		require.Len(t, safeFlow.Data, 2)
+		for _, row := range safeFlow.Data {
+			assert.Empty(t, row.NodeName)
+			assert.Zero(t, row.TokenID)
+			assert.Empty(t, row.TokenName)
+		}
+		request := httptest.NewRequest(http.MethodGet, flowURL+"&nodes=private-node", nil)
+		request.Header.Set("Authorization", "Bearer "+sessions[common.RoleAdminUser])
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, request)
+		assert.Equal(t, http.StatusForbidden, recorder.Code)
 	})
 	query.Queries[0].GroupBy = "node"
 	for _, path := range []string{"/api/dashboard/query", "/api/dashboard/stream"} {

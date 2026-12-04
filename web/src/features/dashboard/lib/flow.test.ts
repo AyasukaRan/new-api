@@ -23,6 +23,7 @@ import {
   buildDashboardFlowData,
   buildFlowFilterOptions,
   buildFlowSankeySpec,
+  getFlowStages,
 } from './flow'
 
 const rows: FlowQuotaDataItem[] = [
@@ -918,5 +919,98 @@ describe('administrator flow costs', () => {
       true
     )
     expect(data.flow.links.some((link) => link.value === 1000)).toBe(true)
+  })
+})
+
+describe('upstream channel key flow paths', () => {
+  const keyRows: FlowQuotaDataItem[] = [
+    {
+      ...rows[0],
+      channel_key_identity: 'key-a',
+      channel_key_name: 'Key #1 · sk-***abcd',
+      count: 2,
+    },
+    {
+      ...rows[2],
+      channel_key_identity: 'key-b',
+      channel_key_name: 'Key #2 · sk-***abcd',
+      count: 3,
+    },
+    {
+      ...rows[1],
+      channel_key_identity: 'key-a',
+      channel_key_name: 'Key #1 · sk-***abcd',
+      count: 4,
+    },
+    {
+      ...rows[2],
+      user_id: 3,
+      channel_key_identity: 'unknown',
+      channel_key_name: 'Unknown key',
+      count: 1,
+    },
+  ]
+
+  test('keeps joint request paths and channel identities instead of distributing independent key shares', () => {
+    const result = buildDashboardFlowData(keyRows, 'requests', {
+      role: 'root',
+      visibleStages: ['user', 'channel_key'],
+      unknownChannelKeyLabel: 'Unrecorded key',
+    })
+    expect(
+      result.flow.links.map((link) => [link.source, link.target, link.value])
+    ).toEqual([
+      ['user:1', 'channel_key:101:key-a', 2],
+      ['user:1', 'channel_key:102:key-a', 4],
+      ['user:2', 'channel_key:101:key-b', 3],
+      ['user:3', 'channel_key:101:unknown', 1],
+    ])
+    expect(result.summary.requests).toBe(10)
+    expect(
+      result.flow.nodes.find((node) => node.id === 'channel_key:101:unknown')
+        ?.label
+    ).toBe('Unrecorded key')
+  })
+
+  test('filters a channel key through the exact tuple and keeps the caller token as a separate stage', () => {
+    const result = buildDashboardFlowData(keyRows, 'requests', {
+      role: 'root',
+      visibleStages: getFlowStages('root', true),
+      selectedNodes: [{ kind: 'channel_key', id: 'channel_key:101:key-a' }],
+    })
+    expect(result.summary.requests).toBe(2)
+    expect(result.flow.nodes.map((node) => node.id)).toContain('token:11')
+    expect(result.flow.nodes.map((node) => node.id)).toContain(
+      'channel_key:101:key-a'
+    )
+    expect(result.flow.nodes.map((node) => node.id)).not.toContain(
+      'channel_key:101:key-b'
+    )
+    expect(
+      result.flow.links.find(
+        (link) =>
+          link.source === 'channel:101' &&
+          link.target === 'channel_key:101:key-a'
+      )?.value
+    ).toBe(2)
+  })
+
+  test('does not introduce channel keys into existing or ordinary-user flows and masks them when requested', () => {
+    expect(getFlowStages('root')).not.toContain('channel_key')
+    const personal = buildDashboardFlowData(keyRows, 'requests', {
+      role: 'user',
+      visibleStages: ['token', 'model', 'channel_key'],
+    })
+    expect(
+      personal.flow.nodes.some((node) => node.kind === 'channel_key')
+    ).toBe(false)
+    const masked = buildDashboardFlowData(keyRows, 'requests', {
+      role: 'admin',
+      visibleStages: ['channel', 'channel_key'],
+      maskSensitive: true,
+    })
+    const keys = masked.flow.nodes.filter((node) => node.kind === 'channel_key')
+    expect(new Set(keys.map((node) => node.id)).size).toBe(4)
+    expect(keys.every((node) => node.label === '••••')).toBe(true)
   })
 })

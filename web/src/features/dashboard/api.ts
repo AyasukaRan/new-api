@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { api } from '@/lib/api'
 
 import type {
+  FlowCoverage,
   FlowQuotaDataItem,
   QuotaDataItem,
   SourceQuotaDataItem,
@@ -73,6 +74,12 @@ export async function getFlowQuotaDates(
     end_timestamp: number
     default_time?: string
     username?: string
+    include_channel_keys?: 1
+    users?: string[]
+    models?: string[]
+    groups?: string[]
+    channels?: number[]
+    nodes?: string[]
   },
   isAdmin = false
 ) {
@@ -81,7 +88,13 @@ export async function getFlowQuotaDates(
     success: boolean
     data?: FlowQuotaDataItem[]
     message?: string
-  }>(endpoint, { params })
+    coverage?: FlowCoverage[]
+  }>(endpoint, {
+    params,
+    ...(params.include_channel_keys
+      ? { paramsSerializer: { indexes: null } }
+      : {}),
+  })
   return res.data
 }
 

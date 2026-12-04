@@ -207,6 +207,14 @@ export class NewApiDataSource extends RuntimeDataSource {
   }
 
   query(request: DataQueryRequest<MetricTarget>): Observable<DataQueryResponse> {
+    const context = request.scopedVars.__sceneObject;
+    const scene = context instanceof SafeSerializableSceneObject ? context.valueOf() : undefined;
+    let panel = scene;
+    while (panel && !(panel instanceof VizPanel)) panel = panel.parent;
+    // The flow panel uses its bounded report API; retain the runner for switching visualizations.
+    if (panel instanceof VizPanel && panel.state.pluginId === "sankey") {
+      return of({ data: [], state: LoadingState.Done });
+    }
     if (
       (useAuthStore.getState().auth.user?.role ?? 0) < ROLE.SUPER_ADMIN &&
       request.targets.some(
@@ -219,10 +227,6 @@ export class NewApiDataSource extends RuntimeDataSource {
         state: LoadingState.Error,
       });
     }
-    const context = request.scopedVars.__sceneObject;
-    const scene = context instanceof SafeSerializableSceneObject ? context.valueOf() : undefined;
-    let panel = scene;
-    while (panel && !(panel instanceof VizPanel)) panel = panel.parent;
     const global: MetricFilters = {};
     for (const dimension of dimensions) {
       const variable = scene && sceneGraph.getVariables(scene).getByName(dimension);

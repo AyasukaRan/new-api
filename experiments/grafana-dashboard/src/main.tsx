@@ -24,6 +24,9 @@ import { getUplotStyles } from "../vendor/grafana/packages/grafana-ui/src/themes
 import { createDashboard } from "./dashboard-config";
 import { loadDashboard, saveDashboard } from "./dashboard-api";
 import { HostDashboard } from "./host-dashboard";
+import { subscribeAnalyticsScope } from "./analytics-scope";
+import { HostDashboardContext } from "./adapters/dashboard-context";
+import type { DashboardAnalyticsScope } from "@/features/dashboard/types";
 import { locationService } from "./adapters/location-service";
 import { initializeNativeRuntime, refreshNativeLanguage } from "./runtime";
 import { initializeDashboardLanguage } from "./entry";
@@ -31,7 +34,9 @@ import "./dashboard.css";
 
 let runtime: Promise<void> | undefined;
 
-export default function NativeDashboard() {
+export default function NativeDashboard(props: {
+  onScopeChange?: (scope: DashboardAnalyticsScope | undefined) => void;
+}) {
   const { t } = useTranslation();
   const user = useAuthStore((state) => state.auth.user);
   const sessionID = useAuthStore((state) => state.auth.session?.sid);
@@ -169,6 +174,14 @@ export default function NativeDashboard() {
       });
     return () => controller.abort();
   }, [attempt, identity, canManage]);
+  useEffect(() => {
+    if (!canManage || result?.identity !== identity || !props.onScopeChange) return;
+    const stop = subscribeAnalyticsScope(result.model, props.onScopeChange);
+    return () => {
+      stop();
+      props.onScopeChange?.(undefined);
+    };
+  }, [result, identity, canManage, props.onScopeChange]);
   if (!canManage) return null;
   if (error?.identity === identity)
     return (
@@ -192,7 +205,9 @@ export default function NativeDashboard() {
         />
         {createPortal(<PortalContainer />, document.body)}
         <Router location={location} navigator={history}>
-          <result.model.Component key={renderLanguage} model={result.model} />
+          <HostDashboardContext.Provider value={result.model}>
+            <result.model.Component key={renderLanguage} model={result.model} />
+          </HostDashboardContext.Provider>
         </Router>
       </OpenFeatureProvider>
     </ThemeContext.Provider>
