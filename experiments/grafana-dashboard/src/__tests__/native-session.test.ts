@@ -73,6 +73,7 @@ vi.mock("../host-dashboard", async () => {
       id = ++lifecycle.created;
       title: string;
       draft = 0;
+      applyScopeSearch = vi.fn();
       constructor(envelope: { dashboard: { title: string } }) {
         this.title = envelope.dashboard.title;
       }
