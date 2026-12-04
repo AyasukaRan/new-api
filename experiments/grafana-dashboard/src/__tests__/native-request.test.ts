@@ -535,6 +535,88 @@ describe("retained Grafana runRequest", () => {
     },
   );
 
+  it("keeps healthy metrics visible when another data source is unavailable", async () => {
+    const transport = vi.spyOn(SharedMetrics.prototype, "observe").mockReturnValue(
+      of({
+        streaming: true,
+        batch: {
+          from: 0,
+          to: 60_000,
+          series: [
+            {
+              refId: "A",
+              metric: "input_tokens_mean",
+              labels: {},
+              points: [{ ts: 0, value: null }],
+            },
+            {
+              refId: "B",
+              metric: "monitor_active_requests",
+              labels: {},
+              points: [
+                { ts: 0, value: 0 },
+                { ts: 1000, value: 3 },
+              ],
+            },
+          ],
+          coverage: [
+            {
+              refId: "A",
+              metric: "input_tokens_mean",
+              source: "request_observations",
+              status: "unavailable",
+              reason: "dashboard_source_unavailable",
+              effective_interval_ms: 1000,
+              unit: "count:tokens/request",
+            },
+            {
+              refId: "B",
+              metric: "monitor_active_requests",
+              source: "prometheus",
+              status: "ok",
+              reason: "prometheus_sampled",
+              effective_interval_ms: 1000,
+              unit: "short",
+            },
+          ],
+        },
+      }),
+    );
+    try {
+      const result = await firstValueFrom(
+        new NewApiDataSource().query({
+          ...request(),
+          targets: [
+            { refId: "A", metric: "input_tokens_mean" },
+            { refId: "B", metric: "monitor_active_requests" },
+          ],
+        }),
+      );
+      expect(result.error).toBeUndefined();
+      expect(result.state).toBe(LoadingState.Streaming);
+      const unavailable = result.data.find((frame) => frame.refId === "A")!;
+      expect(unavailable.fields).toEqual([]);
+      expect(unavailable.meta?.notices).toEqual([
+        { severity: "warning", text: i18n.t("Monitoring data is temporarily unavailable.") },
+      ]);
+      const displayed = getFieldDisplayValues({
+        fieldConfig: { defaults: { noValue: "—" }, overrides: [] },
+        reduceOptions: { calcs: ["sum"], values: false },
+        replaceVariables: (value) => value,
+        theme: createTheme(),
+        data: [unavailable],
+      });
+      expect(displayed[0].display.text).toBe("—");
+      const healthy = result.data.find((frame) => frame.refId === "B")!;
+      expect(healthy.fields.find((field: Field) => field.type === "number")?.values).toEqual([
+        0, 3,
+      ]);
+      expect(healthy.meta?.notices?.[0].severity).toBe("info");
+    } finally {
+      transport.mockRestore();
+    }
+  });
+
   it.each([
     ["prometheus_sampled", "info"],
     ["reported_request_token_usage", "info"],

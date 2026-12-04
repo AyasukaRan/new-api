@@ -32,6 +32,7 @@ export interface MetricCoverage {
 }
 
 export const metricCoverageLabels: Record<string, string> = {
+  dashboard_source_unavailable: "Monitoring data is temporarily unavailable.",
   monitoring_source_unavailable: "Monitoring data is temporarily unavailable.",
   monitoring_dimensions_unavailable: "Monitoring does not support the selected filters.",
   monitoring_no_samples: "No monitoring samples are available.",

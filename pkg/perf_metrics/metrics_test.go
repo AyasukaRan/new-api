@@ -25,10 +25,12 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/glebarez/sqlite"
 	"github.com/prometheus/client_golang/prometheus"
 	promdto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func usePrometheusQueryFixture(t *testing.T, handler http.HandlerFunc) *httptest.Server {
@@ -221,6 +223,200 @@ func TestNativeDashboardMonitoringDenseModelBudget(t *testing.T) {
 	}
 	assert.LessOrEqual(t, points, 35000)
 	assert.EqualValues(t, 10000, result.Coverage[0].EffectiveIntervalMS)
+}
+
+func TestNativeDashboardRequestTokenSources(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "observations.db")), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	oldDB, oldNode := model.DB, common.NodeName
+	model.DB, common.NodeName = db, "test-node"
+	t.Cleanup(func() {
+		model.DB, common.NodeName = oldDB, oldNode
+		require.NoError(t, sqlDB.Close())
+	})
+	t.Setenv("DASHBOARD_BUSINESS_SOURCE", "")
+	t.Setenv("DASHBOARD_METRIC_NODES", "")
+	require.NoError(t, db.AutoMigrate(&model.DashboardObservation{}, &model.DashboardObservationCheckpoint{}))
+	end := time.Now().Add(-time.Minute).Unix() / 5 * 5
+	start := end - 900
+	distribution := &model.DashboardTokenDistribution{}
+	distribution.Observe([4]int64{100, 20, 0, 0})
+	histogram, err := common.Marshal(model.DashboardObservationHistogram{Version: 1, Tokens: distribution})
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&[]model.DashboardObservation{
+		{OriginKey: "heartbeat", NodeName: "test-node", Ts: end - 1},
+		{OriginKey: "request", NodeName: "test-node", Ts: end - 1, Username: "alice", UseGroup: "default", ModelName: "test-model", ChannelID: 2, Requests: 1, Histogram: histogram},
+	}).Error)
+
+	t.Run("existing twelve metrics share two reads", func(t *testing.T) {
+		query := model.DashboardQuery{From: start * 1000, To: end * 1000, IntervalMS: 5000}
+		for kindIndex, kind := range []string{"input", "output", "cache_read", "cache_write"} {
+			for _, statistic := range []string{"mean", "p95", "p99"} {
+				query.Queries = append(query.Queries, model.DashboardTarget{RefID: fmt.Sprintf("p%d", len(query.Queries)), Metric: kind + "_tokens_" + statistic, Instant: statistic != "p95", GroupBy: []string{"", "model", "node", "channel"}[kindIndex], Filters: model.DashboardFilters{Models: []string{"test-model"}, Nodes: []string{"test-node"}, Channels: []int{2}}})
+			}
+		}
+		var calls atomic.Int32
+		usePrometheusQueryFixture(t, func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			if !assert.NoError(t, r.ParseForm()) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			instant := r.URL.Path == "/api/v1/query"
+			expression := r.Form.Get("query")
+			assert.Contains(t, expression, `model=~"test-model"`)
+			assert.Contains(t, expression, `node=~"test-node"`)
+			assert.Contains(t, expression, `channel=~"2"`)
+			assert.NotContains(t, expression, "clamp_min")
+			assert.NotContains(t, expression, "vector(0)")
+			assert.NotContains(t, expression, "le=")
+			rows := []map[string]any{}
+			for i, target := range query.Queries {
+				if target.Instant != instant {
+					continue
+				}
+				kind, statistic, _ := model.DashboardRequestTokenMetric(target.Metric)
+				assert.Contains(t, expression, `kind="`+[]string{"input", "output", "cache_read", "cache_write"}[kind]+`"`)
+				if statistic == "mean" {
+					assert.Contains(t, expression, "new_api_request_tokens_sum")
+					assert.Contains(t, expression, "new_api_request_tokens_count")
+				} else {
+					quantile := "0.95"
+					if statistic == "p99" {
+						quantile = "0.99"
+					}
+					assert.Contains(t, expression, "histogram_quantile("+quantile+",sum by ("+strings.Trim(target.GroupBy+",le", ",")+")(increase(new_api_request_tokens_bucket{")
+				}
+				labels := map[string]string{"dashboard_ref": fmt.Sprintf("q%d", i)}
+				if target.GroupBy != "" {
+					labels[target.GroupBy] = "dimension"
+				}
+				value := "0"
+				if i == 0 {
+					value = "100"
+				} else if i == 5 {
+					value = "NaN"
+				}
+				row := map[string]any{"metric": labels}
+				if instant {
+					assert.Contains(t, expression, "[900s]")
+					row["value"] = []any{end - 1, value}
+				} else {
+					assert.Contains(t, expression, "[20s]")
+					row["values"] = [][]any{{start, value}, {end - 5, value}}
+				}
+				rows = append(rows, row)
+			}
+			resultType := "matrix"
+			if instant {
+				resultType = "vector"
+			}
+			body, marshalErr := common.Marshal(map[string]any{"status": "success", "data": map[string]any{"resultType": resultType, "result": rows}})
+			if assert.NoError(t, marshalErr) {
+				_, _ = w.Write(body)
+			}
+		})
+		result, err := QueryDashboardCompleteData(t.Context(), query)
+		require.NoError(t, err)
+		assert.EqualValues(t, 2, calls.Load())
+		require.Len(t, result.Series, 12)
+		for _, series := range result.Series {
+			require.NotEmpty(t, series.Points)
+			if series.RefID == "p5" {
+				assert.Nil(t, series.Points[0].Value, "NaN is unknown, not zero")
+				continue
+			}
+			require.NotNil(t, series.Points[0].Value)
+			if series.RefID == "p0" {
+				assert.Equal(t, float64(100), *series.Points[0].Value)
+			} else {
+				assert.Zero(t, *series.Points[0].Value, "zero token/cache distributions remain real zero")
+			}
+		}
+		for _, coverage := range result.Coverage {
+			assert.Equal(t, "prometheus", coverage.Source)
+			assert.Equal(t, "count:tokens/request", coverage.Unit)
+		}
+	})
+
+	t.Run("unavailable or unsupported source keeps scoped observations", func(t *testing.T) {
+		var calls atomic.Int32
+		server := usePrometheusQueryFixture(t, func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			w.WriteHeader(http.StatusServiceUnavailable)
+		})
+		for _, test := range []struct {
+			name, source, group string
+			filters             model.DashboardFilters
+		}{
+			{"no source", "", "", model.DashboardFilters{}},
+			{"invalid source", "https://user:secret@example.test", "", model.DashboardFilters{}},
+			{"user filter", server.URL, "", model.DashboardFilters{Users: []string{"alice"}}},
+			{"group filter", server.URL, "", model.DashboardFilters{Groups: []string{"default"}}},
+			{"user dimension", server.URL, "user", model.DashboardFilters{}},
+			{"group dimension", server.URL, "group", model.DashboardFilters{}},
+		} {
+			t.Run(test.name, func(t *testing.T) {
+				t.Setenv("PROMETHEUS_QUERY_URL", test.source)
+				result, err := QueryDashboardCompleteData(t.Context(), model.DashboardQuery{From: (end - 1) * 1000, To: end * 1000, IntervalMS: 1000, Queries: []model.DashboardTarget{{RefID: "A", Metric: "input_tokens_mean", GroupBy: test.group, Filters: test.filters}}})
+				require.NoError(t, err)
+				require.Len(t, result.Series, 1)
+				require.Len(t, result.Series[0].Points, 1)
+				require.NotNil(t, result.Series[0].Points[0].Value)
+				assert.Equal(t, float64(100), *result.Series[0].Points[0].Value)
+				assert.Equal(t, "request_observations", result.Coverage[0].Source)
+			})
+		}
+		assert.Zero(t, calls.Load())
+		result, err := QueryDashboardCompleteData(t.Context(), model.DashboardQuery{From: (end - 1) * 1000, To: end * 1000, IntervalMS: 1000, Queries: []model.DashboardTarget{{RefID: "A", Metric: "input_tokens_mean", Instant: true}}})
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, calls.Load())
+		assert.Equal(t, "monitoring_source_unavailable", result.Coverage[0].Reason)
+		assert.Nil(t, result.Series[0].Points[0].Value, "a failed configured source does not fall back to scanning raw observations")
+	})
+
+	t.Run("ordinary failure preserves monitoring and control errors", func(t *testing.T) {
+		var calls atomic.Int32
+		usePrometheusQueryFixture(t, func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			_, _ = fmt.Fprintf(w, `{"status":"success","data":{"resultType":"vector","result":[{"metric":{"dashboard_ref":"q0"},"value":[%d,"7"]}]}}`, end-1)
+		})
+		query := model.DashboardQuery{From: (end - 1) * 1000, To: end * 1000, IntervalMS: 1000, Queries: []model.DashboardTarget{
+			{RefID: "monitor", Metric: "monitor_requests_rate", Instant: true},
+			{RefID: "scoped", Metric: "input_tokens_mean", Filters: model.DashboardFilters{Users: []string{"alice"}}},
+		}}
+		failure := error(context.DeadlineExceeded)
+		require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:dashboard-source-failure", func(tx *gorm.DB) { tx.AddError(failure) }))
+		t.Cleanup(func() { require.NoError(t, db.Callback().Query().Remove("test:dashboard-source-failure")) })
+		result, err := QueryDashboardCompleteData(t.Context(), query)
+		require.NoError(t, err)
+		require.Len(t, result.Series, 2)
+		for _, series := range result.Series {
+			if series.RefID == "monitor" {
+				require.NotNil(t, series.Points[0].Value)
+				assert.Equal(t, float64(7), *series.Points[0].Value)
+			} else {
+				assert.Nil(t, series.Points[0].Value)
+			}
+		}
+		assert.Equal(t, "dashboard_source_unavailable", result.Coverage[0].Reason)
+		failure = model.ErrDashboardQueryLimit
+		_, err = QueryDashboardCompleteData(t.Context(), query)
+		require.ErrorIs(t, err, model.ErrDashboardQueryLimit)
+		before := calls.Load()
+		canceled, cancel := context.WithCancel(t.Context())
+		cancel()
+		_, err = QueryDashboardCompleteData(canceled, query)
+		require.ErrorIs(t, err, context.Canceled)
+		expired, finish := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+		defer finish()
+		result, err = QueryDashboardCompleteData(expired, query)
+		require.NoError(t, err, "an expired internal work budget returns unavailable sources, not a dashboard-wide failure")
+		assert.Len(t, result.Coverage, 2)
+		assert.Equal(t, before, calls.Load(), "canceled and exhausted requests must not start more source work")
+	})
 }
 
 func TestGlobalDashboardPrometheusAggregation(t *testing.T) {
