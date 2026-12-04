@@ -469,7 +469,15 @@ export function FlowCharts(props: FlowChartsProps) {
       coverage: res.coverage ?? [],
     }),
     staleTime: 60_000,
-    refetchInterval: useKeyData ? 60_000 : false,
+    refetchInterval: (query) => {
+      if (!useKeyData) return false
+      const preparing =
+        query.state.status === 'success' &&
+        query.state.data?.coverage?.some(
+          (item) => item.reason === 'channel_key_aggregation_pending'
+        )
+      return preparing ? 2_000 : 60_000
+    },
   })
   const flowRows = scopeError ? undefined : flowResponse?.rows
   const coverage: FlowCoverage[] = scopeError
