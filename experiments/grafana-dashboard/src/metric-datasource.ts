@@ -44,6 +44,7 @@ const informationalCoverage = new Set([
   "channel_key_single_channel_required",
   "no_records",
   "prometheus_sampled",
+  "monitoring_peak_envelope",
   "consumed_report_hourly",
   "consumed_report_pending",
 ]);

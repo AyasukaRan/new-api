@@ -46,6 +46,8 @@ export const metricCoverageLabels: Record<string, string> = {
   monitoring_dimensions_unavailable: "Monitoring does not support the selected filters.",
   monitoring_no_samples: "No monitoring samples are available.",
   monitoring_partial_range: "Monitoring covers only part of the selected time range.",
+  monitoring_peak_envelope:
+    "Concurrency trends preserve the peak sampled within each display interval.",
   prometheus_sampled: "Metrics are sampled from the monitored nodes.",
   business_source_index_preparing:
     "Business log index is being prepared. Existing requests are unaffected.",

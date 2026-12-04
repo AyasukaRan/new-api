@@ -274,6 +274,15 @@ func queryDashboardMonitoring(ctx context.Context, query model.DashboardQuery) *
 		}
 		expression, unit := dashboardMonitoringExpression(target, window, max(int64(20), step))
 		coverage := model.DashboardCoverage{RefID: target.RefID, Metric: target.Metric, Source: "prometheus", Status: "ok", Reason: "prometheus_sampled", EffectiveIntervalMS: step * 1000, Unit: unit}
+		if expression != "" && !target.Instant && target.Metric == "monitor_active_requests" {
+			// Sum simultaneous node/slot samples before taking the window peak.
+			// Forward windows retain the final partial bucket; the time guard
+			// excludes observations outside the requested range at either edge.
+			// The one-second offset adjustment includes the left boundary and
+			// excludes the right boundary on the five-second sampling grid.
+			expression = fmt.Sprintf("max_over_time(((%s) and on() (vector(time()) >= %d.%03d) and on() (vector(time()) < %d.%03d))[%ds:5s] offset -%ds)", expression, query.From/1000, query.From%1000, query.To/1000, query.To%1000, step, step-1)
+			coverage.Reason = "monitoring_peak_envelope"
+		}
 		reason := ""
 		if expression == "" {
 			reason = "monitoring_dimensions_unavailable"
@@ -305,7 +314,7 @@ func queryDashboardMonitoring(ctx context.Context, query model.DashboardQuery) *
 				reads[lane].err = err
 				return
 			}
-			start, interval := ((query.From+step*1000-1)/(step*1000))*step, step
+			start, interval := (query.From/(step*1000))*step, step
 			if lane == 1 {
 				start, interval = 0, 0
 			}
@@ -313,15 +322,26 @@ func queryDashboardMonitoring(ctx context.Context, query model.DashboardQuery) *
 		})
 	}
 	workers.Wait()
-	// Dense model/node selections share a display budget. Keep the query's
-	// existing rate window; only thin plotted samples, never sum percentiles.
+	// Dense selections retain each display bucket's extrema and missing-data
+	// breaks. This does not change any rate, mean, or percentile calculation.
 	rangeSeries := 0
 	for _, row := range reads[0].series {
 		if item, ok := pending[row.Metric["dashboard_ref"]]; ok && !item.target.Instant {
 			rangeSeries++
 		}
 	}
-	stride := max(int64(1), (int64(rangeSeries)*(seconds/step+1)+34_999)/35_000)
+	if rangeSeries > 2048 {
+		reads[0] = readResult{err: model.ErrDashboardQueryLimit}
+		rangeSeries = 0
+	}
+	stride := int64(1)
+	maxSamples := seconds/step + 2
+	pointBudget := max(1, 35_000-len(reads[1].series)-len(pending))
+	if int64(rangeSeries)*maxSamples > int64(pointBudget) {
+		// At most two extrema and three gap markers survive per bucket.
+		bucketsPerSeries := max(int64(1), int64(pointBudget/max(1, rangeSeries))/5)
+		stride = max(int64(2), (maxSamples+bucketsPerSeries-1)/bucketsPerSeries)
+	}
 	displayStep := step * stride
 	found := map[string]bool{}
 	observed := map[string][2]int64{}
@@ -345,10 +365,14 @@ func queryDashboardMonitoring(ctx context.Context, query model.DashboardQuery) *
 			if lane == 1 {
 				values = [][]common.RawMessage{row.Value}
 			}
-			start := ((query.From + displayStep*1000 - 1) / (displayStep * 1000)) * displayStep
+			peak := !item.target.Instant && item.target.Metric == "monitor_active_requests"
+			start := ((query.From + step*1000 - 1) / (step * 1000)) * step
+			if peak {
+				start = (query.From / (step * 1000)) * step
+			}
 			if lane == 0 {
-				for ts := start; ts*1000 < query.To; ts += displayStep {
-					series.Points = append(series.Points, model.DashboardPoint{Ts: ts * 1000})
+				for ts := start; ts*1000 < query.To; ts += step {
+					series.Points = append(series.Points, model.DashboardPoint{Ts: max(query.From, ts*1000)})
 				}
 			}
 			for _, pair := range values {
@@ -359,6 +383,8 @@ func queryDashboardMonitoring(ctx context.Context, query model.DashboardQuery) *
 				at := ts * 1000
 				if lane == 1 {
 					at = query.To - 1
+				} else if peak && ts >= start {
+					at = max(query.From, at)
 				}
 				if at < query.From || at >= query.To {
 					continue
@@ -366,8 +392,8 @@ func queryDashboardMonitoring(ctx context.Context, query model.DashboardQuery) *
 				if lane == 1 {
 					series.Points = append(series.Points, model.DashboardPoint{Ts: at, Value: &value})
 				} else {
-					index := (ts - start) / displayStep
-					if index < 0 || index >= int64(len(series.Points)) || (ts-start)%displayStep != 0 {
+					index := (ts - start) / step
+					if index < 0 || index >= int64(len(series.Points)) || (ts-start)%step != 0 {
 						continue
 					}
 					series.Points[index].Value = &value
@@ -381,6 +407,9 @@ func queryDashboardMonitoring(ctx context.Context, query model.DashboardQuery) *
 				observed[key] = bounds
 			}
 			if len(series.Points) > 0 && found[key] {
+				if lane == 0 && stride > 1 {
+					series.Points = dashboardMonitoringExtrema(series.Points, int(stride))
+				}
 				result.Series = append(result.Series, series)
 			}
 		}
@@ -414,6 +443,50 @@ func queryDashboardMonitoring(ctx context.Context, query model.DashboardQuery) *
 			coverage.Status, coverage.Reason = "partial", "monitoring_partial_range"
 		}
 		result.Coverage = append(result.Coverage, coverage)
+	}
+	return result
+}
+
+// Preserve measured extrema at their original timestamps, with a null marker
+// wherever missing observations separate them or the neighboring buckets.
+func dashboardMonitoringExtrema(points []model.DashboardPoint, stride int) []model.DashboardPoint {
+	result := make([]model.DashboardPoint, 0, (len(points)+stride-1)/stride*5)
+	for start := 0; start < len(points); start += stride {
+		end := min(start+stride, len(points))
+		low, high := -1, -1
+		for i := start; i < end; i++ {
+			if points[i].Value == nil {
+				continue
+			}
+			if low < 0 || *points[i].Value < *points[low].Value {
+				low = i
+			}
+			if high < 0 || *points[i].Value > *points[high].Value {
+				high = i
+			}
+		}
+		if low < 0 {
+			result = append(result, points[start])
+			continue
+		}
+		selected := []int{min(low, high)}
+		if high != low {
+			selected = append(selected, max(low, high))
+		}
+		selected = append(selected, end)
+		previous := start
+		for _, index := range selected {
+			for i := previous; i < index; i++ {
+				if points[i].Value == nil {
+					result = append(result, points[i])
+					break
+				}
+			}
+			if index < end {
+				result = append(result, points[index])
+			}
+			previous = index + 1
+		}
 	}
 	return result
 }

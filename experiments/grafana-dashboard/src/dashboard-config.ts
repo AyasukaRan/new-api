@@ -351,6 +351,7 @@ export function createAnalyticsPanels(
         reduceOptions: { calcs: ["last"], values: false },
         graphMode: "none",
         colorMode: "value",
+        text: { valueSize: 24 },
       };
     if (definition.type === "table")
       options = { cellHeight: "sm", showHeader: true, enablePagination: false };
@@ -373,7 +374,16 @@ export function createAnalyticsPanels(
         ...(definition.topN ? { topN: definition.topN } : {}),
       })),
       options,
-      fieldConfig: { defaults: { noValue: "—", custom: { spanNulls: false } }, overrides: [] },
+      fieldConfig: {
+        defaults: {
+          noValue: "—",
+          custom: { spanNulls: false },
+          ...(definition.type === "stat"
+            ? { color: { mode: "fixed" as const, fixedColor: "blue" } }
+            : {}),
+        },
+        overrides: [],
+      },
     };
   });
 }
