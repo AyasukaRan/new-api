@@ -2,12 +2,15 @@
 import { act, createElement, type ReactElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import { PanelNotices } from "../adapters/panel-notices";
+import { dateTime, FieldType, LoadingState, type PanelData } from "@grafana/data";
+import { PanelDataState, PanelNotices } from "../adapters/panel-notices";
 
 const state = vi.hoisted(() => ({
   data: {
     series: [] as Array<{
-      meta?: { notices: Array<{ severity: "warning" | "info"; text: string }> };
+      meta?: {
+        notices: Array<{ severity: "warning" | "info"; text: string }>;
+      };
     }>,
     error: undefined as { message: string } | undefined,
   },
@@ -19,6 +22,10 @@ vi.mock("@grafana/scenes", () => ({
   sceneGraph: { getData: () => ({ useState: () => state }) },
 }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (text: string) => text }) }));
+vi.mock("@/components/empty-state", () => ({
+  EmptyState: ({ title }: { title: string }) =>
+    createElement("div", { "data-testid": "empty-state" }, title),
+}));
 vi.mock("@grafana/i18n", () => ({ t: (_key: string, text: string) => text }));
 vi.mock("../../vendor/grafana/packages/grafana-ui/src/themes/ThemeContext", () => ({
   useStyles2: () => ({}),
@@ -30,12 +37,14 @@ vi.mock("../../vendor/grafana/packages/grafana-ui/src/components/Button/Button",
   Button: ({
     children,
     onClick,
+    icon,
     "aria-label": label,
   }: {
     children?: ReactNode;
     onClick?: () => void;
+    icon?: string;
     "aria-label"?: string;
-  }) => createElement("button", { onClick, "aria-label": label }, children),
+  }) => createElement("button", { onClick, "aria-label": label, "data-icon": icon }, children),
 }));
 vi.mock("../../vendor/grafana/packages/grafana-ui/src/components/Icon/Icon", () => ({
   Icon: () => null,
@@ -68,35 +77,115 @@ vi.mock("../../vendor/grafana/packages/grafana-ui/src/components/Toggletip/Toggl
   };
 });
 
-it("shows native coverage notices once without an inspector and clears them when data becomes complete", async () => {
+it.each([
+  ["channel_key_single_channel_required", "Select exactly one channel to view key consumption."],
+  ["channel_key_scope_unsupported", "Key consumption supports only the channel filter."],
+  ["channel_key_aggregation_pending", "Key consumption is being prepared."],
+  ["", "No data available"],
+])("shows the empty Key panel instruction without opening a notice: %s", async (reason, text) => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const element = document.createElement("div");
   document.body.append(element);
   const root = createRoot(element);
-  const notice = {
-    severity: "warning" as const,
-    text: "Historical user latency was not recorded.",
+  const data: PanelData = {
+    state: LoadingState.Done,
+    timeRange: { from: dateTime(0), to: dateTime(1), raw: { from: dateTime(0), to: dateTime(1) } },
+    series: [
+      {
+        length: 0,
+        fields: [],
+        meta: { notices: [{ severity: "info", text }], custom: { coverage: { reason } } },
+      },
+    ],
   };
-  state.data = {
-    series: [{ meta: { notices: [notice] } }, { meta: { notices: [notice] } }],
-    error: { message: "Existing query error" },
-  };
-  const model = new PanelNotices();
+  const children = createElement("div", { "data-testid": "native-panel" }, "Native panel");
   try {
-    await act(async () => root.render(createElement(PanelNotices.Component, { model })));
-    const trigger = element.querySelector<HTMLButtonElement>("button[aria-label=Status]");
-    expect(trigger).not.toBeNull();
-    await act(async () => trigger!.click());
-    expect(element.querySelector("[role=status]")?.textContent).toBe(notice.text);
-    expect(element.textContent).not.toContain("Inspect");
-    expect(element.textContent).not.toContain("Existing query error");
-    state.data = { series: [{ meta: { notices: [] } }], error: undefined };
-    await act(async () => root.render(createElement(PanelNotices.Component, { model })));
-    expect(element.textContent).toBe("");
-    expect(element.querySelector("button")).toBeNull();
+    await act(async () => root.render(createElement(PanelDataState, { data, children })));
+    expect(element.textContent).toContain(text);
+    expect(element.querySelector('[data-testid="native-panel"]')).toBeNull();
+    data.series[0].fields = [{ name: "tokens", type: FieldType.number, config: {}, values: [0] }];
+    data.series[0].length = 1;
+    await act(async () => root.render(createElement(PanelDataState, { data, children })));
+    expect(element.querySelector('[data-testid="empty-state"]')).toBeNull();
+    expect(element.textContent).toBe("Native panel");
   } finally {
     await act(async () => root.unmount());
     element.remove();
     vi.unstubAllGlobals();
   }
 });
+
+it.each<Partial<PanelData>>([
+  { error: { message: "Collection failed." } },
+  { errors: [{ message: "Collection failed." }] },
+  { state: LoadingState.Error },
+  { state: LoadingState.Loading },
+  {
+    series: [
+      {
+        length: 1,
+        fields: [{ name: "invalid", type: FieldType.string, config: {}, values: ["text"] }],
+      },
+    ],
+  },
+])("preserves the native panel for errors, loading and invalid fields: %j", async (update) => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const element = document.createElement("div");
+  document.body.append(element);
+  const root = createRoot(element);
+  const data: PanelData = {
+    state: LoadingState.Done,
+    timeRange: { from: dateTime(0), to: dateTime(1), raw: { from: dateTime(0), to: dateTime(1) } },
+    series: [{ length: 0, fields: [] }],
+    ...update,
+  };
+  try {
+    await act(async () =>
+      root.render(createElement(PanelDataState, { data, children: "Native panel" })),
+    );
+    expect(element.textContent).toBe("Native panel");
+  } finally {
+    await act(async () => root.unmount());
+    element.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(["info", "warning"] as const)(
+  "shows %s coverage with the correct icon and clears it when data becomes complete",
+  async (severity) => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const element = document.createElement("div");
+    document.body.append(element);
+    const root = createRoot(element);
+    const notice = {
+      severity,
+      text: "Historical user latency was not recorded.",
+    };
+    state.data = {
+      series: [{ meta: { notices: [notice] } }, { meta: { notices: [notice] } }],
+      error: { message: "Existing query error" },
+    };
+    const model = new PanelNotices();
+    try {
+      await act(async () => root.render(createElement(PanelNotices.Component, { model })));
+      const trigger = element.querySelector<HTMLButtonElement>("button[aria-label=Status]");
+      expect(trigger).not.toBeNull();
+      expect(trigger!.getAttribute("data-icon")).toBe(
+        severity === "info" ? "info-circle" : "exclamation-triangle",
+      );
+      await act(async () => trigger!.click());
+      expect(element.querySelector("[role=status]")?.textContent).toBe(notice.text);
+      expect(element.textContent).not.toContain("Inspect");
+      expect(element.textContent).not.toContain("Existing query error");
+      state.data = { series: [{ meta: { notices: [] } }], error: undefined };
+      await act(async () => root.render(createElement(PanelNotices.Component, { model })));
+      expect(element.textContent).toBe("");
+      expect(element.querySelector("button")).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+      vi.unstubAllGlobals();
+    }
+  },
+);

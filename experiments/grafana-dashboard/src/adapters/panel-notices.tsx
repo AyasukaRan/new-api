@@ -4,9 +4,39 @@ import {
   type SceneComponentProps,
   type SceneObjectState,
 } from "@grafana/scenes";
+import { LoadingState, type PanelData } from "@grafana/data";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { EmptyState } from "@/components/empty-state";
 import { PanelStatus } from "../../vendor/grafana/packages/grafana-ui/src/components/PanelChrome/PanelStatus";
 import type { PanelStatusItem } from "../../vendor/grafana/packages/grafana-ui/src/components/PanelChrome/types";
+import { metricCoverageLabels } from "../metrics";
+
+const emptyKeyInstructions = new Set([
+  "channel_key_single_channel_required",
+  "channel_key_scope_unsupported",
+  "channel_key_aggregation_pending",
+]);
+
+export function PanelDataState({ data, children }: { data: PanelData; children: ReactNode }) {
+  const { t } = useTranslation();
+  if (
+    data.error ||
+    data.errors?.length ||
+    (data.state !== LoadingState.Done && data.state !== LoadingState.Streaming) ||
+    data.series.some((frame) => frame.length > 0 || frame.fields.length > 0)
+  )
+    return children;
+  const reason = data.series
+    .map((frame) => frame.meta?.custom?.coverage?.reason)
+    .find((reason) => typeof reason === "string" && emptyKeyInstructions.has(reason));
+  return (
+    <EmptyState
+      title={t(reason ? metricCoverageLabels[reason] : "No data available")}
+      className="min-h-0 p-3"
+    />
+  );
+}
 
 // Scenes gates its statusItems behind an inspector. This title item reuses the
 // native notices popover without exposing an inspector that this host does not have.
