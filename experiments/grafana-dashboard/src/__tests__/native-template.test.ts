@@ -487,6 +487,32 @@ describe("native editor template adapter", () => {
     expect(requested).toEqual(expect.arrayContaining([...monitoringMetricNames]));
     expect(document.panels.filter((panel) => panel.type === "table")).toHaveLength(6);
     expect(document.panels).toHaveLength(42);
+    const throughputPanels = [
+      { id: 16, title: "Output throughput", metrics: ["monitor_output_tps"] },
+      { id: 17, title: "Input throughput", metrics: ["monitor_input_tps"] },
+      {
+        id: 22,
+        title: "Cache throughput",
+        metrics: ["monitor_cache_read_tps", "monitor_cache_write_tps"],
+      },
+    ];
+    for (const expected of throughputPanels) {
+      const panel = document.panels.find((item) => item.id === expected.id)!;
+      expect(panel.title).toBe(i18n.t(expected.title));
+      expect(panel.type).toBe("timeseries");
+      expect(panel.targets.map(({ metric, groupBy }) => [metric, groupBy])).toEqual(
+        expected.metrics.flatMap((metric) => [
+          [metric, undefined],
+          [metric, "model"],
+        ]),
+      );
+      expect(panel.targets.every((target) => !target.instant)).toBe(true);
+      expect(panel.options).toMatchObject({
+        legend: { displayMode: "table", placement: "bottom", calcs: ["lastNotNull"] },
+      });
+      expect(panel.fieldConfig.defaults.custom).toMatchObject({ spanNulls: false });
+    }
+    expect(document.panels.flatMap((panel) => panel.targets)).toHaveLength(70);
     expect(
       document.panels.find((panel) => panel.targets[0].metric === "monitor_billing_cny_per_minute")
         ?.fieldConfig.defaults.min,

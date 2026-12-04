@@ -439,15 +439,33 @@ export function createDashboard(
       overrides: [],
     },
   }));
-  const monitoringPanels: Array<{ title: string; metrics: MetricName[]; model?: boolean }> = [
+  const monitoringPanels: Array<{
+    title: string;
+    metrics: MetricName[];
+    model?: boolean;
+    throughput?: boolean;
+    description?: string;
+  }> = [
     { title: "Concurrency", metrics: ["monitor_active_requests"] },
     { title: "Completed requests per second", metrics: ["monitor_requests_rate"], model: true },
     { title: "Success rate", metrics: ["monitor_success_rate"] },
     { title: "Upstream attempts per second", metrics: ["monitor_upstream_attempts_rate"] },
     { title: "Latency", metrics: ["monitor_latency_mean_ms", "monitor_latency_p95_ms"] },
     { title: "First token latency", metrics: ["monitor_ttft_mean_ms", "monitor_ttft_p95_ms"] },
-    { title: "Output throughput", metrics: ["monitor_output_tps"], model: true },
-    { title: "Token throughput", metrics: ["monitor_input_tps", "monitor_output_tps"] },
+    {
+      title: "Output throughput",
+      metrics: ["monitor_output_tps"],
+      throughput: true,
+      description:
+        "Aggregate and per-model output tokens per second. Legend values show the last available sample in the selected range.",
+    },
+    {
+      title: "Input throughput",
+      metrics: ["monitor_input_tps"],
+      throughput: true,
+      description:
+        "Aggregate and per-model input tokens per second, including cached tokens. Legend values show the last available sample in the selected range.",
+    },
     { title: "Billing per minute", metrics: ["monitor_billing_cny_per_minute"] },
     { title: "Collector status", metrics: ["monitor_collector_up"] },
     { title: "CPU cores used", metrics: ["monitor_process_cpu_cores"] },
@@ -455,7 +473,13 @@ export function createDashboard(
       title: "Memory usage",
       metrics: ["monitor_process_resident_memory_bytes", "monitor_process_heap_bytes"],
     },
-    { title: "Cache throughput", metrics: ["monitor_cache_read_tps", "monitor_cache_write_tps"] },
+    {
+      title: "Cache throughput",
+      metrics: ["monitor_cache_read_tps", "monitor_cache_write_tps"],
+      throughput: true,
+      description:
+        "Aggregate and per-model cache read and write tokens per second. Cache writes are split by cache duration; cached tokens are already included in input. Legend values show the last available sample in the selected range.",
+    },
     { title: "Cache hit rate", metrics: ["monitor_cache_hit_percent"] },
     { title: "Async tasks per second", metrics: ["monitor_tasks_rate"] },
     {
@@ -472,16 +496,29 @@ export function createDashboard(
       ...(panel.metrics.some(isNodeWideMetric)
         ? { description: i18n.t("Node-wide metrics; model and channel filters do not apply.") }
         : {}),
+      ...(panel.description ? { description: i18n.t(panel.description) } : {}),
       gridPos: { x: (index % 2) * 12, y: 8 + Math.floor(index / 2) * 8, w: 12, h: 8 },
-      targets: panel.metrics.map((metric, targetIndex) => ({
-        refId: String.fromCharCode(65 + targetIndex),
-        metric,
-        ...(panel.model
-          ? { groupBy: "model" as const }
-          : canReadNodes
-            ? { groupBy: "node" as const }
-            : {}),
-      })),
+      targets: panel.metrics.flatMap((metric, targetIndex): MetricTarget[] => {
+        if (panel.throughput) {
+          return [
+            { refId: String.fromCharCode(65 + targetIndex * 2), metric },
+            { refId: String.fromCharCode(66 + targetIndex * 2), metric, groupBy: "model" },
+          ];
+        }
+        let groupBy: MetricTarget["groupBy"];
+        if (panel.model) groupBy = "model";
+        else if (canReadNodes) groupBy = "node";
+        return [
+          { refId: String.fromCharCode(65 + targetIndex), metric, ...(groupBy ? { groupBy } : {}) },
+        ];
+      }),
+      ...(panel.throughput
+        ? {
+            options: {
+              legend: { displayMode: "table", placement: "bottom", calcs: ["lastNotNull"] },
+            },
+          }
+        : {}),
       fieldConfig: {
         defaults: {
           ...(panel.metrics.includes("monitor_billing_cny_per_minute") ? {} : { min: 0 }),
