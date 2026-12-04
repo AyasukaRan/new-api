@@ -2,6 +2,7 @@ package perfmetrics
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -21,10 +22,16 @@ func QueryDashboardCompleteData(ctx context.Context, query model.DashboardQuery)
 	if err := model.ValidateDashboardQuery(&query); err != nil {
 		return nil, err
 	}
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return nil, ctx.Err()
+	}
+	_, monitoringConfigured := dashboardMonitoringSource()
 	ordinary, monitoring := query, query
 	ordinary.Queries, monitoring.Queries = nil, nil
 	for _, target := range query.Queries {
-		if strings.HasPrefix(target.Metric, "monitor_") {
+		_, _, tokenMetric := model.DashboardRequestTokenMetric(target.Metric)
+		useTokenHistogram := tokenMetric && monitoringConfigured && len(target.Filters.Users) == 0 && len(target.Filters.Groups) == 0 && target.GroupBy != "user" && target.GroupBy != "group"
+		if strings.HasPrefix(target.Metric, "monitor_") || useTokenHistogram {
 			monitoring.Queries = append(monitoring.Queries, target)
 		} else {
 			ordinary.Queries = append(ordinary.Queries, target)
@@ -38,11 +45,28 @@ func QueryDashboardCompleteData(ctx context.Context, query model.DashboardQuery)
 	}
 	var err error
 	if len(ordinary.Queries) > 0 {
-		result, err = QueryDashboardFederatedData(ctx, ordinary)
+		if err = ctx.Err(); err == nil {
+			result, err = QueryDashboardFederatedData(ctx, ordinary)
+		}
 	}
 	workers.Wait()
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return nil, ctx.Err()
+	}
 	if err != nil {
-		return nil, err
+		if errors.Is(err, model.ErrDashboardQueryLimit) {
+			return nil, err
+		}
+		// A failed source must not discard measurements already returned by
+		// another source, including when the shared work deadline has expired.
+		result = &model.DashboardQueryResult{From: query.From, To: query.To, Series: []model.DashboardSeries{}, Coverage: []model.DashboardCoverage{}}
+		for _, target := range ordinary.Queries {
+			if target.Hide {
+				continue
+			}
+			result.Series = append(result.Series, model.DashboardSeries{RefID: target.RefID, Metric: target.Metric, Labels: map[string]string{}, Points: []model.DashboardPoint{{Ts: query.To - 1}}})
+			result.Coverage = append(result.Coverage, model.DashboardCoverage{RefID: target.RefID, Metric: target.Metric, Source: "unavailable", Status: "unavailable", Reason: "dashboard_source_unavailable", EffectiveIntervalMS: query.IntervalMS})
+		}
 	}
 	if observed != nil {
 		result.Series = append(result.Series, observed.Series...)
@@ -56,6 +80,13 @@ func QueryDashboardCompleteData(ctx context.Context, query model.DashboardQuery)
 		return nil, model.ErrDashboardQueryLimit
 	}
 	return result, nil
+}
+
+func dashboardMonitoringSource() (string, bool) {
+	base := strings.TrimRight(strings.TrimSpace(os.Getenv("PROMETHEUS_QUERY_URL")), "/")
+	endpoint, err := url.Parse(base)
+	configured := err == nil && endpoint.Host != "" && (endpoint.Scheme == "http" || endpoint.Scheme == "https") && endpoint.User == nil && endpoint.RawQuery == "" && endpoint.Fragment == ""
+	return base, configured
 }
 
 func dashboardMonitoringSelector(filters model.DashboardFilters, host bool) string {
@@ -130,6 +161,19 @@ func dashboardMonitoringExpression(target model.DashboardTarget, window, rateWin
 	}
 	increase := func(name, extra string) string {
 		return sum + "(increase(" + name + "{" + selector + extra + "}[" + duration + "]))"
+	}
+	if kind, statistic, tokenMetric := model.DashboardRequestTokenMetric(target.Metric); tokenMetric {
+		extra := ",kind=" + strconv.Quote([]string{"input", "output", "cache_read", "cache_write"}[kind])
+		count := increase("new_api_request_tokens_count", extra)
+		if statistic == "mean" {
+			return "(" + increase("new_api_request_tokens_sum", extra) + ")/(" + count + " > 0)", "count:tokens/request"
+		}
+		quantile := "0.95"
+		if statistic == "p99" {
+			quantile = "0.99"
+		}
+		histogramGroup := strings.Trim(group+",le", ",")
+		return "histogram_quantile(" + quantile + ",sum by (" + histogramGroup + ")(increase(new_api_request_tokens_bucket{" + selector + extra + "}[" + duration + "]))) and (" + count + " > 0)", "count:tokens/request"
 	}
 	switch metric {
 	case "requests_rate":
@@ -208,9 +252,7 @@ func dashboardMonitoringExpression(target model.DashboardTarget, window, rateWin
 
 func queryDashboardMonitoring(ctx context.Context, query model.DashboardQuery) *model.DashboardQueryResult {
 	result := &model.DashboardQueryResult{From: query.From, To: query.To, Series: []model.DashboardSeries{}, Coverage: []model.DashboardCoverage{}}
-	base := strings.TrimRight(strings.TrimSpace(os.Getenv("PROMETHEUS_QUERY_URL")), "/")
-	endpoint, err := url.Parse(base)
-	configured := err == nil && endpoint.Host != "" && (endpoint.Scheme == "http" || endpoint.Scheme == "https") && endpoint.User == nil && endpoint.RawQuery == "" && endpoint.Fragment == ""
+	base, configured := dashboardMonitoringSource()
 	// A full dashboard shares two bounded backend reads, not one HTTP request per
 	// panel. Reserve point budget for multiple node/model series and native data.
 	seconds := (query.To - query.From + 999) / 1000
@@ -259,6 +301,10 @@ func queryDashboardMonitoring(ctx context.Context, query model.DashboardQuery) *
 			continue
 		}
 		workers.Go(func() {
+			if err := ctx.Err(); err != nil {
+				reads[lane].err = err
+				return
+			}
 			start, interval := ((query.From+step*1000-1)/(step*1000))*step, step
 			if lane == 1 {
 				start, interval = 0, 0

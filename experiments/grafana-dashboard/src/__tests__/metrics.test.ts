@@ -68,21 +68,26 @@ describe("metric data protocol", () => {
         { ts: 2000, value: null },
         { ts: 3000, value: 123.5 },
       ];
-      const parsed = parseMetricBatch({
-        ...initial,
-        series: [{ ...initial.series[0], metric, points }],
-        coverage: [
-          {
-            ...initial.coverage[0],
-            metric,
-            source: "request_observations",
-            unit: "count:tokens/request",
-          },
-        ],
-      });
-      expect(parsed.series[0].metric).toBe(metric);
-      expect(parsed.series[0].points).toEqual(points);
-      expect(parsed.coverage[0].unit).toBe("count:tokens/request");
+      for (const source of ["request_observations", "prometheus"] as const) {
+        const reason =
+          source === "prometheus" ? "prometheus_sampled" : "reported_request_token_usage";
+        const parsed = parseMetricBatch({
+          ...initial,
+          series: [{ ...initial.series[0], metric, points }],
+          coverage: [
+            {
+              ...initial.coverage[0],
+              metric,
+              source,
+              reason,
+              unit: "count:tokens/request",
+            },
+          ],
+        });
+        expect(parsed.series[0].metric).toBe(metric);
+        expect(parsed.series[0].points).toEqual(points);
+        expect(parsed.coverage[0]).toMatchObject({ source, reason, unit: "count:tokens/request" });
+      }
     },
   );
 
