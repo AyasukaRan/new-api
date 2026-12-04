@@ -234,7 +234,7 @@ func dashboardMonitoringExpression(target model.DashboardTarget, window, rateWin
 		operation := "increase"
 		factor, unit := "", "currency:financial:¥"
 		if metric == "billing_cny_per_minute" {
-			operation, factor, unit = "rate", "*60", "currency:financial:¥/min"
+			operation, factor, unit = "rate", "*60", "suffix:¥/min"
 		}
 		// Convert each instance with its own quota unit before adding it. The
 		// authoritative home's display rate is used consistently across nodes.

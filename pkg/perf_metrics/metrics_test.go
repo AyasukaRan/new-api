@@ -78,6 +78,7 @@ func TestNativeDashboardMonitoringHistoryAndIntervalStats(t *testing.T) {
 			for i, value := range []string{"0", "20240", "7448.5", "-0.25"} {
 				rows = append(rows, map[string]any{"metric": map[string]string{"dashboard_ref": fmt.Sprintf("q%d", i)}, "value": []any{end - 1, value}})
 			}
+			rows = append(rows, map[string]any{"metric": map[string]string{"dashboard_ref": "q5"}, "value": []any{end - 1, "4"}})
 		} else {
 			kind = "matrix"
 			assert.Equal(t, strconv.FormatInt(start, 10), r.Form.Get("start"))
@@ -92,8 +93,8 @@ func TestNativeDashboardMonitoringHistoryAndIntervalStats(t *testing.T) {
 		}
 	})
 	query := model.DashboardQuery{From: start * 1000, To: end * 1000, IntervalMS: 5000}
-	for i, name := range []string{"monitor_active_requests", "monitor_latency_p95_ms", "monitor_output_tps", "monitor_billed_cny", "monitor_requests_rate"} {
-		target := model.DashboardTarget{RefID: fmt.Sprintf("p%d", i), Metric: name, Instant: i < 4, Filters: model.DashboardFilters{Nodes: []string{"ran-us2"}}}
+	for i, name := range []string{"monitor_active_requests", "monitor_latency_p95_ms", "monitor_output_tps", "monitor_billed_cny", "monitor_requests_rate", "monitor_billing_cny_per_minute"} {
+		target := model.DashboardTarget{RefID: fmt.Sprintf("p%d", i), Metric: name, Instant: i != 4, Filters: model.DashboardFilters{Nodes: []string{"ran-us2"}}}
 		if i == 4 {
 			target.GroupBy = "node"
 		}
@@ -102,7 +103,7 @@ func TestNativeDashboardMonitoringHistoryAndIntervalStats(t *testing.T) {
 	result, err := QueryDashboardCompleteData(t.Context(), query)
 	require.NoError(t, err)
 	assert.EqualValues(t, 2, calls.Load(), "one range and one instant read serve the entire dashboard")
-	require.Len(t, result.Series, 5)
+	require.Len(t, result.Series, 6)
 	byRef := map[string]model.DashboardSeries{}
 	for _, series := range result.Series {
 		byRef[series.RefID] = series
@@ -114,6 +115,9 @@ func TestNativeDashboardMonitoringHistoryAndIntervalStats(t *testing.T) {
 		require.NotNil(t, points[0].Value)
 		assert.Equal(t, value, *points[0].Value, "zero is real data; signed billing adjustments are not discarded")
 	}
+	require.Len(t, byRef["p5"].Points, 1)
+	require.NotNil(t, byRef["p5"].Points[0].Value)
+	assert.Equal(t, 4.0, *byRef["p5"].Points[0].Value)
 	rangeSeries := byRef["p4"]
 	assert.Equal(t, map[string]string{"node": "ran-us2"}, rangeSeries.Labels)
 	require.Len(t, rangeSeries.Points, 180)
@@ -122,6 +126,11 @@ func TestNativeDashboardMonitoringHistoryAndIntervalStats(t *testing.T) {
 	assert.Zero(t, *rangeSeries.Points[2].Value)
 	for _, coverage := range result.Coverage {
 		assert.Equal(t, "prometheus", coverage.Source)
+		if coverage.RefID == "p5" {
+			assert.Equal(t, "suffix:¥/min", coverage.Unit, "billing rate unit follows the amount on axes and tooltips")
+		} else if coverage.RefID == "p3" {
+			assert.Equal(t, "currency:financial:¥", coverage.Unit)
+		}
 		if coverage.RefID != "p4" {
 			assert.Zero(t, coverage.ObservedFrom, "an evaluation timestamp cannot prove a sampling window")
 			assert.Zero(t, coverage.ObservedUntil)
