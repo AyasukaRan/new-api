@@ -5,7 +5,7 @@ import { getFeatureFlagClient } from "@grafana/runtime/internal";
 import { PortalContainer } from "@grafana/ui";
 import { OpenFeatureProvider } from "@openfeature/react-sdk";
 import i18n from "i18next";
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Router } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -36,6 +36,7 @@ let runtime: Promise<void> | undefined;
 
 export default function NativeDashboard(props: {
   onScopeChange?: (scope: DashboardAnalyticsScope | undefined) => void;
+  scopeSearch?: Record<string, unknown>;
 }) {
   const { t } = useTranslation();
   const user = useAuthStore((state) => state.auth.user);
@@ -92,6 +93,11 @@ export default function NativeDashboard(props: {
     config.theme = theme.v1;
   }, [theme]);
   const [result, setResult] = useState<{ identity: string; model: HostDashboard }>();
+  const scopeSearch = useRef(props.scopeSearch);
+  useLayoutEffect(() => {
+    scopeSearch.current = props.scopeSearch;
+    if (result?.identity === identity) result.model.applyScopeSearch(props.scopeSearch);
+  }, [props.scopeSearch, result, identity]);
   const [error, setError] = useState<{ identity: string; reason: unknown }>();
   const [attempt, setAttempt] = useState(0);
   const [renderLanguage, setRenderLanguage] = useState(i18n.language);
@@ -161,13 +167,12 @@ export default function NativeDashboard(props: {
             hasPermission(useAuthStore.getState().auth.user, "channel", "read"),
             (useAuthStore.getState().auth.user?.role ?? 0) >= ROLE.SUPER_ADMIN,
           );
-        setResult({
-          identity,
-          model: new HostDashboard(
-            { ...envelope, dashboard },
-            { save: saveDashboard, load: loadDashboard },
-          ),
-        });
+        const model = new HostDashboard(
+          { ...envelope, dashboard },
+          { save: saveDashboard, load: loadDashboard },
+        );
+        model.applyScopeSearch(scopeSearch.current);
+        setResult({ identity, model });
       })
       .catch((reason: unknown) => {
         if (!controller.signal.aborted) setError({ identity, reason });

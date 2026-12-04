@@ -25,6 +25,7 @@ import {
   createAnalyticsPanels,
   createDashboard,
   createPanel,
+  type DashboardConfig,
 } from "../dashboard-config";
 import { HostDashboard } from "../host-dashboard";
 import { subscribeAnalyticsScope } from "../analytics-scope";
@@ -102,7 +103,67 @@ describe("native editor template adapter", () => {
     model.startEditing();
     model.state.$timeRange!.setState({ from: "now-15m", to: "now" });
     model.cancel();
+    expect(model.serialize().time).toEqual({ from: "now-15m", to: "now" });
+    model.applyScopeSearch({ from: "2026-12-03T00:00:00Z", to: "2026-12-04T00:00:00Z" });
+    model.applyScopeSearch({});
     expect(model.serialize().time).toEqual({ from: "now/d", to: "now" });
+  });
+
+  it("applies changed URL ranges as a pair without replaying them over a manual viewing scope", async () => {
+    const document = createDashboard("Dashboard", false, false);
+    const model = new HostDashboard(
+      { revision: 1, dashboard: document },
+      {
+        save: vi.fn(async (revision: number, dashboard: DashboardConfig) => ({
+          revision: revision + 1,
+          dashboard,
+        })),
+        load: vi.fn(async () => ({ revision: 3, dashboard: document })),
+      },
+    );
+    const search = {
+      from: "2026-12-03T00:00:00Z",
+      to: "2026-12-03T06:00:00Z",
+      "var-users": "alice",
+    };
+    const report = vi.fn();
+    const stop = subscribeAnalyticsScope(model, report);
+    try {
+      model.applyScopeSearch(search);
+      expect(report.mock.lastCall?.[0]).toMatchObject({
+        from: Date.parse(search.from),
+        to: Date.parse(search.to),
+        users: ["alice"],
+      });
+      model.state.$timeRange!.updateFromUrl({ from: "now-15m", to: "now" });
+      (model.state.$variables!.getByName("users") as QueryVariable).changeValueTo(["bob"]);
+      model.applyScopeSearch({ ...search, editPanel: "1" });
+      expect(model.serialize().time).toEqual({ from: "now-15m", to: "now" });
+      expect(report.mock.lastCall?.[0].users).toEqual(["bob"]);
+      const changed = { ...search, from: "2026-12-03T02:00:00Z" };
+      model.applyScopeSearch(changed);
+      expect(report.mock.lastCall?.[0]).toMatchObject({
+        from: Date.parse(changed.from),
+        to: Date.parse(search.to),
+        users: ["bob"],
+      });
+      model.applyScopeSearch({ ...changed, from: "not-a-time", to: "also-invalid" });
+      expect(report.mock.lastCall?.[0]).toMatchObject({
+        from: Date.parse(changed.from),
+        to: Date.parse(search.to),
+      });
+      model.applyScopeSearch(changed);
+      model.state.$timeRange!.updateFromUrl({ from: "now-1h", to: "now" });
+      model.startEditing();
+      model.cancel();
+      await model.save();
+      await model.reload();
+      model.applyScopeSearch(changed);
+      expect(model.serialize().time).toEqual({ from: "now-1h", to: "now" });
+      expect(report.mock.lastCall?.[0]).toMatchObject({ users: ["bob"], editing: false });
+    } finally {
+      stop();
+    }
   });
 
   it("shares the scene time and selection with reports and rebinds after cancelling edits", () => {
@@ -138,7 +199,11 @@ describe("native editor template adapter", () => {
     model.startEditing();
     expect(report.mock.lastCall?.[0].editing).toBe(true);
     model.cancel();
-    expect(report.mock.lastCall?.[0]).toMatchObject({ users: [], channels: [], editing: false });
+    expect(report.mock.lastCall?.[0]).toMatchObject({
+      users: ["alice"],
+      channels: [2, 17],
+      editing: false,
+    });
     (model.state.$variables!.getByName("users") as QueryVariable).setState({
       value: ["bob"],
       text: ["Bob"],

@@ -40,6 +40,7 @@ const Analytics = lazy(() =>
 export function NativeDashboardPage() {
   const { t } = useTranslation()
   const hash = useLocation({ select: (location) => location.hash })
+  const scopeSearch = useLocation({ select: (location) => location.search })
   const [scope, setScope] = useState<DashboardAnalyticsScope>()
   const sections = [
     { id: 'monitoring', title: t('Dashboard') },
@@ -107,7 +108,7 @@ export function NativeDashboardPage() {
       )}
       <div id='monitoring' className='min-w-0 shrink-0 scroll-mt-14'>
         <Suspense fallback={<LoadingState />}>
-          <Dashboard onScopeChange={setScope} />
+          <Dashboard onScopeChange={setScope} scopeSearch={scopeSearch} />
         </Suspense>
       </div>
       {scope && !scope.editing && (

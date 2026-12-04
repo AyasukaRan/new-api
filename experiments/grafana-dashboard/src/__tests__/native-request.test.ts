@@ -31,12 +31,17 @@ import {
   SceneFlexItem,
   SceneFlexLayout,
   SceneQueryRunner,
+  SceneGridItem,
   SceneTimeRange,
   SceneVariableSet,
   VizPanel,
 } from "@grafana/scenes";
-import type { MetricName, MetricTarget } from "../dashboard-config";
+import { createDashboard, type MetricName, type MetricTarget } from "../dashboard-config";
 import type { MetricBatch } from "../metrics";
+import { HostDashboard } from "../host-dashboard";
+import { getPanelQueryRunner } from "../adapters/serialization";
+import { ROLE } from "@/lib/roles";
+import { useAuthStore } from "@/stores/auth-store";
 
 vi.mock("../adapters/plugin-loader", () => ({
   initializeNativePanelPlugins: vi.fn(async () => {}),
@@ -122,6 +127,75 @@ function keyPanelRequest(
 }
 
 describe("retained Grafana runRequest", () => {
+  it("queries an inbound absolute URL and all five native variable filters instead of the saved live scope", async () => {
+    const previous = useAuthStore.getState().auth.user;
+    const transport = vi
+      .spyOn(SharedMetrics.prototype, "observe")
+      .mockReturnValue(of({ streaming: false }));
+    try {
+      useAuthStore
+        .getState()
+        .auth.setUser({ id: 1, username: "root", email: "", role: ROLE.SUPER_ADMIN });
+      const document = createDashboard("Dashboard", true, true);
+      document.panels = document.panels.slice(0, 1);
+      document.panels[0].targets = [{ refId: "A", metric: "requests", filters: { channels: [2] } }];
+      const model = new HostDashboard(
+        { revision: 1, dashboard: document },
+        { save: vi.fn(), load: vi.fn() },
+      );
+      const search = {
+        from: Date.parse("2026-12-03T00:00:00Z"),
+        to: Date.parse("2026-12-03T06:00:00Z"),
+        "var-users": ["alice", "bob"],
+        "var-models": "deepseek-chat",
+        "var-groups": "default",
+        "var-channels": [2, 17],
+        "var-nodes": "ran-us2",
+      };
+      model.applyScopeSearch(search);
+      const panel = (model.state.body.state.children[0] as SceneGridItem).state.body as VizPanel;
+      const runner = getPanelQueryRunner(panel);
+      const input = {
+        ...request(),
+        targets: document.panels[0].targets,
+        range: model.state.$timeRange!.state.value,
+        scopedVars: { __sceneObject: new SafeSerializableSceneObject(runner) },
+      };
+      await firstValueFrom(new NewApiDataSource().query(input));
+      expect(transport.mock.calls[0][1]).toBe(false);
+      expect(transport.mock.calls[0][0]).toMatchObject({
+        from: search.from,
+        to: search.to,
+        queries: [
+          {
+            refId: "A",
+            filters: {
+              users: ["alice", "bob"],
+              models: ["deepseek-chat"],
+              groups: ["default"],
+              channels: [2],
+              nodes: ["ran-us2"],
+            },
+          },
+        ],
+      });
+      model.applyScopeSearch({
+        ...search,
+        "var-users": ["$__all"],
+        "var-models": "$__all",
+        "var-groups": "$__all",
+        "var-channels": "$__all",
+        "var-nodes": "$__all",
+      });
+      await firstValueFrom(new NewApiDataSource().query(input));
+      expect(transport.mock.calls[1][0].queries[0].filters).toEqual({ channels: [2] });
+      expect(transport.mock.calls[1][1]).toBe(false);
+    } finally {
+      transport.mockRestore();
+      useAuthStore.getState().auth.setUser(previous);
+    }
+  });
+
   it.each(["source", "user", "model"] as const)(
     "labels an empty %s without changing the report identity",
     async (dimension) => {

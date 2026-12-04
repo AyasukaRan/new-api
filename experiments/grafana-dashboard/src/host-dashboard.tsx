@@ -1,4 +1,4 @@
-import { CoreApp, rangeUtil } from "@grafana/data";
+import { CoreApp, dateMath, rangeUtil } from "@grafana/data";
 import { getTemplateSrv, setTemplateSrv } from "@grafana/runtime";
 import {
   ConstantVariable,
@@ -120,6 +120,7 @@ class HostEditSidebar extends SceneObjectBase<
 }
 
 interface HostDashboardState extends SceneObjectState {
+  $timeRange: SceneTimeRange;
   uid: string;
   title: string;
   body: SceneGridLayout;
@@ -139,6 +140,7 @@ export class HostDashboard extends SceneObjectBase<HostDashboardState> {
   readonly isNewApiDashboard = true;
   private saved: DashboardEnvelope;
   private readonly persistence: DashboardPersistence;
+  private scopeSearch: Record<string, string | string[]> = {};
 
   constructor(
     envelope: DashboardEnvelope & { dashboard: DashboardConfig },
@@ -208,6 +210,70 @@ export class HostDashboard extends SceneObjectBase<HostDashboardState> {
 
   recordEditMutation() {
     this.setState({ hasChanges: true });
+  }
+
+  // The host router owns browser URLs. Only viewing scope enters this scene;
+  // panel editor navigation remains in its isolated memory history.
+  applyScopeSearch(search: Record<string, unknown> = {}) {
+    const next: Record<string, string | string[]> = {};
+    for (const key of [
+      "from",
+      "to",
+      "var-users",
+      "var-models",
+      "var-groups",
+      "var-channels",
+      "var-nodes",
+    ]) {
+      const value = search[key];
+      if (typeof value === "string" || (typeof value === "number" && Number.isFinite(value)))
+        next[key] = String(value);
+      else if (
+        key.startsWith("var-") &&
+        Array.isArray(value) &&
+        value.every(
+          (entry) =>
+            typeof entry === "string" || (typeof entry === "number" && Number.isFinite(entry)),
+        )
+      )
+        next[key] = value.map(String);
+    }
+    if (deepEqual(next, this.scopeSearch)) return;
+    const changed: Record<string, string | string[]> = {};
+    if (next.from !== this.scopeSearch.from || next.to !== this.scopeSearch.to) {
+      const savedTime = this.saved.dashboard!.time;
+      changed.from = next.from ?? savedTime.from;
+      changed.to =
+        next.to ?? (savedTime.from === "now/d" && savedTime.to === "now/d" ? "now" : savedTime.to);
+      for (const key of ["from", "to"] as const) {
+        const value = changed[key];
+        if (typeof value !== "string") continue;
+        if (/^-?\d+$/.test(value)) continue;
+        const parsed = dateMath.toDateTime(value, {
+          timezone: this.state.$timeRange?.getTimeZone(),
+          roundUp: key === "to",
+        });
+        if (!parsed?.isValid()) delete changed[key];
+        else if (!value.startsWith("now")) changed[key] = String(parsed.valueOf());
+      }
+    }
+    for (const key of new Set([...Object.keys(next), ...Object.keys(this.scopeSearch)])) {
+      if (key === "from" || key === "to") continue;
+      if (deepEqual(next[key], this.scopeSearch[key])) continue;
+      if (next[key] !== undefined)
+        changed[key] = Array.isArray(next[key]) ? [...next[key]] : next[key];
+      else {
+        const variable = this.saved.dashboard!.templating.list.find(
+          (entry) => `var-${entry.name}` === key,
+        );
+        if (variable)
+          changed[key] = variable.current?.value ?? (variable.includeAll ? "$__all" : "");
+      }
+    }
+    this.scopeSearch = next;
+    this.state.$timeRange?.updateFromUrl(changed);
+    for (const variable of this.state.$variables?.state.variables ?? [])
+      variable.urlSync?.updateFromUrl(changed);
   }
 
   private updateTimeRangeLabels() {
@@ -281,7 +347,16 @@ export class HostDashboard extends SceneObjectBase<HostDashboardState> {
     });
   }
 
-  private restore(document: DashboardConfig) {
+  private restore(document: DashboardConfig, preserveViewingScope = false) {
+    const viewingScope = preserveViewingScope
+      ? Object.assign(
+          {},
+          this.state.$timeRange?.getUrlState(),
+          ...(this.state.$variables?.state.variables.map((variable) =>
+            variable.urlSync?.getUrlState(),
+          ) ?? []),
+        )
+      : undefined;
     this.state.body.setState({
       children: document.panels.map((panel) => this.makeGridItem(panel)),
       isDraggable: false,
@@ -290,7 +365,56 @@ export class HostDashboard extends SceneObjectBase<HostDashboardState> {
     // Older dashboards saved Grafana's whole-day preset, which queries future data.
     const to =
       document.time.from === "now/d" && document.time.to === "now/d" ? "now" : document.time.to;
-    this.state.$timeRange?.setState({ from: document.time.from, to });
+    if (!preserveViewingScope) this.state.$timeRange?.setState({ from: document.time.from, to });
+    const variables = new SceneVariableSet({
+      variables: document.templating.list
+        .filter(
+          (variable) =>
+            variable.query !== "nodes" ||
+            (useAuthStore.getState().auth.user?.role ?? 0) >= ROLE.SUPER_ADMIN,
+        )
+        .map((variable) => {
+          const state = {
+            name: variable.name,
+            label: i18n.t(variable.label ?? variable.name),
+            value: variable.current?.value,
+            text: variable.current?.text,
+            isMulti: variable.multi,
+            includeAll: variable.includeAll,
+          };
+          if (variable.type === "query")
+            return new QueryVariable({
+              ...state,
+              datasource: { uid: "new-api", type: "new-api" },
+              query: variable.query,
+            });
+          if (variable.type === "constant")
+            return new ConstantVariable({
+              name: variable.name,
+              label: variable.label,
+              value: variable.current?.value ?? variable.query,
+            });
+          if (variable.type === "interval")
+            return new IntervalVariable({
+              name: variable.name,
+              label: variable.label,
+              intervals: variable.query.split(/[ ,]+/).filter(Boolean),
+              value: String(variable.current?.value ?? ""),
+            });
+          return new CustomVariable({
+            ...state,
+            query: variable.query,
+            options: variable.options?.map((option) => ({
+              label: option.text,
+              value: option.value,
+            })),
+          });
+        }),
+    });
+    if (viewingScope) {
+      for (const variable of variables.state.variables)
+        variable.urlSync?.updateFromUrl(viewingScope);
+    }
     this.setState({
       title: document.title,
       editor: undefined,
@@ -298,51 +422,7 @@ export class HostDashboard extends SceneObjectBase<HostDashboardState> {
       hasChanges: false,
       error: undefined,
       conflict: false,
-      $variables: new SceneVariableSet({
-        variables: document.templating.list
-          .filter(
-            (variable) =>
-              variable.query !== "nodes" ||
-              (useAuthStore.getState().auth.user?.role ?? 0) >= ROLE.SUPER_ADMIN,
-          )
-          .map((variable) => {
-            const state = {
-              name: variable.name,
-              label: i18n.t(variable.label ?? variable.name),
-              value: variable.current?.value,
-              text: variable.current?.text,
-              isMulti: variable.multi,
-              includeAll: variable.includeAll,
-            };
-            if (variable.type === "query")
-              return new QueryVariable({
-                ...state,
-                datasource: { uid: "new-api", type: "new-api" },
-                query: variable.query,
-              });
-            if (variable.type === "constant")
-              return new ConstantVariable({
-                name: variable.name,
-                label: variable.label,
-                value: variable.current?.value ?? variable.query,
-              });
-            if (variable.type === "interval")
-              return new IntervalVariable({
-                name: variable.name,
-                label: variable.label,
-                intervals: variable.query.split(/[ ,]+/).filter(Boolean),
-                value: String(variable.current?.value ?? ""),
-              });
-            return new CustomVariable({
-              ...state,
-              query: variable.query,
-              options: variable.options?.map((option) => ({
-                label: option.text,
-                value: option.value,
-              })),
-            });
-          }),
-      }),
+      $variables: variables,
     });
   }
 
@@ -390,7 +470,7 @@ export class HostDashboard extends SceneObjectBase<HostDashboardState> {
 
   cancel = () => {
     if (this.state.saving) return;
-    this.restore(this.saved.dashboard!);
+    this.restore(this.saved.dashboard!, true);
     locationService.partial({ editPanel: null });
   };
 
@@ -431,7 +511,7 @@ export class HostDashboard extends SceneObjectBase<HostDashboardState> {
       const result = await this.persistence.load();
       if (!result.dashboard) throw new Error("Failed to load");
       this.saved = structuredClone(result);
-      this.restore(result.dashboard);
+      this.restore(result.dashboard, true);
       locationService.partial({ editPanel: null });
     } catch (error) {
       this.setState({ error: getServerErrorMessage(error, i18n.t("Failed to load")) });
