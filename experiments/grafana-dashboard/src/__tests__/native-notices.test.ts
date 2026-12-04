@@ -80,6 +80,7 @@ vi.mock("../../vendor/grafana/packages/grafana-ui/src/components/Toggletip/Toggl
 it.each([
   ["channel_key_single_channel_required", "Select exactly one channel to view key consumption."],
   ["channel_key_scope_unsupported", "Key consumption supports only the channel filter."],
+  ["channel_key_scope_limit", "Select fewer channels or a shorter time range to view key usage."],
   ["channel_key_aggregation_pending", "Key consumption is being prepared."],
   ["", "No data available"],
 ])("shows the empty Key panel instruction without opening a notice: %s", async (reason, text) => {

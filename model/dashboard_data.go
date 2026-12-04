@@ -45,6 +45,8 @@ type DashboardSeries struct {
 type DashboardCoverage struct {
 	RefID               string `json:"refId"`
 	Metric              string `json:"metric"`
+	ChannelID           int    `json:"channel_id,omitempty"`
+	Channel             string `json:"channel,omitempty"`
 	Source              string `json:"source"`
 	Status              string `json:"status"`
 	Reason              string `json:"reason,omitempty"`

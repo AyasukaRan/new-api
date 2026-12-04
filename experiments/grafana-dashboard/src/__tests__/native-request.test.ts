@@ -8,6 +8,7 @@ import {
   createTheme,
   dateTime,
   getValueFormat,
+  getDisplayProcessor,
   getFieldDisplayValues,
   LoadingState,
   type DataQueryRequest,
@@ -26,10 +27,14 @@ import {
   CustomVariable,
   EmbeddedScene,
   SafeSerializableSceneObject,
+  SceneFlexItem,
   SceneFlexLayout,
+  SceneQueryRunner,
   SceneVariableSet,
+  VizPanel,
 } from "@grafana/scenes";
-import type { MetricName } from "../dashboard-config";
+import type { MetricName, MetricTarget } from "../dashboard-config";
+import type { MetricBatch } from "../metrics";
 
 vi.mock("../adapters/plugin-loader", () => ({
   initializeNativePanelPlugins: vi.fn(async () => {}),
@@ -83,7 +88,295 @@ function frame(refId: string, value: number) {
   return createDataFrame({ refId, fields: [{ name: "value", values: [value] }] });
 }
 
+function keyPanelRequest(
+  metric: MetricName,
+  pluginId = "table",
+  instant = true,
+  channels = ["$__all"],
+): DataQueryRequest<MetricTarget> {
+  const targets = [{ refId: "A", metric, instant }];
+  const runner = new SceneQueryRunner({ queries: targets, runQueriesMode: "manual" });
+  const panel = new VizPanel({ pluginId, title: "Key usage", $data: runner });
+  new EmbeddedScene({
+    body: new SceneFlexLayout({ children: [new SceneFlexItem({ body: panel })] }),
+    $variables: new SceneVariableSet({
+      variables: [
+        new CustomVariable({
+          name: "channels",
+          query: "2,17",
+          value: channels,
+          text: channels,
+          isMulti: true,
+          includeAll: true,
+        }),
+      ],
+    }),
+  });
+  return {
+    ...request(),
+    targets,
+    scopedVars: { __sceneObject: new SafeSerializableSceneObject(runner) },
+  };
+}
+
 describe("retained Grafana runRequest", () => {
+  it.each([
+    "channel_key_tokens",
+    "channel_key_official_cost",
+    "channel_account_balance_decrease",
+  ] as const)(
+    "shows %s channel totals and shares without hiding unknown, zero, or pending channels",
+    async (metric) => {
+      await i18n.init({ lng: "en", resources: { en: { translation: {} } } });
+      const balance = metric === "channel_account_balance_decrease";
+      const amounts: Array<[number, string, number | null]> = [
+        [2, balance ? "Key #1 / Key #3" : "Key #1 · sk-***abcd", 30],
+        [2, "Key #2 · sk-***efgh", 60],
+        [2, "Unknown key", 10],
+        [17, "Key #1 · sk-***zero", 0],
+        [18, "Key #1 · sk-***known", 5],
+        [18, "Key #2 · sk-***missing", null],
+      ];
+      const batch: MetricBatch = {
+        from: 0,
+        to: 60_000,
+        coverage: [2, 17, 18, 19, 20].map((channel_id) => ({
+          refId: "A",
+          metric,
+          source: "channel_history",
+          channel_id,
+          channel: `Channel ${channel_id}`,
+          status: channel_id === 20 ? "unavailable" : "partial",
+          reason:
+            channel_id === 19
+              ? "channel_key_aggregation_pending"
+              : channel_id === 20
+                ? "channel_key_official_price_unavailable"
+                : "channel_key_recorded_usage",
+          effective_interval_ms: 60_000,
+          unit: metric === "channel_key_tokens" ? "short" : "currency:financial:¥",
+        })),
+        series: amounts.map(([channel, key, value], index) => ({
+          refId: "A",
+          metric,
+          labels: {
+            channel_id: String(channel),
+            channel: `Channel ${channel}`,
+            [balance ? "account" : "key"]: key,
+            [balance ? "account_identity" : "key_identity"]: `opaque-${index}`,
+          },
+          points: [{ ts: 0, value }],
+        })),
+      };
+      const transport = vi
+        .spyOn(SharedMetrics.prototype, "observe")
+        .mockReturnValue(of({ streaming: true, batch }));
+      try {
+        const result = await firstValueFrom(new NewApiDataSource().query(keyPanelRequest(metric)));
+        expect(result.data).toHaveLength(1);
+        const table = result.data[0];
+        expect(table.fields.map((field: Field) => field.name)).toEqual([
+          "Channel",
+          "Key",
+          "Usage",
+          "Share",
+          "Status",
+        ]);
+        const column = (name: string) => table.fields.find((field: Field) => field.name === name)!;
+        expect(column("Channel").values).toEqual([
+          "Channel 2",
+          "Channel 2",
+          "Channel 2",
+          "Channel 2",
+          "Channel 17",
+          "Channel 17",
+          "Channel 18",
+          "Channel 18",
+          "Channel 18",
+          "Channel 19",
+          "Channel 20",
+        ]);
+        expect(column("Usage").values).toEqual([100, 30, 60, 10, 0, 0, null, 5, null, null, null]);
+        expect(column("Share").values).toEqual([
+          100,
+          30,
+          60,
+          10,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+        ]);
+        expect(column("Key").values[0]).toBe(i18n.t("Total"));
+        expect(column("Key").values[1]).toBe(amounts[0][1]);
+        expect(
+          column("Key").values.filter((value: string) => value === amounts[0][1]),
+        ).toHaveLength(1);
+        expect(column("Key").values.join(" ")).not.toContain("opaque-");
+        // A native sort/filter can move or hide total rows. Every member remains
+        // attributable to its channel without relying on the preceding row.
+        const members = Array.from({ length: table.length }, (_, row) => ({
+          channel: column("Channel").values[row],
+          key: column("Key").values[row],
+          usage: column("Usage").values[row] as number | null,
+        }))
+          .filter((row) => row.key !== i18n.t("Total"))
+          .sort((a, b) => (b.usage ?? -1) - (a.usage ?? -1));
+        expect(members.map((row) => row.channel)).toEqual([
+          "Channel 2",
+          "Channel 2",
+          "Channel 2",
+          "Channel 18",
+          "Channel 17",
+          "Channel 18",
+        ]);
+        expect(members).toHaveLength(amounts.length);
+        expect(column("Status").values[9]).toBe(i18n.t("Key consumption is being prepared."));
+        expect(column("Status").values[10]).toBe(
+          i18n.t("Official-price consumption is unavailable for this channel or usage."),
+        );
+        const usageField = column("Usage");
+        expect(usageField.config.unit).toBe(
+          metric === "channel_key_tokens" ? "sishort" : "currency:financial:¥",
+        );
+        const display = getDisplayProcessor({ field: usageField, theme: createTheme() });
+        if (metric === "channel_key_tokens") {
+          expect(display(1_000_000).suffix?.trim()).toBe("M");
+          expect(display(1_000_000_000).suffix?.trim()).toBe("G");
+        } else {
+          expect(display(0.00004)).toMatchObject({ prefix: "¥", text: "0.00004000" });
+          // Flash off-peak cached input: RMB 0.02 per million tokens.
+          expect(display(0.00000002)).toMatchObject({ prefix: "¥", text: "0.00000002" });
+          expect(display(0)).toMatchObject({ prefix: "¥", text: "0.00000000" });
+          expect(display(null).text).toBe("—");
+        }
+        expect(column("Share").config).toMatchObject({
+          unit: "percent",
+          min: 0,
+          max: 100,
+          noValue: "—",
+          custom: { cellOptions: { type: "gauge" } },
+        });
+        expect(table.meta?.custom?.coverage).toEqual(batch.coverage);
+        expect(table.meta?.notices).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              severity: "warning",
+              text: expect.stringContaining("Channel 20"),
+            }),
+          ]),
+        );
+        expect(transport).toHaveBeenCalledOnce();
+      } finally {
+        transport.mockRestore();
+      }
+    },
+  );
+
+  it.each([
+    { selection: ["$__all"], expected: undefined },
+    { selection: ["2"], expected: [2] },
+    { selection: ["2", "17"], expected: [2, 17] },
+  ])(
+    "requests key summaries for channel selection $selection in one batch",
+    async ({ selection, expected }) => {
+      const transport = vi
+        .spyOn(SharedMetrics.prototype, "observe")
+        .mockReturnValue(of({ streaming: false }));
+      try {
+        await firstValueFrom(
+          new NewApiDataSource().query(
+            keyPanelRequest("channel_key_tokens", "table", true, selection),
+          ),
+        );
+        expect(transport).toHaveBeenCalledOnce();
+        expect(transport.mock.calls[0][0].queries).toHaveLength(1);
+        expect(transport.mock.calls[0][0].queries[0].instant).toBe(true);
+        expect(transport.mock.calls[0][0].queries[0].filters?.channels).toEqual(expected);
+      } finally {
+        transport.mockRestore();
+      }
+    },
+  );
+
+  it.each([
+    { pluginId: "timeseries", instant: true },
+    { pluginId: "table", instant: false },
+  ])(
+    "preserves custom $pluginId numeric frames in instant=$instant mode with channel-specific coverage",
+    async ({ pluginId, instant }) => {
+      const metric = "channel_key_official_cost" as const;
+      const coverage: MetricBatch["coverage"] = [
+        {
+          refId: "A",
+          metric,
+          channel_id: 2,
+          channel: "DeepSeek",
+          source: "channel_history",
+          status: "partial",
+          reason: "channel_key_official_reference",
+          unit: "currency:financial:¥",
+          effective_interval_ms: 60_000,
+        },
+        {
+          refId: "A",
+          metric,
+          channel_id: 17,
+          channel: "GLM",
+          source: "channel_history",
+          status: "unavailable",
+          reason: "channel_key_official_price_unavailable",
+          unit: "currency:financial:¥",
+          effective_interval_ms: 60_000,
+        },
+      ];
+      const transport = vi.spyOn(SharedMetrics.prototype, "observe").mockReturnValue(
+        of({
+          streaming: false,
+          batch: {
+            from: 0,
+            to: 60_000,
+            coverage,
+            series: [
+              {
+                refId: "A",
+                metric,
+                labels: {
+                  channel_id: "2",
+                  channel: "DeepSeek",
+                  key: "Key #1 · sk-***abcd",
+                  key_identity: "opaque-id",
+                },
+                points: [{ ts: 0, value: 0 }],
+              },
+            ],
+          },
+        }),
+      );
+      try {
+        const result = await firstValueFrom(
+          new NewApiDataSource().query(keyPanelRequest(metric, pluginId, instant)),
+        );
+        expect(result.data).toHaveLength(2);
+        expect(result.data[0].fields[1].values).toEqual([0]);
+        expect(result.data[0].fields[1].config.displayNameFromDS).toContain("DeepSeek · Key #1");
+        expect(result.data[0].fields[1].config.displayNameFromDS).not.toContain("opaque-id");
+        expect(result.data[0].meta?.custom?.coverage).toEqual(coverage[0]);
+        expect(result.data[1].fields).toEqual([]);
+        expect(result.data[1].meta?.custom?.coverage).toEqual(coverage[1]);
+        expect(result.data[1].meta?.notices?.[0]).toMatchObject({
+          severity: "warning",
+          text: expect.stringContaining("GLM"),
+        });
+      } finally {
+        transport.mockRestore();
+      }
+    },
+  );
+
   it.each([
     { values: [] as Array<number | null>, expected: [] },
     { values: [null, null], expected: [] },

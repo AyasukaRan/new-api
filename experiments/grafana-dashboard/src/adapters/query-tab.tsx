@@ -83,9 +83,11 @@ function QueryTabRenderer(props: SceneComponentProps<PanelDataQueriesTab>) {
       {targets.map((query) => {
         let groupLabel = t("None");
         if (isChannelKeyMetric(query.metric)) {
-          groupLabel = t("Key");
-          if (query.metric === "channel_account_balance_decrease")
-            groupLabel = t("Shared balance keys");
+          const member =
+            query.metric === "channel_account_balance_decrease"
+              ? t("Shared balance keys")
+              : t("Key");
+          groupLabel = `${t("Channel")} / ${member}`;
         }
         return (
           <div key={query.refId} className="native-query-row">
@@ -100,10 +102,14 @@ function QueryTabRenderer(props: SceneComponentProps<PanelDataQueriesTab>) {
                     targets.map((item) => {
                       if (item.refId !== query.refId) return item;
                       const next = { ...item, metric: event.target.value as MetricName };
-                      if (isChannelKeyMetric(next.metric)) next.groupBy = undefined;
+                      if (isChannelKeyMetric(next.metric)) {
+                        next.groupBy = undefined;
+                        if (panel.state.pluginId === "table") next.instant = true;
+                      }
                       if (isNodeWideMetric(next.metric) && next.groupBy !== "node")
                         next.groupBy = undefined;
-                      if (!isMonitoringMetric(next.metric)) next.instant = undefined;
+                      if (!isMonitoringMetric(next.metric) && !isChannelKeyMetric(next.metric))
+                        next.instant = undefined;
                       return next;
                     }),
                   )
@@ -177,7 +183,7 @@ function QueryTabRenderer(props: SceneComponentProps<PanelDataQueriesTab>) {
                   ))}
               </NativeSelect>
             </label>
-            {isMonitoringMetric(query.metric) && (
+            {(isMonitoringMetric(query.metric) || isChannelKeyMetric(query.metric)) && (
               <label>
                 <span>{t("Query mode")}</span>
                 <NativeSelect

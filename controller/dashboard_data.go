@@ -274,7 +274,7 @@ func authorizedDashboardQuery(c *gin.Context, ctx context.Context, query model.D
 		}
 		return result, nil
 	}
-	data := service.QueryChannelKeyDashboard(keys)
+	data := service.QueryChannelKeyDashboard(ctx, keys)
 	points := 0
 	for _, series := range data.Series {
 		points += len(series.Points)
