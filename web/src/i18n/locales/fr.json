@@ -1673,7 +1673,7 @@
     "Concatenate channel system prompt with user&apos;s prompt": "Concaténer l'invite système du canal avec l'invite de l'utilisateur",
     "Concurrency": "Simultanéité",
     "Concurrency is sampled every second.": "La simultanéité est échantillonnée chaque seconde.",
-    "Concurrency trends preserve the peak sampled within each display interval.": "Les courbes de simultanéité conservent le pic échantillonné dans chaque intervalle affiché.",
+    "Concurrency trends retain prominent sampled peaks and valleys; peaks between samples cannot be reconstructed.": "Les courbes de simultanéité conservent les pics et creux significatifs mesurés ; les pics entre deux mesures ne peuvent pas être reconstitués.",
     "Condition {{path}}": "Condition {{path}}",
     "Condition actions {{path}}": "Actions de la condition {{path}}",
     "Condition group": "Groupe de conditions",

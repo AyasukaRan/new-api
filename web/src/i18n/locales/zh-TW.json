@@ -1673,7 +1673,7 @@
     "Concatenate channel system prompt with user&apos;s prompt": "將渠道系統提示與用戶的提示連接起來",
     "Concurrency": "並行請求",
     "Concurrency is sampled every second.": "並行數每秒取樣一次。",
-    "Concurrency trends preserve the peak sampled within each display interval.": "並行趨勢保留每個顯示區間內取樣到的峰值。",
+    "Concurrency trends retain prominent sampled peaks and valleys; peaks between samples cannot be reconstructed.": "並行請求趨勢保留取樣中的明顯峰值和谷值；無法還原取樣間隔內未記錄的峰值。",
     "Condition {{path}}": "條件 {{path}}",
     "Condition actions {{path}}": "條件 {{path}} 操作",
     "Condition group": "條件組合",

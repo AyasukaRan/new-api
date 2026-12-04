@@ -1673,7 +1673,7 @@
     "Concatenate channel system prompt with user&apos;s prompt": "Nối lời nhắc hệ thống kênh với lời nhắc của người dùng",
     "Concurrency": "Đồng thời",
     "Concurrency is sampled every second.": "Số yêu cầu đồng thời được lấy mẫu mỗi giây.",
-    "Concurrency trends preserve the peak sampled within each display interval.": "Biểu đồ yêu cầu đồng thời giữ lại giá trị đỉnh được lấy mẫu trong mỗi khoảng hiển thị.",
+    "Concurrency trends retain prominent sampled peaks and valleys; peaks between samples cannot be reconstructed.": "Biểu đồ yêu cầu đồng thời giữ lại các đỉnh và đáy nổi bật đã lấy mẫu; không thể tái dựng các đỉnh nằm giữa những lần lấy mẫu.",
     "Condition {{path}}": "Điều kiện {{path}}",
     "Condition actions {{path}}": "Thao tác điều kiện {{path}}",
     "Condition group": "Nhóm điều kiện",

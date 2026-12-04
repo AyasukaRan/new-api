@@ -1673,7 +1673,7 @@
     "Concatenate channel system prompt with user&apos;s prompt": "Объединить системный промпт канала с промптом пользователя",
     "Concurrency": "Параллельность",
     "Concurrency is sampled every second.": "Число одновременных запросов измеряется каждую секунду.",
-    "Concurrency trends preserve the peak sampled within each display interval.": "Графики одновременных запросов сохраняют максимальное измеренное значение в каждом отображаемом интервале.",
+    "Concurrency trends retain prominent sampled peaks and valleys; peaks between samples cannot be reconstructed.": "Графики одновременных запросов сохраняют выраженные измеренные пики и спады; пики между измерениями восстановить невозможно.",
     "Condition {{path}}": "Условие {{path}}",
     "Condition actions {{path}}": "Действия условия {{path}}",
     "Condition group": "Группа условий",
