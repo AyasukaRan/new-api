@@ -1225,7 +1225,7 @@ export const STATIC_I18N_KEYS = [
   'Monitoring does not support the selected filters.',
   'Monitoring covers only part of the selected time range.',
   'Metrics are sampled from the monitored nodes.',
-  'Concurrency trends preserve the peak sampled within each display interval.',
+  'Concurrency trends retain prominent sampled peaks and valleys; peaks between samples cannot be reconstructed.',
   'Business log index is being prepared. Existing requests are unaffected.',
   'Ignored',
   'Business query limit exceeded. Reduce the time range or grouping.',

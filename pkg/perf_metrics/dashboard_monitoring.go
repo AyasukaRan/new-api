@@ -1,9 +1,11 @@
 package perfmetrics
 
 import (
+	"container/heap"
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"os"
 	"regexp"
@@ -253,34 +255,39 @@ func dashboardMonitoringExpression(target model.DashboardTarget, window, rateWin
 func queryDashboardMonitoring(ctx context.Context, query model.DashboardQuery) *model.DashboardQueryResult {
 	result := &model.DashboardQueryResult{From: query.From, To: query.To, Series: []model.DashboardSeries{}, Coverage: []model.DashboardCoverage{}}
 	base, configured := dashboardMonitoringSource()
-	// A full dashboard shares two bounded backend reads, not one HTTP request per
-	// panel. Reserve point budget for multiple node/model series and native data.
+	// Bound range batches so one costly expression cannot discard every chart.
+	// Reserve point budget for multiple node/model series and native data.
 	seconds := (query.To - query.From + 999) / 1000
 	pointsPerSeries := max(int64(60), int64(12000/max(1, len(query.Queries))))
 	step := max(int64(5), (query.IntervalMS+999)/1000, (seconds+pointsPerSeries-1)/pointsPerSeries)
 	type pendingTarget struct {
 		target   model.DashboardTarget
 		coverage model.DashboardCoverage
+		batch    int
+	}
+	type readResult struct {
+		instant     bool
+		fine        bool
+		expressions []string
+		series      []prometheusQuerySeries
+		err         error
 	}
 	pending := map[string]pendingTarget{}
-	var expressions [2][]string
+	reads := []readResult{{instant: true}}
+	rangeBatch := 0
+	fineBatches := 0
 	for i, target := range query.Queries {
 		if target.Hide {
 			continue
 		}
-		window, lane := max(int64(20), step), 0
+		window := max(int64(20), step)
 		if target.Instant {
-			window, lane = seconds, 1
+			window = seconds
 		}
 		expression, unit := dashboardMonitoringExpression(target, window, max(int64(20), step))
 		coverage := model.DashboardCoverage{RefID: target.RefID, Metric: target.Metric, Source: "prometheus", Status: "ok", Reason: "prometheus_sampled", EffectiveIntervalMS: step * 1000, Unit: unit}
-		if expression != "" && !target.Instant && target.Metric == "monitor_active_requests" {
-			// Sum simultaneous node/slot samples before taking the window peak.
-			// Forward windows retain the final partial bucket; the time guard
-			// excludes observations outside the requested range at either edge.
-			// The one-second offset adjustment includes the left boundary and
-			// excludes the right boundary on the five-second sampling grid.
-			expression = fmt.Sprintf("max_over_time(((%s) and on() (vector(time()) >= %d.%03d) and on() (vector(time()) < %d.%03d))[%ds:5s] offset -%ds)", expression, query.From/1000, query.From%1000, query.To/1000, query.To%1000, step, step-1)
+		fine := !target.Instant && target.Metric == "monitor_active_requests"
+		if fine {
 			coverage.Reason = "monitoring_peak_envelope"
 		}
 		reason := ""
@@ -296,63 +303,144 @@ func queryDashboardMonitoring(ctx context.Context, query model.DashboardQuery) *
 			continue
 		}
 		key := fmt.Sprintf("q%d", i)
-		pending[key] = pendingTarget{target, coverage}
-		expressions[lane] = append(expressions[lane], fmt.Sprintf(`label_replace((%s),"dashboard_ref","%s","__name__",".*")`, expression, key))
-	}
-	type readResult struct {
-		series []prometheusQuerySeries
-		err    error
-	}
-	var reads [2]readResult
-	var workers sync.WaitGroup
-	for lane := range 2 {
-		if len(expressions[lane]) == 0 {
-			continue
+		batch := 0
+		if fine {
+			batch = len(reads)
+			reads = append(reads, readResult{fine: true})
+			fineBatches++
+		} else if !target.Instant {
+			if rangeBatch == 0 || len(reads[rangeBatch].expressions) >= 8 {
+				rangeBatch = len(reads)
+				reads = append(reads, readResult{})
+			}
+			batch = rangeBatch
 		}
+		pending[key] = pendingTarget{target, coverage, batch}
+		expression = fmt.Sprintf(`label_replace((%s),"dashboard_ref","%s","__name__",".*")`, expression, key)
+		if fine {
+			// An instant subquery retains the simultaneous sum at each sampled
+			// timestamp without query_range's 11,000 evaluation-point limit.
+			expression = fmt.Sprintf("(%s)[%ds:5s]", expression, seconds+5)
+		}
+		reads[batch].expressions = append(reads[batch].expressions, expression)
+	}
+	jobs := make(chan int, len(reads))
+	for batch, read := range reads {
+		if len(read.expressions) > 0 {
+			jobs <- batch
+		}
+	}
+	close(jobs)
+	var workers sync.WaitGroup
+	for range min(2, len(jobs)) {
 		workers.Go(func() {
-			if err := ctx.Err(); err != nil {
-				reads[lane].err = err
-				return
+			for batch := range jobs {
+				if err := ctx.Err(); err != nil {
+					reads[batch].err = err
+					continue
+				}
+				start, interval := (query.From/(step*1000))*step, step
+				pointLimit := 0
+				if reads[batch].instant || reads[batch].fine {
+					start, interval = 0, 0
+				}
+				if reads[batch].fine {
+					pointLimit = 1_100_000 / fineBatches
+				}
+				reads[batch].series, reads[batch].err = queryPrometheus(ctx, base, strings.Join(reads[batch].expressions, " or "), start, (query.To-1)/1000, interval, pointLimit)
+				if !reads[batch].fine || reads[batch].err != nil {
+					continue
+				}
+				rows := reads[batch].series
+				gridStart := (query.From + 4999) / 5000 * 5
+				gridCount := int64(0)
+				if gridStart*1000 < query.To {
+					gridCount = ((query.To-1)/1000-gridStart)/5 + 1
+				}
+				if gridCount*int64(len(rows)) > int64(pointLimit) {
+					reads[batch].series, reads[batch].err = nil, model.ErrDashboardQueryLimit
+					continue
+				}
+				budget := 8000 / max(1, fineBatches*len(rows))
+				for i := range rows {
+					points := make([]model.DashboardPoint, gridCount)
+					for j := range points {
+						if j%4096 == 0 && ctx.Err() != nil {
+							reads[batch].err = ctx.Err()
+							break
+						}
+						points[j].Ts = (gridStart + int64(j)*5) * 1000
+					}
+					for j, pair := range rows[i].Values {
+						if j%4096 == 0 && ctx.Err() != nil {
+							reads[batch].err = ctx.Err()
+							break
+						}
+						ts, value, ok := prometheusSample(pair, false)
+						index := (ts - gridStart) / 5
+						if ok && ts >= gridStart && (ts-gridStart)%5 == 0 && index < int64(len(points)) {
+							points[index].Value = &value
+						}
+					}
+					if reads[batch].err == nil {
+						rows[i].Points, reads[batch].err = dashboardMonitoringShape(ctx, points, budget)
+					}
+					if reads[batch].err != nil {
+						reads[batch].series = nil
+						break
+					}
+					labels := make(map[string]string, len(rows[i].Metric))
+					for key, value := range rows[i].Metric {
+						labels[strings.Clone(key)] = strings.Clone(value)
+					}
+					rows[i].Metric, rows[i].Values = labels, nil
+				}
 			}
-			start, interval := (query.From/(step*1000))*step, step
-			if lane == 1 {
-				start, interval = 0, 0
-			}
-			reads[lane].series, reads[lane].err = queryPrometheus(ctx, base, strings.Join(expressions[lane], " or "), start, (query.To-1)/1000, interval)
 		})
 	}
 	workers.Wait()
 	// Dense selections retain each display bucket's extrema and missing-data
 	// breaks. This does not change any rate, mean, or percentile calculation.
 	rangeSeries := 0
-	for _, row := range reads[0].series {
-		if item, ok := pending[row.Metric["dashboard_ref"]]; ok && !item.target.Instant {
-			rangeSeries++
+	fineSeries, finePoints := 0, 0
+	for batch, read := range reads {
+		if read.instant {
+			continue
+		}
+		for _, row := range read.series {
+			if item, ok := pending[row.Metric["dashboard_ref"]]; ok && item.batch == batch {
+				if read.fine {
+					fineSeries++
+					finePoints += len(row.Points)
+				} else {
+					rangeSeries++
+				}
+			}
 		}
 	}
-	if rangeSeries > 2048 {
-		reads[0] = readResult{err: model.ErrDashboardQueryLimit}
-		rangeSeries = 0
+	if rangeSeries+fineSeries > 2048 {
+		for batch := range reads {
+			if !reads[batch].instant {
+				reads[batch].series, reads[batch].err = nil, model.ErrDashboardQueryLimit
+			}
+		}
+		rangeSeries, finePoints = 0, 0
 	}
-	stride := int64(1)
 	maxSamples := seconds/step + 2
-	pointBudget := max(1, 35_000-len(reads[1].series)-len(pending))
-	if int64(rangeSeries)*maxSamples > int64(pointBudget) {
-		// At most two extrema and three gap markers survive per bucket.
-		bucketsPerSeries := max(int64(1), int64(pointBudget/max(1, rangeSeries))/5)
-		stride = max(int64(2), (maxSamples+bucketsPerSeries-1)/bucketsPerSeries)
-	}
-	displayStep := step * stride
+	pointBudget := max(1, 35_000-finePoints-len(reads[0].series)-len(pending))
+	seriesBudget := max(1, pointBudget/max(1, rangeSeries))
+	displayStep := step * max(int64(1), (maxSamples+int64(seriesBudget)-1)/int64(seriesBudget))
 	found := map[string]bool{}
+	limited := map[string]bool{}
 	observed := map[string][2]int64{}
-	for lane, read := range reads {
+	for batch, read := range reads {
 		if read.err != nil {
 			continue
 		}
 		for _, row := range read.series {
 			key := row.Metric["dashboard_ref"]
 			item, ok := pending[key]
-			if !ok || item.target.Instant != (lane == 1) {
+			if !ok || item.batch != batch {
 				continue
 			}
 			series := model.DashboardSeries{RefID: item.target.RefID, Metric: item.target.Metric, Labels: map[string]string{}, Points: []model.DashboardPoint{}}
@@ -361,16 +449,31 @@ func queryDashboardMonitoring(ctx context.Context, query model.DashboardQuery) *
 					series.Labels[label] = value
 				}
 			}
+			if read.fine {
+				series.Points = row.Points
+				for _, point := range series.Points {
+					if point.Value == nil {
+						continue
+					}
+					found[key] = true
+					bounds := observed[key]
+					if bounds[0] == 0 || point.Ts < bounds[0] {
+						bounds[0] = point.Ts
+					}
+					bounds[1] = max(bounds[1], point.Ts)
+					observed[key] = bounds
+				}
+				if found[key] {
+					result.Series = append(result.Series, series)
+				}
+				continue
+			}
 			values := row.Values
-			if lane == 1 {
+			if read.instant {
 				values = [][]common.RawMessage{row.Value}
 			}
-			peak := !item.target.Instant && item.target.Metric == "monitor_active_requests"
 			start := ((query.From + step*1000 - 1) / (step * 1000)) * step
-			if peak {
-				start = (query.From / (step * 1000)) * step
-			}
-			if lane == 0 {
+			if !read.instant {
 				for ts := start; ts*1000 < query.To; ts += step {
 					series.Points = append(series.Points, model.DashboardPoint{Ts: max(query.From, ts*1000)})
 				}
@@ -381,15 +484,13 @@ func queryDashboardMonitoring(ctx context.Context, query model.DashboardQuery) *
 					continue
 				}
 				at := ts * 1000
-				if lane == 1 {
+				if read.instant {
 					at = query.To - 1
-				} else if peak && ts >= start {
-					at = max(query.From, at)
 				}
 				if at < query.From || at >= query.To {
 					continue
 				}
-				if lane == 1 {
+				if read.instant {
 					series.Points = append(series.Points, model.DashboardPoint{Ts: at, Value: &value})
 				} else {
 					index := (ts - start) / step
@@ -407,12 +508,27 @@ func queryDashboardMonitoring(ctx context.Context, query model.DashboardQuery) *
 				observed[key] = bounds
 			}
 			if len(series.Points) > 0 && found[key] {
-				if lane == 0 && stride > 1 {
-					series.Points = dashboardMonitoringExtrema(series.Points, int(stride))
+				if !read.instant && len(series.Points) > seriesBudget {
+					var err error
+					series.Points, err = dashboardMonitoringShape(ctx, series.Points, seriesBudget)
+					if err != nil {
+						limited[key] = true
+						continue
+					}
 				}
 				result.Series = append(result.Series, series)
 			}
 		}
+	}
+	if len(limited) > 0 {
+		result.Series = slices.DeleteFunc(result.Series, func(series model.DashboardSeries) bool {
+			for key := range limited {
+				if pending[key].target.RefID == series.RefID {
+					return true
+				}
+			}
+			return false
+		})
 	}
 	keys := make([]string, 0, len(pending))
 	for key := range pending {
@@ -421,25 +537,23 @@ func queryDashboardMonitoring(ctx context.Context, query model.DashboardQuery) *
 	slices.Sort(keys)
 	for _, key := range keys {
 		item := pending[key]
-		lane := 0
-		if item.target.Instant {
-			lane = 1
-		}
 		coverage := item.coverage
 		bounds := observed[key]
 		if !item.target.Instant && bounds[1] > bounds[0] {
 			coverage.ObservedFrom, coverage.ObservedUntil = bounds[0], bounds[1]
 		}
-		if !item.target.Instant {
+		if reads[item.batch].fine {
+			coverage.EffectiveIntervalMS = 5000
+		} else if !item.target.Instant {
 			coverage.EffectiveIntervalMS = displayStep * 1000
 		}
-		if !found[key] {
+		if !found[key] || limited[key] {
 			coverage.Status, coverage.Reason = "partial", "monitoring_no_samples"
-			if reads[lane].err != nil {
+			if reads[item.batch].err != nil || limited[key] {
 				coverage.Status, coverage.Reason = "unavailable", "monitoring_source_unavailable"
 			}
 			result.Series = append(result.Series, model.DashboardSeries{RefID: item.target.RefID, Metric: item.target.Metric, Labels: map[string]string{}, Points: []model.DashboardPoint{{Ts: query.To - 1}}})
-		} else if !item.target.Instant && (bounds[0] > query.From+displayStep*2000 || bounds[1] < query.To-displayStep*2000) {
+		} else if !item.target.Instant && (bounds[0] > query.From+coverage.EffectiveIntervalMS*2 || bounds[1] < query.To-coverage.EffectiveIntervalMS*2) {
 			coverage.Status, coverage.Reason = "partial", "monitoring_partial_range"
 		}
 		result.Coverage = append(result.Coverage, coverage)
@@ -447,46 +561,154 @@ func queryDashboardMonitoring(ctx context.Context, query model.DashboardQuery) *
 	return result
 }
 
-// Preserve measured extrema at their original timestamps, with a null marker
-// wherever missing observations separate them or the neighboring buckets.
-func dashboardMonitoringExtrema(points []model.DashboardPoint, stride int) []model.DashboardPoint {
-	result := make([]model.DashboardPoint, 0, (len(points)+stride-1)/stride*5)
-	for start := 0; start < len(points); start += stride {
-		end := min(start+stride, len(points))
-		low, high := -1, -1
-		for i := start; i < end; i++ {
-			if points[i].Value == nil {
-				continue
-			}
-			if low < 0 || *points[i].Value < *points[low].Value {
-				low = i
-			}
-			if high < 0 || *points[i].Value > *points[high].Value {
-				high = i
-			}
+// Simplify only when necessary: retain turns and gap boundaries first, then
+// remove the least significant bends without moving a surviving timestamp.
+func dashboardMonitoringShape(ctx context.Context, points []model.DashboardPoint, budget int) ([]model.DashboardPoint, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(points) <= budget {
+		return points, nil
+	}
+	if budget < 1 {
+		return nil, model.ErrDashboardQueryLimit
+	}
+	protected := make([]bool, len(points))
+	low, high := -1, -1
+	for i, point := range points {
+		if i%4096 == 0 && ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
-		if low < 0 {
-			result = append(result, points[start])
+		if point.Value == nil {
+			if low >= 0 {
+				protected[low], protected[high] = true, true
+			}
+			low, high = -1, -1
 			continue
 		}
-		selected := []int{min(low, high)}
-		if high != low {
-			selected = append(selected, max(low, high))
+		if low < 0 || *point.Value < *points[low].Value {
+			low = i
 		}
-		selected = append(selected, end)
-		previous := start
-		for _, index := range selected {
-			for i := previous; i < index; i++ {
-				if points[i].Value == nil {
-					result = append(result, points[i])
-					break
-				}
-			}
-			if index < end {
-				result = append(result, points[index])
-			}
-			previous = index + 1
+		if high < 0 || *point.Value > *points[high].Value {
+			high = i
 		}
 	}
-	return result
+	if low >= 0 {
+		protected[low], protected[high] = true, true
+	}
+	turns := make([]model.DashboardPoint, 0, min(len(points), budget))
+	mandatory := make([]bool, 0, min(len(points), budget))
+	for i, point := range points {
+		if i%4096 == 0 && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		keep := protected[i] || i == 0 || i == len(points)-1
+		if !keep {
+			previous, next := points[i-1].Value, points[i+1].Value
+			if point.Value == nil {
+				keep = previous != nil || next != nil
+			} else if previous == nil || next == nil {
+				keep = true
+			} else {
+				width := points[i+1].Ts - points[i-1].Ts
+				keep = width <= 0
+				if width > 0 {
+					fraction := float64(point.Ts-points[i-1].Ts) / float64(width)
+					keep = *point.Value != (1-fraction)*(*previous)+fraction*(*next)
+				}
+			}
+		}
+		if keep {
+			turns = append(turns, point)
+			mandatory = append(mandatory, protected[i])
+		}
+	}
+	if len(turns) <= budget {
+		return turns, nil
+	}
+	queue := dashboardShapeHeap{
+		points: turns, previous: make([]int, len(turns)), next: make([]int, len(turns)),
+		positions: make([]int, len(turns)), scores: make([]float64, len(turns)),
+	}
+	for i := range turns {
+		if i%4096 == 0 && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		queue.previous[i], queue.next[i], queue.positions[i] = i-1, i+1, -1
+		if !mandatory[i] && i > 0 && i+1 < len(turns) && turns[i-1].Value != nil && turns[i].Value != nil && turns[i+1].Value != nil {
+			queue.positions[i] = len(queue.indices)
+			queue.indices = append(queue.indices, i)
+			queue.scores[i] = queue.significance(i)
+		}
+	}
+	queue.next[len(turns)-1] = -1
+	if len(turns)-queue.Len() > budget {
+		return nil, model.ErrDashboardQueryLimit
+	}
+	heap.Init(&queue)
+	remaining := len(turns)
+	for remaining > budget {
+		if remaining%4096 == 0 && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		index := heap.Pop(&queue).(int)
+		previous, next := queue.previous[index], queue.next[index]
+		queue.next[previous], queue.previous[next] = next, previous
+		for _, neighbor := range []int{previous, next} {
+			if queue.positions[neighbor] >= 0 {
+				queue.scores[neighbor] = queue.significance(neighbor)
+				heap.Fix(&queue, queue.positions[neighbor])
+			}
+		}
+		remaining--
+	}
+	result := make([]model.DashboardPoint, 0, remaining)
+	for i := 0; i >= 0; i = queue.next[i] {
+		result = append(result, turns[i])
+	}
+	return result, ctx.Err()
+}
+
+type dashboardShapeHeap struct {
+	points                             []model.DashboardPoint
+	previous, next, positions, indices []int
+	scores                             []float64
+}
+
+func (queue dashboardShapeHeap) Len() int { return len(queue.indices) }
+func (queue dashboardShapeHeap) Less(i, j int) bool {
+	left, right := queue.indices[i], queue.indices[j]
+	if queue.scores[left] == queue.scores[right] {
+		return left < right
+	}
+	return queue.scores[left] < queue.scores[right]
+}
+func (queue dashboardShapeHeap) Swap(i, j int) {
+	queue.indices[i], queue.indices[j] = queue.indices[j], queue.indices[i]
+	queue.positions[queue.indices[i]], queue.positions[queue.indices[j]] = i, j
+}
+func (queue *dashboardShapeHeap) Push(value any) {
+	index := value.(int)
+	queue.positions[index] = len(queue.indices)
+	queue.indices = append(queue.indices, index)
+}
+func (queue *dashboardShapeHeap) Pop() any {
+	last := len(queue.indices) - 1
+	index := queue.indices[last]
+	queue.indices = queue.indices[:last]
+	queue.positions[index] = -1
+	return index
+}
+func (queue dashboardShapeHeap) significance(index int) float64 {
+	previous, point, next := queue.points[queue.previous[index]], queue.points[index], queue.points[queue.next[index]]
+	width := next.Ts - previous.Ts
+	if width <= 0 {
+		return math.MaxFloat64
+	}
+	fraction := float64(point.Ts-previous.Ts) / float64(width)
+	value := math.Abs(*point.Value - ((1-fraction)*(*previous.Value) + fraction*(*next.Value)))
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return math.MaxFloat64
+	}
+	return value
 }

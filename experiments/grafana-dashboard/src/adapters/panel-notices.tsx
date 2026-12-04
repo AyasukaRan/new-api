@@ -13,6 +13,8 @@ import type { PanelStatusItem } from "../../vendor/grafana/packages/grafana-ui/s
 import { metricCoverageLabels } from "../metrics";
 
 const emptyInstructions = new Set([
+  "monitoring_source_unavailable",
+  "dashboard_source_unavailable",
   "channel_key_single_channel_required",
   "channel_key_scope_unsupported",
   "channel_key_scope_limit",

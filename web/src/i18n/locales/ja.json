@@ -1673,7 +1673,7 @@
     "Concatenate channel system prompt with user&apos;s prompt": "チャネルのシステムプロンプトをユーザーのプロンプトと連結する",
     "Concurrency": "同時実行数",
     "Concurrency is sampled every second.": "同時実行数は毎秒サンプリングされます。",
-    "Concurrency trends preserve the peak sampled within each display interval.": "同時実行数の推移では、各表示区間内でサンプリングされたピーク値を保持します。",
+    "Concurrency trends retain prominent sampled peaks and valleys; peaks between samples cannot be reconstructed.": "同時実行数の推移では、サンプリングされた顕著なピークと谷を保持します。サンプル間のピークは再現できません。",
     "Condition {{path}}": "条件 {{path}}",
     "Condition actions {{path}}": "条件 {{path}} の操作",
     "Condition group": "条件の組み合わせ",

@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -147,9 +148,10 @@ func (result *GlobalLiveDashboard) PerformanceSummary() GlobalPerformanceSummary
 }
 
 type prometheusQuerySeries struct {
-	Metric map[string]string     `json:"metric"`
-	Value  []common.RawMessage   `json:"value"`
-	Values [][]common.RawMessage `json:"values"`
+	Metric map[string]string      `json:"metric"`
+	Value  []common.RawMessage    `json:"value"`
+	Values [][]common.RawMessage  `json:"values"`
+	Points []model.DashboardPoint `json:"-"`
 }
 
 type prometheusQueryResponse struct {
@@ -289,7 +291,7 @@ func prometheusDashboardExpression(seconds int64, modelFilter string, totalRows,
 	return strings.Join(expressions, " or ")
 }
 
-func queryPrometheus(ctx context.Context, base, expression string, start, end, step int64) ([]prometheusQuerySeries, error) {
+func queryPrometheus(ctx context.Context, base, expression string, start, end, step int64, matrixPointLimit int) ([]prometheusQuerySeries, error) {
 	path := "/api/v1/query"
 	form := url.Values{"query": {expression}, "timeout": {"2s"}, "time": {strconv.FormatInt(end, 10)}}
 	if step > 0 {
@@ -318,9 +320,25 @@ func queryPrometheus(ctx context.Context, base, expression string, start, end, s
 		return nil, ErrGlobalMonitoringUnavailable
 	}
 	var result prometheusQueryResponse
-	if common.Unmarshal(body, &result) != nil || result.Status != "success" || len(result.Warnings) > 0 ||
-		(step == 0 && result.Data.ResultType != "vector") || (step > 0 && result.Data.ResultType != "matrix") {
+	decode := common.Unmarshal
+	if matrixPointLimit > 0 {
+		decode = common.UnmarshalNoCopy
+	}
+	if decode(body, &result) != nil || result.Status != "success" || len(result.Warnings) > 0 ||
+		(step == 0 && matrixPointLimit == 0 && result.Data.ResultType != "vector") || ((step > 0 || matrixPointLimit > 0) && result.Data.ResultType != "matrix") {
 		return nil, ErrGlobalMonitoringUnavailable
+	}
+	if matrixPointLimit > 0 {
+		points := 0
+		if len(result.Data.Result) > 64 {
+			return nil, ErrGlobalMonitoringUnavailable
+		}
+		for _, series := range result.Data.Result {
+			points += len(series.Values)
+			if points > matrixPointLimit {
+				return nil, ErrGlobalMonitoringUnavailable
+			}
+		}
 	}
 	return result.Data.Result, nil
 }
@@ -376,7 +394,7 @@ func queryPrometheusDashboard(ctx context.Context, base string, end, seconds, st
 	if modelName != "" {
 		filter = ",model=" + strconv.Quote(modelName)
 	}
-	summary, err := queryPrometheus(ctx, base, prometheusDashboardExpression(seconds, filter, true, true), 0, end, 0)
+	summary, err := queryPrometheus(ctx, base, prometheusDashboardExpression(seconds, filter, true, true), 0, end, 0, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -445,7 +463,7 @@ func queryPrometheusDashboard(ctx context.Context, base string, end, seconds, st
 	if len(modelNames) > 0 {
 		expression += " or " + prometheusDashboardExpression(step, ",model=~"+strconv.Quote(strings.Join(modelNames, "|")), false, true)
 	}
-	rows, err := queryPrometheus(ctx, base, expression, result.WindowStart+step, end, step)
+	rows, err := queryPrometheus(ctx, base, expression, result.WindowStart+step, end, step, 0)
 	if err != nil {
 		return nil, err
 	}
