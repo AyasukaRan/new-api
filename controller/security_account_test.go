@@ -30,6 +30,7 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/oauth"
+	"github.com/QuantumNous/new-api/pkg/keyusage"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
@@ -1116,6 +1117,121 @@ func TestSatelliteSyncCompressedQueues(t *testing.T) {
 	require.NoError(t, writer.Close())
 	_, err = service.DecodeSatelliteSyncBody(compressed.Bytes(), "gzip")
 	assert.ErrorIs(t, err, service.ErrSatelliteSyncBodyTooLarge)
+}
+
+func TestSatelliteKeyUsageRequiresScopedSignaturesAndDurableAcknowledgements(t *testing.T) {
+	setupSecurityEnrollmentTest(t)
+	t.Setenv("SATELLITE_ROLE", "primary")
+	require.NoError(t, model.DB.AutoMigrate(&model.SatelliteSyncNonce{}))
+	require.NoError(t, model.MigrateKeyUsageArchive(model.DB))
+	secret := strings.Repeat("archive-test-secret-", 3)
+	peers, err := common.Marshal(map[string]string{"archive-us2": secret, "primary": secret, "PRIMARY": secret, "Primary": secret})
+	require.NoError(t, err)
+	t.Setenv("SATELLITE_SYNC_NODES", string(peers))
+	engine := gin.New()
+	engine.POST(service.SatelliteSyncPath, SatelliteSync)
+	startedAt := time.Now().Add(-25 * time.Hour).UnixMilli()
+	event := keyusage.Event{ID: "signed-archive-attempt", KeyIdentity: strings.Repeat("a", 64), StartedAt: startedAt, Status: "finished", InputTokens: 11, OutputTokens: 7, Revision: 2}
+	raw, err := common.Marshal(event)
+	require.NoError(t, err)
+	archive := model.KeyUsageArchivePayload{Operation: "archive", ChannelID: 2, Snapshots: []keyusage.ArchiveSnapshot{{Event: event, Raw: string(raw)}}}
+	missingFinish := model.KeyUsageArchivePayload{Operation: "finish", ChannelID: 2,
+		Reservation: &keyusage.Reservation{ChannelID: 2, ID: "not-yet-archived", KeyIdentity: event.KeyIdentity, StartedAt: startedAt / 1000},
+		Observation: &keyusage.Observation{InputTokens: 17, OutputTokens: 3}}
+	encodeDelivery := func(id int64, payload model.KeyUsageArchivePayload) model.SatelliteLogEvent {
+		encoded, encodeErr := common.Marshal(payload)
+		require.NoError(t, encodeErr)
+		digest := sha256.Sum256(encoded)
+		return model.SatelliteLogEvent{ID: id, Kind: "key_usage", SourceID: fmt.Sprintf("%x", digest), Payload: encoded}
+	}
+	// The missing settlement comes first: it must not prevent the independent
+	// archive from committing, and must never appear in the acknowledgement.
+	base := service.SatelliteSyncRequest{Version: 1, Mode: service.SatelliteSyncModeKeyUsage,
+		Events: []model.SatelliteLogEvent{encodeDelivery(20, missingFinish), encodeDelivery(10, archive)}}
+	send := func(payload service.SatelliteSyncRequest, node, nonce string, mutate func(*http.Request)) *httptest.ResponseRecorder {
+		body, marshalErr := common.Marshal(payload)
+		require.NoError(t, marshalErr)
+		stamp := fmt.Sprint(time.Now().Unix())
+		request := httptest.NewRequest(http.MethodPost, service.SatelliteSyncPath, bytes.NewReader(body))
+		request.Header.Set("X-Satellite-Node", node)
+		request.Header.Set("X-Satellite-Time", stamp)
+		request.Header.Set("X-Satellite-Nonce", nonce)
+		request.Header.Set("X-Satellite-Authorization", service.SatelliteSyncSignature(secret, "admission", node, stamp, nonce, nil))
+		request.Header.Set("X-Satellite-Signature", service.SatelliteSyncSignature(secret, "request", node, stamp, nonce, body))
+		if mutate != nil {
+			mutate(request)
+		}
+		response := httptest.NewRecorder()
+		engine.ServeHTTP(response, request)
+		assert.NotContains(t, response.Body.String(), secret)
+		assert.Equal(t, "no-store", response.Header().Get("Cache-Control"))
+		if response.Code == http.StatusOK {
+			expected := service.SatelliteSyncSignature(secret, "response", node, stamp, nonce, response.Body.Bytes())
+			assert.True(t, hmac.Equal([]byte(expected), []byte(response.Header().Get("X-Satellite-Signature"))), "the exact partial ACK is authenticated")
+		}
+		return response
+	}
+	for index, tc := range []struct {
+		name, node, mode, digest string
+		mutate                   func(*http.Request)
+		status                   int
+	}{
+		{name: "missing admission", node: "archive-us2", mode: "key_usage", mutate: func(r *http.Request) { r.Header.Del("X-Satellite-Authorization") }, status: http.StatusUnauthorized},
+		{name: "wrong body signature", node: "archive-us2", mode: "key_usage", mutate: func(r *http.Request) { r.Header.Set("X-Satellite-Signature", strings.Repeat("0", 64)) }, status: http.StatusUnauthorized},
+		{name: "unregistered sender", node: "other-us2", mode: "key_usage", status: http.StatusUnauthorized},
+		{name: "reserved primary identity", node: "primary", mode: "key_usage", status: http.StatusBadRequest},
+		{name: "reserved uppercase primary identity", node: "PRIMARY", mode: "key_usage", status: http.StatusBadRequest},
+		{name: "reserved mixed-case primary identity", node: "Primary", mode: "key_usage", status: http.StatusBadRequest},
+		{name: "configuration cannot import key history", node: "archive-us2", mode: "config", status: http.StatusBadRequest},
+		{name: "legacy exchange cannot import key history", node: "archive-us2", mode: "", status: http.StatusBadRequest},
+		{name: "logs cannot import key history", node: "archive-us2", mode: "logs", status: http.StatusBadRequest},
+		{name: "key history cannot export configuration", node: "archive-us2", mode: "key_usage", digest: "configuration-digest", status: http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := base
+			request.Mode, request.ConfigDigest = tc.mode, tc.digest
+			response := send(request, tc.node, fmt.Sprintf("%048x", index+1), tc.mutate)
+			assert.Equal(t, tc.status, response.Code)
+			var count int64
+			require.NoError(t, model.DB.Model(&model.KeyUsageArchive{}).Count(&count).Error)
+			assert.Zero(t, count, "rejected requests cannot persist or acknowledge history")
+			assert.Empty(t, response.Header().Get("X-Satellite-Signature"))
+		})
+	}
+	nonce := fmt.Sprintf("%048x", 100)
+	accepted := send(base, "archive-us2", nonce, nil)
+	require.Equal(t, http.StatusOK, accepted.Code)
+	var result service.SatelliteSyncResponse
+	require.NoError(t, common.Unmarshal(accepted.Body.Bytes(), &result))
+	assert.Equal(t, []int64{10}, result.Acknowledged)
+	assert.Nil(t, result.Config)
+	assert.Empty(t, result.DailyQuota)
+	var rows []model.KeyUsageArchive
+	require.NoError(t, model.DB.Order("id").Find(&rows).Error)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "archive-us2", rows[0].SourceNode)
+	assert.Equal(t, event.ID, rows[0].ReservationID)
+	assert.Equal(t, event.InputTokens, rows[0].InputTokens)
+	assert.Equal(t, event.OutputTokens, rows[0].OutputTokens)
+	assert.Equal(t, event.Revision, rows[0].Revision)
+	assert.Nil(t, rows[0].CostUSD)
+	assert.Equal(t, http.StatusConflict, send(base, "archive-us2", nonce, nil).Code, "the signed request nonce cannot be replayed")
+
+	// A new authenticated retry ACKs the already-durable event once; the absent
+	// baseline remains pending rather than manufacturing a successful settlement.
+	retried := send(base, "archive-us2", fmt.Sprintf("%048x", 101), nil)
+	require.Equal(t, http.StatusOK, retried.Code)
+	require.NoError(t, common.Unmarshal(retried.Body.Bytes(), &result))
+	assert.Equal(t, []int64{10}, result.Acknowledged)
+	missingOnly := base
+	missingOnly.Events = base.Events[:1]
+	deferred := send(missingOnly, "archive-us2", fmt.Sprintf("%048x", 102), nil)
+	require.Equal(t, http.StatusOK, deferred.Code)
+	require.NoError(t, common.Unmarshal(deferred.Body.Bytes(), &result))
+	assert.Empty(t, result.Acknowledged)
+	var count int64
+	require.NoError(t, model.DB.Model(&model.KeyUsageArchive{}).Count(&count).Error)
+	assert.EqualValues(t, 1, count)
 }
 
 func TestDailyQuotaManagementAndSignedAdmission(t *testing.T) {

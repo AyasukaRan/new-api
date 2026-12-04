@@ -211,7 +211,7 @@ func pendingSatelliteLogEvents(ctx context.Context, limit, maxBytes int, priorit
 	maxBytes = min(max(maxBytes, 1), SatelliteLogEventMaxBytes)
 	query := satelliteLogStore(LOG_DB).WithContext(ctx).Model(&SatelliteLogOutbox{})
 	for _, kind := range kinds {
-		if kind != "log" && kind != "trace" && kind != "trace_chunk" {
+		if kind != "log" && kind != "trace" && kind != "trace_chunk" && kind != "key_usage" {
 			return nil, errors.New("unsupported satellite log event kind")
 		}
 	}
@@ -219,6 +219,7 @@ func pendingSatelliteLogEvents(ctx context.Context, limit, maxBytes int, priorit
 		query = query.Where("kind IN ?", kinds)
 	}
 	var priorityIDs, spoolIDs, ids []int64
+	keyUsageDelivery := len(kinds) == 1 && kinds[0] == "key_usage"
 	traceDelivery := prioritizeTraces && len(kinds) == 2 && slices.Contains(kinds, "trace") && slices.Contains(kinds, "trace_chunk")
 	if traceDelivery {
 		if err := prioritizeSatelliteTraceEvents(ctx); err != nil {
@@ -227,12 +228,16 @@ func pendingSatelliteLogEvents(ctx context.Context, limit, maxBytes int, priorit
 			traceDelivery = false
 		}
 	}
-	if traceDelivery {
-		if err := query.Session(&gorm.Session{}).Where("priority = ?", 1).Order("id").Limit(limit).Pluck("id", &priorityIDs).Error; err != nil {
+	if traceDelivery || keyUsageDelivery {
+		priorityLimit := limit
+		if keyUsageDelivery {
+			priorityLimit = min(limit, 4)
+		}
+		if err := query.Session(&gorm.Session{}).Where("priority = ?", 1).Order("id").Limit(priorityLimit).Pluck("id", &priorityIDs).Error; err != nil {
 			return nil, err
 		}
 		query = query.Where("priority <> ?", 1)
-		if limit >= 3 && satelliteTraceSpoolEnabled() {
+		if traceDelivery && limit >= 3 && satelliteTraceSpoolEnabled() {
 			// Published file registrations bypass old inline previews without
 			// reading bodies or casting the indexed outbox source identity.
 			var targets []int
@@ -256,7 +261,11 @@ func pendingSatelliteLogEvents(ctx context.Context, limit, maxBytes int, priorit
 			}
 		}
 	}
-	if err := query.Order("id").Limit(limit).Pluck("id", &ids).Error; err != nil {
+	ordinaryLimit := limit
+	if keyUsageDelivery {
+		ordinaryLimit = min(limit, 16)
+	}
+	if err := query.Order("id").Limit(ordinaryLimit).Pluck("id", &ids).Error; err != nil {
 		return nil, err
 	}
 	events := make([]SatelliteLogEvent, 0, limit)
@@ -624,6 +633,13 @@ func AcknowledgeSatelliteLogEvents(ctx context.Context, ids []int64) error {
 // ImportSatelliteLogEvent never settles a user's quota. Accounting has its own
 // idempotent protocol; this path only imports immutable observability records.
 func ImportSatelliteLogEvent(ctx context.Context, sourceNode string, event SatelliteLogEvent) error {
+	if event.Kind == "key_usage" {
+		payload, err := DecodeKeyUsageArchiveEvent(event)
+		if err != nil || strings.EqualFold(sourceNode, "primary") {
+			return errors.New("invalid satellite key usage archive")
+		}
+		return ImportKeyUsageArchive(ctx, sourceNode, payload)
+	}
 	if common.IsSatellite() || common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		return errors.New("satellite log receiver requires a primary transactional log database")
 	}

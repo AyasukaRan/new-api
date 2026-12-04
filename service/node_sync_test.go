@@ -16,8 +16,11 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/keyusage"
 	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/request_plugin_setting"
+	"github.com/alicebob/miniredis/v2"
+	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -540,6 +543,161 @@ func TestSatelliteInstanceHeartbeatPreservesIdentityAndNewestProcess(t *testing.
 	assert.Equal(t, "new", received.Runtime.Version)
 }
 
+func TestKeyUsageArchiveRequiresDurableAuthenticatedAcknowledgement(t *testing.T) {
+	database := useNodeSync(t)
+	tables := []any{&model.SatelliteLogOutbox{}, &model.SatelliteLogReceipt{}}
+	require.NoError(t, database.AutoMigrate(tables...))
+	t.Cleanup(func() { require.NoError(t, database.Migrator().DropTable(tables...)) })
+	t.Setenv("SATELLITE_ROLE", "satellite")
+	t.Setenv("SATELLITE_NODE_ID", "archive-us")
+	secret := strings.Repeat("s", 32)
+	t.Setenv("SATELLITE_SYNC_SECRET", secret)
+	t.Setenv("SATELLITE_TRACE_SYNC_URL", "")
+	previousClient, previousEnabled := common.RDB, common.RedisEnabled
+	server := miniredis.RunT(t)
+	now := time.Now()
+	server.SetTime(now)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	common.RDB, common.RedisEnabled = client, true
+	common.OptionMapRWMutex.Lock()
+	optionMapWasNil := common.OptionMap == nil
+	if optionMapWasNil {
+		common.OptionMap = make(map[string]string)
+	}
+	previousOption, optionExisted := common.OptionMap["KeyUsageArchiveEnabled"]
+	common.OptionMap["KeyUsageArchiveEnabled"] = "false"
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		require.NoError(t, client.Close())
+		common.RDB, common.RedisEnabled = previousClient, previousEnabled
+		common.OptionMapRWMutex.Lock()
+		if optionMapWasNil {
+			common.OptionMap = nil
+		} else if optionExisted {
+			common.OptionMap["KeyUsageArchiveEnabled"] = previousOption
+		} else {
+			delete(common.OptionMap, "KeyUsageArchiveEnabled")
+		}
+		common.OptionMapRWMutex.Unlock()
+	})
+	ctx := context.Background()
+	const channelID = 2
+	prefix := "new-api:key_usage:v1:{2}:"
+	var freshRaw string
+	for _, id := range []string{"old-stable", "old-corrected", "fresh"} {
+		started := now.Add(-25 * time.Hour)
+		if id == "fresh" {
+			started = now.Add(-time.Hour)
+		}
+		event := keyusage.Event{ID: id, KeyIdentity: strings.Repeat("a", 64), StartedAt: started.UnixMilli(), Status: "finished", InputTokens: 80, OutputTokens: 20, Revision: 1}
+		raw, err := common.Marshal(event)
+		require.NoError(t, err)
+		require.NoError(t, client.HSet(ctx, prefix+"records", id, string(raw)).Err())
+		require.NoError(t, client.ZAdd(ctx, prefix+"events", &redis.Z{Score: float64(event.StartedAt), Member: id}).Err())
+		if id == "fresh" {
+			freshRaw = string(raw)
+		}
+	}
+	unrelated := model.SatelliteLogOutbox{Kind: "log", SourceID: "unrelated", Payload: "{}"}
+	require.NoError(t, database.Create(&unrelated).Error)
+	_, _, count, err := ArchiveChannelKeyUsagePage(ctx, channelID, keyusage.Cursor{})
+	require.NoError(t, err)
+	assert.Zero(t, count, "rollout switch must prevent both copying and removal")
+	queued, err := model.PendingSatelliteLogEvents(ctx, 4, 1<<20, "key_usage")
+	require.NoError(t, err)
+	assert.Empty(t, queued)
+	common.OptionMapRWMutex.Lock()
+	common.OptionMap["KeyUsageArchiveEnabled"] = "true"
+	common.OptionMapRWMutex.Unlock()
+	_, _, count, err = ArchiveChannelKeyUsagePage(ctx, channelID, keyusage.Cursor{})
+	require.NoError(t, err)
+	assert.Equal(t, 2, count)
+	assert.EqualValues(t, 3, client.HLen(ctx, prefix+"records").Val(), "enqueue alone cannot delete source history")
+
+	responseMode := "unsigned"
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		wire, readErr := io.ReadAll(r.Body)
+		require.NoError(t, readErr)
+		decoded, decodeErr := DecodeSatelliteSyncBody(wire, r.Header.Get("Content-Encoding"))
+		require.NoError(t, decodeErr)
+		var request SatelliteSyncRequest
+		require.NoError(t, common.Unmarshal(decoded, &request))
+		require.Equal(t, SatelliteSyncModeKeyUsage, request.Mode)
+		require.Len(t, request.Events, 1)
+		result := SatelliteSyncResponse{Version: 1, Acknowledged: []int64{request.Events[0].ID}}
+		switch responseMode {
+		case "empty":
+			result.Acknowledged = nil
+		case "foreign":
+			result.Acknowledged = []int64{request.Events[0].ID + 1000}
+		case "correct-during-ack":
+			require.NoError(t, keyusage.CorrectCost(ctx, channelID, "old-corrected", 2))
+		}
+		body, marshalErr := common.Marshal(result)
+		require.NoError(t, marshalErr)
+		if responseMode != "unsigned" {
+			w.Header().Set("X-Satellite-Signature", SatelliteSyncSignature(secret, "response", "archive-us", r.Header.Get("X-Satellite-Time"), r.Header.Get("X-Satellite-Nonce"), body))
+		}
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(peer.Close)
+	t.Setenv("SATELLITE_SYNC_URL", peer.URL)
+	for _, mode := range []string{"unsigned", "empty", "foreign"} {
+		responseMode = mode
+		_, err := syncSatelliteMode(ctx, SatelliteSyncModeKeyUsage, false, nil)
+		require.Error(t, err)
+		assert.EqualValues(t, 3, client.HLen(ctx, prefix+"records").Val())
+		queued, err := model.PendingSatelliteLogEvents(ctx, 4, 1<<20, "key_usage")
+		require.NoError(t, err)
+		require.Len(t, queued, 1, "untrusted or missing ACK must preserve durable delivery")
+	}
+	responseMode = "correct-during-ack"
+	count, err = syncSatelliteMode(ctx, SatelliteSyncModeKeyUsage, false, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, count)
+	assert.False(t, client.HExists(ctx, prefix+"records", "old-stable").Val())
+	assert.True(t, client.HExists(ctx, prefix+"records", "old-corrected").Val(), "concurrent correction must remain available for re-archival")
+	_, _, count, err = ArchiveChannelKeyUsagePage(ctx, channelID, keyusage.Cursor{})
+	require.NoError(t, err)
+	assert.Equal(t, 1, count)
+	queued, err = model.PendingSatelliteLogEvents(ctx, 4, 1<<20, "key_usage")
+	require.NoError(t, err)
+	require.Len(t, queued, 1)
+	payload, err := model.DecodeKeyUsageArchiveEvent(queued[0])
+	require.NoError(t, err)
+	require.Len(t, payload.Snapshots, 1)
+	require.NotNil(t, payload.Snapshots[0].Event.CostUSD)
+	assert.Equal(t, 2.0, *payload.Snapshots[0].Event.CostUSD)
+	common.OptionMapRWMutex.Lock()
+	common.OptionMap["KeyUsageArchiveEnabled"] = "false"
+	common.OptionMapRWMutex.Unlock()
+	responseMode = "valid"
+	_, err = syncSatelliteMode(ctx, SatelliteSyncModeKeyUsage, false, nil)
+	require.NoError(t, err, "turning off new copying must not strand confirmed deliveries")
+	assert.EqualValues(t, 1, client.HLen(ctx, prefix+"records").Val())
+	assert.Equal(t, freshRaw, client.HGet(ctx, prefix+"records", "fresh").Val())
+	queued, err = model.PendingSatelliteLogEvents(ctx, 4, 1<<20, "key_usage")
+	require.NoError(t, err)
+	assert.Empty(t, queued)
+	require.NoError(t, database.First(&model.SatelliteLogOutbox{}, unrelated.ID).Error)
+	// A late settlement outside the original retention period must not occupy
+	// the bounded retry queue forever; it never authorizes deleting an archive.
+	expired, err := common.Marshal(model.KeyUsageArchivePayload{
+		Operation: "finish", ChannelID: channelID,
+		Reservation: &keyusage.Reservation{ChannelID: channelID, ID: "expired", KeyIdentity: strings.Repeat("a", 64), StartedAt: now.Add(-31 * 24 * time.Hour).Unix()},
+	})
+	require.NoError(t, err)
+	require.NoError(t, database.Create(&model.SatelliteLogOutbox{Kind: "key_usage", SourceID: fmt.Sprintf("%x", common.Sha256Raw(expired)), Payload: string(expired)}).Error)
+	peer.Close()
+	count, err = syncSatelliteMode(ctx, SatelliteSyncModeKeyUsage, false, nil)
+	require.NoError(t, err, "expired settlement cleanup must not contact the peer")
+	assert.Zero(t, count)
+	queued, err = model.PendingSatelliteLogEvents(ctx, 4, 1<<20, "key_usage")
+	require.NoError(t, err)
+	assert.Empty(t, queued)
+	assert.Equal(t, freshRaw, client.HGet(ctx, prefix+"records", "fresh").Val())
+}
+
 func TestSatelliteSyncSendsCurrentInstanceHeartbeat(t *testing.T) {
 	database := useNodeSync(t)
 	require.NoError(t, database.AutoMigrate(&model.SatelliteAccountingState{}, &model.SatelliteReplicaState{}, &model.SatelliteLogOutbox{}))
@@ -630,12 +788,22 @@ func TestSatelliteSyncSendsCurrentInstanceHeartbeat(t *testing.T) {
 	assert.Equal(t, SatelliteSyncModeConfig, request.Mode)
 	assert.Nil(t, request.Instance, "configuration exchanges no longer couple lane telemetry to their completion")
 	var traceEventID int64
-	for _, mode := range []string{SatelliteSyncModeLogs, SatelliteSyncModeTraces} {
+	for _, mode := range []string{SatelliteSyncModeLogs, SatelliteSyncModeTraces, SatelliteSyncModeKeyUsage} {
 		kind := "log"
 		if mode == SatelliteSyncModeTraces {
 			kind = "trace"
+		} else if mode == SatelliteSyncModeKeyUsage {
+			kind = "key_usage"
 		}
 		event := model.SatelliteLogOutbox{Kind: kind, SourceID: "42", CreatedAt: common.GetTimestamp(), Payload: `{"id":42}`, Priority: -1}
+		if kind == "key_usage" {
+			payload, err := common.Marshal(model.KeyUsageArchivePayload{
+				Operation: "finish", ChannelID: 2,
+				Reservation: &keyusage.Reservation{ChannelID: 2, ID: "late-attempt", KeyIdentity: strings.Repeat("a", 64), StartedAt: time.Now().Add(-25 * time.Hour).Unix()},
+			})
+			require.NoError(t, err)
+			event.Payload, event.SourceID = string(payload), fmt.Sprintf("%x", common.Sha256Raw(payload))
+		}
 		require.NoError(t, database.Create(&event).Error)
 		if mode == SatelliteSyncModeTraces {
 			traceEventID = event.ID

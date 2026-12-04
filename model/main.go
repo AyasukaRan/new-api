@@ -219,6 +219,9 @@ func InitDB() (err error) {
 			if err := DB.AutoMigrate(&Dashboard{}, &DashboardObservation{}, &DashboardObservationCheckpoint{}); err != nil {
 				return err
 			}
+			if err := MigrateKeyUsageArchive(DB); err != nil {
+				return err
+			}
 			detectSub2APIStorage(DB)
 			// A node that cannot read the legacy token deadline
 			// keeps rejecting legacy access tokens instead of refusing to start.
@@ -407,6 +410,9 @@ func migrateDB() error {
 		return err
 	}
 	if err := MigrateSub2APIStorage(DB); err != nil {
+		return err
+	}
+	if err := MigrateKeyUsageArchive(DB); err != nil {
 		return err
 	}
 	if err := EnsureLegacyAccessTokenRetireAt(common.GetTimestamp()); err != nil {

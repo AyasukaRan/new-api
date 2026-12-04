@@ -2,7 +2,10 @@
 // Its ledger is independent of customer billing and never stores credentials.
 package keyusage
 
-import "errors"
+import (
+	"context"
+	"errors"
+)
 
 // MaxCostUSD bounds the precision of a single routing cost observation.
 const MaxCostUSD = 1_000_000
@@ -37,6 +40,61 @@ type Observation struct {
 	CostUSD         *float64 `json:"cost_usd"`
 	CostActual      bool     `json:"cost_actual"`
 	TokensEstimated bool     `json:"tokens_estimated"`
+}
+
+// Event is one routing attempt, independent of customer billing. StartedAt is
+// the original Redis timestamp in milliseconds; it never changes on settlement.
+type Event struct {
+	ID              string   `json:"id"`
+	KeyIdentity     string   `json:"key_identity"`
+	StartedAt       int64    `json:"started_at"`
+	InputTokens     int64    `json:"input_tokens"`
+	OutputTokens    int64    `json:"output_tokens"`
+	CostUSD         *float64 `json:"cost_usd"`
+	CostActual      bool     `json:"cost_actual"`
+	TokensEstimated bool     `json:"tokens_estimated"`
+	Status          string   `json:"status"`
+	Revision        int64    `json:"revision,omitempty"`
+}
+
+// Cursor follows the sorted-set ordering, including attempts sharing a timestamp.
+type Cursor struct {
+	StartedAt int64  `json:"started_at"`
+	ID        string `json:"id"`
+}
+
+type HistoryPage struct {
+	Events        []Event
+	Next          Cursor
+	Done          bool
+	ObservedSince int64 // Milliseconds, including retained events outside this query.
+}
+
+// HistoryStore is bound to the same source as this process's Redis ledger.
+// Query uses (fromMS, toMS], unique attempt IDs and strictly ascending
+// (StartedAt, ID) pages. Finish
+// and CorrectCost must durably commit or enqueue before returning success.
+type HistoryStore interface {
+	Query(ctx context.Context, channelID int, fromMS, toMS int64, after Cursor, limit int) (HistoryPage, error)
+	Finish(ctx context.Context, res *Reservation, observation *Observation) error
+	CorrectCost(ctx context.Context, channelID int, id string, costUSD float64) error
+}
+
+type ArchiveSnapshot struct {
+	Event Event  `json:"event"`
+	Raw   string `json:"raw"` // Exact Redis bytes; re-encoding invalidates the CAS.
+}
+
+type ArchivePage struct {
+	Items  []ArchiveSnapshot `json:"items"`
+	Next   Cursor            `json:"next"`
+	Done   bool              `json:"done"`
+	Cutoff int64             `json:"cutoff"`
+}
+
+type ArchiveAck struct {
+	ID     string `json:"id"`
+	Status string `json:"status"` // deleted, changed, ineligible, or missing
 }
 
 type Report struct {

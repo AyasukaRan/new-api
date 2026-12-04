@@ -153,6 +153,9 @@ func main() {
 		service.RegisterSyncTopic(model.SyncTopicSubscriptionPlans, func(context.Context) error { return model.PurgeSubscriptionPlanCache() })
 	}
 	service.StartNodeSync()
+	keyArchiveCtx, stopKeyArchive := context.WithCancel(context.Background())
+	defer stopKeyArchive()
+	service.StartKeyUsageArchive(keyArchiveCtx)
 	service.StartSatelliteSync(context.Background())
 	service.StartDailyQuotaAccounting(context.Background())
 
