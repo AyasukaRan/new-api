@@ -19,6 +19,19 @@ For commercial licensing, please contact support@quantumnous.com
 // Static translation keys that don't get picked up by the t('...') regex.
 // These cover dynamic labels (e.g. constants, configs) that are passed into t at runtime.
 export const STATIC_I18N_KEYS = [
+  'Billed requests',
+  'Billed tokens',
+  'Actual cost requests',
+  'Estimated cost requests',
+  'Unrecorded cost requests',
+  'Call source',
+  'Call source trend',
+  'User usage trend',
+  'Top N',
+  'Hourly billing reports. Cost and profit cover recorded costs only; unknown values remain unavailable.',
+  'Billing reports are being prepared.',
+  'Billing reports are temporarily unavailable.',
+  'Financial data is temporarily unavailable.',
   'Configure the flow metric and stages in the visualization options.',
   'Channel Key',
   'The upstream key that served the requests',

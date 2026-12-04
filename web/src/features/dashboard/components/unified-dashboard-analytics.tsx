@@ -1,4 +1,3 @@
-import { useQuery } from '@tanstack/react-query'
 import { Eye, EyeOff } from 'lucide-react'
 import {
   lazy,
@@ -12,7 +11,6 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import { EmptyState } from '@/components/empty-state'
-import { ErrorState } from '@/components/error-state'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -21,49 +19,12 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { ROLE } from '@/lib/roles'
-import { requireServerSuccess } from '@/lib/server-error-message'
 import type { TimeGranularity } from '@/lib/time'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { getUserQuotaDates } from '../api'
-import { MODEL_METRICS } from '../constants'
-import { summarizeUsageRows } from '../hooks/use-personal-usage'
-import { buildChartTimeDomain } from '../lib/charts'
 import { buildQueryParams } from '../lib/filters'
-import type {
-  DashboardAnalyticsScope,
-  DashboardFilters,
-  ModelDashboardMetric,
-  UserChartsFilters,
-} from '../types'
-import { DashboardMetricSelector } from './models/dashboard-metric-selector'
-import { PanelWrapper } from './ui/panel-wrapper'
+import type { DashboardAnalyticsScope, DashboardFilters } from '../types'
 
-const ModelCharts = lazy(() =>
-  import('./models/model-charts').then((module) => ({
-    default: module.ModelCharts,
-  }))
-)
-const CallSources = lazy(() =>
-  import('./models/call-sources').then((module) => ({
-    default: module.CallSources,
-  }))
-)
-const FinancialSummary = lazy(() =>
-  import('./models/financial-summary').then((module) => ({
-    default: module.FinancialSummary,
-  }))
-)
-const UsageEfficiency = lazy(() =>
-  import('./overview/usage-efficiency').then((module) => ({
-    default: module.UsageEfficiency,
-  }))
-)
-const UserCharts = lazy(() =>
-  import('./users/user-charts').then((module) => ({
-    default: module.UserCharts,
-  }))
-)
 const FlowCharts = lazy(() =>
   import('./flow/flow-charts').then((module) => ({
     default: module.FlowCharts,
@@ -74,7 +35,6 @@ const RequestOriginMap = lazy(() =>
     default: module.RequestOriginMap,
   }))
 )
-const MODEL_SUMMARY_TABS = ['proportion', 'top'] as const
 
 // Keep mounted after the first visit so scrolling preserves chart selections.
 function AnalyticsSection(props: {
@@ -126,100 +86,11 @@ function AnalyticsSection(props: {
   )
 }
 
-function ModelAnalyticsReports(props: {
-  filters: DashboardFilters
-  range: { start_timestamp: number; end_timestamp: number }
-  granularity: TimeGranularity
-}) {
-  const { t } = useTranslation()
-  const user = useAuthStore((state) => state.auth.user)
-  const [metric, setMetric] = useState<ModelDashboardMetric>('requests')
-  const params = useMemo(
-    () => buildQueryParams(props.range, props.filters),
-    [props.range, props.filters]
-  )
-  const timeDomain = useMemo(
-    () => buildChartTimeDomain(props.range, props.granularity),
-    [props.range, props.granularity]
-  )
-  const query = useQuery({
-    queryKey: ['dashboard', 'model-analytics', user?.id, true, params],
-    staleTime: 60_000,
-    enabled: Boolean(user && user.role >= ROLE.ADMIN),
-    queryFn: async () => {
-      const response = requireServerSuccess(
-        await getUserQuotaDates(params, true)
-      )
-      if (response.data !== null && !Array.isArray(response.data)) {
-        throw new Error('Invalid response')
-      }
-      return response.data ?? []
-    },
-  })
-  const usage = useMemo(
-    () => timeDomain && summarizeUsageRows(query.data ?? [], timeDomain),
-    [query.data, timeDomain]
-  )
-  const rows = usage?.rows ?? query.data ?? []
-  return (
-    <div className='space-y-3'>
-      <FinancialSummary
-        data={rows}
-        loading={query.isPending}
-        error={query.isError}
-      />
-      <DashboardMetricSelector
-        value={metric}
-        onChange={setMetric}
-        options={MODEL_METRICS}
-      />
-      <div className='grid min-w-0 gap-3 lg:grid-cols-2'>
-        {query.isError && (
-          <ErrorState
-            title={t('Failed to fetch usage')}
-            onRetry={() => void query.refetch()}
-          />
-        )}
-        {!query.isError && (query.isPending || rows.length === 0) && (
-          <PanelWrapper
-            title={t('Model Call Analytics')}
-            loading={query.isPending}
-            empty
-          />
-        )}
-        {query.isSuccess && rows.length > 0 && (
-          <ModelCharts
-            metric={metric}
-            data={rows}
-            timeDomain={timeDomain}
-            timeGranularity={props.granularity}
-            allowedTabs={MODEL_SUMMARY_TABS}
-            defaultChartTab='proportion'
-          />
-        )}
-        <CallSources
-          metric={metric}
-          filters={props.filters}
-          timeDomain={timeDomain}
-        />
-        {query.isSuccess && usage && (
-          <UsageEfficiency data={usage} granularity={props.granularity} />
-        )}
-      </div>
-    </div>
-  )
-}
-
 export function UnifiedDashboardAnalytics(props: {
   scope: DashboardAnalyticsScope
 }) {
   const { t } = useTranslation()
   const role = useAuthStore((state) => state.auth.user?.role)
-  const [userFilters, setUserFilters] = useState<UserChartsFilters>({
-    timeGranularity: 'hour',
-    selectedRange: 1,
-    topUserLimit: 10,
-  })
   const [sensitiveVisible, setSensitiveVisible] = useState(true)
   const range = useMemo(
     () => ({
@@ -277,30 +148,6 @@ export function UnifiedDashboardAnalytics(props: {
   ) : null
   return (
     <div className='space-y-6 px-4 pb-6'>
-      <AnalyticsSection
-        id='models'
-        title={t('Model Call Analytics')}
-        description={t('Billing reports use hourly aggregates.')}
-      >
-        {unavailable ?? (
-          <ModelAnalyticsReports
-            filters={filters}
-            range={range}
-            granularity={granularity}
-          />
-        )}
-      </AnalyticsSection>
-      <AnalyticsSection id='users' title={t('User Analytics')}>
-        {unavailable ?? (
-          <UserCharts
-            filters={{ ...userFilters, timeGranularity: granularity }}
-            onFiltersChange={setUserFilters}
-            timeRange={range}
-            username={username}
-            showFinancialSummary={false}
-          />
-        )}
-      </AnalyticsSection>
       <AnalyticsSection
         id='flow'
         title={t('Flow')}

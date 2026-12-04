@@ -12,11 +12,17 @@ import { PanelStatus } from "../../vendor/grafana/packages/grafana-ui/src/compon
 import type { PanelStatusItem } from "../../vendor/grafana/packages/grafana-ui/src/components/PanelChrome/types";
 import { metricCoverageLabels } from "../metrics";
 
-const emptyKeyInstructions = new Set([
+const emptyInstructions = new Set([
   "channel_key_single_channel_required",
   "channel_key_scope_unsupported",
   "channel_key_scope_limit",
   "channel_key_aggregation_pending",
+  "consumed_report_scope_unavailable",
+  "consumed_report_pending",
+  "consumed_report_unavailable",
+  "consumed_report_limit",
+  "consumed_report_finance_unavailable",
+  "consumed_report_cost_unrecorded",
 ]);
 
 export function PanelDataState({ data, children }: { data: PanelData; children: ReactNode }) {
@@ -30,7 +36,7 @@ export function PanelDataState({ data, children }: { data: PanelData; children: 
     return children;
   const reason = data.series
     .map((frame) => frame.meta?.custom?.coverage?.reason)
-    .find((reason) => typeof reason === "string" && emptyKeyInstructions.has(reason));
+    .find((reason) => typeof reason === "string" && emptyInstructions.has(reason));
   return (
     <EmptyState
       title={t(reason ? metricCoverageLabels[reason] : "No data available")}

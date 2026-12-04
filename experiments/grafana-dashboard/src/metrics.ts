@@ -32,6 +32,15 @@ export interface MetricCoverage {
 }
 
 export const metricCoverageLabels: Record<string, string> = {
+  consumed_report_hourly: "Billing reports use hourly aggregates.",
+  consumed_report_scope_unavailable:
+    "These reports support all users or one user. Clear the other dashboard filters to view them.",
+  consumed_report_pending: "Billing reports are being prepared.",
+  consumed_report_unavailable: "Billing reports are temporarily unavailable.",
+  consumed_report_limit: "Business query limit exceeded. Reduce the time range or grouping.",
+  consumed_report_finance_unavailable: "Financial data is temporarily unavailable.",
+  consumed_report_cost_partial: "Cost and profit include only requests with recorded costs.",
+  consumed_report_cost_unrecorded: "Not recorded",
   dashboard_source_unavailable: "Monitoring data is temporarily unavailable.",
   monitoring_source_unavailable: "Monitoring data is temporarily unavailable.",
   monitoring_dimensions_unavailable: "Monitoring does not support the selected filters.",

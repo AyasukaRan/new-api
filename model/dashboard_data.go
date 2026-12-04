@@ -100,7 +100,7 @@ func ValidateDashboardQuery(query *DashboardQuery) error {
 	refIDs := map[string]bool{}
 	for i := range query.Queries {
 		target := &query.Queries[i]
-		if !dashboardIdentifier.MatchString(target.RefID) || refIDs[target.RefID] || !slices.Contains(dashboardMetrics, target.Metric) || !slices.Contains([]string{"", "user", "model", "group", "channel", "node"}, target.GroupBy) || (target.Datasource != nil && (target.Datasource.Type != "new-api" || target.Datasource.UID != "new-api")) {
+		if !dashboardIdentifier.MatchString(target.RefID) || refIDs[target.RefID] || !slices.Contains(dashboardMetrics, target.Metric) || !validDashboardTargetGrouping(*target) || (target.Datasource != nil && (target.Datasource.Type != "new-api" || target.Datasource.UID != "new-api")) {
 			return ErrDashboardInvalid
 		}
 		refIDs[target.RefID] = true

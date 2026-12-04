@@ -82,8 +82,15 @@ it.each([
   ["channel_key_scope_unsupported", "Key consumption supports only the channel filter."],
   ["channel_key_scope_limit", "Select fewer channels or a shorter time range to view key usage."],
   ["channel_key_aggregation_pending", "Key consumption is being prepared."],
+  ["consumed_report_pending", "Billing reports are being prepared."],
+  [
+    "consumed_report_scope_unavailable",
+    "These reports support all users or one user. Clear the other dashboard filters to view them.",
+  ],
+  ["consumed_report_unavailable", "Billing reports are temporarily unavailable."],
+  ["consumed_report_cost_unrecorded", "Not recorded"],
   ["", "No data available"],
-])("shows the empty Key panel instruction without opening a notice: %s", async (reason, text) => {
+])("shows the empty panel instruction without opening a notice: %s", async (reason, text) => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const element = document.createElement("div");
   document.body.append(element);

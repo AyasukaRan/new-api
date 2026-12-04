@@ -22,6 +22,7 @@ import { getPanelQueryRunner } from "../adapters/serialization";
 import {
   channelKeyMetricNames,
   monitoringMetricNames,
+  createAnalyticsPanels,
   createDashboard,
   createPanel,
 } from "../dashboard-config";
@@ -252,7 +253,7 @@ describe("native editor template adapter", () => {
     panel.setState({ pluginId: "table" });
     expect(rerun).toHaveBeenCalledTimes(2);
   });
-  it.each(["monitor_latency_p95_ms", "channel_key_tokens"] as const)(
+  it.each(["monitor_latency_p95_ms", "channel_key_tokens", "consumed_requests"] as const)(
     "edits %s summary mode and clears it when switching to an ordinary metric",
     async (metricName) => {
       const translations = i18n.createInstance();
@@ -303,6 +304,69 @@ describe("native editor template adapter", () => {
       }
     },
   );
+
+  it("edits user report Top N and persists it without applying it to ordinary metrics", async () => {
+    const translations = i18n.createInstance();
+    await translations.init({ lng: "en", resources: { en: { translation: {} } } });
+    const documentConfig = createDashboard("Dashboard");
+    const report = documentConfig.panels.find(
+      (panel) => panel.type === "table" && panel.targets[0].groupBy === "user",
+    )!;
+    documentConfig.panels = [report];
+    const host = new HostDashboard(
+      { revision: 1, dashboard: documentConfig },
+      { save: vi.fn(), load: vi.fn() },
+    );
+    const panel = (host.state.body.state.children[0] as SceneGridItem).state.body as VizPanel;
+    const runner = getPanelQueryRunner(panel);
+    const refresh = vi.spyOn(runner, "runQueries").mockImplementation(() => {});
+    const model = new PanelDataQueriesTab({ panelRef: panel.getRef() });
+    const element = document.createElement("div");
+    document.body.append(element);
+    const root = createRoot(element);
+    try {
+      await act(async () =>
+        root.render(
+          createElement(
+            I18nextProvider,
+            { i18n: translations },
+            createElement(PanelDataQueriesTab.Component, { model }),
+          ),
+        ),
+      );
+      const limit = element.querySelector<HTMLSelectElement>('select[aria-label="A Top N"]')!;
+      expect([...limit.options].map((option) => option.value)).toEqual(["", "5", "10", "20", "50"]);
+      await act(async () => {
+        limit.value = "50";
+        limit.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(host.serialize().panels[0].targets[0]).toMatchObject({
+        metric: "consumed_revenue_cny",
+        groupBy: "user",
+        topN: 50,
+        instant: true,
+      });
+      const group = element.querySelector<HTMLSelectElement>('select[aria-label="A Group by"]')!;
+      await act(async () => {
+        group.value = "source";
+        group.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(runner.state.queries[0].topN).toBeUndefined();
+      expect(element.querySelector('select[aria-label="A Top N"]')).toBeNull();
+      const metric = element.querySelector<HTMLSelectElement>('select[aria-label="A Metric"]')!;
+      await act(async () => {
+        metric.value = "requests";
+        metric.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(runner.state.queries[0].groupBy).toBeUndefined();
+      expect(runner.state.queries[0].instant).toBeUndefined();
+      expect(host.serialize().panels[0].targets[0].topN).toBeUndefined();
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+      refresh.mockRestore();
+    }
+  });
 
   it("preserves a saved custom key timeseries instead of converting it to a summary table", () => {
     const document = createDashboard("Dashboard", true, true);
@@ -356,7 +420,8 @@ describe("native editor template adapter", () => {
       panel.targets.map((target) => target.metric),
     );
     expect(requested).toEqual(expect.arrayContaining([...monitoringMetricNames]));
-    expect(document.panels.filter((panel) => panel.type === "table")).toHaveLength(3);
+    expect(document.panels.filter((panel) => panel.type === "table")).toHaveLength(6);
+    expect(document.panels).toHaveLength(42);
     expect(
       document.panels.find((panel) => panel.targets[0].metric === "monitor_billing_cny_per_minute")
         ?.fieldConfig.defaults.min,
@@ -406,6 +471,58 @@ describe("native editor template adapter", () => {
         .panels.flatMap((panel) => panel.targets)
         .some((target) => target.groupBy === "node"),
     ).toBe(false);
+  });
+
+  it("appends nine native reports without rewriting the saved panels or local DeepSeek filters", () => {
+    const document = createDashboard("Dashboard", true, true);
+    document.panels = document.panels.slice(0, 33);
+    for (const panel of document.panels.filter((item) => item.id >= 31))
+      panel.targets[0].filters = { channels: [2] };
+    document.panels[0].title = "Custom live panel";
+    const saved = structuredClone(document);
+    const lastY = Math.max(...document.panels.map((panel) => panel.gridPos.y + panel.gridPos.h));
+    document.panels.push(...createAnalyticsPanels(34, lastY));
+    const model = new HostDashboard(
+      { revision: 1, dashboard: document },
+      { save: vi.fn(), load: vi.fn() },
+    );
+    const roundTrip = model.serialize();
+    expect(roundTrip.panels.slice(0, 33)).toMatchObject(saved.panels);
+    expect(saved.panels).toHaveLength(33);
+    expect(roundTrip.panels.slice(33).map((panel) => panel.type)).toEqual([
+      "stat",
+      "stat",
+      "table",
+      "table",
+      "timeseries",
+      "table",
+      "timeseries",
+      "stat",
+      "timeseries",
+    ]);
+    expect(roundTrip.panels.slice(33).every((panel) => panel.gridPos.y >= lastY)).toBe(true);
+    expect(
+      roundTrip.panels
+        .filter((panel) => panel.targets[0].groupBy === "user")
+        .map((panel) => panel.targets[0].topN),
+    ).toEqual([10, 10]);
+    expect(
+      roundTrip.panels
+        .filter((panel) => panel.targets[0].groupBy === "user")
+        .map((panel) => panel.targets[0].metric),
+    ).toEqual(["consumed_revenue_cny", "consumed_revenue_cny"]);
+    expect(roundTrip.panels.at(-1)?.targets).toMatchObject([
+      { metric: "consumed_mean_billed_cny", groupBy: "model", instant: false },
+    ]);
+    expect(
+      roundTrip.panels
+        .slice(33)
+        .every(
+          (panel) =>
+            panel.fieldConfig.defaults.min === undefined &&
+            panel.fieldConfig.defaults.unit === undefined,
+        ),
+    ).toBe(true);
   });
 
   it("adds compact channel key summary tables only with channel read permission and preserves All selection", () => {

@@ -151,8 +151,40 @@ describe("shared dashboard metric transport", () => {
     expect(streamMetrics).toHaveBeenCalledTimes(1);
     const input = vi.mocked(streamMetrics).mock.calls[0][0];
     expect(input.queries).toHaveLength(panels.flatMap((panel) => panel.targets).length);
-    expect(input.queries.filter((query) => query.instant)).toHaveLength(14);
+    expect(input.queries.filter((query) => query.instant)).toHaveLength(30);
     expect(queryMetrics).not.toHaveBeenCalled();
+  });
+  it("keeps report Top N targets distinct on the same live connection", async () => {
+    vi.mocked(streamMetrics).mockImplementation(async (input, signal, onEvent) => {
+      onEvent({ event: "snapshot", id: "1", data: JSON.stringify(snapshot(input)) });
+      await new Promise<void>((resolve) =>
+        signal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+    });
+    const transport = new SharedMetrics();
+    const received = [vi.fn(), vi.fn()];
+    for (const [index, topN] of ([5, 50] as const).entries()) {
+      subscriptions.push(
+        transport
+          .observe(
+            {
+              ...request,
+              queries: [
+                { refId: "A", metric: "consumed_requests", groupBy: "user", topN, instant: true },
+              ],
+            },
+            true,
+          )
+          .subscribe(received[index]),
+      );
+    }
+    await vi.waitFor(() =>
+      expect(received.every((listener) => listener.mock.calls.length === 1)).toBe(true),
+    );
+    expect(streamMetrics).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(streamMetrics).mock.calls[0][0].queries.map((query) => query.topN)).toEqual([
+      5, 50,
+    ]);
   });
   it("uses one live connection for multiple native panels and restores their local query IDs", async () => {
     vi.mocked(streamMetrics).mockImplementation(async (input, signal, onEvent) => {
