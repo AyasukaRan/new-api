@@ -1,6 +1,8 @@
-import { PluginType, type PanelPlugin, type PanelPluginMeta } from "@grafana/data";
+import { PluginType, type PanelPlugin, type PanelPluginMeta, type PanelProps } from "@grafana/data";
 import { config, setPluginImportUtils } from "@grafana/runtime";
 import i18n from "@/i18n/config";
+import { createElement } from "react";
+import { PanelDataState } from "./panel-notices";
 
 import timeseriesMetadata from "../../vendor/grafana/public/app/plugins/panel/timeseries/plugin.json";
 import statMetadata from "../../vendor/grafana/public/app/plugins/panel/stat/plugin.json";
@@ -68,6 +70,13 @@ export function loadNativePanelPlugin(id: string): Promise<PanelPlugin> {
   const result = loaders[id as NativePanelId]()
     .then(({ plugin }) => {
       plugin.meta = nativePanelMetadata[id];
+      const NativePanel: PanelPlugin["panel"] = plugin.panel;
+      if (NativePanel)
+        plugin.panel = (props: PanelProps) =>
+          createElement(PanelDataState, {
+            data: props.data,
+            children: createElement(NativePanel, props),
+          });
       cache.set(id, plugin);
       return plugin;
     })
