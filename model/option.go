@@ -332,7 +332,7 @@ func IsRetiredSelfServiceBillingOption(key string) bool {
 }
 
 func validateOptionValue(key string, value string) error {
-	if key == dailyWeightLogGapAtKey || (key == "LogConsumeEnabled" && value != "true" && value != "false") {
+	if key == dailyWeightLogGapAtKey || ((key == "LogConsumeEnabled" || key == "KeyUsageArchiveEnabled") && value != "true" && value != "false") {
 		return common.NewMessage("Invalid parameters")
 	}
 	if key == operation_setting.RequestOriginTopologyOptionKey {

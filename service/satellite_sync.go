@@ -20,6 +20,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/keyusage"
 	"github.com/QuantumNous/new-api/service/authz"
 )
 
@@ -104,6 +105,7 @@ const (
 	SatelliteSyncModeLogs      = "logs"
 	SatelliteSyncModeTraces    = "traces"
 	SatelliteSyncModeHeartbeat = "heartbeat"
+	SatelliteSyncModeKeyUsage  = "key_usage"
 )
 
 var satelliteSyncMu sync.Mutex
@@ -165,6 +167,8 @@ func syncSatelliteExchange(ctx context.Context, mode string, reload bool, traceF
 		request.Accounting, err = model.GetSatelliteAccountingDeltas(ctx)
 	case SatelliteSyncModeLogs:
 		request.Events, err = model.PendingSatelliteLogEvents(ctx, 64, 4<<20, "log")
+	case SatelliteSyncModeKeyUsage:
+		request.Events, err = model.PendingSatelliteLogEvents(ctx, 20, 1<<20, "key_usage")
 	case SatelliteSyncModeTraces:
 		if traceFIFO {
 			request.Events, err = model.PendingSatelliteTraceEventsFIFO(ctx, 128, 2<<20)
@@ -177,7 +181,26 @@ func syncSatelliteExchange(ctx context.Context, mode string, reload bool, traceF
 	if err != nil {
 		return 0, err
 	}
-	if (mode == SatelliteSyncModeLogs || mode == SatelliteSyncModeTraces) && len(request.Events) == 0 {
+	if mode == SatelliteSyncModeKeyUsage {
+		retained := request.Events[:0]
+		for _, event := range request.Events {
+			payload, decodeErr := model.DecodeKeyUsageArchiveEvent(event)
+			if errors.Is(decodeErr, keyusage.ErrNotFound) && payload.Operation == "finish" {
+				// Settlements follow the existing 30-day retention. Archive
+				// batches always require a durable primary acknowledgement.
+				if err := model.AcknowledgeKeyUsageArchiveEvent(ctx, event); err != nil {
+					return 0, err
+				}
+				continue
+			}
+			if decodeErr != nil {
+				return 0, decodeErr
+			}
+			retained = append(retained, event)
+		}
+		request.Events = retained
+	}
+	if (mode == SatelliteSyncModeLogs || mode == SatelliteSyncModeTraces || mode == SatelliteSyncModeKeyUsage) && len(request.Events) == 0 {
 		return 0, nil
 	}
 	if len(request.Events) > 0 {
@@ -282,6 +305,32 @@ func syncSatelliteExchange(ctx context.Context, mode string, reload bool, traceF
 		if len(result.Acknowledged) == 0 {
 			return 0, errors.New("satellite events were not acknowledged")
 		}
+		if mode == SatelliteSyncModeKeyUsage {
+			for _, event := range request.Events {
+				if sent[event.ID] {
+					continue
+				}
+				payload, err := model.DecodeKeyUsageArchiveEvent(event)
+				if err != nil {
+					return 0, err
+				}
+				if payload.Operation == "archive" {
+					acknowledged, err := keyusage.AckArchive(ctx, payload.ChannelID, payload.Snapshots)
+					if err != nil {
+						return 0, err
+					}
+					for _, item := range acknowledged {
+						if item.Status == "ineligible" {
+							return 0, errors.New("key usage archive still has an active reservation")
+						}
+					}
+				}
+				if err := model.AcknowledgeKeyUsageArchiveEvent(ctx, event); err != nil {
+					return 0, err
+				}
+			}
+			return len(result.Acknowledged), nil
+		}
 		model.AcknowledgeSatelliteTraceWire(request.Events, result.Acknowledged)
 		if err := model.AcknowledgeSatelliteLogEvents(ctx, result.Acknowledged); err != nil {
 			return 0, err
@@ -321,7 +370,7 @@ func StartSatelliteSync(ctx context.Context) {
 	if !common.IsSatellite() {
 		return
 	}
-	for _, mode := range []string{SatelliteSyncModeConfig, SatelliteSyncModeLogs, SatelliteSyncModeTraces, SatelliteSyncModeHeartbeat} {
+	for _, mode := range []string{SatelliteSyncModeConfig, SatelliteSyncModeLogs, SatelliteSyncModeTraces, SatelliteSyncModeHeartbeat, SatelliteSyncModeKeyUsage} {
 		go runSatelliteSyncWorker(ctx, mode)
 	}
 	go runSatelliteCleanupWorker(ctx)
@@ -404,6 +453,10 @@ func runSatelliteSyncWorker(ctx context.Context, mode string) {
 				delay = 5 * time.Second
 			case mode == SatelliteSyncModeConfig:
 				delay = 10 * time.Second
+			case mode == SatelliteSyncModeKeyUsage && count > 0:
+				// Small metadata batches progress independently of log delivery
+				// without competing with its four-batches-per-second cadence.
+				delay = max(0, time.Second-time.Since(batchStarted))
 			case count > 0:
 				// Bound batch starts rather than adding idle time after a slow
 				// transfer. Each lane still sends at most four batches per second.

@@ -8,10 +8,12 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/keyusage"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 )
@@ -106,6 +108,12 @@ func SatelliteSync(c *gin.Context) {
 	}
 	switch request.Mode {
 	case "": // Existing nodes retain the original combined exchange.
+		for _, event := range request.Events {
+			if event.Kind == "key_usage" {
+				c.Status(http.StatusBadRequest)
+				return
+			}
+		}
 	case "config":
 		if len(request.Events) != 0 {
 			c.Status(http.StatusBadRequest)
@@ -115,6 +123,17 @@ func SatelliteSync(c *gin.Context) {
 		if request.Instance == nil || len(body) > 20<<10 || len(request.Events) != 0 || len(request.Accounting) != 0 || request.ConfigDigest != "" {
 			c.Status(http.StatusBadRequest)
 			return
+		}
+	case "key_usage":
+		if strings.EqualFold(nodeID, "primary") || len(request.Accounting) != 0 || request.ConfigDigest != "" || request.Instance != nil || len(request.DailyQuota) != 0 {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+		for _, event := range request.Events {
+			if event.Kind != "key_usage" {
+				c.Status(http.StatusBadRequest)
+				return
+			}
 		}
 	case "logs", "traces":
 		if len(request.Accounting) != 0 || request.ConfigDigest != "" {
@@ -214,6 +233,17 @@ func SatelliteSync(c *gin.Context) {
 			return
 		}
 		for _, event := range request.Events {
+			response.Acknowledged = append(response.Acknowledged, event.ID)
+		}
+	} else if request.Mode == "key_usage" {
+		for _, event := range request.Events {
+			if err := model.ImportSatelliteLogEvent(c.Request.Context(), nodeID, event); err != nil {
+				if errors.Is(err, keyusage.ErrUnavailable) {
+					continue
+				}
+				c.Status(http.StatusConflict)
+				return
+			}
 			response.Acknowledged = append(response.Acknowledged, event.ID)
 		}
 	} else {

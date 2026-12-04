@@ -9,6 +9,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -19,35 +20,47 @@ const (
 	maxCandidates  = 10000
 	maxQueryEvents = 5000000
 	pageSize       = 512
+	maxReportBytes = 128 << 20
 )
 
 var ledgerScript = redis.NewScript(ledgerLua)
 
-type ledgerEvent struct {
-	ID              string   `json:"id"`
-	KeyIdentity     string   `json:"key_identity"`
-	StartedAt       int64    `json:"started_at"`
-	InputTokens     int64    `json:"input_tokens"`
-	OutputTokens    int64    `json:"output_tokens"`
-	CostUSD         *float64 `json:"cost_usd"`
-	CostActual      bool     `json:"cost_actual"`
-	TokensEstimated bool     `json:"tokens_estimated"`
-	Status          string   `json:"status"`
+var registeredHistory struct {
+	sync.RWMutex
+	store HistoryStore
+}
+
+// SetHistoryStore installs the durable, source-scoped history adapter at startup.
+func SetHistoryStore(store HistoryStore) {
+	registeredHistory.Lock()
+	registeredHistory.store = store
+	registeredHistory.Unlock()
+}
+
+func historyStore() HistoryStore {
+	registeredHistory.RLock()
+	defer registeredHistory.RUnlock()
+	return registeredHistory.store
 }
 
 type ledgerReply struct {
-	Again         bool         `json:"again"`
-	Error         string       `json:"error"`
-	Event         *ledgerEvent `json:"event"`
-	WindowStart   int64        `json:"window_start"`
-	WindowEnd     int64        `json:"window_end"`
-	ObservedSince int64        `json:"observed_since"`
-	Items         []string     `json:"items"`
+	Again            bool         `json:"again"`
+	Error            string       `json:"error"`
+	Event            *Event       `json:"event"`
+	WindowStart      int64        `json:"window_start"`
+	WindowEnd        int64        `json:"window_end"`
+	ObservedSince    int64        `json:"observed_since"`
+	Items            []string     `json:"items"`
+	Next             Cursor       `json:"next"`
+	Done             bool         `json:"done"`
+	Cutoff           int64        `json:"cutoff"`
+	Acknowledgements []ArchiveAck `json:"acknowledgements"`
 }
 
 // Reserve selects and reserves one attempt atomically across gateway nodes.
 // A nonempty preferred identity restricts selection to that eligible credential.
-// Replaying an ID returns its original reservation without charging it twice.
+// Replaying a retained ID returns its original reservation without charging it
+// twice. Request attempts use fresh server-generated IDs, never historical IDs.
 func Reserve(ctx context.Context, channelID int, id string, candidates []Candidate, preferred string) (*Reservation, error) {
 	if !validID(id) || len(candidates) == 0 || len(candidates) > maxCandidates {
 		return nil, errors.New("invalid key usage reservation")
@@ -84,6 +97,14 @@ func Finish(ctx context.Context, res *Reservation, observation *Observation) err
 		return errors.New("invalid key usage observation")
 	}
 	_, err := run(ctx, res.ChannelID, "finish", map[string]any{"id": res.ID, "identity": res.KeyIdentity, "started_at": res.StartedAt, "observation": observation})
+	if errors.Is(err, ErrNotFound) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if store := historyStore(); store != nil {
+			return store.Finish(ctx, res, observation)
+		}
+	}
 	return err
 }
 
@@ -97,6 +118,14 @@ func CorrectCost(ctx context.Context, channelID int, id string, costUSD float64)
 		return errors.New("invalid key usage cost")
 	}
 	_, err := run(ctx, channelID, "correct", map[string]any{"id": id, "cost_usd": costUSD})
+	if errors.Is(err, ErrNotFound) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if store := historyStore(); store != nil {
+			return store.CorrectCost(ctx, channelID, id, costUSD)
+		}
+	}
 	return err
 }
 
@@ -120,60 +149,101 @@ func Query(ctx context.Context, channelID, hours int) (Report, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	keys := make(map[string]*KeyStats)
-	buckets := make(map[int64]map[string]*KeyStats)
-	bucketSeconds := int64(3600)
+	state := reportAccumulator{keys: make(map[string]*KeyStats), buckets: make(map[int64]map[string]*KeyStats), bucketSeconds: 3600}
 	if hours <= 24 {
-		bucketSeconds = 300
+		state.bucketSeconds = 300
 	}
-	var start, end, cursor int64
-	offset, count := 0, 0
+	store := historyStore()
+	// Only Redis IDs need deduplication. SQL pages have unique attempt IDs and
+	// are read afterwards, so an attempt moved during pagination cannot vanish.
+	seen := make(map[string]retainedIdentity)
+	var start, end int64
+	var cursor Cursor
 	for {
-		reply, err := run(ctx, channelID, "query", map[string]any{"hours": hours, "start": start, "end": end, "cursor": cursor, "offset": offset})
+		reply, err := run(ctx, channelID, "query", map[string]any{"hours": hours, "start": start, "end": end, "cursor": cursor})
 		if err != nil {
 			return report, err
 		}
+		if start != 0 && (reply.WindowStart != start || reply.WindowEnd != end) || len(reply.Items) > pageSize {
+			return report, fmt.Errorf("%w: invalid usage page", ErrUnavailable)
+		}
 		start, end = reply.WindowStart, reply.WindowEnd
 		report.WindowStart, report.WindowEnd = start/1000, end/1000
-		report.ObservedSince = reply.ObservedSince / 1000
+		if reply.ObservedSince > 0 && (report.ObservedSince == 0 || reply.ObservedSince/1000 < report.ObservedSince) {
+			report.ObservedSince = reply.ObservedSince / 1000
+		}
 		for _, raw := range reply.Items {
-			var event ledgerEvent
-			if err := common.UnmarshalJsonStr(raw, &event); err != nil || !validIdentity(event.KeyIdentity) || !validUsage(event.InputTokens, event.OutputTokens, event.CostUSD) {
+			var event Event
+			if err := common.UnmarshalJsonStr(raw, &event); err != nil || ValidateEvent(event) != nil || event.StartedAt <= start || event.StartedAt > end || compareCursor(Cursor{StartedAt: event.StartedAt, ID: event.ID}, cursor) <= 0 {
 				return report, fmt.Errorf("%w: invalid retained usage", ErrUnavailable)
 			}
-			if event.StartedAt != cursor {
-				cursor, offset = event.StartedAt, 0
+			cursor = Cursor{StartedAt: event.StartedAt, ID: event.ID}
+			if err := state.add(event); err != nil {
+				return report, err
 			}
-			offset++
-			count++
-			if count > maxQueryEvents {
-				return report, ErrLimit
-			}
-			if keys[event.KeyIdentity] == nil {
-				if len(keys) >= maxCandidates {
+			if store != nil {
+				if _, exists := seen[event.ID]; exists {
+					return report, ErrConflict
+				}
+				state.bytes += 160 + len(event.ID)
+				if state.bytes > maxReportBytes {
 					return report, ErrLimit
 				}
-				keys[event.KeyIdentity] = &KeyStats{KeyIdentity: event.KeyIdentity}
+				seen[event.ID] = retainedIdentity{key: state.keys[event.KeyIdentity].KeyIdentity, startedAt: event.StartedAt}
 			}
-			addEventStats(keys[event.KeyIdentity], event)
-			bucket := event.StartedAt / (bucketSeconds * 1000) * bucketSeconds
-			if buckets[bucket] == nil {
-				buckets[bucket] = make(map[string]*KeyStats)
-			}
-			if buckets[bucket][event.KeyIdentity] == nil {
-				buckets[bucket][event.KeyIdentity] = &KeyStats{KeyIdentity: event.KeyIdentity}
-			}
-			addEventStats(buckets[bucket][event.KeyIdentity], event)
 		}
-		if len(reply.Items) < pageSize {
+		if reply.Next != cursor || !reply.Done && len(reply.Items) == 0 {
+			return report, fmt.Errorf("%w: non-progressing usage page", ErrUnavailable)
+		}
+		if reply.Done {
 			break
 		}
 	}
-	for _, stats := range keys {
+	if store != nil {
+		cursor = Cursor{}
+		for pages := 0; ; pages++ {
+			if pages > maxQueryEvents/pageSize {
+				return report, ErrLimit
+			}
+			page, err := store.Query(ctx, channelID, start, end, cursor, pageSize)
+			if err != nil {
+				return report, err
+			}
+			if len(page.Events) > pageSize || !page.Done && len(page.Events) == 0 {
+				return report, fmt.Errorf("%w: invalid history page", ErrUnavailable)
+			}
+			if page.ObservedSince > 0 && (report.ObservedSince == 0 || page.ObservedSince/1000 < report.ObservedSince) {
+				report.ObservedSince = page.ObservedSince / 1000
+			}
+			for _, event := range page.Events {
+				next := Cursor{StartedAt: event.StartedAt, ID: event.ID}
+				if ValidateEvent(event) != nil || event.StartedAt <= start || event.StartedAt > end || compareCursor(next, cursor) <= 0 {
+					return report, fmt.Errorf("%w: invalid historical usage", ErrUnavailable)
+				}
+				cursor = next
+				if previous, exists := seen[event.ID]; exists {
+					if previous.key != event.KeyIdentity || previous.startedAt != event.StartedAt {
+						return report, ErrConflict
+					}
+					continue
+				}
+				if err := state.add(event); err != nil {
+					return report, err
+				}
+			}
+			if page.Next != cursor {
+				return report, fmt.Errorf("%w: invalid history cursor", ErrUnavailable)
+			}
+			if page.Done {
+				break
+			}
+		}
+	}
+	for _, stats := range state.keys {
 		report.Keys = append(report.Keys, *stats)
 	}
 	slices.SortFunc(report.Keys, func(a, b KeyStats) int { return cmp.Compare(a.KeyIdentity, b.KeyIdentity) })
-	for timestamp, values := range buckets {
+	for timestamp, values := range state.buckets {
 		point := SeriesPoint{Timestamp: timestamp, Keys: make([]KeyStats, 0, len(values))}
 		for _, stats := range values {
 			point.Keys = append(point.Keys, *stats)
@@ -185,7 +255,67 @@ func Query(ctx context.Context, channelID, hours int) (Report, error) {
 	return report, nil
 }
 
-func addEventStats(stats *KeyStats, event ledgerEvent) {
+type retainedIdentity struct {
+	key       string
+	startedAt int64
+}
+
+type reportAccumulator struct {
+	keys          map[string]*KeyStats
+	buckets       map[int64]map[string]*KeyStats
+	bucketSeconds int64
+	count         int
+	bytes         int
+}
+
+func (state *reportAccumulator) add(event Event) error {
+	state.count++
+	if state.count > maxQueryEvents {
+		return ErrLimit
+	}
+	if state.keys[event.KeyIdentity] == nil {
+		if len(state.keys) >= maxCandidates {
+			return ErrLimit
+		}
+		state.bytes += 256 + len(event.KeyIdentity)
+		state.keys[event.KeyIdentity] = &KeyStats{KeyIdentity: event.KeyIdentity}
+	}
+	bucket := event.StartedAt / (state.bucketSeconds * 1000) * state.bucketSeconds
+	if state.buckets[bucket] == nil {
+		state.bytes += 128
+		state.buckets[bucket] = make(map[string]*KeyStats)
+	}
+	if state.buckets[bucket][event.KeyIdentity] == nil {
+		state.bytes += 256
+		state.buckets[bucket][event.KeyIdentity] = &KeyStats{KeyIdentity: state.keys[event.KeyIdentity].KeyIdentity}
+	}
+	if state.bytes > maxReportBytes {
+		return ErrLimit
+	}
+	addEventStats(state.keys[event.KeyIdentity], event)
+	addEventStats(state.buckets[bucket][event.KeyIdentity], event)
+	return nil
+}
+
+func compareCursor(a, b Cursor) int {
+	if compared := cmp.Compare(a.StartedAt, b.StartedAt); compared != 0 {
+		return compared
+	}
+	return cmp.Compare(a.ID, b.ID)
+}
+
+// ValidateEvent rejects malformed durable records without treating them as zero.
+func ValidateEvent(event Event) error {
+	if !validID(event.ID) || !validIdentity(event.KeyIdentity) || event.StartedAt <= 0 || event.StartedAt > 9007199254740991 ||
+		event.Revision < 0 || event.Revision > 9007199254740991 ||
+		!validUsage(event.InputTokens, event.OutputTokens, event.CostUSD) || event.CostActual && event.CostUSD == nil ||
+		(event.Status != "pending" && event.Status != "finished" && event.Status != "released") {
+		return errors.New("invalid key usage event")
+	}
+	return nil
+}
+
+func addEventStats(stats *KeyStats, event Event) {
 	stats.RequestCount++
 	if event.Status == "pending" {
 		stats.PendingRequests++

@@ -96,6 +96,7 @@ for _, id in ipairs(expired) do
   if before and before.status == 'pending' then
     local after = cjson.decode(cjson.encode(before))
     release(after)
+    after.revision = (before.revision or 0) + 1
     if redis.call('ZSCORE', KEYS[3], id) then change_total(before, after) end
     save_event(after)
   end
@@ -120,22 +121,100 @@ if redis.call('ZCOUNT', KEYS[3], '-inf', window_start) > 0 or
   return result({again=true})
 end
 
-if op == 'query' then
+-- Rank offsets alone skip live siblings when an earlier timestamp-tied attempt
+-- is archived between pages. Locate the strict tuple successor atomically.
+local function event_page(from, ending, cursor, limit)
+  local count = redis.call('ZCARD', KEYS[1])
+  local first, last = 0, count
+  if cursor.id == '' then
+    first = redis.call('ZCOUNT', KEYS[1], '-inf', from)
+    last = first
+  else
+    local rank = redis.call('ZRANK', KEYS[1], cursor.id)
+    local score = redis.call('ZSCORE', KEYS[1], cursor.id)
+    if rank and tonumber(score) == cursor.started_at then
+      first, last = rank + 1, rank + 1
+    end
+  end
+  while first < last do
+    local middle = math.floor((first + last) / 2)
+    local item = redis.call('ZRANGE', KEYS[1], middle, middle, 'WITHSCORES')
+    local score = tonumber(item[2])
+    if score < cursor.started_at or (score == cursor.started_at and item[1] <= cursor.id) then
+      first = middle + 1
+    else
+      last = middle
+    end
+  end
+  local rows = redis.call('ZRANGE', KEYS[1], first, first + limit - 1, 'WITHSCORES')
+  local items, next_cursor = {}, cursor
+  for index = 1, #rows, 2 do
+    local id, score = rows[index], tonumber(rows[index + 1])
+    if score > ending then return items, next_cursor, true end
+    next_cursor = {started_at=score, id=id}
+    local raw = redis.call('HGET', KEYS[2], id)
+    if not raw then return nil end
+    table.insert(items, raw)
+  end
+  return items, next_cursor, first + #rows / 2 >= count
+end
+
+if op == 'query' or op == 'archive_read' then
+  if op == 'archive_read' then
+    local raws, next_cursor, done = event_page(0, window_start - 1, args.cursor, args.limit)
+    if not raws then return result({error='invalid_retained_event'}) end
+    local items = {}
+    for _, raw in ipairs(raws) do
+      local event = cjson.decode(raw)
+      local lease = redis.call('ZSCORE', KEYS[4], event.id)
+      if (event.status == 'finished' or event.status == 'released') and
+         event.started_at < window_start and
+         not redis.call('ZSCORE', KEYS[3], event.id) and
+         (not lease or tonumber(lease) <= now) then
+        table.insert(items, raw)
+      end
+    end
+    local reply = {next=next_cursor, done=done, cutoff=window_start}
+    if #items > 0 then reply.items = items end
+    return result(reply)
+  end
   local first = args.start == 0
   local from = first and (now - args.hours * 3600000) or args.start
   local ending = first and now or args['end']
-  local minimum = args.cursor > 0 and tostring(args.cursor) or '(' .. string.format('%.0f', from)
-  local ids = redis.call('ZRANGEBYSCORE', KEYS[1], minimum, ending, 'LIMIT', args.offset, 512)
-  local items = {}
-  for _, id in ipairs(ids) do
-    local raw = redis.call('HGET', KEYS[2], id)
-    if raw then table.insert(items, raw) end
-  end
-  local reply = {window_start=from, window_end=ending}
+  local items, next_cursor, done = event_page(from, ending, args.cursor, 512)
+  if not items then return result({error='invalid_retained_event'}) end
+  local reply = {window_start=from, window_end=ending, next=next_cursor, done=done}
   local first_event = redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')
   if #first_event > 0 then reply.observed_since = tonumber(first_event[2]) end
   if #items > 0 then reply.items = items end
   return result(reply)
+end
+
+if op == 'archive_ack' then
+  local acknowledgements = {}
+  for _, snapshot in ipairs(args.snapshots) do
+    local id = snapshot.event.id
+    local raw = redis.call('HGET', KEYS[2], id)
+    local status = 'missing'
+    if raw then
+      status = 'changed'
+      if raw == snapshot.raw then
+        local event = cjson.decode(raw)
+        local lease = redis.call('ZSCORE', KEYS[4], id)
+        status = 'ineligible'
+        if event.started_at < window_start and
+           (event.status == 'finished' or event.status == 'released') and
+           not redis.call('ZSCORE', KEYS[3], id) and
+           (not lease or tonumber(lease) <= now) then
+          redis.call('HDEL', KEYS[2], id)
+          redis.call('ZREM', KEYS[1], id)
+          status = 'deleted'
+        end
+      end
+    end
+    table.insert(acknowledgements, {id=id, status=status})
+  end
+  return result({acknowledgements=acknowledgements})
 end
 
 if op == 'reserve' then
@@ -190,7 +269,7 @@ if op == 'reserve' then
   local candidate = args.candidates[best]
   local event = {id=args.id, key_identity=candidate.identity, started_at=now,
     input_tokens=candidate.input_tokens, output_tokens=candidate.output_tokens,
-    cost_usd=candidate.cost_usd, cost_actual=false, tokens_estimated=true, status='pending'}
+    cost_usd=candidate.cost_usd, cost_actual=false, tokens_estimated=true, status='pending', revision=1}
   if not change_total(nil, event) then return result({error='limit'}) end
   save_event(event)
   redis.call('ZADD', KEYS[1], now, event.id)
@@ -227,6 +306,11 @@ elseif op == 'finish' then
   end
 else
   return result({error='invalid_operation'})
+end
+if before.status ~= after.status or before.input_tokens ~= after.input_tokens or
+   before.output_tokens ~= after.output_tokens or before.cost_usd ~= after.cost_usd or
+   before.cost_actual ~= after.cost_actual or before.tokens_estimated ~= after.tokens_estimated then
+  after.revision = (before.revision or 0) + 1
 end
 if redis.call('ZSCORE', KEYS[3], before.id) and not change_total(before, after) then return result({error='limit'}) end
 save_event(after)
