@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -33,6 +34,8 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	hosttypes "github.com/QuantumNous/new-api/types"
+	"github.com/alicebob/miniredis/v2"
+	redisserver "github.com/alicebob/miniredis/v2/server"
 	"github.com/gin-gonic/gin"
 	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
@@ -1752,6 +1755,15 @@ func TestWeightedKeyRoutingDatabaseMatrix(t *testing.T) {
 			require.Nil(t, apiErr)
 			assert.Equal(t, channel.KeyIdentity(keys[0]), affinityInfo.KeyUsageReservation.KeyIdentity, "a healthy session binding wins over the consumption score")
 			service.FinishChannelKeyUsage(affinityContext, affinityInfo)
+			t.Run("unavailable statistics retain healthy affinity", func(t *testing.T) {
+				common.RedisEnabled = false
+				t.Cleanup(func() { common.RedisEnabled = true })
+				common.SetContextKey(affinityContext, constant.ContextKeyChannelKey, keys[1])
+				_, apiErr := service.PrepareChannelKeyUsage(affinityContext, affinityInfo, channel, false)
+				require.Nil(t, apiErr)
+				assert.Equal(t, keys[0], affinityInfo.ApiKey)
+				assert.Nil(t, affinityInfo.KeyUsageReservation)
+			})
 			require.NoError(t, model.RecordChannelKeyObservation(channel, channel.Models, keys[0], time.Now().UnixMilli(), common.GetPointer(false), http.StatusBadGateway, "fixture unavailable", "probe"))
 			fallbackContext, fallbackInfo := weightedKeyRoutingContext(t, channel, keys[0], "short", suffix)
 			_, apiErr = service.PrepareChannelKeyUsage(fallbackContext, fallbackInfo, channel, false)
@@ -1772,6 +1784,90 @@ func TestWeightedKeyRoutingDatabaseMatrix(t *testing.T) {
 				require.NoError(t, keyusage.Finish(context.Background(), ticket, &keyusage.Observation{InputTokens: 80, OutputTokens: 20, CostUSD: &cost, CostActual: true}))
 			}
 			require.NoError(t, db.AutoMigrate(&model.ChannelPerfMetric{}, &model.ChannelBalanceSample{}, &model.Log{}))
+			for _, failure := range []string{"disabled", "missing client", "OOM", "disconnected", "capacity", "conflict", "canceled"} {
+				t.Run("statistics "+failure, func(t *testing.T) {
+					server := miniredis.RunT(t)
+					faultClient := redis.NewClient(&redis.Options{Addr: server.Addr(), MaxRetries: -1})
+					t.Cleanup(func() {
+						common.RedisEnabled, common.RDB = true, client
+						if failure != "disconnected" {
+							require.NoError(t, faultClient.Close())
+						}
+					})
+					var calls atomic.Int64
+					server.Server().SetPreHook(func(peer *redisserver.Peer, command string, args ...string) bool {
+						if command != "EVALSHA" && command != "EVAL" {
+							return false
+						}
+						calls.Add(1)
+						if failure == "capacity" {
+							peer.WriteBulk(`{"error":"limit"}`)
+						} else if failure == "conflict" {
+							peer.WriteBulk(`{"error":"conflict"}`)
+						} else {
+							peer.WriteError("OOM command not allowed when used memory > 'maxmemory'.")
+						}
+						return true
+					})
+					common.RedisEnabled, common.RDB = true, faultClient
+					switch failure {
+					case "disabled":
+						common.RedisEnabled = false
+					case "missing client":
+						common.RDB = nil
+					case "disconnected":
+						require.NoError(t, faultClient.Close())
+					}
+					requestContext, info := weightedKeyRoutingContext(t, channel, keys[1], "short", "")
+					if failure == "canceled" {
+						ctx, cancel := context.WithCancel(requestContext.Request.Context())
+						cancel()
+						requestContext.Request = requestContext.Request.WithContext(ctx)
+					}
+					selected, apiErr := service.PrepareChannelKeyUsage(requestContext, info, channel, false)
+					assert.Nil(t, info.KeyUsageReservation, "fallback must not fabricate Redis accounting")
+					assert.Nil(t, info.KeyUsageObservation)
+					if failure == "conflict" || failure == "canceled" {
+						require.NotNil(t, apiErr)
+						if failure == "canceled" {
+							assert.Zero(t, calls.Load(), "cancellation must not start a new reservation")
+						}
+						return
+					}
+					require.Nil(t, apiErr)
+					assert.Equal(t, channel.KeyIdentity(keys[1]), selected.RelayKeyIdentity)
+					assert.Equal(t, keys[1], info.ApiKey)
+					assert.Equal(t, keys[1], common.GetContextKeyString(requestContext, constant.ContextKeyChannelKey))
+					service.FinishChannelKeyUsage(requestContext, info)
+					assert.Empty(t, server.Keys(), "fallback must not create a reservation or settlement record")
+					if failure != "OOM" {
+						return
+					}
+					// A stale provisional key must not bypass current health or permissions.
+					for _, key := range []string{keys[0], keys[2], keys[3]} {
+						requestContext, info := weightedKeyRoutingContext(t, channel, key, "short", "")
+						_, apiErr := service.PrepareChannelKeyUsage(requestContext, info, channel, false)
+						require.Nil(t, apiErr)
+						assert.Equal(t, keys[1], info.ApiKey)
+						requestContext, info = weightedKeyRoutingContext(t, channel, key, "short", "")
+						_, apiErr = service.PrepareChannelKeyUsage(requestContext, info, channel, true)
+						require.NotNil(t, apiErr, "pinned keys must not cross credentials when unavailable")
+						assert.Nil(t, info.KeyUsageReservation)
+					}
+					requestContext, info = weightedKeyRoutingContext(t, channel, keys[1], "short", "")
+					requestContext.Set("weighted_key_tier", map[string]bool{channel.KeyIdentity(keys[0]): true})
+					_, apiErr = service.PrepareChannelKeyUsage(requestContext, info, channel, false)
+					require.NotNil(t, apiErr, "statistics failure cannot widen the permitted tier")
+					require.NoError(t, model.RecordChannelBalanceSample(channel, &model.ChannelBalanceSample{Success: true, KeyBalances: []model.ChannelKeyBalance{{Index: 1, Balance: common.GetPointer(-1.0)}}}))
+					t.Cleanup(func() {
+						require.NoError(t, db.Where("channel_id = ?", channel.Id).Delete(&model.ChannelBalanceSample{}).Error)
+						model.InvalidateChannelBalanceRouting(channel.Id)
+					})
+					requestContext, info = weightedKeyRoutingContext(t, channel, keys[1], "short", "")
+					_, apiErr = service.PrepareChannelKeyUsage(requestContext, info, channel, false)
+					require.NotNil(t, apiErr, "the remaining negative-balance key must stay unavailable")
+				})
+			}
 			recorder := httptest.NewRecorder()
 			monitor, _ := gin.CreateTestContext(recorder)
 			monitor.Request = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/channel/%d/monitoring?hours=24", channel.Id), nil)
@@ -1805,7 +1901,7 @@ func TestWeightedKeyRoutingDatabaseMatrix(t *testing.T) {
 				assert.NotContains(t, recorder.Body.String(), key, "monitoring must never disclose usable credentials")
 			}
 
-			for _, failure := range []int{http.StatusServiceUnavailable, http.StatusUnauthorized} {
+			for _, failure := range []int{http.StatusServiceUnavailable, http.StatusUnauthorized, 0} {
 				t.Run(fmt.Sprintf("HTTP retry %d", failure), func(t *testing.T) {
 					oldRetries, oldCount := common.RetryTimes, constant.CountToken
 					oldDisable, oldLogs, oldErrors := common.AutomaticDisableChannelEnabled, common.LogConsumeEnabled, constant.ErrorLogEnabled
@@ -1832,7 +1928,7 @@ func TestWeightedKeyRoutingDatabaseMatrix(t *testing.T) {
 						used <- key
 						attempts++
 						w.Header().Set("Content-Type", "application/json")
-						if attempts == 1 {
+						if attempts == 1 && failure != 0 {
 							w.WriteHeader(failure)
 							_, _ = io.WriteString(w, `{"error":{"message":"fixture rejected","type":"api_error"}}`)
 							return
@@ -1856,7 +1952,18 @@ func TestWeightedKeyRoutingDatabaseMatrix(t *testing.T) {
 					require.Nil(t, selectErr)
 					require.NotNil(t, selected)
 					require.Nil(t, middleware.SetupContextForSelectedChannel(requestContext, selected, modelName))
+					if failure == 0 {
+						server := miniredis.RunT(t)
+						server.SetError("OOM command not allowed when used memory > 'maxmemory'.")
+						faultClient := redis.NewClient(&redis.Options{Addr: server.Addr(), MaxRetries: -1})
+						common.RDB = faultClient
+						t.Cleanup(func() {
+							common.RDB = client
+							require.NoError(t, faultClient.Close())
+						})
+					}
 					Relay(requestContext, kittypes.RelayFormatOpenAI)
+					common.RDB = client
 					require.Equal(t, http.StatusOK, responseRecorder.Code, responseRecorder.Body.String())
 					var actualKeys []string
 					for len(used) > 0 {
@@ -1866,7 +1973,11 @@ func TestWeightedKeyRoutingDatabaseMatrix(t *testing.T) {
 					if failure == http.StatusUnauthorized {
 						second = credentials[2]
 					}
-					assert.Equal(t, []string{credentials[0], second}, actualKeys, "same-key retries stay pinned; invalid credentials rerun weighted selection instead of pinning the provisional fallback")
+					if failure == 0 {
+						assert.Equal(t, []string{credentials[0]}, actualKeys, "statistics OOM must not reject a valid upstream request")
+					} else {
+						assert.Equal(t, []string{credentials[0], second}, actualKeys, "same-key retries stay pinned; invalid credentials rerun weighted selection instead of pinning the provisional fallback")
+					}
 					report, reportErr := keyusage.Query(context.Background(), httpChannel.Id, 24)
 					require.NoError(t, reportErr)
 					var measured int64
@@ -1878,7 +1989,11 @@ func TestWeightedKeyRoutingDatabaseMatrix(t *testing.T) {
 							}
 						}
 					}
-					assert.EqualValues(t, 12, measured, "only the successful attempt contributes measured usage")
+					if failure == 0 {
+						assert.Zero(t, measured, "missing routing statistics must not be presented as measured usage")
+					} else {
+						assert.EqualValues(t, 12, measured, "only the successful attempt contributes measured usage")
+					}
 				})
 			}
 		})
