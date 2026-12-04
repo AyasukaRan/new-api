@@ -95,6 +95,7 @@ type DashboardTarget struct {
 	Datasource *DashboardDataSource `json:"datasource,omitempty"`
 	Hide       bool                 `json:"hide,omitempty"`
 	Instant    bool                 `json:"instant,omitempty"`
+	TopN       int                  `json:"topN,omitempty"`
 }
 
 type DashboardFilters struct {
@@ -149,6 +150,21 @@ var dashboardMetrics = []string{
 	"monitor_cache_read_tps", "monitor_cache_write_tps", "monitor_cache_hit_percent", "monitor_tasks_rate",
 	"monitor_network_receive_bytes_per_second", "monitor_network_transmit_bytes_per_second",
 	"monitor_network_receive_bytes", "monitor_network_transmit_bytes",
+	"consumed_requests", "consumed_tokens", "consumed_billed_cny", "consumed_revenue_cny",
+	"consumed_upstream_cost_cny", "consumed_gross_profit_cny", "consumed_covered_revenue_cny",
+	"consumed_cost_actual_requests", "consumed_cost_estimated_requests", "consumed_cost_unrecorded_requests",
+	"consumed_cost_coverage_percent", "consumed_gross_margin_percent", "consumed_mean_billed_cny",
+	"consumed_mean_tokens", "consumed_cache_read_tokens", "consumed_cache_write_tokens",
+}
+
+func validDashboardTargetGrouping(target DashboardTarget) bool {
+	if IsDashboardConsumedMetric(target.Metric) && !slices.Contains([]string{"", "user", "model", "source"}, target.GroupBy) {
+		return false
+	}
+	if !slices.Contains([]string{"", "user", "model", "group", "channel", "node"}, target.GroupBy) && !(target.GroupBy == "source" && IsDashboardConsumedMetric(target.Metric)) {
+		return false
+	}
+	return target.TopN == 0 || (IsDashboardConsumedMetric(target.Metric) && target.GroupBy == "user" && slices.Contains([]int{5, 10, 20, 50}, target.TopN))
 }
 
 // Shared layouts with concrete node settings have the same Root boundary as
@@ -232,7 +248,7 @@ func ValidateDashboard(document *DashboardDocument) error {
 		}
 		refIDs := make(map[string]bool, len(panel.Targets))
 		for _, target := range panel.Targets {
-			if !dashboardIdentifier.MatchString(target.RefID) || refIDs[target.RefID] || !slices.Contains(dashboardMetrics, target.Metric) || !slices.Contains([]string{"", "user", "model", "group", "channel", "node"}, target.GroupBy) {
+			if !dashboardIdentifier.MatchString(target.RefID) || refIDs[target.RefID] || !slices.Contains(dashboardMetrics, target.Metric) || !validDashboardTargetGrouping(target) {
 				return ErrDashboardInvalid
 			}
 			refIDs[target.RefID] = true

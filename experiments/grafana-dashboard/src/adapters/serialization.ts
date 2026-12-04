@@ -37,13 +37,14 @@ export function vizPanelToPanel(panel: VizPanel): DashboardPanel {
     },
     datasource: { type: "new-api", uid: "new-api" },
     targets: getPanelQueryRunner(panel).state.queries.map(
-      ({ refId, metric, filters, groupBy, hide, instant }) => ({
+      ({ refId, metric, filters, groupBy, hide, instant, topN }) => ({
         refId,
         metric,
         filters,
         groupBy,
         hide,
         instant,
+        topN,
       }),
     ) as MetricTarget[],
     options: panel.state.options,

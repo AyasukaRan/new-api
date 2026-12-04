@@ -43,23 +43,19 @@ export function NativeDashboardPage() {
   const [scope, setScope] = useState<DashboardAnalyticsScope>()
   const sections = [
     { id: 'monitoring', title: t('Dashboard') },
-    { id: 'models', title: t('Model Call Analytics') },
-    { id: 'users', title: t('User Analytics') },
     { id: 'flow', title: t('Flow') },
     { id: 'origins', title: t('Request origins') },
   ]
+  const anchor = hash === 'models' || hash === 'users' ? 'monitoring' : hash
   const ready = scope != null
   useEffect(() => {
-    if (
-      !ready ||
-      !['monitoring', 'models', 'users', 'flow', 'origins'].includes(hash)
-    ) {
+    if (!ready || !['monitoring', 'flow', 'origins'].includes(anchor)) {
       return
     }
     const page = document.querySelector('#unified-dashboard')
     if (!page) return
     const scrollToSection = () => {
-      const section = page.querySelector<HTMLElement>(`#${hash}`)
+      const section = page.querySelector<HTMLElement>(`#${anchor}`)
       if (!section) return false
       section.scrollIntoView({ block: 'start' })
       return true
@@ -76,7 +72,7 @@ export function NativeDashboardPage() {
       cancelAnimationFrame(frame)
       observer.disconnect()
     }
-  }, [hash, ready])
+  }, [anchor, ready])
   return (
     <Main id='unified-dashboard' className='overflow-auto'>
       {!scope?.editing && (
@@ -95,7 +91,7 @@ export function NativeDashboardPage() {
                   params={{ section: 'custom' }}
                   search={(previous) => previous}
                   hash={section.id}
-                  aria-current={hash === section.id ? 'location' : undefined}
+                  aria-current={anchor === section.id ? 'location' : undefined}
                   onClick={() =>
                     document
                       .querySelector(`#${section.id}`)

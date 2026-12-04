@@ -50,7 +50,7 @@ export const Route = createFileRoute('/_authenticated/dashboard/$section')({
       throw redirect({
         to: '/dashboard/$section',
         params: { section: 'custom' },
-        hash: params.section,
+        hash: params.section === 'flow' ? 'flow' : 'monitoring',
         replace: true,
         search: (previous) => {
           const search: Record<string, unknown> = { ...previous }

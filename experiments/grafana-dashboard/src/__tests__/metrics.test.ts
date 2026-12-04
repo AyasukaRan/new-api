@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { mergeMetricBatch, metricSeriesKey, parseMetricBatch, type MetricBatch } from "../metrics";
-import { monitoringMetricNames } from "../dashboard-config";
+import { consumedMetricNames, monitoringMetricNames } from "../dashboard-config";
 
 const initial: MetricBatch = {
   from: 1000,
@@ -29,6 +29,33 @@ const initial: MetricBatch = {
 };
 
 describe("metric data protocol", () => {
+  it.each(consumedMetricNames)(
+    "preserves %s hourly report values, unknowns and Other identity",
+    (metric) => {
+      const labels = { user: "Other", is_other: "true" };
+      const points = [
+        { ts: 1000, value: metric === "consumed_gross_profit_cny" ? -0.00004 : 4 },
+        { ts: 2000, value: 0 },
+        { ts: 3000, value: null },
+      ];
+      const parsed = parseMetricBatch({
+        ...initial,
+        series: [{ ...initial.series[0], metric, labels, points }],
+        coverage: [
+          {
+            ...initial.coverage[0],
+            metric,
+            source: "quota_data",
+            reason: "consumed_report_hourly",
+          },
+        ],
+      });
+      expect(parsed.series[0]).toMatchObject({ labels, points });
+      expect(metricSeriesKey(parsed.series[0])).not.toBe(
+        metricSeriesKey({ ...parsed.series[0], labels: { user: "Other" } }),
+      );
+    },
+  );
   it.each(monitoringMetricNames)(
     "accepts monitored %s without replacing missing samples",
     (metric) => {

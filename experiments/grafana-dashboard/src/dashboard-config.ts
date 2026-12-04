@@ -53,8 +53,32 @@ export function isNodeWideMetric(metric: string): boolean {
   );
 }
 
+export const consumedMetricNames = [
+  "consumed_requests",
+  "consumed_tokens",
+  "consumed_billed_cny",
+  "consumed_revenue_cny",
+  "consumed_upstream_cost_cny",
+  "consumed_gross_profit_cny",
+  "consumed_covered_revenue_cny",
+  "consumed_cost_actual_requests",
+  "consumed_cost_estimated_requests",
+  "consumed_cost_unrecorded_requests",
+  "consumed_cost_coverage_percent",
+  "consumed_gross_margin_percent",
+  "consumed_mean_billed_cny",
+  "consumed_mean_tokens",
+  "consumed_cache_read_tokens",
+  "consumed_cache_write_tokens",
+] as const;
+
+export function isConsumedMetric(metric: string): boolean {
+  return consumedMetricNames.some((value) => value === metric);
+}
+
 export const metricNames = [
   ...monitoringMetricNames,
+  ...consumedMetricNames,
   "requests",
   "errors",
   "tokens",
@@ -90,6 +114,22 @@ export const metricNames = [
 
 export type MetricName = (typeof metricNames)[number];
 export const metricLabels: Record<MetricName, string> = {
+  consumed_requests: "Billed requests",
+  consumed_tokens: "Billed tokens",
+  consumed_billed_cny: "Billing",
+  consumed_revenue_cny: "Revenue",
+  consumed_upstream_cost_cny: "Upstream cost",
+  consumed_gross_profit_cny: "Gross profit",
+  consumed_covered_revenue_cny: "Recorded revenue",
+  consumed_cost_actual_requests: "Actual cost requests",
+  consumed_cost_estimated_requests: "Estimated cost requests",
+  consumed_cost_unrecorded_requests: "Unrecorded cost requests",
+  consumed_cost_coverage_percent: "Cost coverage",
+  consumed_gross_margin_percent: "Gross margin on recorded revenue",
+  consumed_mean_billed_cny: "Usage per request",
+  consumed_mean_tokens: "Tokens per request",
+  consumed_cache_read_tokens: "Cache read tokens",
+  consumed_cache_write_tokens: "Cache write tokens",
   monitor_active_requests: "Active requests",
   monitor_requests_rate: "Completed requests per second",
   monitor_success_rate: "Success rate",
@@ -160,7 +200,8 @@ export interface MetricTarget extends DataQuery {
   refId: string;
   metric: MetricName;
   filters?: MetricFilters;
-  groupBy?: "user" | "model" | "group" | "channel" | "node";
+  groupBy?: "user" | "model" | "group" | "channel" | "node" | "source";
+  topN?: 5 | 10 | 20 | 50;
   hide?: boolean;
   instant?: boolean;
 }
@@ -224,6 +265,117 @@ export function createPanel(id: number, type: PanelType, title: string): Dashboa
         : {},
     fieldConfig: { defaults: {}, overrides: [] },
   };
+}
+
+// Shared by new dashboards and the explicit, revision-checked append migration.
+// Existing panel IDs, filters, options and positions are never rewritten here.
+export function createAnalyticsPanels(
+  firstId: number,
+  startY: number,
+  translate: (key: string) => string = (key) => i18n.t(key),
+): DashboardPanel[] {
+  const definitions: Array<{
+    title: string;
+    type: Exclude<PanelType, "sankey">;
+    metrics: MetricName[];
+    groupBy?: MetricTarget["groupBy"];
+    topN?: MetricTarget["topN"];
+  }> = [
+    {
+      title: "Financial summary",
+      type: "stat",
+      metrics: ["consumed_revenue_cny", "consumed_upstream_cost_cny", "consumed_gross_profit_cny"],
+    },
+    {
+      title: "Cost coverage",
+      type: "stat",
+      metrics: [
+        "consumed_cost_coverage_percent",
+        "consumed_cost_actual_requests",
+        "consumed_cost_estimated_requests",
+        "consumed_cost_unrecorded_requests",
+        "consumed_covered_revenue_cny",
+        "consumed_gross_margin_percent",
+      ],
+    },
+    {
+      title: "Model Call Analytics",
+      type: "table",
+      metrics: ["consumed_requests"],
+      groupBy: "model",
+    },
+    { title: "Call sources", type: "table", metrics: ["consumed_requests"], groupBy: "source" },
+    {
+      title: "Call source trend",
+      type: "timeseries",
+      metrics: ["consumed_requests"],
+      groupBy: "source",
+    },
+    {
+      title: "User Analytics",
+      type: "table",
+      metrics: ["consumed_revenue_cny"],
+      groupBy: "user",
+      topN: 10,
+    },
+    {
+      title: "User usage trend",
+      type: "timeseries",
+      metrics: ["consumed_revenue_cny"],
+      groupBy: "user",
+      topN: 10,
+    },
+    {
+      title: "Cost efficiency",
+      type: "stat",
+      metrics: [
+        "consumed_mean_billed_cny",
+        "consumed_mean_tokens",
+        "consumed_cache_read_tokens",
+        "consumed_cache_write_tokens",
+      ],
+    },
+    {
+      title: "Usage per request",
+      type: "timeseries",
+      metrics: ["consumed_mean_billed_cny"],
+      groupBy: "model",
+    },
+  ];
+  return definitions.map((definition, index) => {
+    let options: Record<string, unknown> = {
+      legend: { displayMode: "list", placement: "bottom", showLegend: true },
+    };
+    if (definition.type === "stat")
+      options = {
+        reduceOptions: { calcs: ["last"], values: false },
+        graphMode: "none",
+        colorMode: "value",
+      };
+    if (definition.type === "table")
+      options = { cellHeight: "sm", showHeader: true, enablePagination: false };
+    return {
+      ...createPanel(firstId + index, definition.type, translate(definition.title)),
+      description: translate(
+        "Hourly billing reports. Cost and profit cover recorded costs only; unknown values remain unavailable.",
+      ),
+      gridPos: {
+        x: (index % 2) * 12,
+        y: startY + Math.floor(index / 2) * 8,
+        w: index === 8 ? 24 : 12,
+        h: 8,
+      },
+      targets: definition.metrics.map((metric, targetIndex) => ({
+        refId: String.fromCharCode(65 + targetIndex),
+        metric,
+        instant: definition.type !== "timeseries",
+        ...(definition.groupBy ? { groupBy: definition.groupBy } : {}),
+        ...(definition.topN ? { topN: definition.topN } : {}),
+      })),
+      options,
+      fieldConfig: { defaults: { noValue: "—", custom: { spanNulls: false } }, overrides: [] },
+    };
+  });
 }
 
 export function createDashboard(
@@ -424,6 +576,12 @@ export function createDashboard(
         current: { value: "$__all", text: i18n.t("All") },
       })),
     },
-    panels,
+    panels: [
+      ...panels,
+      ...createAnalyticsPanels(
+        34,
+        Math.max(...panels.map((panel) => panel.gridPos.y + panel.gridPos.h)),
+      ),
+    ],
   };
 }

@@ -19,6 +19,7 @@ import { formatTimestamp } from "@/lib/format";
 import { getMetricVariables } from "./dashboard-api";
 import {
   isChannelKeyMetric,
+  isConsumedMetric,
   isNodeWideMetric,
   metricLabels,
   type Dimension,
@@ -43,6 +44,8 @@ const informationalCoverage = new Set([
   "channel_key_single_channel_required",
   "no_records",
   "prometheus_sampled",
+  "consumed_report_hourly",
+  "consumed_report_pending",
 ]);
 
 // These totals describe one channel and one metric's recorded range. In particular,
@@ -190,6 +193,103 @@ function channelKeySummaryFrame(
       },
     ],
     meta: { notices, custom: { coverage, identities } },
+  };
+}
+
+function consumedSummaryFrame(
+  target: MetricTarget,
+  series: MetricSeries[],
+  coverage: MetricCoverage[],
+  notices: NonNullable<DataFrame["meta"]>["notices"],
+): DataFrame | undefined {
+  const dimension = target.groupBy;
+  if (!dimension) return undefined;
+  const members = series.filter((entry) => entry.labels[dimension] !== undefined);
+  if (!members.length) return undefined;
+  const unit = coverage[0]?.unit;
+  const unavailable = coverage.some((entry) => entry.status === "unavailable");
+  const values = members.map((entry) =>
+    !unavailable && entry.points.length === 1 ? entry.points[0].value : null,
+  );
+  const additive =
+    !target.metric.includes("_mean_") &&
+    !target.metric.endsWith("_percent") &&
+    target.metric !== "consumed_gross_profit_cny";
+  const partialCost =
+    target.metric === "consumed_upstream_cost_cny" &&
+    coverage.some(
+      (entry) =>
+        entry.reason === "consumed_report_cost_partial" ||
+        entry.reason === "consumed_report_cost_unrecorded",
+    );
+  const sum =
+    additive && !partialCost && values.every((value) => value !== null && value >= 0)
+      ? values.reduce<number>((total, value) => total + value!, 0)
+      : null;
+  const total = sum !== null && Number.isFinite(sum) ? sum : null;
+  const rows = members.map((entry, index) => {
+    let name =
+      entry.labels[dimension] || i18n.t(dimension === "source" ? "Unidentified source" : "Unknown");
+    if (entry.labels.is_other === "true") name = i18n.t("Other users");
+    return {
+      name,
+      value: values[index],
+      share:
+        total !== null && total > 0 && values[index] !== null
+          ? (values[index]! / total) * 100
+          : null,
+      status: values[index] === null ? i18n.t("Unavailable") : "",
+    };
+  });
+  return {
+    name: target.metric,
+    refId: target.refId,
+    length: rows.length,
+    fields: [
+      {
+        name: "Name",
+        type: FieldType.string,
+        config: { displayNameFromDS: i18n.t("Name"), custom: { minWidth: 140 } },
+        values: rows.map((row) => row.name),
+      },
+      {
+        name: "Usage",
+        type: FieldType.number,
+        config: {
+          displayNameFromDS: i18n.t(metricLabels[target.metric]),
+          unit,
+          ...(unit?.startsWith("currency:") ? { decimals: 8 } : {}),
+          noValue: "—",
+          custom: { width: 140 },
+        },
+        values: rows.map((row) => row.value),
+      },
+      {
+        name: "Share",
+        type: FieldType.number,
+        config: {
+          displayNameFromDS: i18n.t("Share"),
+          unit: "percent",
+          min: 0,
+          max: 100,
+          decimals: 1,
+          noValue: "—",
+          color: { mode: "fixed", fixedColor: "blue" },
+          custom: {
+            width: 130,
+            cellOptions: { type: "gauge", mode: "basic", valueDisplayMode: "text" },
+          },
+        },
+        values: rows.map((row) => row.share),
+      },
+      {
+        name: "Status",
+        type: FieldType.string,
+        config: { displayNameFromDS: i18n.t("Status"), custom: { minWidth: 140 } },
+        values: rows.map((row) => row.status),
+      },
+    ],
+    meta: { notices, custom: { coverage, identities: members.map((entry) => entry.labels) } },
   };
 }
 
@@ -365,6 +465,15 @@ export class NewApiDataSource extends RuntimeDataSource {
               if (series.labels.account) displayLabels.push(i18n.t("Balance-matched group"));
               if (series.labels.channel) displayLabels.unshift(series.labels.channel);
             }
+            if (isConsumedMetric(series.metric)) {
+              displayLabels = Object.entries(series.labels)
+                .filter(([name]) => name !== "is_other")
+                .map(
+                  ([name, value]) =>
+                    value || i18n.t(name === "source" ? "Unidentified source" : "Unknown"),
+                );
+              if (series.labels.is_other === "true") displayLabels = [i18n.t("Other users")];
+            }
             // Grafana's sum reducer returns zero for an all-null numeric field.
             // Keep coverage on an empty frame instead, so missing data cannot
             // become a fabricated zero or a table containing only timestamps.
@@ -387,6 +496,10 @@ export class NewApiDataSource extends RuntimeDataSource {
                       labels: series.labels,
                       config: {
                         unit: coverage?.unit === "count:tokens/request" ? "short" : coverage?.unit,
+                        ...(isConsumedMetric(series.metric) &&
+                        coverage?.unit.startsWith("currency:")
+                          ? { decimals: 8 }
+                          : {}),
                         displayNameFromDS: [
                           i18n.t(metricLabels[series.metric]),
                           ...displayLabels,
@@ -401,11 +514,18 @@ export class NewApiDataSource extends RuntimeDataSource {
           });
           if (panel instanceof VizPanel && panel.state.pluginId === "table") {
             for (const target of queries) {
-              if (!target.instant || !isChannelKeyMetric(target.metric)) continue;
+              if (
+                !target.instant ||
+                (!isChannelKeyMetric(target.metric) && !isConsumedMetric(target.metric))
+              )
+                continue;
               const notices = frames
                 .filter((frame) => frame.refId === target.refId)
                 .flatMap((frame) => frame.meta?.notices ?? []);
-              const summary = channelKeySummaryFrame(
+              const summarize = isChannelKeyMetric(target.metric)
+                ? channelKeySummaryFrame
+                : consumedSummaryFrame;
+              const summary = summarize(
                 target,
                 seriesWithCoverage.filter((series) => series.refId === target.refId),
                 update.batch?.coverage.filter((coverage) => coverage.refId === target.refId) ?? [],

@@ -555,6 +555,11 @@ func TestDashboardPersistenceDatabaseMatrix(t *testing.T) {
 				flowPanel.GridPos.Y = 200
 				flowPanel.Options = map[string]any{"metric": "quota", "dimensions": []any{"user", "node", "token", "group", "model", "channel", "channel_key"}, "topNodeLimit": float64(50), "overflowMode": "aggregate"}
 				document.Panels = append(document.Panels, flowPanel)
+				reportPanel := document.Panels[0]
+				reportPanel.ID, reportPanel.Type, reportPanel.Title = 26, "table", "Consumed revenue by user"
+				reportPanel.GridPos.Y = 208
+				reportPanel.Targets = []model.DashboardTarget{{RefID: "revenue", Metric: "consumed_revenue_cny", GroupBy: "user", TopN: 10, Instant: true}, {RefID: "source", Metric: "consumed_requests", GroupBy: "source", Instant: true}}
+				document.Panels = append(document.Panels, reportPanel)
 				encoded, err := common.Marshal(document)
 				require.NoError(t, err)
 				require.Greater(t, len(encoded), 65_535)
@@ -640,7 +645,7 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 			common.QuotaPerUnit, operation_setting.USDExchangeRate = 500000, 7.3
 			require.NoError(t, db.AutoMigrate(&model.Log{}, &model.QuotaData{}, &model.PerfMetric{}, &model.DashboardObservation{}, &model.DashboardObservationCheckpoint{}))
 			t.Cleanup(func() {
-				assert.NoError(t, db.Migrator().DropTable(&model.Log{}, &model.QuotaData{}, &model.PerfMetric{}, &model.DashboardObservation{}, &model.DashboardObservationCheckpoint{}, &model.DashboardFinanceHour{}, &model.DashboardFinanceEntry{}))
+				assert.NoError(t, db.Migrator().DropTable(&model.Log{}, &model.QuotaData{}, &model.PerfMetric{}, &model.DashboardObservation{}, &model.DashboardObservationCheckpoint{}, &model.DashboardFinanceHour{}, &model.DashboardFinanceEntry{}, &model.Sub2APIBill{}, &model.Sub2APIKeyBinding{}, &model.Sub2APIAccount{}))
 				sqlDB, err := db.DB()
 				require.NoError(t, err)
 				assert.NoError(t, sqlDB.Close())
@@ -648,6 +653,191 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 				common.SetDatabaseTypes(oldMainType, oldLogType)
 				common.QuotaPerUnit, operation_setting.USDExchangeRate = oldQuotaUnit, oldRate
 				common.NodeName = oldNode
+			})
+			t.Run("consumption reports preserve accounting and ranking", func(t *testing.T) {
+				require.NoError(t, model.MigrateDashboardFinance())
+				require.NoError(t, model.MigrateSub2APIStorage(db))
+				hour := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC).Unix()
+				metadata := func(cost, revenue, free int, estimated bool) string {
+					return fmt.Sprintf(`{"client_tool":"cli","free_quota":%d,"admin_info":{"cost":{"source":"upstream_bill","estimated":%t,"cost_ratio":1,"base_quota":100,"cost_quota":%d,"revenue_quota":%d,"profit_quota":%d,"free_quota":%d}}}`, free, estimated, cost, revenue, revenue-cost, free)
+				}
+				usage := []model.QuotaData{
+					{CreatedAt: hour, Username: "alice-report", ModelName: "report-m", ClientTool: "cli", Count: 1, TokenUsed: 10, Quota: 100, CacheReadTokens: 8, CacheCreationTokens: 1},
+					{CreatedAt: hour + 3600, Username: "alice-report", ModelName: "report-m", ClientTool: "cli", Count: 3, TokenUsed: 90, Quota: 300, CacheReadTokens: 60, CacheCreationTokens: 3},
+					{CreatedAt: hour, Username: "bob-report", ModelName: "report-m", ClientTool: "curl", Count: 1, TokenUsed: 100, Quota: 100, CacheReadTokens: 80},
+					{CreatedAt: hour, Username: "free-report", ModelName: "report-free", ClientTool: "cli", Count: 1, TokenUsed: 1, Quota: 50},
+				}
+				require.NoError(t, db.Create(&usage).Error)
+				logs := []model.Log{
+					{CreatedAt: hour + 10, Type: model.LogTypeConsume, Username: "alice-report", ModelName: "report-m", Quota: 100, Other: metadata(30, 80, 20, false)},
+					{CreatedAt: hour + 3610, Type: model.LogTypeConsume, Username: "alice-report", ModelName: "report-m", Quota: 100, Other: metadata(40, 100, 0, true)},
+					{CreatedAt: hour + 3620, Type: model.LogTypeConsume, Username: "alice-report", ModelName: "report-m", Quota: 100, Other: `{"client_tool":"cli"}`},
+					{CreatedAt: hour + 3630, Type: model.LogTypeConsume, Username: "alice-report", ModelName: "report-m", Quota: 100, Other: metadata(0, 100, 0, false)},
+					{CreatedAt: hour + 20, Type: model.LogTypeConsume, Username: "bob-report", ModelName: "report-m", Quota: 100, Other: `{"client_tool":"curl"}`},
+					{CreatedAt: hour + 30, Type: model.LogTypeConsume, Username: "free-report", ModelName: "report-free", Quota: 50, Other: metadata(0, 0, 50, false)},
+					{CreatedAt: hour + 40, Type: model.LogTypeError, Username: "alice-report", ModelName: "report-failed-only", ChannelId: 7791, RequestId: "report-failed", Other: fmt.Sprintf(`{"client_tool":"cli","admin_info":{"sub2api_billing":{"account_id":1,"api_key_id":1,"key_identity":%q,"request_id":"upstream-failed"}}}`, strings.Repeat("a", 64))},
+				}
+				require.NoError(t, db.Create(&logs).Error)
+				require.NoError(t, model.QueueSub2APIBill(t.Context(), &logs[6]))
+				require.NoError(t, db.Model(&model.Sub2APIBill{}).Where("log_id = ?", logs[6].Id).Update("cost_quota", 25).Error)
+				// Publish the existing projector, rather than letting a report rebuild it.
+				require.NoError(t, model.AttachQuotaFinance(t.Context(), nil, hour, hour+3600, "", false))
+				t.Cleanup(func() {
+					assert.NoError(t, db.Where("created_at >= ? AND created_at < ?", hour, hour+86400).Delete(&model.Log{}).Error)
+					assert.NoError(t, db.Where("created_at >= ? AND created_at < ?", hour, hour+86400).Delete(&model.QuotaData{}).Error)
+					assert.NoError(t, db.Where("created_at >= ? AND created_at < ?", hour, hour+86400).Delete(&model.Sub2APIBill{}).Error)
+				})
+				factor := operation_setting.USDExchangeRate / common.QuotaPerUnit
+				expected := map[string]float64{
+					"consumed_requests": 6, "consumed_tokens": 201, "consumed_billed_cny": 550 * factor, "consumed_revenue_cny": 480 * factor,
+					"consumed_upstream_cost_cny": 95 * factor, "consumed_gross_profit_cny": 185 * factor, "consumed_covered_revenue_cny": 280 * factor,
+					"consumed_cost_actual_requests": 3, "consumed_cost_estimated_requests": 1, "consumed_cost_unrecorded_requests": 2,
+					"consumed_cost_coverage_percent": 100.0 * 4 / 6, "consumed_gross_margin_percent": 100.0 * 185 / 280,
+					"consumed_mean_billed_cny": 550.0 / 6 * factor, "consumed_mean_tokens": 33.5, "consumed_cache_read_tokens": 148, "consumed_cache_write_tokens": 4,
+				}
+				query := model.DashboardQuery{From: hour * 1000, To: (hour + 7200) * 1000, IntervalMS: 1000}
+				for metric := range expected {
+					query.Queries = append(query.Queries, model.DashboardTarget{RefID: metric, Metric: metric, Instant: true})
+				}
+				result, err := model.QueryDashboardConsumedReports(t.Context(), query)
+				require.NoError(t, err)
+				require.Len(t, result.Series, len(expected))
+				for _, series := range result.Series {
+					require.Len(t, series.Points, 1)
+					assert.Equal(t, query.From, series.Points[0].Ts)
+					require.NotNil(t, series.Points[0].Value, series.Metric)
+					assert.InDelta(t, expected[series.Metric], *series.Points[0].Value, 1e-10, series.Metric)
+				}
+				query.Queries = []model.DashboardTarget{{RefID: "cost", Metric: "consumed_upstream_cost_cny", GroupBy: "model", Instant: true}, {RefID: "profit", Metric: "consumed_gross_profit_cny", GroupBy: "model", Instant: true}, {RefID: "trend", Metric: "consumed_upstream_cost_cny", GroupBy: "model"}}
+				result, err = model.QueryDashboardConsumedReports(t.Context(), query)
+				require.NoError(t, err)
+				for _, series := range result.Series {
+					if series.Labels["model"] == "report-free" {
+						for _, point := range series.Points {
+							require.NotNil(t, point.Value)
+							assert.Zero(t, *point.Value)
+						}
+					} else if series.Labels["model"] == "report-m" && series.RefID == "trend" {
+						assert.Nil(t, series.Points[0].Value)
+						assert.Nil(t, series.Points[1].Value)
+					} else if series.Labels["model"] == "report-failed-only" && series.RefID == "profit" {
+						require.NotNil(t, series.Points[0].Value)
+						assert.InDelta(t, -25*factor, *series.Points[0].Value, 1e-10)
+					}
+				}
+				// Cached raw quotas are converted at output using the current display rate.
+				operation_setting.USDExchangeRate *= 2
+				query.Queries = []model.DashboardTarget{{RefID: "billed", Metric: "consumed_billed_cny", Instant: true}}
+				result, err = model.QueryDashboardConsumedReports(t.Context(), query)
+				require.NoError(t, err)
+				require.NotNil(t, result.Series[0].Points[0].Value)
+				assert.InDelta(t, 1100*factor, *result.Series[0].Points[0].Value, 1e-10)
+				operation_setting.USDExchangeRate /= 2
+				// A historical missing cost stays unknown; unsupported global filters
+				// cannot silently turn the same report into an unfiltered total.
+				query.Queries = []model.DashboardTarget{{RefID: "unknown", Metric: "consumed_upstream_cost_cny", Instant: true, Filters: model.DashboardFilters{Users: []string{"bob-report"}}}, {RefID: "scope", Metric: "consumed_requests", Filters: model.DashboardFilters{Channels: []int{2}}}}
+				result, err = model.QueryDashboardConsumedReports(t.Context(), query)
+				require.NoError(t, err)
+				assert.Equal(t, "consumed_report_cost_unrecorded", result.Coverage[0].Reason)
+				assert.Equal(t, "consumed_report_scope_unavailable", result.Coverage[1].Reason)
+				assert.Nil(t, result.Series[0].Points[0].Value)
+				assert.Nil(t, result.Series[1].Points[0].Value)
+				// Whole-range ranking and Other keep the denominator, including a real
+				// username Other. Ratios are derived after summing their raw inputs.
+				rankHour := hour + 10800
+				for i, name := range []string{"Other", "rank-b", "rank-c", "rank-d", "rank-e", "rank-f", "rank-g"} {
+					require.NoError(t, db.Create(&model.QuotaData{CreatedAt: rankHour, Username: name, ModelName: "rank-model", Count: 1, TokenUsed: 70 - i*10}).Error)
+				}
+				query = model.DashboardQuery{From: rankHour * 1000, To: (rankHour + 3600) * 1000, IntervalMS: 3600000, Queries: []model.DashboardTarget{{RefID: "ranking", Metric: "consumed_tokens", GroupBy: "user", TopN: 5, Instant: true}}}
+				result, err = model.QueryDashboardConsumedReports(t.Context(), query)
+				require.NoError(t, err)
+				require.Len(t, result.Series, 6)
+				assert.Equal(t, "Other", result.Series[0].Labels["user"])
+				assert.Empty(t, result.Series[0].Labels["is_other"])
+				assert.Equal(t, "true", result.Series[5].Labels["is_other"])
+				var total float64
+				for _, series := range result.Series {
+					require.NotNil(t, series.Points[0].Value)
+					total += *series.Points[0].Value
+				}
+				assert.Equal(t, float64(280), total)
+				assert.Equal(t, float64(30), *result.Series[5].Points[0].Value)
+				for _, invalid := range []model.DashboardTarget{{RefID: "invalid", Metric: "requests", GroupBy: "user", TopN: 5}, {RefID: "invalid", Metric: "consumed_tokens", GroupBy: "model", TopN: 5}, {RefID: "invalid", Metric: "consumed_tokens", GroupBy: "user", TopN: 3}, {RefID: "invalid", Metric: "consumed_tokens", GroupBy: "node"}, {RefID: "invalid", Metric: "requests", GroupBy: "source"}} {
+					query.Queries = []model.DashboardTarget{invalid}
+					assert.ErrorIs(t, model.ValidateDashboardQuery(&query), model.ErrDashboardInvalid)
+				}
+				lateHour := hour + 14400
+				require.NoError(t, db.Create(&model.Log{Id: 5000001, CreatedAt: lateHour + 1, Type: model.LogTypeConsume, Username: "late-report", ModelName: "late-model", Quota: 100, Other: metadata(10, 100, 0, false)}).Error)
+				require.NoError(t, model.AttachQuotaFinance(t.Context(), nil, lateHour, lateHour, "", false))
+				// The second transaction commits a lower ID after the stored prefix.
+				require.NoError(t, db.Create(&model.Log{Id: 5000000, CreatedAt: lateHour + 2, Type: model.LogTypeConsume, Username: "late-report", ModelName: "late-model", Quota: 100, Other: metadata(20, 100, 0, false)}).Error)
+				require.NoError(t, db.Create(&model.QuotaData{CreatedAt: lateHour, Username: "late-report", ModelName: "late-model", Count: 2, Quota: 200}).Error)
+				query = model.DashboardQuery{From: lateHour * 1000, To: (lateHour + 3600) * 1000, IntervalMS: 1000, Queries: []model.DashboardTarget{{RefID: "cost", Metric: "consumed_upstream_cost_cny", Instant: true}}}
+				result, err = model.QueryDashboardConsumedReports(t.Context(), query)
+				require.NoError(t, err)
+				require.NotNil(t, result.Series[0].Points[0].Value)
+				assert.InDelta(t, 30*factor, *result.Series[0].Points[0].Value, 1e-10)
+				// An unprojected old hour above the global tail budget remains pending;
+				// report reads neither rebuild it nor hide the independent usage total.
+				pendingHour := hour + 18000
+				pending := make([]model.Log, 257)
+				for i := range pending {
+					pending[i] = model.Log{CreatedAt: pendingHour + 1, Type: model.LogTypeConsume, Username: "pending-report", Quota: 1, Other: metadata(0, 1, 0, false)}
+				}
+				require.NoError(t, db.Create(&pending).Error)
+				require.NoError(t, db.Create(&model.QuotaData{CreatedAt: pendingHour, Username: "pending-report", Count: 257, Quota: 257}).Error)
+				query = model.DashboardQuery{From: pendingHour * 1000, To: (pendingHour + 3600) * 1000, IntervalMS: 1000, Queries: []model.DashboardTarget{{RefID: "usage", Metric: "consumed_requests", Instant: true}, {RefID: "finance", Metric: "consumed_revenue_cny", Instant: true}}}
+				result, err = model.QueryDashboardConsumedReports(t.Context(), query)
+				require.NoError(t, err)
+				require.NotNil(t, result.Series[0].Points[0].Value)
+				assert.Equal(t, float64(257), *result.Series[0].Points[0].Value)
+				assert.Nil(t, result.Series[1].Points[0].Value)
+				assert.Equal(t, "consumed_report_finance_unavailable", result.Coverage[1].Reason)
+				var published int64
+				require.NoError(t, db.Model(&model.DashboardFinanceHour{}).Where("hour = ?", pendingHour).Count(&published).Error)
+				assert.Zero(t, published)
+				t.Run("separate finance database", func(t *testing.T) {
+					var driver gorm.Dialector
+					switch dialect {
+					case "sqlite":
+						driver = sqlite.Open(filepath.Join(t.TempDir(), "report-logs.db"))
+					case "mysql":
+						if os.Getenv("TEST_MYSQL_LOG_DSN") == "" {
+							t.Skip("TEST_MYSQL_LOG_DSN is not configured")
+						}
+						driver = mysql.Open(os.Getenv("TEST_MYSQL_LOG_DSN"))
+					case "postgres":
+						if os.Getenv("TEST_POSTGRES_LOG_DSN") == "" {
+							t.Skip("TEST_POSTGRES_LOG_DSN is not configured")
+						}
+						driver = postgres.Open(os.Getenv("TEST_POSTGRES_LOG_DSN"))
+					}
+					logDB, err := gorm.Open(driver, &gorm.Config{})
+					require.NoError(t, err)
+					require.False(t, logDB.Migrator().HasTable(&model.Log{}), "separate log DSN must be an empty isolated database")
+					require.NoError(t, logDB.AutoMigrate(&model.Log{}))
+					model.LOG_DB = logDB
+					t.Cleanup(func() {
+						model.LOG_DB = db
+						assert.NoError(t, logDB.Migrator().DropTable(&model.Log{}, &model.DashboardFinanceHour{}, &model.DashboardFinanceEntry{}))
+						connection, err := logDB.DB()
+						require.NoError(t, err)
+						assert.NoError(t, connection.Close())
+					})
+					require.NoError(t, model.MigrateDashboardFinance())
+					splitHour := hour + 21600
+					require.NoError(t, db.Create(&model.QuotaData{CreatedAt: splitHour, Username: "split-report", ModelName: "split-model", Count: 1, Quota: 100}).Error)
+					require.NoError(t, db.Create(&model.Log{CreatedAt: splitHour + 1, Type: model.LogTypeConsume, Username: "split-report", ModelName: "split-model", Quota: 100, Other: metadata(99, 100, 0, false)}).Error)
+					require.NoError(t, logDB.Create(&model.Log{CreatedAt: splitHour + 1, Type: model.LogTypeConsume, Username: "split-report", ModelName: "split-model", Quota: 100, Other: metadata(10, 80, 20, false)}).Error)
+					query := model.DashboardQuery{From: splitHour * 1000, To: (splitHour + 3600) * 1000, IntervalMS: 1000, Queries: []model.DashboardTarget{{RefID: "cost", Metric: "consumed_upstream_cost_cny", Instant: true}, {RefID: "revenue", Metric: "consumed_revenue_cny", Instant: true}}}
+					result, err := model.QueryDashboardConsumedReports(t.Context(), query)
+					require.NoError(t, err)
+					require.Len(t, result.Series, 2)
+					require.NotNil(t, result.Series[0].Points[0].Value)
+					require.NotNil(t, result.Series[1].Points[0].Value)
+					assert.InDelta(t, 10*factor, *result.Series[0].Points[0].Value, 1e-10)
+					assert.InDelta(t, 80*factor, *result.Series[1].Points[0].Value, 1e-10)
+				})
 			})
 			t.Run("channel key management projection", func(t *testing.T) {
 				require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelBalanceSample{}))
@@ -1705,6 +1895,64 @@ func TestDashboardQueryRouteAndStream(t *testing.T) {
 		engine.ServeHTTP(recorder, request)
 		assert.Equal(t, test.want, recorder.Code, recorder.Body.String())
 	}
+	t.Run("consumption reports retain dashboard authorization and isolate storage failure", func(t *testing.T) {
+		hour := start - start%3600
+		require.NoError(t, model.DB.Create(&model.QuotaData{CreatedAt: hour, Username: "route-report", ClientTool: "cli", Count: 3, TokenUsed: 30}).Error)
+		query := model.DashboardQuery{From: hour * 1000, To: (hour + 3600) * 1000, IntervalMS: 3600000, Queries: []model.DashboardTarget{{RefID: "requests", Metric: "requests"}, {RefID: "report", Metric: "consumed_requests", GroupBy: "source", Instant: true}}}
+		for _, test := range []struct{ role, want int }{{0, http.StatusUnauthorized}, {common.RoleCommonUser, http.StatusForbidden}, {common.RoleAdminUser, http.StatusOK}, {common.RoleRootUser, http.StatusOK}} {
+			body, err := common.Marshal(query)
+			require.NoError(t, err)
+			request := httptest.NewRequest(http.MethodPost, "/api/dashboard/query", bytes.NewReader(body))
+			request.Header.Set("Content-Type", "application/json")
+			if test.role > 0 {
+				request.Header.Set("Authorization", "Bearer "+sessions[test.role])
+			}
+			recorder := httptest.NewRecorder()
+			engine.ServeHTTP(recorder, request)
+			require.Equal(t, test.want, recorder.Code, recorder.Body.String())
+			if test.want == http.StatusOK {
+				var response struct {
+					Data model.DashboardQueryResult `json:"data"`
+				}
+				require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+				found := false
+				for _, series := range response.Data.Series {
+					if series.RefID == "report" {
+						found = true
+						assert.Equal(t, "cli", series.Labels["source"])
+						require.NotNil(t, series.Points[0].Value)
+						assert.Equal(t, float64(3), *series.Points[0].Value)
+					}
+				}
+				assert.True(t, found)
+			}
+		}
+		require.NoError(t, model.DB.Callback().Row().Before("gorm:row").Register("dashboard_report:failure", func(tx *gorm.DB) {
+			if tx.Statement.Table == "quota_data" {
+				tx.AddError(errors.New("injected consumption report failure"))
+			}
+		}))
+		t.Cleanup(func() { assert.NoError(t, model.DB.Callback().Row().Remove("dashboard_report:failure")) })
+		query.Queries[1].Filters.Users = []string{"broken-report"}
+		body, err := common.Marshal(query)
+		require.NoError(t, err)
+		request := httptest.NewRequest(http.MethodPost, "/api/dashboard/query", bytes.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Authorization", "Bearer "+sessions[common.RoleAdminUser])
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, request)
+		require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+		var response struct {
+			Data model.DashboardQueryResult `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+		assert.True(t, slices.ContainsFunc(response.Data.Series, func(series model.DashboardSeries) bool {
+			return series.RefID == "requests" && len(series.Points) > 0 && series.Points[0].Value != nil
+		}))
+		assert.True(t, slices.ContainsFunc(response.Data.Coverage, func(coverage model.DashboardCoverage) bool {
+			return coverage.RefID == "report" && coverage.Reason == "consumed_report_unavailable"
+		}))
+	})
 	t.Run("channel permission applies before warmed cache", func(t *testing.T) {
 		require.NoError(t, model.DB.AutoMigrate(&model.CasbinRule{}, &model.AuthzRole{}, &model.ChannelBalanceSample{}))
 		oldMaster := common.IsMasterNode

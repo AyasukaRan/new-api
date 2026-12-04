@@ -259,11 +259,13 @@ func QueryDashboard(c *gin.Context) {
 // Permission checks precede every Key cache read, including SSE updates. Keep
 // denied targets out of the global query cache and never mutate shared results.
 func authorizedDashboardQuery(c *gin.Context, ctx context.Context, query model.DashboardQuery) (*model.DashboardQueryResult, error) {
-	ordinary, keys := query, query
-	ordinary.Queries, keys.Queries = nil, nil
+	ordinary, keys, reports := query, query, query
+	ordinary.Queries, keys.Queries, reports.Queries = nil, nil, nil
 	for _, target := range query.Queries {
 		if service.IsChannelKeyDashboardMetric(target.Metric) {
 			keys.Queries = append(keys.Queries, target)
+		} else if model.IsDashboardConsumedMetric(target.Metric) {
+			reports.Queries = append(reports.Queries, target)
 		} else {
 			ordinary.Queries = append(ordinary.Queries, target)
 		}
@@ -277,30 +279,56 @@ func authorizedDashboardQuery(c *gin.Context, ctx context.Context, query model.D
 		result.Series = append(result.Series, cached.Series...)
 		result.Coverage = append(result.Coverage, cached.Coverage...)
 	}
-	if len(keys.Queries) == 0 {
-		return result, nil
-	}
-	if !authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelRead) {
+	if len(keys.Queries) > 0 && !authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelRead) {
 		for _, target := range keys.Queries {
 			if !target.Hide {
 				result.Coverage = append(result.Coverage, model.DashboardCoverage{RefID: target.RefID, Metric: target.Metric, Source: "channel_history", Status: "unavailable", Reason: "channel_read_required"})
 			}
 		}
-		return result, nil
+	} else if len(keys.Queries) > 0 {
+		data := service.QueryChannelKeyDashboard(ctx, keys)
+		result.Series = append(result.Series, data.Series...)
+		result.Coverage = append(result.Coverage, data.Coverage...)
 	}
-	data := service.QueryChannelKeyDashboard(ctx, keys)
+	if len(reports.Queries) > 0 {
+		data, err := model.QueryDashboardConsumedReports(ctx, reports)
+		if errors.Is(err, context.Canceled) {
+			return nil, err
+		}
+		if err == nil {
+			points := 0
+			for _, series := range result.Series {
+				points += len(series.Points)
+			}
+			for _, series := range data.Series {
+				points += len(series.Points)
+			}
+			if points > 50000 || len(result.Series)+len(data.Series) > 2048 {
+				err = model.ErrDashboardQueryLimit
+			}
+		}
+		if err == nil {
+			result.Series = append(result.Series, data.Series...)
+			result.Coverage = append(result.Coverage, data.Coverage...)
+		} else {
+			reason := "consumed_report_unavailable"
+			if errors.Is(err, model.ErrDashboardQueryLimit) {
+				reason = "consumed_report_limit"
+			}
+			for _, target := range reports.Queries {
+				if !target.Hide {
+					result.Coverage = append(result.Coverage, model.DashboardCoverage{RefID: target.RefID, Metric: target.Metric, Source: "quota_data", Status: "unavailable", Reason: reason})
+				}
+			}
+		}
+	}
 	points := 0
-	for _, series := range data.Series {
-		points += len(series.Points)
-	}
 	for _, series := range result.Series {
 		points += len(series.Points)
 	}
-	if points > 50000 || len(data.Series)+len(result.Series) > 2048 {
+	if points > 50000 || len(result.Series) > 2048 {
 		return nil, model.ErrDashboardQueryLimit
 	}
-	result.Series = append(result.Series, data.Series...)
-	result.Coverage = append(result.Coverage, data.Coverage...)
 	return result, nil
 }
 

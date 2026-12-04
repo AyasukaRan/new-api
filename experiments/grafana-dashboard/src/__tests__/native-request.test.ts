@@ -122,6 +122,169 @@ function keyPanelRequest(
 }
 
 describe("retained Grafana runRequest", () => {
+  it.each(["source", "user", "model"] as const)(
+    "labels an empty %s without changing the report identity",
+    async (dimension) => {
+      const metric = "consumed_requests";
+      const batch: MetricBatch = {
+        from: 0,
+        to: 60_000,
+        series: [
+          { refId: "A", metric, labels: { [dimension]: "" }, points: [{ ts: 0, value: 1 }] },
+        ],
+        coverage: [
+          {
+            refId: "A",
+            metric,
+            source: "quota_data",
+            status: "ok",
+            reason: "consumed_report_hourly",
+            unit: "short",
+            effective_interval_ms: 3600_000,
+          },
+        ],
+      };
+      const transport = vi
+        .spyOn(SharedMetrics.prototype, "observe")
+        .mockReturnValue(of({ streaming: false, batch }));
+      try {
+        const expected = i18n.t(dimension === "source" ? "Unidentified source" : "Unknown");
+        const input = keyPanelRequest(metric);
+        input.targets[0] = { ...input.targets[0], groupBy: dimension };
+        const response = await firstValueFrom(new NewApiDataSource().query(input));
+        expect(
+          response.data[0].fields.find((field: Field) => field.name === "Name")?.values,
+        ).toEqual([expected]);
+        expect(response.data[0].meta?.custom?.identities).toEqual([{ [dimension]: "" }]);
+        const trend = await firstValueFrom(
+          new NewApiDataSource().query({
+            ...keyPanelRequest(metric, "timeseries", false),
+            targets: input.targets.map((target) => ({ ...target, instant: false })),
+          }),
+        );
+        const value = trend.data[0].fields.find((field: Field) => field.type === "number");
+        expect(value?.config.displayNameFromDS).toContain(expected);
+        expect(value?.labels).toEqual({ [dimension]: "" });
+      } finally {
+        transport.mockRestore();
+      }
+    },
+  );
+
+  it.each([
+    {
+      metric: "consumed_requests",
+      values: [90, 0, 10],
+      reason: "consumed_report_hourly",
+      shares: [90, 0, 10],
+    },
+    {
+      metric: "consumed_requests",
+      values: [90, null, 10],
+      reason: "consumed_report_hourly",
+      shares: [null, null, null],
+    },
+    {
+      metric: "consumed_requests",
+      values: [0, 0, 0],
+      reason: "consumed_report_hourly",
+      shares: [null, null, null],
+    },
+    {
+      metric: "consumed_upstream_cost_cny",
+      values: [0.00004, 0, 0.00001],
+      reason: "consumed_report_cost_partial",
+      shares: [null, null, null],
+    },
+    {
+      metric: "consumed_gross_profit_cny",
+      values: [-3, 2, 1],
+      reason: "consumed_report_hourly",
+      shares: [null, null, null],
+    },
+    {
+      metric: "consumed_mean_tokens",
+      values: [2, 3, 4],
+      reason: "consumed_report_hourly",
+      shares: [null, null, null],
+    },
+    {
+      metric: "consumed_cost_coverage_percent",
+      values: [50, 80, 60],
+      reason: "consumed_report_cost_partial",
+      shares: [null, null, null],
+    },
+  ] as const)(
+    "shows $metric report values with whole-range shares and unknown coverage",
+    async ({ metric, values, reason, shares }) => {
+      const batch: MetricBatch = {
+        from: 0,
+        to: 60_000,
+        series: values.map((value, index) => ({
+          refId: "A",
+          metric,
+          labels: (index === 2
+            ? { user: "Other", is_other: "true" }
+            : { user: index === 0 ? "alice" : "Other" }) as Record<string, string>,
+          points: [{ ts: 0, value }],
+        })),
+        coverage: [
+          {
+            refId: "A",
+            metric,
+            source: "quota_data",
+            status: "partial",
+            reason,
+            unit: metric.endsWith("_cny") ? "currency:financial:¥" : "short",
+            effective_interval_ms: 3600_000,
+          },
+        ],
+      };
+      const transport = vi
+        .spyOn(SharedMetrics.prototype, "observe")
+        .mockReturnValue(of({ streaming: false, batch }));
+      try {
+        const input = keyPanelRequest(metric);
+        input.targets[0] = { ...input.targets[0], groupBy: "user", topN: 5 };
+        const response = await firstValueFrom(new NewApiDataSource().query(input));
+        expect(transport.mock.calls[0][0].queries[0]).toMatchObject({
+          metric,
+          groupBy: "user",
+          topN: 5,
+          instant: true,
+        });
+        const frame = response.data[0];
+        expect(frame.fields.find((field: Field) => field.name === "Usage")?.values).toEqual(values);
+        expect(frame.fields.find((field: Field) => field.name === "Name")?.values).toEqual([
+          "alice",
+          "Other",
+          i18n.t("Other users"),
+        ]);
+        expect(frame.fields.find((field: Field) => field.name === "Share")?.values).toEqual(shares);
+        expect(frame.meta?.custom?.identities).toEqual(batch.series.map((series) => series.labels));
+        if (metric.endsWith("_cny")) {
+          const field = frame.fields.find((field: Field) => field.name === "Usage");
+          expect(field?.config).toMatchObject({ unit: "currency:financial:¥", decimals: 8 });
+        }
+        if (reason === "consumed_report_cost_partial")
+          expect(frame.meta?.notices).toContainEqual(
+            expect.objectContaining({ severity: "warning" }),
+          );
+        const trend = await firstValueFrom(
+          new NewApiDataSource().query({
+            ...keyPanelRequest(metric, "timeseries", false),
+            targets: input.targets.map((target) => ({ ...target, instant: false })),
+          }),
+        );
+        expect(
+          trend.data.every((item) => item.fields.some((field: Field) => field.name === "Share")),
+        ).toBe(false);
+      } finally {
+        transport.mockRestore();
+      }
+    },
+  );
+
   it.each([
     { from: "now/d", to: "now", zone: "Asia/Shanghai", live: true, calendar: "Asia/Shanghai" },
     { from: "now/d", to: "now", zone: "utc", live: true, calendar: "UTC" },

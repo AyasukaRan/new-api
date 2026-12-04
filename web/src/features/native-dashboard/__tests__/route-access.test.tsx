@@ -70,7 +70,7 @@ it.each(['models', 'flow', 'users'])(
       expect.objectContaining({
         to: '/dashboard/$section',
         params: { section: 'custom' },
-        hash: section,
+        hash: section === 'flow' ? 'flow' : 'monitoring',
         replace: true,
       })
     )

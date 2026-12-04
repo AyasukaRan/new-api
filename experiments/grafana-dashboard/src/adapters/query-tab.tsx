@@ -22,6 +22,7 @@ import {
 } from "app/features/dashboard-scene/panel-edit/PanelDataPane/types";
 import {
   isChannelKeyMetric,
+  isConsumedMetric,
   isMonitoringMetric,
   isNodeWideMetric,
   metricLabels,
@@ -37,6 +38,7 @@ const groupLabels = {
   group: "Group",
   channel: "Channel",
   node: "Node",
+  source: "Call source",
 };
 
 // The native data pane hosts a new-api query editor; visualization editing stays entirely upstream.
@@ -114,9 +116,22 @@ function QueryTabRenderer(props: SceneComponentProps<PanelDataQueriesTab>) {
                         next.groupBy = undefined;
                         if (panel.state.pluginId === "table") next.instant = true;
                       }
+                      if (isConsumedMetric(next.metric)) {
+                        if (next.groupBy && !["model", "user", "source"].includes(next.groupBy))
+                          next.groupBy = undefined;
+                        if (panel.state.pluginId === "table" || panel.state.pluginId === "stat")
+                          next.instant = true;
+                      } else {
+                        next.topN = undefined;
+                        if (next.groupBy === "source") next.groupBy = undefined;
+                      }
                       if (isNodeWideMetric(next.metric) && next.groupBy !== "node")
                         next.groupBy = undefined;
-                      if (!isMonitoringMetric(next.metric) && !isChannelKeyMetric(next.metric))
+                      if (
+                        !isMonitoringMetric(next.metric) &&
+                        !isChannelKeyMetric(next.metric) &&
+                        !isConsumedMetric(next.metric)
+                      )
                         next.instant = undefined;
                       return next;
                     }),
@@ -152,6 +167,7 @@ function QueryTabRenderer(props: SceneComponentProps<PanelDataQueriesTab>) {
                         ? {
                             ...item,
                             groupBy: (event.target.value || undefined) as MetricTarget["groupBy"],
+                            topN: event.target.value === "user" ? item.topN : undefined,
                           }
                         : item,
                     ),
@@ -160,6 +176,18 @@ function QueryTabRenderer(props: SceneComponentProps<PanelDataQueriesTab>) {
               >
                 <NativeSelectOption value="">{groupLabel}</NativeSelectOption>
                 {Object.entries(groupLabels)
+                  .filter(
+                    ([value]) =>
+                      value !== "source" ||
+                      isConsumedMetric(query.metric) ||
+                      query.groupBy === value,
+                  )
+                  .filter(
+                    ([value]) =>
+                      !isConsumedMetric(query.metric) ||
+                      ["user", "model", "source"].includes(value) ||
+                      query.groupBy === value,
+                  )
                   .filter(([value]) => value !== "node" || canReadNodes || query.groupBy === "node")
                   .filter(
                     ([value]) =>
@@ -183,7 +211,9 @@ function QueryTabRenderer(props: SceneComponentProps<PanelDataQueriesTab>) {
                         (value === "node" && !canReadNodes) ||
                         (isNodeWideMetric(query.metric) && value !== "node") ||
                         (isMonitoringMetric(query.metric) &&
-                          (value === "user" || value === "group"))
+                          (value === "user" || value === "group" || value === "source")) ||
+                        (isConsumedMetric(query.metric) &&
+                          !["user", "model", "source"].includes(value))
                       }
                     >
                       {t(label)}
@@ -191,7 +221,9 @@ function QueryTabRenderer(props: SceneComponentProps<PanelDataQueriesTab>) {
                   ))}
               </NativeSelect>
             </label>
-            {(isMonitoringMetric(query.metric) || isChannelKeyMetric(query.metric)) && (
+            {(isMonitoringMetric(query.metric) ||
+              isChannelKeyMetric(query.metric) ||
+              isConsumedMetric(query.metric)) && (
               <label>
                 <span>{t("Query mode")}</span>
                 <NativeSelect
@@ -209,6 +241,32 @@ function QueryTabRenderer(props: SceneComponentProps<PanelDataQueriesTab>) {
                 >
                   <NativeSelectOption value="range">{t("Time series")}</NativeSelectOption>
                   <NativeSelectOption value="instant">{t("Summary")}</NativeSelectOption>
+                </NativeSelect>
+              </label>
+            )}
+            {isConsumedMetric(query.metric) && query.groupBy === "user" && (
+              <label>
+                <span>{t("Top N")}</span>
+                <NativeSelect
+                  value={query.topN ?? ""}
+                  aria-label={`${query.refId} ${t("Top N")}`}
+                  onChange={(event) => {
+                    const topN = event.target.value
+                      ? (Number(event.target.value) as MetricTarget["topN"])
+                      : undefined;
+                    update(
+                      targets.map((item) =>
+                        item.refId === query.refId ? { ...item, topN } : item,
+                      ),
+                    );
+                  }}
+                >
+                  <NativeSelectOption value="">{t("All")}</NativeSelectOption>
+                  {[5, 10, 20, 50].map((limit) => (
+                    <NativeSelectOption key={limit} value={limit}>
+                      {limit}
+                    </NativeSelectOption>
+                  ))}
                 </NativeSelect>
               </label>
             )}
