@@ -1670,6 +1670,7 @@
     "Concatenate channel system prompt with user&apos;s prompt": "Concatenate channel system prompt with user&apos;s prompt",
     "Concurrency": "Concurrency",
     "Concurrency is sampled every second.": "Concurrency is sampled every second.",
+    "Concurrency trends preserve the peak sampled within each display interval.": "Concurrency trends preserve the peak sampled within each display interval.",
     "Condition {{path}}": "Condition {{path}}",
     "Condition actions {{path}}": "Condition actions {{path}}",
     "Condition group": "Condition group",

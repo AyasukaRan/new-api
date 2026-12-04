@@ -782,6 +782,7 @@ describe("retained Grafana runRequest", () => {
 
   it.each([
     ["prometheus_sampled", "info"],
+    ["monitoring_peak_envelope", "info"],
     ["reported_request_token_usage", "info"],
     ["observed_since_collection_started", "info"],
     ["channel_key_aggregation_pending", "info"],

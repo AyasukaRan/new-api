@@ -202,27 +202,119 @@ func TestNativeDashboardMonitoringDenseModelBudget(t *testing.T) {
 	usePrometheusQueryFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		values := [][]any{}
 		for ts := start; ts < end; ts += 5 {
-			values = append(values, []any{ts, "1"})
+			value := "1"
+			if ts == start+5 {
+				value = "999"
+			} else if ts == start+10 {
+				value = "NaN"
+			} else if ts == start+15 {
+				value = "0"
+			}
+			values = append(values, []any{ts, value})
 		}
 		rows := []map[string]any{}
 		for i := range 200 {
 			rows = append(rows, map[string]any{"metric": map[string]string{"dashboard_ref": "q0", "model": fmt.Sprintf("model-%d", i)}, "values": values})
 		}
+		rows = append(rows, map[string]any{"metric": map[string]string{"dashboard_ref": "q1", "node": "home", "slot": "main"}, "values": [][]any{{start, "1"}, {start + 5, "0"}, {start + 10, "NaN"}, {start + 15, "1"}}})
 		body, err := common.Marshal(map[string]any{"status": "success", "data": map[string]any{"resultType": "matrix", "result": rows}})
 		if assert.NoError(t, err) {
 			_, _ = w.Write(body)
 		}
 	})
-	result, err := QueryDashboardCompleteData(t.Context(), model.DashboardQuery{From: start * 1000, To: end * 1000, IntervalMS: 5000, Queries: []model.DashboardTarget{{RefID: "A", Metric: "monitor_requests_rate", GroupBy: "model"}}})
+	result, err := QueryDashboardCompleteData(t.Context(), model.DashboardQuery{From: start * 1000, To: end * 1000, IntervalMS: 5000, Queries: []model.DashboardTarget{
+		{RefID: "A", Metric: "monitor_requests_rate", GroupBy: "model"},
+		{RefID: "up", Metric: "monitor_collector_up", GroupBy: "node"},
+	}})
 	require.NoError(t, err)
-	require.Len(t, result.Series, 200, "budgeting retains every model")
+	require.Len(t, result.Series, 201, "budgeting retains every model and collector")
 	points := 0
 	for _, series := range result.Series {
 		points += len(series.Points)
+		if series.RefID == "up" {
+			var offline, gap bool
+			for _, point := range series.Points {
+				offline = offline || (point.Ts == (start+5)*1000 && point.Value != nil && *point.Value == 0)
+				gap = gap || (point.Ts == (start+10)*1000 && point.Value == nil)
+			}
+			assert.True(t, offline, "a brief collector outage remains visible")
+			assert.True(t, gap, "collector missing samples do not become online time")
+			continue
+		}
 		assert.True(t, strings.HasPrefix(series.Labels["model"], "model-"))
+		var peak, trough, gap bool
+		for _, point := range series.Points {
+			peak = peak || (point.Ts == (start+5)*1000 && point.Value != nil && *point.Value == 999)
+			trough = trough || (point.Ts == (start+15)*1000 && point.Value != nil && *point.Value == 0)
+			gap = gap || (point.Ts == (start+10)*1000 && point.Value == nil)
+		}
+		assert.True(t, peak, "an off-stride peak retains its measured timestamp and value")
+		assert.True(t, trough, "an off-stride zero remains a real valley")
+		assert.True(t, gap, "missing measurements still break the line between extrema")
 	}
 	assert.LessOrEqual(t, points, 35000)
-	assert.EqualValues(t, 10000, result.Coverage[0].EffectiveIntervalMS)
+	assert.Greater(t, result.Coverage[0].EffectiveIntervalMS, int64(5000))
+}
+
+func TestNativeDashboardConcurrencyPeakEnvelope(t *testing.T) {
+	start := time.Now().Add(-time.Hour).Unix()/60*60 + 7
+	end := start + 600 + 13
+	var calls atomic.Int32
+	usePrometheusQueryFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		require.NoError(t, r.ParseForm())
+		expression := r.Form.Get("query")
+		if r.URL.Path == "/api/v1/query" {
+			assert.NotContains(t, expression, "max_over_time")
+			assert.Contains(t, expression, `sum(new_api_requests_active{`)
+			assert.Contains(t, expression, `histogram_quantile(0.95`)
+			assert.Contains(t, expression, "[613s]")
+			body, err := common.Marshal(map[string]any{"status": "success", "data": map[string]any{"resultType": "vector", "result": []any{
+				map[string]any{"metric": map[string]string{"dashboard_ref": "q1"}, "value": []any{end - 1, "2"}},
+				map[string]any{"metric": map[string]string{"dashboard_ref": "q2"}, "value": []any{end - 1, "700"}},
+			}}})
+			require.NoError(t, err)
+			_, _ = w.Write(body)
+			return
+		}
+		assert.Contains(t, expression, `max_over_time(((sum by (node)(new_api_requests_active{`)
+		assert.Contains(t, expression, "[60s:5s] offset -59s")
+		assert.Contains(t, expression, fmt.Sprintf("vector(time()) >= %d.000", start))
+		assert.Contains(t, expression, fmt.Sprintf("vector(time()) < %d.000", end))
+		assert.Equal(t, strconv.FormatInt(start/60*60, 10), r.Form.Get("start"))
+		body, err := common.Marshal(map[string]any{"status": "success", "data": map[string]any{"resultType": "matrix", "result": []any{
+			map[string]any{"metric": map[string]string{"dashboard_ref": "q0", "node": "home"}, "values": [][]any{{start / 60 * 60, "20"}, {start/60*60 + 60, "NaN"}, {end / 60 * 60, "0"}}},
+		}}})
+		require.NoError(t, err)
+		_, _ = w.Write(body)
+	})
+	query := model.DashboardQuery{From: start * 1000, To: end * 1000, IntervalMS: 60000, Queries: []model.DashboardTarget{
+		{RefID: "peak", Metric: "monitor_active_requests", GroupBy: "node"},
+		{RefID: "current", Metric: "monitor_active_requests", Instant: true},
+		{RefID: "p95", Metric: "monitor_latency_p95_ms", Instant: true},
+	}}
+	result, err := QueryDashboardCompleteData(t.Context(), query)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, calls.Load())
+	for _, series := range result.Series {
+		if series.RefID != "peak" {
+			continue
+		}
+		require.NotEmpty(t, series.Points)
+		assert.Equal(t, query.From, series.Points[0].Ts, "first partial window starts inside the requested range")
+		require.NotNil(t, series.Points[0].Value)
+		assert.Equal(t, float64(20), *series.Points[0].Value)
+		assert.Nil(t, series.Points[1].Value)
+		require.NotNil(t, series.Points[len(series.Points)-1].Value)
+		assert.Zero(t, *series.Points[len(series.Points)-1].Value, "last partial window is retained")
+	}
+	for _, coverage := range result.Coverage {
+		if coverage.RefID == "peak" {
+			assert.Equal(t, "monitoring_peak_envelope", coverage.Reason)
+		} else {
+			assert.Equal(t, "prometheus_sampled", coverage.Reason)
+		}
+	}
 }
 
 func TestNativeDashboardRequestTokenSources(t *testing.T) {
