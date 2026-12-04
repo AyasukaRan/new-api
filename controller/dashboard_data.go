@@ -167,6 +167,20 @@ func readDashboardQuery(c *gin.Context) (model.DashboardQuery, bool) {
 		}
 		return query, false
 	}
+	if query.CalendarDayTimezone != "" {
+		now := time.Now()
+		if query.To < now.Add(-time.Minute).UnixMilli() {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"), gin.H{"code": "dashboard_query_invalid"})
+			return query, false
+		}
+		// The submitted bounds were checked first. Recalculate with one server
+		// clock value so reconnecting just after midnight starts the new day.
+		query.From, query.To, err = model.DashboardCalendarDayWindow(now, query.CalendarDayTimezone)
+		if err != nil {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"), gin.H{"code": "dashboard_query_invalid"})
+			return query, false
+		}
+	}
 	if c.GetInt("role") < common.RoleRootUser {
 		for _, target := range query.Queries {
 			if target.GroupBy == "node" || len(target.Filters.Nodes) > 0 {
@@ -458,7 +472,12 @@ func StreamDashboard(c *gin.Context) {
 			if !middleware.RevalidateDashboardStream(c) {
 				return
 			}
-			if live {
+			if query.CalendarDayTimezone != "" {
+				query.From, query.To, err = model.DashboardCalendarDayWindow(time.Now(), query.CalendarDayTimezone)
+				if err != nil {
+					return
+				}
+			} else if live {
 				query.To = time.Now().UnixMilli()
 				query.From = query.To - width
 			}

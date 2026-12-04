@@ -269,6 +269,13 @@ export class NewApiDataSource extends RuntimeDataSource {
       })
       .filter((target) => !target.hide);
     if (!queries.length) return of({ data: [], state: LoadingState.Done });
+    let calendarDayTimezone: string | undefined;
+    if (request.range.raw.from === "now/d" && request.range.raw.to === "now") {
+      const zone = scene ? sceneGraph.getTimeRange(scene).getTimeZone() : request.timezone;
+      calendarDayTimezone =
+        !zone || zone === "browser" ? Intl.DateTimeFormat().resolvedOptions().timeZone : zone;
+      if (calendarDayTimezone === "utc") calendarDayTimezone = "UTC";
+    }
     return this.transport
       .observe(
         {
@@ -276,6 +283,7 @@ export class NewApiDataSource extends RuntimeDataSource {
           to: request.range.to.valueOf(),
           interval_ms: Math.max(1000, request.intervalMs),
           queries,
+          ...(calendarDayTimezone ? { calendar_day_timezone: calendarDayTimezone } : {}),
         },
         request.range.raw.to === "now",
       )

@@ -1584,7 +1584,7 @@
   "time-picker": {
     "absolute": {
       "recent-title": "最近使用的絕對範圍",
-      "title": "絕對時間範圍"
+      "title": "自訂時間範圍"
     },
     "calendar": {
       "apply-button": "套用時間範圍",
@@ -1595,8 +1595,8 @@
       "select-time": "選擇時間範圍"
     },
     "content": {
-      "empty-recent-list-docs": "<0><0>閱讀文件</0><1>，了解如何輸入自訂時間範圍。</1></0>",
-      "empty-recent-list-info": "您似乎之前沒有使用過此時間選擇器。輸入一些時間間隔後，最近使用的間隔將會顯示在此處。",
+      "empty-recent-list-docs": "<0><0>時間範圍語法</0><1></1></0>",
+      "empty-recent-list-info": "最近使用的自訂時間範圍會顯示在這裡。",
       "filter-placeholder": "搜尋快速範圍"
     },
     "copy-paste": {
@@ -1614,10 +1614,10 @@
       "apply-button": "套用時間範圍",
       "default-error": "輸入日期 ({{dateExample}}) 或相對時間（{{relativeTimeExample1}}，{{relativeTimeExample2}}）",
       "fiscal-year": "會計年度：{{from}} - {{to}}",
-      "from-input": "自",
+      "from-input": "開始時間",
       "open-input-calendar": "開啟行事曆",
       "range-error": "「從」日期必須早於「至」日期",
-      "to-input": "至"
+      "to-input": "結束時間"
     },
     "range-picker": {
       "backwards-time-aria-label": "將時間範圍向後移動",

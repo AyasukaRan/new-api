@@ -229,3 +229,59 @@ export const officialPluralSupplements = {
       "Afficher {{count}} clés de regroupement supplémentaires",
   },
 };
+
+// The embedded monitoring picker uses concise date labels instead of generic "From" translations.
+const timePickerRows = {
+  "time-picker.range-content.from-input": [
+    "Start time",
+    "开始时间",
+    "開始時間",
+    "Début",
+    "開始日時",
+    "Начало",
+    "Bắt đầu",
+  ],
+  "time-picker.range-content.to-input": [
+    "End time",
+    "结束时间",
+    "結束時間",
+    "Fin",
+    "終了日時",
+    "Конец",
+    "Kết thúc",
+  ],
+  "time-picker.absolute.title": [
+    "Custom time range",
+    "自定义时间范围",
+    "自訂時間範圍",
+    "Période personnalisée",
+    "カスタム期間",
+    "Свой период",
+    "Khoảng thời gian tùy chọn",
+  ],
+  "time-picker.content.empty-recent-list-info": [
+    "Recently used custom ranges will appear here.",
+    "最近使用的自定义时间范围会显示在这里。",
+    "最近使用的自訂時間範圍會顯示在這裡。",
+    "Les périodes personnalisées récentes apparaîtront ici.",
+    "最近使用したカスタム期間がここに表示されます。",
+    "Здесь появятся недавно использованные периоды.",
+    "Các khoảng thời gian tùy chọn gần đây sẽ hiển thị tại đây.",
+  ],
+  "time-picker.content.empty-recent-list-docs": [
+    "<0><0>Time range syntax</0><1></1></0>",
+    "<0><0>时间范围语法</0><1></1></0>",
+    "<0><0>時間範圍語法</0><1></1></0>",
+    "<0><0>Syntaxe des périodes</0><1></1></0>",
+    "<0><0>期間の入力形式</0><1></1></0>",
+    "<0><0>Формат периода</0><1></1></0>",
+    "<0><0>Cú pháp khoảng thời gian</0><1></1></0>",
+  ],
+};
+
+export const nativeTimePickerOverrides = Object.fromEntries(
+  ["en-US", "zh-Hans", "zh-Hant", "fr-FR", "ja-JP", "ru-RU", "vi"].map((language, index) => [
+    language,
+    Object.fromEntries(Object.entries(timePickerRows).map(([key, values]) => [key, values[index]])),
+  ]),
+);

@@ -41,6 +41,95 @@ function snapshot(input: MetricQueryRequest): MetricBatch {
 }
 
 describe("shared dashboard metric transport", () => {
+  it("shares calendar-day panels without mixing their stream with a rolling window", async () => {
+    vi.mocked(streamMetrics).mockImplementation(async (input, signal, onEvent) => {
+      onEvent({ event: "snapshot", id: "1", data: JSON.stringify(snapshot(input)) });
+      await new Promise<void>((resolve) =>
+        signal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+    });
+    const calendar: MetricQueryRequest & { calendar_day_timezone: string } = {
+      ...request,
+      calendar_day_timezone: "Asia/Shanghai",
+    };
+    const transport = new SharedMetrics();
+    const received = [vi.fn(), vi.fn(), vi.fn()];
+    subscriptions.push(transport.observe(calendar, true).subscribe(received[0]));
+    subscriptions.push(transport.observe(calendar, true).subscribe(received[1]));
+    subscriptions.push(transport.observe(request, true).subscribe(received[2]));
+    await vi.waitFor(() =>
+      expect(received.every((item) => item.mock.calls.length === 1)).toBe(true),
+    );
+    expect(streamMetrics).toHaveBeenCalledTimes(2);
+    const inputs = vi.mocked(streamMetrics).mock.calls.map(([input]) => input);
+    expect(inputs).toContainEqual(
+      expect.objectContaining({
+        calendar_day_timezone: "Asia/Shanghai",
+        queries: expect.any(Array),
+      }),
+    );
+    expect(inputs.map((input) => input.queries.length).sort()).toEqual([1, 2]);
+    const signals = vi.mocked(streamMetrics).mock.calls.map(([, signal]) => signal);
+    subscriptions.splice(0).forEach((item) => item.unsubscribe());
+    await vi.waitFor(() => expect(signals.every((signal) => signal.aborted)).toBe(true));
+  });
+
+  it("keeps today's midnight anchor through live updates, midnight rollover and reconnect", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const midnight = Date.parse("2026-12-03T16:00:00Z");
+    const nextMidnight = Date.parse("2026-12-04T16:00:00Z");
+    vi.setSystemTime(nextMidnight - 2000);
+    let update: Parameters<typeof streamMetrics>[2] | undefined;
+    let disconnect: ((error: Error) => void) | undefined;
+    vi.mocked(streamMetrics)
+      .mockImplementationOnce(async (input, _signal, onEvent) => {
+        update = onEvent;
+        onEvent({ event: "snapshot", id: "1", data: JSON.stringify(snapshot(input)) });
+        await new Promise<void>((_resolve, reject) => {
+          disconnect = reject;
+        });
+      })
+      .mockImplementation(async (input, signal, onEvent) => {
+        onEvent({ event: "snapshot", id: "1", data: JSON.stringify(snapshot(input)) });
+        await new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+      });
+    const calendar: MetricQueryRequest & { calendar_day_timezone: string } = {
+      ...request,
+      from: midnight,
+      to: Date.now(),
+      calendar_day_timezone: "Asia/Shanghai",
+    };
+    const values: MetricUpdate[] = [];
+    subscriptions.push(
+      new SharedMetrics().observe(calendar, true).subscribe((value) => values.push(value)),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    const input = vi.mocked(streamMetrics).mock.calls[0][0];
+    expect(input).toMatchObject({ from: midnight, calendar_day_timezone: "Asia/Shanghai" });
+    await vi.advanceTimersByTimeAsync(1000);
+    update!({
+      event: "update",
+      id: "2",
+      data: JSON.stringify({ ...snapshot(input), from: midnight, to: Date.now(), series: [] }),
+    });
+    expect(values.at(-1)?.batch?.from).toBe(midnight);
+    expect(values.at(-1)?.batch?.series[0].points).toEqual([{ ts: midnight, value: 3 }]);
+    disconnect!(new Error("disconnected"));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(Date.now()).toBe(nextMidnight);
+    expect(streamMetrics).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(streamMetrics).mock.calls[1][0]).toMatchObject({
+      from: nextMidnight,
+      to: nextMidnight + 1,
+      calendar_day_timezone: "Asia/Shanghai",
+    });
+    expect(values.at(-1)?.batch?.from).toBe(nextMidnight);
+    expect(values.at(-1)?.batch?.series[0].points).toEqual([{ ts: nextMidnight, value: 3 }]);
+    expect(values.at(-1)?.error).toBeUndefined();
+  });
+
   it("shares one connection across the complete monitoring layout including interval summaries", async () => {
     vi.mocked(streamMetrics).mockImplementation(async (input, signal, onEvent) => {
       onEvent({ event: "snapshot", id: "1", data: JSON.stringify(snapshot(input)) });
@@ -62,7 +151,7 @@ describe("shared dashboard metric transport", () => {
     expect(streamMetrics).toHaveBeenCalledTimes(1);
     const input = vi.mocked(streamMetrics).mock.calls[0][0];
     expect(input.queries).toHaveLength(panels.flatMap((panel) => panel.targets).length);
-    expect(input.queries.filter((query) => query.instant)).toHaveLength(11);
+    expect(input.queries.filter((query) => query.instant)).toHaveLength(14);
     expect(queryMetrics).not.toHaveBeenCalled();
   });
   it("uses one live connection for multiple native panels and restores their local query IDs", async () => {

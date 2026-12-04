@@ -1584,7 +1584,7 @@
   "time-picker": {
     "absolute": {
       "recent-title": "最近使用した絶対的な範囲",
-      "title": "絶対的な時間範囲"
+      "title": "カスタム期間"
     },
     "calendar": {
       "apply-button": "時間範囲を適用",
@@ -1595,8 +1595,8 @@
       "select-time": "時間範囲を選択"
     },
     "content": {
-      "empty-recent-list-docs": "<0><0>ドキュメントを読んで</0><1>カスタムの時間範囲の入力方法の詳細を確認してください。</1></0>",
-      "empty-recent-list-info": "このタイムピッカーを使用したことがないようです。時間間隔を入力するとすぐに、最近使用した間隔がここに表示されます。",
+      "empty-recent-list-docs": "<0><0>期間の入力形式</0><1></1></0>",
+      "empty-recent-list-info": "最近使用したカスタム期間がここに表示されます。",
       "filter-placeholder": "クイック範囲を検索"
     },
     "copy-paste": {
@@ -1614,10 +1614,10 @@
       "apply-button": "時間範囲を適用",
       "default-error": "日付（{{dateExample}}）または相対時間（{{relativeTimeExample1}}、{{relativeTimeExample2}}）を入力してください",
       "fiscal-year": "会計年度：{{from}}～{{to}}",
-      "from-input": "開始",
+      "from-input": "開始日時",
       "open-input-calendar": "カレンダー",
       "range-error": "「開始日」は「終了日」より前である必要があります",
-      "to-input": "終了月"
+      "to-input": "終了日時"
     },
     "range-picker": {
       "backwards-time-aria-label": "時間範囲を後ろに移動",

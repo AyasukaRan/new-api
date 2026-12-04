@@ -36,6 +36,10 @@ describe("native translations with host language identifiers", () => {
     expect(rangeUtil.describeTimeRange({ from: "now-6h", to: "now" })).toBe("过去 6 小时");
     expect(i18n.language).toBe("zhCN");
 
+    expect(t("time-picker.range-content.from-input", "From")).toBe("开始时间");
+    expect(t("time-picker.range-content.to-input", "To")).toBe("结束时间");
+    expect(t("time-picker.absolute.title", "Absolute time range")).toBe("自定义时间范围");
+
     await i18n.changeLanguage("fr");
     await initPluginTranslations("grafana");
     expect(rangeUtil.describeTimeRange({ from: "now-1h", to: "now" })).toBe("Depuis 1\u00a0heure");
@@ -151,22 +155,16 @@ describe("native translations with host language identifiers", () => {
             "grafana-ui.matchers-ui.name-fields-with-name": "指定名称的字段",
           },
         },
-        fr: {
-          translation: {},
-          grafana: {
-            "options-ui.registry.standard-field-configs.name-unit": "Unité",
-            "timeseries.config.get-graph-field-config.name-line-width": "Épaisseur",
-            "timeseries.config.get-graph-field-config.aria-label-line-width": "Régler l’épaisseur",
-            "grafana-ui.matchers-ui.name-fields-with-name": "Champs nommés",
-          },
-        },
+        fr: { translation: {} },
       },
     });
     await initPluginTranslations("grafana");
     const { initializeNativeRuntime, refreshNativeLanguage } = await import("../runtime");
     const { standardFieldConfigEditorRegistry } = await import("@grafana/data");
     const { fieldMatchersUI } = await import("@grafana/ui");
-    const { VizPanel } = await import("@grafana/scenes");
+    const { VizPanel, SceneTimePicker } = await import("@grafana/scenes");
+    const { HostDashboard } = await import("../host-dashboard");
+    const { createDashboard } = await import("../dashboard-config");
     const { loadNativePanelPlugin } = await import("../adapters/plugin-loader");
     await initializeNativeRuntime();
     // The host refreshes registries after its first bundle load too: published UI
@@ -187,9 +185,54 @@ describe("native translations with host language identifiers", () => {
     expect(width.name).toBe("线宽");
     expect(matcher.name).toBe("指定名称的字段");
 
+    const document = createDashboard("Dashboard", false, false);
+    document.panels = [];
+    document.templating.list = [];
+    const dashboard = new HostDashboard(
+      { revision: 1, dashboard: document },
+      { save: vi.fn(), load: vi.fn() },
+    );
+    const deactivate = dashboard.activate();
+    const timeRange = dashboard.state.$timeRange!;
+    const picker = dashboard.state.controls.state.items.find(
+      (control) => control instanceof SceneTimePicker,
+    ) as InstanceType<typeof SceneTimePicker>;
+    const initialRange = [timeRange.state.from, timeRange.state.to];
+    const refresh = vi.spyOn(timeRange, "onRefresh");
+
+    i18n.removeResourceBundle("fr", "grafana");
     await i18n.changeLanguage("fr");
+    // The host fetches native resources after languageChanged, then remounts this same scene.
+    const beforeBundle = picker.state.quickRanges?.find(
+      (range) => range.from === "now-6h",
+    )?.display;
+    i18n.addResourceBundle(
+      "fr",
+      "grafana",
+      {
+        "grafana-data": frenchCatalog["grafana-data"],
+        "options-ui.registry.standard-field-configs.name-unit": "Unité",
+        "timeseries.config.get-graph-field-config.name-line-width": "Épaisseur",
+        "timeseries.config.get-graph-field-config.aria-label-line-width": "Régler l’épaisseur",
+        "grafana-ui.matchers-ui.name-fields-with-name": "Champs nommés",
+      },
+      true,
+      true,
+    );
     await initPluginTranslations("grafana");
     await refreshNativeLanguage();
+    deactivate();
+    refresh.mockClear();
+    const deactivateTranslated = dashboard.activate();
+    expect(dashboard.state.controls.state.items).toContain(picker);
+    expect(picker.state.quickRanges?.find((range) => range.from === "now-6h")?.display).toBe(
+      "Depuis 6\u00a0heures",
+    );
+    expect(beforeBundle).not.toBe("Depuis 6\u00a0heures");
+    expect([timeRange.state.from, timeRange.state.to]).toEqual(initialRange);
+    expect(refresh).not.toHaveBeenCalled();
+    deactivateTranslated();
+    refresh.mockRestore();
     expect(standardFieldConfigEditorRegistry.get("unit")).toBe(unit);
     expect(unit.name).toBe("Unité");
     expect(await loadNativePanelPlugin("timeseries")).toBe(plugin);

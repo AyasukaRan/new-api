@@ -12,6 +12,7 @@ import {
   SceneFlexLayout,
   SceneGridItem,
   SceneQueryRunner,
+  SceneTimePicker,
   SceneTimeRange,
   SceneVariableSet,
   VizPanel,
@@ -76,6 +77,33 @@ function scene(value = ["alice", "bob"]) {
 }
 
 describe("native editor template adapter", () => {
+  it("offers bounded monitoring ranges and restores legacy whole-today selections as today so far", () => {
+    const document = createDashboard("Dashboard", true, true);
+    document.time = { from: "now/d", to: "now/d" };
+    const model = new HostDashboard(
+      { revision: 1, dashboard: document },
+      { save: vi.fn(), load: vi.fn() },
+    );
+    expect(model.serialize().time).toEqual({ from: "now/d", to: "now" });
+    const picker = model.state.controls.state.items.find(
+      (item): item is SceneTimePicker => item instanceof SceneTimePicker,
+    );
+    expect(picker?.state.quickRanges?.map(({ from, to }) => [from, to])).toEqual([
+      ["now-15m", "now"],
+      ["now-1h", "now"],
+      ["now-6h", "now"],
+      ["now-24h", "now"],
+      ["now/d", "now"],
+      ["now-1d/d", "now-1d/d"],
+      ["now-7d", "now"],
+      ["now-30d", "now"],
+    ]);
+    model.startEditing();
+    model.state.$timeRange!.setState({ from: "now-15m", to: "now" });
+    model.cancel();
+    expect(model.serialize().time).toEqual({ from: "now/d", to: "now" });
+  });
+
   it("shares the scene time and selection with reports and rebinds after cancelling edits", () => {
     const document = createDashboard("Dashboard", true, true);
     document.time = { from: "2026-12-04T00:00:00Z", to: "2026-12-04T06:00:00Z" };
@@ -147,6 +175,45 @@ describe("native editor template adapter", () => {
       stop();
       vi.advanceTimersByTime(60_000);
       expect(report).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shares calendar midnight with the scene and applies explicit timezone changes immediately", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-04T06:00:00Z"));
+    try {
+      const document = createDashboard("Dashboard", false, false);
+      document.time = { from: "now/d", to: "now" };
+      const model = new HostDashboard(
+        { revision: 1, dashboard: document },
+        { save: vi.fn(), load: vi.fn() },
+      );
+      const range = model.state.$timeRange!;
+      range.onTimeZoneChange("Asia/Shanghai");
+      const report = vi.fn();
+      const stop = subscribeAnalyticsScope(model, report);
+      expect(report.mock.lastCall?.[0]).toMatchObject({
+        from: Date.parse("2026-12-03T16:00:00Z"),
+        to: Date.parse("2026-12-04T06:00:00Z"),
+      });
+      expect(report.mock.lastCall?.[0].from).toBe(range.state.value.from.valueOf());
+      range.onTimeZoneChange("UTC");
+      expect(report).toHaveBeenCalledTimes(2);
+      expect(report.mock.lastCall?.[0].from).toBe(Date.parse("2026-12-04T00:00:00Z"));
+      expect(report.mock.lastCall?.[0].from).toBe(range.state.value.from.valueOf());
+      range.onTimeZoneChange("Asia/Shanghai");
+      expect(report).toHaveBeenCalledTimes(3);
+      vi.advanceTimersByTime(60_000);
+      expect(report).toHaveBeenCalledTimes(4);
+      expect(report.mock.lastCall?.[0]).toMatchObject({
+        from: Date.parse("2026-12-03T16:00:00Z"),
+        to: Date.parse("2026-12-04T06:01:00Z"),
+      });
+      stop();
+      vi.advanceTimersByTime(60_000);
+      expect(report).toHaveBeenCalledTimes(4);
     } finally {
       vi.useRealTimers();
     }
