@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -20,6 +21,8 @@ import (
 )
 
 const channelKeyUsageStopContext = "channel_key_usage_stop"
+
+var channelKeyUsageFallbackLastLog atomic.Int64
 
 // PrepareChannelKeyUsage runs after request validation and pricing, before any
 // bytes reach the upstream. Other modes keep their selected key and only record usage.
@@ -39,10 +42,7 @@ func PrepareChannelKeyUsage(c *gin.Context, info *relaycommon.RelayInfo, channel
 		}
 		return channel, nil
 	}
-	if !common.RedisEnabled || common.RDB == nil {
-		if weighted {
-			return channel, types.NewErrorWithStatusCode(errors.New(i18n.T(c, i18n.MsgRelayWeightedKeyUsageStatsUnavailable)), types.ErrorCodeGetChannelFailed, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
-		}
+	if !weighted && (!common.RedisEnabled || common.RDB == nil) {
 		return channel, nil
 	}
 	// Passive reporting does not need to tokenize the request again. Only
@@ -108,22 +108,52 @@ func PrepareChannelKeyUsage(c *gin.Context, info *relaycommon.RelayInfo, channel
 			preferred = ""
 		}
 	}
+	if err := c.Request.Context().Err(); err != nil {
+		return channel, types.NewErrorWithStatusCode(err, types.ErrorCodeGetChannelFailed, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
 	reservation, err := keyusage.Reserve(ctx, channel.Id, common.NewRequestId(), candidates, preferred)
 	cancel()
+	selectedIdentity := ""
 	if err != nil {
-		if weighted {
+		if !weighted {
+			common.SysError("channel key usage reservation failed")
+			return channel, nil
+		}
+		if c.Request.Context().Err() != nil || !errors.Is(err, keyusage.ErrUnavailable) && !errors.Is(err, keyusage.ErrLimit) {
 			return channel, types.NewErrorWithStatusCode(errors.New(i18n.T(c, i18n.MsgRelayWeightedKeyUsageStatsUnavailable)), types.ErrorCodeGetChannelFailed, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
 		}
-		common.SysError("channel key usage reservation failed")
-		return channel, nil
+		// Routing statistics are advisory. Preserve the healthy affinity or
+		// provisional key only when it still satisfies every request constraint.
+		// Do not invent a ledger reservation or measured usage during an outage.
+		selectedIdentity = preferred
+		if selectedIdentity == "" {
+			selectedIdentity = channel.KeyIdentity(usingKey)
+			if _, eligible := selections[selectedIdentity]; !eligible {
+				selectedIdentity = candidates[0].Identity
+			}
+		}
+		now := time.Now().Unix()
+		last := channelKeyUsageFallbackLastLog.Load()
+		if now-last >= 60 && channelKeyUsageFallbackLastLog.CompareAndSwap(last, now) {
+			reason := "unavailable"
+			if errors.Is(err, keyusage.ErrLimit) {
+				reason = "capacity"
+			}
+			common.SysError(common.LogText("channel key usage fallback: channel=%d reason=%s", channel.Id, reason))
+		}
+	} else {
+		selectedIdentity = reservation.KeyIdentity
 	}
 	info.KeyUsageReservation = reservation
-	stop := make(chan struct{})
-	var once sync.Once
-	c.Set(channelKeyUsageStopContext, func() { once.Do(func() { close(stop) }) })
+	var stop chan struct{}
+	if reservation != nil {
+		stop = make(chan struct{})
+		var once sync.Once
+		c.Set(channelKeyUsageStopContext, func() { once.Do(func() { close(stop) }) })
+	}
 	if weighted {
-		selected := selections[reservation.KeyIdentity]
+		selected := selections[selectedIdentity]
 		verified, verifyErr := selected.Channel.SelectRelayKeyForModel(info.OriginModelName, false, group)
 		if verifyErr != nil {
 			FinishChannelKeyUsage(c, info)
@@ -140,11 +170,14 @@ func PrepareChannelKeyUsage(c *gin.Context, info *relaycommon.RelayInfo, channel
 		}
 		info.UpstreamCostRatio = selected.UpstreamCostRatio
 		if binding := prepareChannelKeyAffinity(c, channel.Id, group); binding != nil {
-			binding.Selected = reservation.KeyIdentity
+			binding.Selected = selectedIdentity
 			if binding.InitialSelected == "" || binding.Expected == "" {
 				binding.InitialSelected = binding.Selected
 			}
 		}
+	}
+	if reservation == nil {
+		return channel, nil
 	}
 	go func() {
 		ticker := time.NewTicker(time.Minute)
