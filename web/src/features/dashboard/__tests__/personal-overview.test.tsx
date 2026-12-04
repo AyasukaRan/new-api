@@ -400,11 +400,11 @@ it('returns from the administrator editor to personal analytics when the session
   ).not.toBeInTheDocument()
 })
 
-it('keeps administrator business analytics and saved dashboard access without embedding Grafana', async () => {
+it('keeps the administrator saved dashboards accessible from Overview after analytics navigation is unified', async () => {
   useAuthStore
     .getState()
     .auth.setUser({ id: 1, username: 'admin', role: ROLE.ADMIN })
-  const router = await renderDashboard('models')
+  const router = await renderDashboard('overview')
   const navigation = within(
     screen.getByRole('navigation', { name: 'Console navigation' })
   )
@@ -412,20 +412,24 @@ it('keeps administrator business analytics and saved dashboard access without em
   expect(
     screen.getByRole('button', { name: 'My dashboards' })
   ).toBeInTheDocument()
-  expect(router.state.location.pathname).toBe('/dashboard/models')
-  await waitFor(() => expect(requests).toContain('/api/data/'))
-  expect(screen.queryByTitle('Grafana')).not.toBeInTheDocument()
-  expect(api.post).not.toHaveBeenCalled()
+  // The retained administrator diagnostics can read aggregate finance;
+  // the account summary still uses the current user's usage endpoint.
+  await waitFor(() => expect(requests).toContain('/api/data/self'))
+  await userEvent.click(screen.getByRole('button', { name: 'My dashboards' }))
   expect(
-    await screen.findByRole('tab', { name: 'User Analytics' })
+    await screen.findByRole('button', { name: 'Edit dashboard' })
   ).toBeInTheDocument()
-  await userEvent.click(screen.getByRole('tab', { name: 'Flow' }))
-  await waitFor(() =>
-    expect(router.state.location.pathname).toBe('/dashboard/flow')
+  expect(requests).toContain('/api/user/self/dashboards')
+  expect(router.state.location.pathname).toBe('/dashboard/overview')
+  expect(requests).not.toContain('/api/data/users')
+  expect(requests).not.toContain('/api/data/flow')
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Built-in dashboard' })
   )
-  await waitFor(() => expect(requests).toContain('/api/data/flow'))
-  expect(screen.getByRole('tab', { name: 'Dashboard' })).toBeInTheDocument()
-  expect(screen.queryByTitle('Grafana')).not.toBeInTheDocument()
-  expect(requests).not.toContain('/api/data/self')
-  expect(requests).not.toContain('/api/data/flow/self')
+  expect(
+    await screen.findByRole('heading', { name: 'Overview' })
+  ).toBeInTheDocument()
+  expect(
+    screen.getByRole('button', { name: 'My dashboards' })
+  ).toBeInTheDocument()
 })

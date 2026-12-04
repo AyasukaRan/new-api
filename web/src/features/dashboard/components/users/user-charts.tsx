@@ -22,6 +22,7 @@ import { Users, Loader2 } from 'lucide-react'
 import { useEffect, useMemo, useState, useRef, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { ErrorState } from '@/components/error-state'
 import { IconBadge } from '@/components/ui/icon-badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -77,6 +78,9 @@ const TOP_USER_LIMIT_OPTIONS = [5, 10, 20, 50]
 interface UserChartsProps {
   filters: UserChartsFilters
   onFiltersChange: (filters: UserChartsFilters) => void
+  timeRange?: { start_timestamp: number; end_timestamp: number }
+  username?: string
+  showFinancialSummary?: boolean
 }
 
 export function UserCharts(props: UserChartsProps) {
@@ -98,12 +102,13 @@ export function UserCharts(props: UserChartsProps) {
   const onFiltersChange = props.onFiltersChange
 
   const timeRange = useMemo(() => {
+    if (props.timeRange) return props.timeRange
     const { start, end } = getRollingDateRange(selectedRange)
     return {
       start_timestamp: Math.floor(start.getTime() / 1000),
       end_timestamp: Math.floor(end.getTime() / 1000),
     }
-  }, [selectedRange])
+  }, [selectedRange, props.timeRange])
 
   const handleRangeChange = useCallback(
     (days: number) => {
@@ -151,6 +156,7 @@ export function UserCharts(props: UserChartsProps) {
     data: userData,
     isLoading,
     isError,
+    refetch,
   } = useQuery({
     queryKey: ['dashboard', 'user-quota', user?.id, user?.role, timeRange],
     queryFn: async () =>
@@ -160,70 +166,91 @@ export function UserCharts(props: UserChartsProps) {
     enabled: isAdmin,
   })
 
+  const scopedUserData = useMemo(
+    () =>
+      props.username
+        ? (userData ?? []).filter((row) => row.username === props.username)
+        : (userData ?? []),
+    [userData, props.username]
+  )
   const chartData = useMemo(
     () =>
       processUserChartData(
-        isLoading ? [] : (userData ?? []),
+        isLoading ? [] : scopedUserData,
         timeGranularity,
         t,
         topUserLimit,
         metric
       ),
-    [userData, isLoading, timeGranularity, t, topUserLimit, metric]
+    [scopedUserData, isLoading, timeGranularity, t, topUserLimit, metric]
   )
 
   if (!isAdmin) return null
+  if (isError) {
+    return (
+      <ErrorState
+        title={t('Failed to fetch usage')}
+        onRetry={() => void refetch()}
+      />
+    )
+  }
 
   return (
     <div className='space-y-3'>
-      <FinancialSummary
-        data={userData ?? []}
-        loading={isLoading}
-        error={isError}
-      />
+      {props.showFinancialSummary !== false && (
+        <FinancialSummary
+          data={scopedUserData}
+          loading={isLoading}
+          error={isError}
+        />
+      )}
       <DashboardMetricSelector
         value={metric}
         options={FINANCE_METRICS}
         onChange={setMetric}
       />
       <div className='flex items-center gap-1.5 overflow-x-auto pb-1 sm:gap-2'>
-        <Tabs
-          value={String(selectedRange)}
-          onValueChange={(value) => handleRangeChange(Number(value))}
-          className='shrink-0'
-        >
-          <TabsList>
-            {TIME_RANGE_PRESETS.map((preset) => (
-              <TabsTrigger
-                key={preset.days}
-                value={String(preset.days)}
-                className='px-2.5 text-xs'
-              >
-                {t(preset.label)}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
+        {!props.timeRange && (
+          <Tabs
+            value={String(selectedRange)}
+            onValueChange={(value) => handleRangeChange(Number(value))}
+            className='shrink-0'
+          >
+            <TabsList>
+              {TIME_RANGE_PRESETS.map((preset) => (
+                <TabsTrigger
+                  key={preset.days}
+                  value={String(preset.days)}
+                  className='px-2.5 text-xs'
+                >
+                  {t(preset.label)}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+        )}
 
-        <Tabs
-          value={timeGranularity}
-          onValueChange={(value) =>
-            handleGranularityChange(value as TimeGranularity)
-          }
-          className='shrink-0'
-        >
-          <TabsList>
-            {TIME_GRANULARITY_OPTIONS.map((opt) => (
-              <TabsTrigger
-                key={opt.value}
-                value={opt.value}
-                className='px-2.5 text-xs'
-              >
-                {t(opt.label)}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
+        {!props.timeRange && (
+          <Tabs
+            value={timeGranularity}
+            onValueChange={(value) =>
+              handleGranularityChange(value as TimeGranularity)
+            }
+            className='shrink-0'
+          >
+            <TabsList>
+              {TIME_GRANULARITY_OPTIONS.map((opt) => (
+                <TabsTrigger
+                  key={opt.value}
+                  value={opt.value}
+                  className='px-2.5 text-xs'
+                >
+                  {t(opt.label)}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+        )}
 
         <Tabs
           value={String(topUserLimit)}

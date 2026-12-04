@@ -35,6 +35,19 @@ type channelKeyDashboardSecond struct {
 	at  int64
 	key string
 }
+type channelKeyFlowRoute struct {
+	userID                 int
+	username, node         string
+	tokenID                int
+	group, model, identity string
+}
+type channelKeyFlowAmount struct {
+	count, tokens, quota int64
+}
+type channelKeyFlowSecond struct {
+	at    int64
+	route channelKeyFlowRoute
+}
 type channelKeyDashboardHour struct {
 	builtAt     time.Time
 	source      model.ChannelKeyDashboardSource
@@ -44,6 +57,10 @@ type channelKeyDashboardHour struct {
 	labels      map[string]string
 	amounts     map[string]channelKeyDashboardAmount
 	seconds     map[channelKeyDashboardSecond]channelKeyDashboardAmount
+	flow        map[channelKeyFlowRoute]channelKeyFlowAmount
+	flowSeconds map[channelKeyFlowSecond]channelKeyFlowAmount
+	flowInvalid bool
+	flowLimited bool
 	detailed    bool
 	balances    []model.ChannelBalanceSample
 }
@@ -96,9 +113,30 @@ func channelKeyDashboardWithinCapacity() bool {
 	return true
 }
 
+// Joint routes have their own budget so a high-cardinality flow cannot make
+// the existing Key totals and balance history unavailable.
+func channelKeyFlowWithinCapacity() bool {
+	seen := map[*channelKeyDashboardHour]bool{}
+	seconds, routes := 0, 0
+	for _, entry := range channelKeyDashboardCache.entries {
+		for _, state := range []*channelKeyDashboardHour{entry.published, entry.working} {
+			if state == nil || seen[state] {
+				continue
+			}
+			seen[state] = true
+			seconds += len(state.flowSeconds)
+			routes += len(state.flow)
+			if seconds > 125000 || routes > 65536 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // Read only confirmed identities. An absent/invalid identity stays in an
 // explicit unknown bucket; an index can be reassigned after a Key is replaced.
-func channelKeyDashboardLog(log *model.Log, channelType int) (string, channelKeyDashboardAmount) {
+func channelKeyDashboardLog(log *model.Log, channelType int) (string, channelKeyDashboardAmount, string) {
 	var metadata struct {
 		Input    *int64 `json:"input_tokens_total"`
 		Semantic string `json:"usage_semantic"`
@@ -107,7 +145,10 @@ func channelKeyDashboardLog(log *model.Log, channelType int) (string, channelKey
 		Write5m  int64  `json:"cache_creation_tokens_5m"`
 		Write1h  int64  `json:"cache_creation_tokens_1h"`
 		Write12h int64  `json:"cache_creation_tokens_12h"`
-		Admin    struct {
+		Root     struct {
+			Node string `json:"node_name"`
+		} `json:"root_info"`
+		Admin struct {
 			Identity string `json:"official_usage_key_identity"`
 			Routing  struct {
 				Identity string `json:"key_identity"`
@@ -116,7 +157,7 @@ func channelKeyDashboardLog(log *model.Log, channelType int) (string, channelKey
 	}
 	amount := channelKeyDashboardAmount{unknownTokens: 1, unknownCost: 1}
 	if common.UnmarshalJsonStr(log.Other, &metadata) != nil {
-		return "unknown", amount
+		return "unknown", amount, ""
 	}
 	identity := metadata.Admin.Identity
 	if identity == "" {
@@ -146,7 +187,7 @@ func channelKeyDashboardLog(log *model.Log, channelType int) (string, channelKey
 			amount.cost, amount.unknownCost = cost.InexactFloat64(), 0
 		}
 	}
-	return identity, amount
+	return identity, amount, metadata.Root.Node
 }
 
 // RefreshChannelKeyDashboardHour performs one bounded background slice. False
@@ -195,12 +236,13 @@ func refreshChannelKeyDashboardHour(ctx context.Context, key channelKeyDashboard
 		if err != nil {
 			return false, err
 		}
-		work = &channelKeyDashboardHour{builtAt: time.Now(), source: source, channelType: channel.Type, labels: map[string]string{}, amounts: map[string]channelKeyDashboardAmount{}, detailed: detailed}
+		work = &channelKeyDashboardHour{builtAt: time.Now(), source: source, channelType: channel.Type, labels: map[string]string{}, amounts: map[string]channelKeyDashboardAmount{}, flow: map[channelKeyFlowRoute]channelKeyFlowAmount{}, detailed: detailed}
 		for _, view := range views {
 			work.labels[view.KeyIdentity] = fmt.Sprintf("Key #%d · %s", view.KeyIndex+1, view.KeyPreview)
 		}
 		if detailed {
 			work.seconds = map[channelKeyDashboardSecond]channelKeyDashboardAmount{}
+			work.flowSeconds = map[channelKeyFlowSecond]channelKeyFlowAmount{}
 		}
 		// Rebuild on correction, deletion, low-ID late commit or requested edge
 		// detail. Without finance invalidation, periodically re-read retained facts.
@@ -211,12 +253,20 @@ func refreshChannelKeyDashboardHour(ctx context.Context, key channelKeyDashboard
 			previous.channelType == channel.Type && (!detailed || previous.detailed) && time.Since(previous.builtAt) < 10*time.Minute {
 			work.builtAt = previous.builtAt
 			work.count, work.after = previous.count, previous.after
+			work.flowInvalid = previous.flowInvalid
+			work.flowLimited = previous.flowLimited
 			for id, amount := range previous.amounts {
 				work.amounts[id] = amount
+			}
+			for route, amount := range previous.flow {
+				work.flow[route] = amount
 			}
 			if detailed {
 				for second, amount := range previous.seconds {
 					work.seconds[second] = amount
+				}
+				for second, amount := range previous.flowSeconds {
+					work.flowSeconds[second] = amount
 				}
 			}
 		}
@@ -234,14 +284,33 @@ func refreshChannelKeyDashboardHour(ctx context.Context, key channelKeyDashboard
 		}
 		for i := range rows {
 			row := &rows[i]
-			identity, amount := channelKeyDashboardLog(row, work.channelType)
+			identity, amount, node := channelKeyDashboardLog(row, work.channelType)
 			work.amounts[identity] = work.amounts[identity].add(amount)
 			if work.detailed {
 				second := channelKeyDashboardSecond{row.CreatedAt, identity}
 				work.seconds[second] = work.seconds[second].add(amount)
 			}
+			// Keep the actual joint route, never allocate a user's usage using
+			// the channel's marginal Key shares. Flow follows quota_data's token
+			// and settled-charge basis and excludes failed attempts and tests.
+			if !work.flowLimited && row.Type == model.LogTypeConsume && row.Group != "" {
+				if row.PromptTokens < 0 || row.PromptTokens > common.MaxQuota || row.CompletionTokens < 0 || row.CompletionTokens > common.MaxQuota || row.Quota < 0 || row.Quota > common.MaxQuota {
+					work.flowInvalid = true
+				} else {
+					route := channelKeyFlowRoute{row.UserId, row.Username, node, row.TokenId, row.Group, row.ModelName, identity}
+					value := channelKeyFlowAmount{1, int64(row.PromptTokens) + int64(row.CompletionTokens), int64(row.Quota)}
+					work.flow[route] = work.flow[route].add(value)
+					if work.detailed {
+						second := channelKeyFlowSecond{row.CreatedAt, route}
+						work.flowSeconds[second] = work.flowSeconds[second].add(value)
+					}
+				}
+			}
 			work.count++
 			work.after = row.Id
+		}
+		if len(work.flow) > 20000 || len(work.flowSeconds) > 50000 {
+			work.flowLimited, work.flow, work.flowSeconds = true, nil, nil
 		}
 		if len(work.amounts) > 2048 || len(work.seconds) > 100000 {
 			return false, errors.New("channel key dashboard capacity exceeded")
@@ -258,6 +327,9 @@ func refreshChannelKeyDashboardHour(ctx context.Context, key channelKeyDashboard
 		}
 	}
 	channelKeyDashboardCache.Lock()
+	if !channelKeyFlowWithinCapacity() {
+		work.flowLimited, work.flow, work.flowSeconds = true, nil, nil
+	}
 	withinCapacity := channelKeyDashboardWithinCapacity()
 	if !withinCapacity {
 		entry.working = nil
@@ -336,6 +408,9 @@ func channelKeyDashboardWorker() {
 		channelKeyDashboardCache.Lock()
 		entry := channelKeyDashboardCache.entries[key]
 		entry.queued = false
+		if entry.working != nil && !channelKeyFlowWithinCapacity() {
+			entry.working.flowLimited, entry.working.flow, entry.working.flowSeconds = true, nil, nil
+		}
 		if !channelKeyDashboardWithinCapacity() {
 			entry.working = nil
 			err = errors.New("channel key dashboard capacity exceeded")
@@ -379,6 +454,7 @@ func channelKeyDashboardHours(channelID int, from, to int64) (map[int64]*channel
 			if entry.published != nil {
 				copy := *entry.published
 				copy.seconds, copy.detailed = nil, false
+				copy.flowSeconds = nil
 				entry.published = &copy
 			}
 		}

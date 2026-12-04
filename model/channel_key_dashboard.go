@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ChannelKeyDashboardSource is a read-only signature of one channel/hour. The
@@ -33,7 +34,7 @@ func ListChannelKeyDashboardChannels(ctx context.Context, ids []int) ([]ChannelK
 }
 
 func channelKeyDashboardLogs(db *gorm.DB, channelID int, hour int64) *gorm.DB {
-	return applyLogSourceFilter(db.Model(&Log{}).Where("channel_id = ? AND created_at >= ? AND created_at < ?", channelID, hour, hour+3600).
+	return applyLogSourceFilter(db.Model(&Log{}).Table("?", clause.Table{Name: db.NamingStrategy.TableName("logs"), Alias: "logs"}).Where("channel_id = ? AND created_at >= ? AND created_at < ?", channelID, hour, hour+3600).
 		Where("type IN ?", []int{LogTypeConsume, LogTypeError}))
 }
 
@@ -56,7 +57,7 @@ func ReadChannelKeyDashboardSource(ctx context.Context, db *gorm.DB, channelID i
 func ListChannelKeyDashboardPage(ctx context.Context, db *gorm.DB, channelID int, hour int64, after, until int) ([]Log, error) {
 	var rows []Log
 	err := channelKeyDashboardLogs(db.WithContext(ctx), channelID, hour).
-		Select("id", "channel_id", "created_at", "type", "model_name", "prompt_tokens", "completion_tokens", "is_stream", "other").
+		Select("id", "channel_id", "created_at", "type", "user_id", "username", "token_id", "group", "quota", "model_name", "prompt_tokens", "completion_tokens", "is_stream", "other").
 		Where("id > ? AND id <= ?", after, until).Order("id").Limit(256).Find(&rows).Error
 	return rows, err
 }

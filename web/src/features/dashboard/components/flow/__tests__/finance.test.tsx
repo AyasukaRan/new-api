@@ -19,15 +19,22 @@ For commercial licensing, please contact support@quantumnous.com
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import type { DashboardAnalyticsScope } from '@/features/dashboard/types'
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { FlowCharts } from '../flow-charts'
 
 // Canvas chart rendering is external to the controls and data projection under test.
-vi.mock('@visactor/react-vchart', () => ({ VChart: () => null }))
+vi.mock('@visactor/react-vchart', () => ({
+  VChart: (props: { spec: { data: unknown } }) => (
+    <output aria-label='Rendered flow'>
+      {JSON.stringify(props.spec.data)}
+    </output>
+  ),
+}))
 vi.mock('@visactor/vchart', () => ({
   ThemeManager: { setCurrentTheme: vi.fn() },
 }))
@@ -35,6 +42,7 @@ vi.mock('@visactor/vchart', () => ({
 const client = new QueryClient({
   defaultOptions: { queries: { retry: false } },
 })
+beforeEach(() => localStorage.clear())
 afterEach(() => {
   cleanup()
   client.clear()
@@ -137,4 +145,197 @@ it('restricts cost controls and financial summary to administrators when the ses
     )
   )
   expect(request.mock.calls[0][1]?.params).not.toHaveProperty('username')
+})
+
+const nativeScope: DashboardAnalyticsScope = {
+  from: 1790035200000,
+  to: 1790121600000,
+  users: ['alice', 'bob'],
+  models: ['model-a'],
+  groups: ['default'],
+  channels: [2, 3],
+  nodes: ['home'],
+  editing: false,
+}
+const keyOptions = {
+  metric: 'tokens' as const,
+  dimensions: ['channel', 'channel_key'] as Array<'channel' | 'channel_key'>,
+  topNodeLimit: 10,
+  overflowMode: 'aggregate' as const,
+}
+
+it('queries real channel key tuples with repeated multiselect filters and shows pending coverage without zero data', async () => {
+  const request = vi
+    .spyOn(api, 'get')
+    .mockResolvedValue({
+      data: {
+        success: true,
+        data: [],
+        coverage: [
+          {
+            channel_id: 2,
+            channel: 'DeepSeek',
+            status: 'partial',
+            reason: 'channel_key_aggregation_pending',
+          },
+        ],
+      },
+    })
+  useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
+  const view = render(
+    <QueryClientProvider client={client}>
+      <FlowCharts
+        embedded
+        scope={nativeScope}
+        options={keyOptions}
+        width={400}
+        height={300}
+      />
+    </QueryClientProvider>
+  )
+  expect(
+    await screen.findByText('DeepSeek: Key consumption is being prepared.')
+  ).toBeVisible()
+  expect(request).toHaveBeenCalledWith('/api/data/flow', {
+    params: {
+      start_timestamp: 1790035200,
+      end_timestamp: 1790121599,
+      default_time: 'hour',
+      username: undefined,
+      include_channel_keys: 1,
+      users: ['alice', 'bob'],
+      models: ['model-a'],
+      groups: ['default'],
+      channels: [2, 3],
+      nodes: ['home'],
+    },
+    paramsSerializer: { indexes: null },
+  })
+  expect(screen.queryByText('No flow data available')).toBeNull()
+  expect(
+    screen.queryByRole('tablist', { name: 'Flow width metric' })
+  ).toBeNull()
+  expect(screen.queryByRole('region', { name: 'Financial summary' })).toBeNull()
+  view.rerender(
+    <QueryClientProvider client={client}>
+      <FlowCharts
+        embedded
+        scope={{ ...nativeScope, users: ['charlie'] }}
+        options={{ ...keyOptions, dimensions: ['model', 'channel'] }}
+      />
+    </QueryClientProvider>
+  )
+  await waitFor(() =>
+    expect(request).toHaveBeenLastCalledWith(
+      '/api/data/flow',
+      expect.objectContaining({
+        params: expect.objectContaining({
+          include_channel_keys: 1,
+          users: ['charlie'],
+          models: ['model-a'],
+          channels: [2, 3],
+        }),
+      })
+    )
+  )
+  expect(
+    await screen.findByText('DeepSeek: Key consumption is being prepared.')
+  ).toBeVisible()
+})
+
+it.each([0, 500])(
+  'keeps a 31-day native interval within the inclusive-second report limit (%i ms offset)',
+  async (offset) => {
+    const request = vi
+      .spyOn(api, 'get')
+      .mockResolvedValue({ data: { success: true, data: [] } })
+    useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
+    const from = nativeScope.from + offset
+    const to = from + 31 * 24 * 60 * 60 * 1000
+    render(
+      <QueryClientProvider client={client}>
+        <FlowCharts
+          embedded
+          scope={{ ...nativeScope, from, to }}
+          options={keyOptions}
+        />
+      </QueryClientProvider>
+    )
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1))
+    const params = request.mock.calls[0][1]?.params as {
+      start_timestamp: number
+      end_timestamp: number
+    }
+    expect(params.start_timestamp).toBe(Math.ceil(from / 1000))
+    expect(params.end_timestamp).toBe(Math.ceil(to / 1000) - 1)
+    expect(params.start_timestamp * 1000).toBeGreaterThanOrEqual(from)
+    expect(params.end_timestamp * 1000).toBeLessThan(to)
+    expect(params.end_timestamp + 1 - params.start_timestamp).toBe(
+      31 * 24 * 60 * 60
+    )
+  }
+)
+
+it('does not request channel key data without channel-read permission or pretend costs are known', async () => {
+  const request = vi.spyOn(api, 'get')
+  useAuthStore
+    .getState()
+    .auth.setUser({
+      id: 1,
+      username: 'admin',
+      role: 10,
+      permissions: { admin_permissions: { channel: { read: false } } },
+    })
+  const view = render(
+    <QueryClientProvider client={client}>
+      <FlowCharts embedded scope={nativeScope} options={keyOptions} />
+    </QueryClientProvider>
+  )
+  expect(
+    screen.getByText('You do not have permission to perform this action.')
+  ).toBeVisible()
+  expect(request).not.toHaveBeenCalled()
+  act(() => {
+    useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <FlowCharts
+          embedded
+          scope={nativeScope}
+          options={{ ...keyOptions, metric: 'cost' }}
+        />
+      </QueryClientProvider>
+    )
+  })
+  expect(
+    screen.getByText(
+      'Upstream cost is unavailable when channel keys are included.'
+    )
+  ).toBeVisible()
+  expect(request).not.toHaveBeenCalled()
+})
+
+it('keeps old flows by default and requests channel key history only after selecting that stage', async () => {
+  const request = vi
+    .spyOn(api, 'get')
+    .mockResolvedValue({ data: { success: true, data: [] } })
+  useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
+  render(
+    <QueryClientProvider client={client}>
+      <FlowCharts />
+    </QueryClientProvider>
+  )
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(1))
+  expect(request.mock.calls[0][1]?.params).not.toHaveProperty(
+    'include_channel_keys'
+  )
+  const toggle = screen.getByRole('button', { name: 'Channel Key' })
+  expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await userEvent.setup().click(toggle)
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+  expect(request.mock.calls[1][1]?.params).toHaveProperty(
+    'include_channel_keys',
+    1
+  )
+  expect(screen.queryByRole('tab', { name: 'Upstream cost' })).toBeNull()
 })

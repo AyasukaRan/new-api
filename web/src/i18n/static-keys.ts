@@ -19,6 +19,12 @@ For commercial licensing, please contact support@quantumnous.com
 // Static translation keys that don't get picked up by the t('...') regex.
 // These cover dynamic labels (e.g. constants, configs) that are passed into t at runtime.
 export const STATIC_I18N_KEYS = [
+  'Configure the flow metric and stages in the visualization options.',
+  'Channel Key',
+  'The upstream key that served the requests',
+  'Other channel keys',
+  'Select at least two flow stages.',
+  'Upstream cost is unavailable when channel keys are included.',
   'Daily billing limit exceeded',
   'Daily billing limit is unavailable',
   'Daily billing limit must be a non-negative quota',

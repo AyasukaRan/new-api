@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/QuantumNous/new-api/common"
@@ -8,19 +9,27 @@ import (
 )
 
 type FlowQuotaData struct {
-	Finance     *DashboardFinance `json:"finance,omitempty" gorm:"-"`
-	UserID      int               `json:"user_id,omitempty" gorm:"column:user_id"`
-	Username    string            `json:"username,omitempty" gorm:"column:username"`
-	NodeName    string            `json:"node_name,omitempty" gorm:"column:node_name"`
-	TokenID     int               `json:"token_id,omitempty" gorm:"column:token_id"`
-	TokenName   string            `json:"token_name,omitempty" gorm:"-"`
-	UseGroup    string            `json:"use_group" gorm:"column:use_group"`
-	ChannelID   int               `json:"channel_id,omitempty" gorm:"column:channel_id"`
-	ChannelName string            `json:"channel_name,omitempty" gorm:"-"`
-	ModelName   string            `json:"model_name" gorm:"column:model_name"`
-	TokenUsed   int               `json:"token_used" gorm:"column:token_used"`
-	Count       int               `json:"count" gorm:"column:count"`
-	Quota       int               `json:"quota" gorm:"column:quota"`
+	Finance            *DashboardFinance `json:"finance,omitempty" gorm:"-"`
+	UserID             int               `json:"user_id,omitempty" gorm:"column:user_id"`
+	Username           string            `json:"username,omitempty" gorm:"column:username"`
+	NodeName           string            `json:"node_name,omitempty" gorm:"column:node_name"`
+	TokenID            int               `json:"token_id,omitempty" gorm:"column:token_id"`
+	TokenName          string            `json:"token_name,omitempty" gorm:"-"`
+	UseGroup           string            `json:"use_group" gorm:"column:use_group"`
+	ChannelID          int               `json:"channel_id,omitempty" gorm:"column:channel_id"`
+	ChannelName        string            `json:"channel_name,omitempty" gorm:"-"`
+	ChannelKeyIdentity string            `json:"channel_key_identity,omitempty" gorm:"-"`
+	ChannelKeyName     string            `json:"channel_key_name,omitempty" gorm:"-"`
+	ModelName          string            `json:"model_name" gorm:"column:model_name"`
+	TokenUsed          int               `json:"token_used" gorm:"column:token_used"`
+	Count              int               `json:"count" gorm:"column:count"`
+	Quota              int               `json:"quota" gorm:"column:quota"`
+}
+
+// Reuse the safe ID/name directory for a cached flow projection. Callers strip
+// restricted dimensions before resolving labels; no credential column is read.
+func FillFlowTokenNames(ctx context.Context, rows []*FlowQuotaData) error {
+	return fillFlowTokenNames(DB.WithContext(ctx), rows)
 }
 
 func GetFlowQuotaData(startTime int64, endTime int64, username string, userID int, role int) ([]*FlowQuotaData, error) {
@@ -52,7 +61,7 @@ func getSelfFlowQuotaData(startTime int64, endTime int64, userID int) ([]*FlowQu
 	if err != nil {
 		return nil, err
 	}
-	return rows, fillFlowTokenNames(rows)
+	return rows, fillFlowTokenNames(DB, rows)
 }
 
 func getAdminFlowQuotaData(startTime int64, endTime int64, username string) ([]*FlowQuotaData, error) {
@@ -86,13 +95,13 @@ func getRootFlowQuotaData(startTime int64, endTime int64, username string) ([]*F
 	if err != nil {
 		return nil, err
 	}
-	if err := fillFlowTokenNames(rows); err != nil {
+	if err := fillFlowTokenNames(DB, rows); err != nil {
 		return rows, err
 	}
 	return rows, fillFlowChannelNames(rows)
 }
 
-func fillFlowTokenNames(rows []*FlowQuotaData) error {
+func fillFlowTokenNames(db *gorm.DB, rows []*FlowQuotaData) error {
 	tokenIDSet := make(map[int]struct{})
 	tokenIDs := make([]int, 0)
 	for _, row := range rows {
@@ -113,7 +122,7 @@ func fillFlowTokenNames(rows []*FlowQuotaData) error {
 		Id   int    `gorm:"column:id"`
 		Name string `gorm:"column:name"`
 	}
-	if err := DB.Model(&Token{}).Select("id, name").Where("id IN ?", tokenIDs).Find(&tokens).Error; err != nil {
+	if err := db.Model(&Token{}).Select("id, name").Where("id IN ?", tokenIDs).Find(&tokens).Error; err != nil {
 		return err
 	}
 	tokenNameByID := make(map[int]string, len(tokens))

@@ -19,7 +19,7 @@ export function vizPanelToPanel(panel: VizPanel): DashboardPanel {
   if (!(item instanceof SceneGridItem)) throw new Error("Panel is not in a native grid item");
   const id = Number(panel.state.key?.replace(/^panel-/, ""));
   if (!Number.isSafeInteger(id) || id < 1) throw new Error("Invalid persistent panel ID");
-  if (!["timeseries", "stat", "table"].includes(panel.state.pluginId))
+  if (!["timeseries", "stat", "table", "sankey"].includes(panel.state.pluginId))
     throw new Error("Unsupported panel");
   return structuredClone({
     id,

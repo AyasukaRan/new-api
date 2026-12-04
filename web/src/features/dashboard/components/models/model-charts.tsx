@@ -59,6 +59,7 @@ interface ModelChartsProps {
   loading?: boolean
   timeGranularity?: TimeGranularity
   trendOnly?: boolean
+  allowedTabs?: readonly ModelAnalyticsChartTab[]
   defaultChartTab?: ModelAnalyticsChartTab
   timeDomain?: DashboardChartTimeDomain
   activeTab?: ModelAnalyticsChartTab
@@ -80,6 +81,9 @@ export function ModelCharts(props: ModelChartsProps) {
     props.defaultChartTab ?? 'trend'
   )
   let activeTab = props.trendOnly ? 'trend' : (props.activeTab ?? localTab)
+  if (props.allowedTabs && !props.allowedTabs.includes(activeTab)) {
+    activeTab = props.allowedTabs[0] ?? 'top'
+  }
   // Shares have no coherent meaning for signed profit. Preserve the saved view for other metrics.
   if (props.metric === 'profit' && activeTab === 'proportion') activeTab = 'top'
   const title = props.title ?? t('Model Call Analytics')
@@ -177,13 +181,20 @@ export function ModelCharts(props: ModelChartsProps) {
                   props.onActiveTabChange?.(item.value)
                 }}
               >
-                <ToggleGroupItem value='trend'>{t('Trend')}</ToggleGroupItem>
-                {props.metric !== 'profit' && (
-                  <ToggleGroupItem value='proportion'>
-                    {t('Distribution')}
-                  </ToggleGroupItem>
+                {(!props.allowedTabs ||
+                  props.allowedTabs.includes('trend')) && (
+                  <ToggleGroupItem value='trend'>{t('Trend')}</ToggleGroupItem>
                 )}
-                <ToggleGroupItem value='top'>{t('Ranking')}</ToggleGroupItem>
+                {props.metric !== 'profit' &&
+                  (!props.allowedTabs ||
+                    props.allowedTabs.includes('proportion')) && (
+                    <ToggleGroupItem value='proportion'>
+                      {t('Distribution')}
+                    </ToggleGroupItem>
+                  )}
+                {(!props.allowedTabs || props.allowedTabs.includes('top')) && (
+                  <ToggleGroupItem value='top'>{t('Ranking')}</ToggleGroupItem>
+                )}
               </ToggleGroup>
             )}
             {props.headerActions}

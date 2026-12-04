@@ -203,13 +203,14 @@ describe('audit log sidebar entry', () => {
 })
 
 describe('native dashboard sidebar', () => {
-  it('opens the native dashboard and keeps its existing analytics sections selected', () => {
+  it('opens one dashboard while keeping old analytics URLs selected during redirects', () => {
     const { result } = sidebarFor()
     const dashboard = result.current
       .flatMap((group) => group.items)
       .find((item) => item.title === 'Dashboard')
     expect(dashboard).toMatchObject({
       url: '/dashboard/custom',
+      configUrls: ['/dashboard/custom'],
       requiredRole: ROLE.ADMIN,
     })
     if (!dashboard) throw new Error('Dashboard entry is missing')

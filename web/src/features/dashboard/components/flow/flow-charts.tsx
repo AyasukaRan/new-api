@@ -77,14 +77,18 @@ import {
   requireSuccessfulFlowRows,
 } from '@/features/dashboard/lib/flow-selection'
 import type {
+  DashboardAnalyticsScope,
   DashboardFilters,
+  FlowCoverage,
   FlowLinkSelection,
   FlowMetric,
   FlowNodeFilter,
   FlowNodeKind,
   FlowOverflowMode,
+  FlowPanelOptions,
   FlowRole,
 } from '@/features/dashboard/types'
+import { hasPermission } from '@/lib/admin-permissions'
 import { formatQuota } from '@/lib/format'
 import { ROLE } from '@/lib/roles'
 import { requireServerSuccess } from '@/lib/server-error-message'
@@ -101,6 +105,12 @@ interface FlowChartsProps {
   filters?: DashboardFilters
   // When false, sensitive node labels are masked in the rendered Sankey.
   sensitiveVisible?: boolean
+  showFinancialSummary?: boolean
+  scope?: DashboardAnalyticsScope
+  embedded?: boolean
+  options?: FlowPanelOptions
+  width?: number
+  height?: number
 }
 
 const FLOW_METRIC_OPTIONS = [
@@ -157,6 +167,10 @@ const FLOW_STAGE_META: Record<
     labelKey: 'Channel',
     descKey: 'The upstream channel that served the requests',
   },
+  channel_key: {
+    labelKey: 'Channel Key',
+    descKey: 'The upstream key that served the requests',
+  },
 }
 
 const FLOW_STAGE_LABEL_KEYS: Record<FlowNodeKind, string> = {
@@ -166,6 +180,7 @@ const FLOW_STAGE_LABEL_KEYS: Record<FlowNodeKind, string> = {
   group: FLOW_STAGE_META.group.labelKey,
   model: FLOW_STAGE_META.model.labelKey,
   channel: FLOW_STAGE_META.channel.labelKey,
+  channel_key: FLOW_STAGE_META.channel_key.labelKey,
 }
 
 const FLOW_OTHER_NODE_LABEL_KEYS: Record<FlowNodeKind, string> = {
@@ -175,6 +190,23 @@ const FLOW_OTHER_NODE_LABEL_KEYS: Record<FlowNodeKind, string> = {
   group: 'Other groups',
   model: 'Other models',
   channel: 'Other channels',
+  channel_key: 'Other channel keys',
+}
+
+const FLOW_COVERAGE_MESSAGES: Record<string, string> = {
+  no_records: 'No data available',
+  channel_read_required: 'You do not have permission to perform this action.',
+  channel_key_aggregation_pending: 'Key consumption is being prepared.',
+  channel_key_aggregation_failed:
+    'Key usage statistics are temporarily unavailable.',
+  channel_key_recorded_usage:
+    'Retained, synced request logs only; channel tests and in-flight requests are excluded.',
+  channel_key_identity_unknown:
+    'Some records cannot be assigned to a known key.',
+  channel_key_usage_unknown:
+    'Some retained logs have missing or invalid token usage.',
+  channel_key_scope_limit:
+    'Select fewer channels or a shorter time range to view key usage.',
 }
 
 type FlowChartPointerEvent = EventParamsDefinition['pointerdown']
@@ -265,6 +297,7 @@ export function FlowCharts(props: FlowChartsProps) {
   const user = useAuthStore((state) => state.auth.user)
   const isRoot = Boolean(user?.role && user.role >= ROLE.SUPER_ADMIN)
   const isAdmin = Boolean(user?.role && user.role >= ROLE.ADMIN)
+  const canReadChannelKeys = isAdmin && hasPermission(user, 'channel', 'read')
   let flowRole: FlowRole = 'user'
   if (isRoot) {
     flowRole = 'root'
@@ -272,11 +305,13 @@ export function FlowCharts(props: FlowChartsProps) {
     flowRole = 'admin'
   }
   const [selectedMetric, setMetric] = useState<FlowMetric>('quota')
-  const metric =
-    selectedMetric === 'cost' && !isAdmin ? 'quota' : selectedMetric
-  const [topNodeLimit, setTopNodeLimit] = useState(DEFAULT_FLOW_TOP_NODE_LIMIT)
-  const [overflowMode, setOverflowMode] =
+  const [selectedTopNodeLimit, setTopNodeLimit] = useState(
+    DEFAULT_FLOW_TOP_NODE_LIMIT
+  )
+  const [selectedOverflowMode, setOverflowMode] =
     useState<FlowOverflowMode>('aggregate')
+  const topNodeLimit = props.options?.topNodeLimit ?? selectedTopNodeLimit
+  const overflowMode = props.options?.overflowMode ?? selectedOverflowMode
   const [selectedUsers, setSelectedUsers] = useState<string[]>([])
   const [selectedNodes, setSelectedNodes] = useState<FlowNodeFilter[]>([])
   const [activeFlowNode, setActiveFlowNode] = useState<
@@ -285,13 +320,29 @@ export function FlowCharts(props: FlowChartsProps) {
   const [activeFlowLink, setActiveFlowLink] = useState<
     FlowLinkSelection | undefined
   >()
-  const [hiddenStages, setHiddenStages] = useState<FlowNodeKind[]>([])
+  const [hiddenStages, setHiddenStages] = useState<FlowNodeKind[]>([
+    'channel_key',
+  ])
 
-  const stages = useMemo(() => getFlowStages(flowRole), [flowRole])
-  const visibleStages = useMemo(
-    () => stages.filter((stage) => !hiddenStages.includes(stage)),
-    [stages, hiddenStages]
+  const stages = useMemo(
+    () => getFlowStages(flowRole, canReadChannelKeys),
+    [flowRole, canReadChannelKeys]
   )
+  const visibleStages = useMemo(
+    () =>
+      props.options?.dimensions
+        ? stages.filter((stage) => props.options?.dimensions?.includes(stage))
+        : stages.filter((stage) => !hiddenStages.includes(stage)),
+    [stages, hiddenStages, props.options?.dimensions]
+  )
+  const includeChannelKeys = visibleStages.includes('channel_key')
+  const useKeyData =
+    includeChannelKeys || Boolean(props.embedded && canReadChannelKeys)
+  const requestedMetric = props.options?.metric ?? selectedMetric
+  const metric =
+    requestedMetric === 'cost' && (!isAdmin || useKeyData)
+      ? 'quota'
+      : requestedMetric
   useEffect(() => {
     const visible = new Set(visibleStages)
     setSelectedNodes((prev) => {
@@ -321,40 +372,121 @@ export function FlowCharts(props: FlowChartsProps) {
 
   const timeRange = useMemo(
     () =>
-      computeTimeRange(
-        getDefaultDays(props.filters?.time_granularity),
-        props.filters?.start_timestamp,
-        props.filters?.end_timestamp
-      ),
+      props.scope
+        ? {
+            start_timestamp: Math.floor(props.scope.from / 1000),
+            end_timestamp: Math.floor(props.scope.to / 1000),
+          }
+        : computeTimeRange(
+            getDefaultDays(props.filters?.time_granularity),
+            props.filters?.start_timestamp,
+            props.filters?.end_timestamp
+          ),
     [
       props.filters?.end_timestamp,
       props.filters?.start_timestamp,
       props.filters?.time_granularity,
+      props.scope,
     ]
   )
   const flowQueryParams = useMemo(
-    () =>
-      buildQueryParams(timeRange, {
+    () => ({
+      ...buildQueryParams(timeRange, {
         ...props.filters,
-        username: isAdmin ? props.filters?.username : undefined,
+        username: isAdmin
+          ? (props.scope?.users[0] ?? props.filters?.username)
+          : undefined,
       }),
-    [props.filters, timeRange, isAdmin]
+      ...(useKeyData
+        ? {
+            // The report API accepts inclusive seconds; native scene ranges are [from, to).
+            ...(props.scope
+              ? {
+                  start_timestamp: Math.ceil(props.scope.from / 1000),
+                  end_timestamp: Math.ceil(props.scope.to / 1000) - 1,
+                }
+              : {}),
+            include_channel_keys: 1 as const,
+            username: undefined,
+            users:
+              props.scope?.users ??
+              (props.filters?.username ? [props.filters.username] : []),
+            models: props.scope?.models ?? [],
+            groups: props.scope?.groups ?? [],
+            channels: props.scope?.channels ?? [],
+            nodes: props.scope?.nodes ?? [],
+          }
+        : {}),
+    }),
+    [props.filters, props.scope, timeRange, isAdmin, useKeyData]
   )
 
+  let scopeError: string | undefined
+  if (
+    props.options?.dimensions?.includes('channel_key') &&
+    !canReadChannelKeys
+  ) {
+    scopeError = t('You do not have permission to perform this action.')
+  } else if (
+    props.scope &&
+    (!Number.isFinite(props.scope.from) ||
+      !Number.isFinite(props.scope.to) ||
+      props.scope.to <= props.scope.from)
+  ) {
+    scopeError = t('Invalid time range')
+  } else if (
+    !useKeyData &&
+    props.scope &&
+    (props.scope.users.length > 1 ||
+      props.scope.models.length ||
+      props.scope.groups.length ||
+      props.scope.channels.length ||
+      props.scope.nodes.length)
+  ) {
+    scopeError = t(
+      'These reports support all users or one user. Clear the other dashboard filters to view them.'
+    )
+  } else if (props.options?.dimensions && visibleStages.length < 2) {
+    scopeError = t('Select at least two flow stages.')
+  } else if (useKeyData && props.options?.metric === 'cost') {
+    scopeError = t(
+      'Upstream cost is unavailable when channel keys are included.'
+    )
+  }
+
   const {
-    data: flowRows,
+    data: flowResponse,
     error: flowError,
     isError,
     isLoading,
   } = useQuery({
     queryKey: ['dashboard', 'flow', user?.id, flowQueryParams, flowRole],
-    enabled: user?.id != null,
+    enabled: user?.id != null && !scopeError,
     queryFn: async () =>
       requireServerSuccess(await getFlowQuotaDates(flowQueryParams, isAdmin)),
-    select: (res) =>
-      requireSuccessfulFlowRows(res, t('Please try again later.')),
+    select: (res) => ({
+      rows: requireSuccessfulFlowRows(res, t('Please try again later.')),
+      coverage: res.coverage ?? [],
+    }),
     staleTime: 60_000,
+    refetchInterval: useKeyData ? 60_000 : false,
   })
+  const flowRows = scopeError ? undefined : flowResponse?.rows
+  const coverage: FlowCoverage[] = scopeError
+    ? []
+    : (flowResponse?.coverage ?? [])
+  const coverageMessages = [
+    ...new Set(
+      coverage.map((item) => {
+        const message = t(
+          FLOW_COVERAGE_MESSAGES[item.reason ?? ''] ?? 'Unavailable'
+        )
+        return item.channel && item.reason !== 'channel_key_recorded_usage'
+          ? `${item.channel}: ${message}`
+          : message
+      })
+    ),
+  ]
 
   const maskSensitive = props.sensitiveVisible === false
   const flowData = useMemo(
@@ -370,6 +502,7 @@ export function FlowCharts(props: FlowChartsProps) {
         overflowMode,
         maskSensitive,
         deletedTokenLabel: (tokenId) => t('Deleted ({{id}})', { id: tokenId }),
+        unknownChannelKeyLabel: t('Unknown key'),
         otherNodeLabel: (kind) => t(FLOW_OTHER_NODE_LABEL_KEYS[kind]),
       }),
     [
@@ -524,10 +657,11 @@ export function FlowCharts(props: FlowChartsProps) {
       key={`flow-${chartKey}`}
       spec={{
         ...flowSpec,
+        type: 'sankey',
         theme: chartTheme,
         background: 'transparent',
       }}
-      option={VCHART_OPTION}
+      options={VCHART_OPTION}
       onReady={(instance: IVChart) => {
         chartInstanceRef.current = instance
       }}
@@ -560,9 +694,47 @@ export function FlowCharts(props: FlowChartsProps) {
     )
   }
 
+  if (scopeError) {
+    chartContent = (
+      <div className='text-muted-foreground flex h-full items-center justify-center p-4 text-sm'>
+        {scopeError}
+      </div>
+    )
+  } else if (
+    flowData.flow.links.length === 0 &&
+    coverageMessages.length > 0 &&
+    !isError &&
+    !isLoading
+  ) {
+    chartContent = (
+      <div className='text-muted-foreground flex h-full items-center justify-center p-4 text-sm'>
+        {coverageMessages.join(' ')}
+      </div>
+    )
+  }
+  const coverageNotice =
+    flowData.flow.links.length > 0 &&
+    coverageMessages.length > 0 &&
+    !scopeError ? (
+      <p role='status' className='text-muted-foreground px-2 text-xs'>
+        {coverageMessages.join(' ')}
+      </p>
+    ) : null
+  if (props.embedded) {
+    return (
+      <div
+        className='flex h-full min-h-0 w-full flex-col'
+        style={{ width: props.width, height: props.height }}
+      >
+        {coverageNotice}
+        <div className='min-h-0 flex-1'>{chartContent}</div>
+      </div>
+    )
+  }
+
   return (
     <div className='flex flex-col gap-3'>
-      {isAdmin && (
+      {isAdmin && !useKeyData && props.showFinancialSummary !== false && (
         <FinancialSummary
           data={[
             {
@@ -575,6 +747,12 @@ export function FlowCharts(props: FlowChartsProps) {
           error={isError}
         />
       )}
+      {useKeyData && (
+        <p className='text-muted-foreground text-xs'>
+          {t('Upstream cost is unavailable when channel keys are included.')}
+        </p>
+      )}
+      {coverageNotice}
       <div className='flex flex-col gap-2 xl:flex-row xl:items-end xl:justify-between'>
         <div className='flex min-w-0 flex-wrap items-end gap-2'>
           <div className='flex min-w-0 flex-col gap-1.5'>
@@ -608,7 +786,8 @@ export function FlowCharts(props: FlowChartsProps) {
             >
               <TabsList aria-label={t('Flow width metric')}>
                 {FLOW_METRIC_OPTIONS.filter(
-                  (option) => isAdmin || option.value !== 'cost'
+                  (option) =>
+                    (isAdmin && !useKeyData) || option.value !== 'cost'
                 ).map((option) => {
                   const Icon = option.icon
                   return (

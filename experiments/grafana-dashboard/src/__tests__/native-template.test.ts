@@ -25,6 +25,7 @@ import {
   createPanel,
 } from "../dashboard-config";
 import { HostDashboard } from "../host-dashboard";
+import { subscribeAnalyticsScope } from "../analytics-scope";
 import { PanelDataQueriesTab } from "../adapters/query-tab";
 import { ROLE } from "@/lib/roles";
 import { useAuthStore } from "@/stores/auth-store";
@@ -75,6 +76,115 @@ function scene(value = ["alice", "bob"]) {
 }
 
 describe("native editor template adapter", () => {
+  it("shares the scene time and selection with reports and rebinds after cancelling edits", () => {
+    const document = createDashboard("Dashboard", true, true);
+    document.time = { from: "2026-12-04T00:00:00Z", to: "2026-12-04T06:00:00Z" };
+    const model = new HostDashboard(
+      { revision: 1, dashboard: document },
+      { save: vi.fn(), load: vi.fn() },
+    );
+    const originalPanels = model.serialize().panels;
+    const report = vi.fn();
+    const stop = subscribeAnalyticsScope(model, report);
+    expect(report).toHaveBeenLastCalledWith({
+      from: Date.parse(document.time.from),
+      to: Date.parse(document.time.to),
+      users: [],
+      models: [],
+      groups: [],
+      channels: [],
+      nodes: [],
+      editing: false,
+    });
+    (model.state.$variables!.getByName("users") as QueryVariable).setState({
+      value: ["alice"],
+      text: ["Alice"],
+    });
+    expect(report.mock.lastCall?.[0].users).toEqual(["alice"]);
+    (model.state.$variables!.getByName("channels") as QueryVariable).setState({
+      value: ["2", "17"],
+      text: ["DS", "GLM"],
+    });
+    expect(report.mock.lastCall?.[0].channels).toEqual([2, 17]);
+    model.startEditing();
+    expect(report.mock.lastCall?.[0].editing).toBe(true);
+    model.cancel();
+    expect(report.mock.lastCall?.[0]).toMatchObject({ users: [], channels: [], editing: false });
+    (model.state.$variables!.getByName("users") as QueryVariable).setState({
+      value: ["bob"],
+      text: ["Bob"],
+    });
+    expect(report.mock.lastCall?.[0].users).toEqual(["bob"]);
+    expect(model.serialize().panels).toEqual(originalPanels);
+    stop();
+    report.mockClear();
+    model.startEditing();
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it("limits automatic report range updates to once a minute but applies explicit time changes immediately", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-04T06:00:00Z"));
+      const document = createDashboard("Dashboard", false, false);
+      document.time = { from: "now-6h", to: "now" };
+      const model = new HostDashboard(
+        { revision: 1, dashboard: document },
+        { save: vi.fn(), load: vi.fn() },
+      );
+      const report = vi.fn();
+      const stop = subscribeAnalyticsScope(model, report);
+      const range = model.state.$timeRange!;
+      vi.advanceTimersByTime(5_000);
+      range.onRefresh();
+      expect(report).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(55_000);
+      expect(report).toHaveBeenCalledTimes(2);
+      expect(report.mock.lastCall?.[0].to).toBe(Date.parse("2026-12-04T06:01:00Z"));
+      range.setState({ from: "2026-12-03T00:00:00Z", to: "2026-12-04T00:00:00Z" });
+      expect(report).toHaveBeenCalledTimes(3);
+      expect(report.mock.lastCall?.[0].to).toBe(Date.parse("2026-12-04T00:00:00Z"));
+      stop();
+      vi.advanceTimersByTime(60_000);
+      expect(report).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a flow panel's stages and ordinary query when saving and changing visualization", () => {
+    const document = createDashboard("Dashboard", false, false);
+    const flow = createPanel(1, "sankey", "Key flow");
+    document.panels = [flow];
+    const model = new HostDashboard(
+      { revision: 1, dashboard: document },
+      { save: vi.fn(), load: vi.fn() },
+    );
+    expect(model.serialize().panels[0]).toMatchObject({
+      type: "sankey",
+      options: { metric: "quota", dimensions: ["channel", "channel_key"] },
+      targets: [{ refId: "A", metric: "avg_latency_ms" }],
+    });
+    const item = model.state.body.state.children[0] as SceneGridItem;
+    const panel = item.state.body as VizPanel;
+    const runner = getPanelQueryRunner(panel);
+    runner.setState({ runQueriesMode: "manual" });
+    const rerun = vi.spyOn(runner, "runQueries").mockImplementation(() => {});
+    const deactivate = runner.activate();
+    try {
+      rerun.mockClear();
+      panel.setState({ pluginId: "table" });
+      expect(rerun).toHaveBeenCalledTimes(1);
+      expect(model.serialize().panels[0]).toMatchObject({ type: "table", targets: flow.targets });
+      panel.setState({ pluginId: "sankey" });
+      expect(rerun).toHaveBeenCalledTimes(2);
+      expect(model.serialize().panels[0].options).toEqual(flow.options);
+    } finally {
+      deactivate();
+    }
+    panel.setState({ pluginId: "table" });
+    expect(rerun).toHaveBeenCalledTimes(2);
+  });
   it.each(["monitor_latency_p95_ms", "channel_key_tokens"] as const)(
     "edits %s summary mode and clears it when switching to an ordinary metric",
     async (metricName) => {

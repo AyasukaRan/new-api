@@ -150,7 +150,7 @@ export const metricLabels: Record<MetricName, string> = {
   tpm: "TPM",
   qps: "QPS",
 };
-export type PanelType = "timeseries" | "stat" | "table";
+export type PanelType = "timeseries" | "stat" | "table" | "sankey";
 export type Dimension = "users" | "models" | "groups" | "channels" | "nodes";
 export type MetricFilters = Partial<Record<Exclude<Dimension, "channels">, string[]>> & {
   channels?: number[];
@@ -210,10 +210,18 @@ export function createPanel(id: number, type: PanelType, title: string): Dashboa
     id,
     type,
     title,
-    gridPos: { x: 0, y: 0, w: 12, h: 9 },
+    gridPos: { x: 0, y: 0, w: type === "sankey" ? 24 : 12, h: type === "sankey" ? 14 : 9 },
     datasource: { type: "new-api", uid: "new-api" },
     targets: [{ refId: "A", metric: "avg_latency_ms" }],
-    options: {},
+    options:
+      type === "sankey"
+        ? {
+            metric: "quota",
+            dimensions: ["channel", "channel_key"],
+            topNodeLimit: 10,
+            overflowMode: "aggregate",
+          }
+        : {},
     fieldConfig: { defaults: {}, overrides: [] },
   };
 }

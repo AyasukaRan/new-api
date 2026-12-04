@@ -82,7 +82,7 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
           {
             title: t('Dashboard'),
             url: '/dashboard/custom',
-            configUrls: ['/dashboard/models'],
+            configUrls: ['/dashboard/custom'],
             activeUrls: [
               '/dashboard/models',
               '/dashboard/flow',

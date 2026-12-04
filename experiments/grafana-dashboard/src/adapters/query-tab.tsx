@@ -73,10 +73,18 @@ function QueryTabRenderer(props: SceneComponentProps<PanelDataQueriesTab>) {
   const panel = props.model.state.panelRef.resolve();
   const runner = getPanelQueryRunner(panel);
   const { queries } = runner.useState();
+  const { pluginId } = panel.useState();
   const targets = queries as MetricTarget[];
   function update(next: MetricTarget[]) {
     runner.setState({ queries: next });
     runner.runQueries();
+  }
+  if (pluginId === "sankey") {
+    return (
+      <div className="native-query-tab">
+        {t("Configure the flow metric and stages in the visualization options.")}
+      </div>
+    );
   }
   return (
     <div className="native-query-tab">

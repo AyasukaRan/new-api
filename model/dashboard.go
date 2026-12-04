@@ -219,7 +219,7 @@ func ValidateDashboard(document *DashboardDocument) error {
 	}
 	panelIDs := make(map[int]bool, len(document.Panels))
 	for _, panel := range document.Panels {
-		if panel.ID < 1 || panel.ID > 1_000_000 || panelIDs[panel.ID] || !slices.Contains([]string{"timeseries", "stat", "table"}, panel.Type) || utf8.RuneCountInString(panel.Title) > 160 || utf8.RuneCountInString(panel.Subtitle) > 160 || utf8.RuneCountInString(panel.Description) > 4096 || len(panel.PluginVersion) > 64 {
+		if panel.ID < 1 || panel.ID > 1_000_000 || panelIDs[panel.ID] || !slices.Contains([]string{"timeseries", "stat", "table", "sankey"}, panel.Type) || utf8.RuneCountInString(panel.Title) > 160 || utf8.RuneCountInString(panel.Subtitle) > 160 || utf8.RuneCountInString(panel.Description) > 4096 || len(panel.PluginVersion) > 64 {
 			return ErrDashboardInvalid
 		}
 		panelIDs[panel.ID] = true
@@ -257,6 +257,40 @@ func ValidateDashboard(document *DashboardDocument) error {
 			budget := 4096
 			if !validDashboardPanelJSON(config, 0, &budget) {
 				return ErrDashboardInvalid
+			}
+		}
+		if panel.Type == "sankey" {
+			if value, present := panel.Options["metric"]; present {
+				metric, ok := value.(string)
+				if !ok || !slices.Contains([]string{"quota", "tokens", "requests"}, metric) {
+					return ErrDashboardInvalid
+				}
+			}
+			if value, present := panel.Options["overflowMode"]; present {
+				mode, ok := value.(string)
+				if !ok || !slices.Contains([]string{"aggregate", "hide"}, mode) {
+					return ErrDashboardInvalid
+				}
+			}
+			if value, present := panel.Options["topNodeLimit"]; present {
+				limit, ok := value.(float64)
+				if !ok || math.IsNaN(limit) || math.IsInf(limit, 0) || limit < 1 || limit > 50 || math.Trunc(limit) != limit {
+					return ErrDashboardInvalid
+				}
+			}
+			if value, present := panel.Options["dimensions"]; present {
+				dimensions, ok := value.([]any)
+				if !ok || len(dimensions) > 7 {
+					return ErrDashboardInvalid
+				}
+				seen := map[string]bool{}
+				for _, value := range dimensions {
+					dimension, ok := value.(string)
+					if !ok || seen[dimension] || !slices.Contains([]string{"user", "node", "token", "group", "model", "channel", "channel_key"}, dimension) {
+						return ErrDashboardInvalid
+					}
+					seen[dimension] = true
+				}
 			}
 		}
 	}

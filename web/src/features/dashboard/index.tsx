@@ -17,8 +17,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { getRouteApi } from '@tanstack/react-router'
-import { Eye, EyeOff } from 'lucide-react'
 import { useState, useCallback, useMemo, lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -27,11 +25,6 @@ import { SectionPageLayout } from '@/components/layout'
 import { FadeIn } from '@/components/page-transition'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
 import { toIntlLocale } from '@/i18n/languages'
 import { ROLE } from '@/lib/roles'
 import { requireServerSuccess } from '@/lib/server-error-message'
@@ -39,40 +32,28 @@ import { computeTimeRange } from '@/lib/time'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { getUserQuotaDates } from './api'
-import { DashboardSectionTabs } from './components/dashboard-section-tabs'
 import { DashboardMetricSelector } from './components/models/dashboard-metric-selector'
 import { ModelsChartPreferences } from './components/models/models-chart-preferences'
 import { ModelsFilter } from './components/models/models-filter-dialog'
 import { ModelRequestShare } from './components/overview/model-request-share'
 import { OverviewDashboard } from './components/overview/overview-dashboard'
 import { PanelWrapper } from './components/ui/panel-wrapper'
-import {
-  DEFAULT_TIME_GRANULARITY,
-  MODEL_METRICS,
-  TRAFFIC_METRICS,
-} from './constants'
+import { DEFAULT_TIME_GRANULARITY, TRAFFIC_METRICS } from './constants'
 import { summarizeUsageRows } from './hooks/use-personal-usage'
 import {
   buildDefaultDashboardFilters,
   buildQueryParams,
   getDefaultDays,
   getSavedChartPreferences,
-  getSavedGranularity,
   saveChartPreferences,
 } from './lib'
 import { buildChartTimeDomain } from './lib/charts'
-import {
-  type DashboardSectionId,
-  DASHBOARD_DEFAULT_SECTION,
-  getDashboardSectionMeta,
-} from './section-registry'
 import type {
   DashboardChartPreferences,
   ModelDashboardMetric,
   DashboardFilters,
   ModelAnalyticsChartTab,
   QuotaDataItem,
-  UserChartsFilters,
 } from './types'
 
 const LazyCustomDashboardEditor = lazy(() =>
@@ -80,8 +61,6 @@ const LazyCustomDashboardEditor = lazy(() =>
     default: module.CustomDashboardEditor,
   }))
 )
-
-const route = getRouteApi('/_authenticated/dashboard/$section')
 
 const EMPTY_MODEL_DATA: QuotaDataItem[] = []
 
@@ -94,12 +73,6 @@ const LOG_STAT_CARD_FALLBACK_KEYS = [
   'average-rpm',
   'average-tpm',
 ] as const
-const LazyFinancialSummary = lazy(() =>
-  import('./components/models/financial-summary').then((m) => ({
-    default: m.FinancialSummary,
-  }))
-)
-
 const LazyLogStatCards = lazy(() =>
   import('./components/models/log-stat-cards').then((m) => ({
     default: m.LogStatCards,
@@ -124,9 +97,6 @@ const LazyCallSources = lazy(() =>
   }))
 )
 
-const LazyGatewayDiagnostics = lazy(
-  () => import('./components/overview/gateway-diagnostics')
-)
 const LazyRequestOriginMap = lazy(() =>
   import('./components/overview/request-origin-map').then((module) => ({
     default: module.RequestOriginMap,
@@ -135,12 +105,6 @@ const LazyRequestOriginMap = lazy(() =>
 const LazyUsageEfficiency = lazy(() =>
   import('./components/overview/usage-efficiency').then((m) => ({
     default: m.UsageEfficiency,
-  }))
-)
-
-const LazyUserCharts = lazy(() =>
-  import('./components/users/user-charts').then((m) => ({
-    default: m.UserCharts,
   }))
 )
 
@@ -180,15 +144,11 @@ function ModelChartsFallback() {
 export function Dashboard() {
   const { t, i18n } = useTranslation()
   const [custom, setCustom] = useState(false)
-  const params = route.useParams()
   const userId = useAuthStore((state) => state.auth.user?.id)
   const userRole = useAuthStore((state) => state.auth.user?.role)
   const isAdmin = Boolean(userRole && userRole >= ROLE.ADMIN)
   const showCustomDashboard = isAdmin && custom
-  const activeSection = isAdmin
-    ? ((params.section ?? DASHBOARD_DEFAULT_SECTION) as DashboardSectionId)
-    : 'overview'
-  const showModelAnalytics = !isAdmin || activeSection === 'models'
+  const showModelAnalytics = !isAdmin
 
   const [metric, setMetric] = useState<ModelDashboardMetric>('requests')
   const [chartPreferences, setChartPreferences] =
@@ -199,17 +159,6 @@ export function Dashboard() {
   const [modelFilters, setModelFilters] = useState<DashboardFilters>(() =>
     buildDefaultDashboardFilters(getSavedChartPreferences())
   )
-  const [userChartsFilters, setUserChartsFilters] = useState<UserChartsFilters>(
-    () => {
-      const granularity = getSavedGranularity()
-      return {
-        timeGranularity: granularity,
-        selectedRange: getDefaultDays(granularity),
-        topUserLimit: 10,
-      }
-    }
-  )
-  const [flowSensitiveVisible, setFlowSensitiveVisible] = useState(true)
   const timeGranularity =
     modelFilters.time_granularity || DEFAULT_TIME_GRANULARITY
   const modelRange = useMemo(
@@ -227,7 +176,6 @@ export function Dashboard() {
   )
   const modelParams = buildQueryParams(modelRange, {
     time_granularity: timeGranularity,
-    username: isAdmin ? modelFilters.username : undefined,
   })
   const modelQuery = useQuery({
     queryKey: ['dashboard', 'model-analytics', userId, isAdmin, modelParams],
@@ -235,7 +183,7 @@ export function Dashboard() {
     staleTime: 60_000,
     queryFn: async () => {
       const response = requireServerSuccess(
-        await getUserQuotaDates(modelParams, isAdmin)
+        await getUserQuotaDates(modelParams, false)
       )
       if (response.data !== null && !Array.isArray(response.data)) {
         throw new Error('Invalid response')
@@ -268,8 +216,7 @@ export function Dashboard() {
     []
   )
 
-  const meta = getDashboardSectionMeta(activeSection)
-  const effectiveMetric = isAdmin || metric === 'tokens' ? metric : 'requests'
+  const effectiveMetric = metric === 'tokens' ? metric : 'requests'
   const shareMetric =
     effectiveMetric === 'requests' || effectiveMetric === 'tokens'
       ? effectiveMetric
@@ -299,45 +246,6 @@ export function Dashboard() {
       />
     </>
   ) : null
-  const flowActions =
-    activeSection === 'flow' ? (
-      <>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                variant='ghost'
-                size='icon'
-                onClick={() => setFlowSensitiveVisible((prev) => !prev)}
-                aria-label={
-                  flowSensitiveVisible
-                    ? t('Hide sensitive data')
-                    : t('Show sensitive data')
-                }
-                className='text-muted-foreground hover:text-foreground size-8'
-              />
-            }
-          >
-            {flowSensitiveVisible ? <Eye /> : <EyeOff />}
-          </TooltipTrigger>
-          <TooltipContent>
-            {flowSensitiveVisible
-              ? t('Hide sensitive data')
-              : t('Show sensitive data')}
-          </TooltipContent>
-        </Tooltip>
-        <ModelsFilter
-          preferences={chartPreferences}
-          currentFilters={modelFilters}
-          onFilterChange={handleFilterChange}
-          onReset={handleResetFilters}
-          titleKey='Flow Filters'
-          descriptionKey='Filter the traffic flow view by time range and user.'
-        />
-      </>
-    ) : null
-  const sectionActions = modelActions ?? flowActions
-
   const modelContent = (
     <>
       <FadeIn>
@@ -356,17 +264,12 @@ export function Dashboard() {
         <DashboardMetricSelector
           value={effectiveMetric}
           onChange={setMetric}
-          options={isAdmin ? MODEL_METRICS : TRAFFIC_METRICS}
+          options={TRAFFIC_METRICS}
         />
         <div
           aria-label={t('Time range')}
           className='text-muted-foreground text-xs tabular-nums'
         >
-          {isAdmin && modelFilters.username && (
-            <span className='text-foreground mr-2 font-medium'>
-              {modelFilters.username}
-            </span>
-          )}
           {rangeFormat.format(modelRange.start_timestamp * 1000)} –{' '}
           {rangeFormat.format(modelRange.end_timestamp * 1000)}
         </div>
@@ -431,24 +334,10 @@ export function Dashboard() {
             />
           </Suspense>
         )}
-        {isAdmin && (
-          <Suspense fallback={<ModelChartsFallback />}>
-            <LazyFinancialSummary
-              data={modelData}
-              loading={dataLoading}
-              error={modelQuery.isError}
-            />
-          </Suspense>
-        )}
       </div>
       <Suspense fallback={<ModelChartsFallback />}>
         <LazyRequestOriginMap params={modelParams} />
       </Suspense>
-      {isAdmin && !modelFilters.username?.trim() && (
-        <Suspense fallback={<ModelChartsFallback />}>
-          <LazyGatewayDiagnostics />
-        </Suspense>
-      )}
     </>
   )
 
@@ -469,74 +358,30 @@ export function Dashboard() {
     )
   }
 
-  if (activeSection === 'overview') {
-    return (
-      <OverviewDashboard
-        actions={
-          isAdmin && (
-            <Button variant='outline' size='sm' onClick={() => setCustom(true)}>
-              {t('My dashboards')}
-            </Button>
-          )
-        }
-        analytics={
-          !isAdmin && (
-            <div className='space-y-3 sm:space-y-4'>
-              <div className='flex flex-wrap items-center justify-end gap-1.5 sm:gap-2'>
-                {modelActions}
-              </div>
-              {modelContent}
-              <PanelWrapper title={t('Flow')}>
-                <Suspense fallback={<ModelChartsFallback />}>
-                  <LazyFlowCharts filters={modelFilters} />
-                </Suspense>
-              </PanelWrapper>
-            </div>
-          )
-        }
-      />
-    )
-  }
-
   return (
-    <SectionPageLayout className='dashboard-workbench'>
-      <SectionPageLayout.Title>{t(meta.titleKey)}</SectionPageLayout.Title>
-      <SectionPageLayout.Content>
-        <div className='space-y-3 sm:space-y-4'>
-          <div className='flex flex-wrap items-center justify-between gap-1.5 sm:gap-2'>
-            <DashboardSectionTabs section={activeSection} />
-            <Button variant='outline' size='sm' onClick={() => setCustom(true)}>
-              {t('My dashboards')}
-            </Button>
-            {sectionActions != null && (
-              <div className='flex shrink-0 flex-wrap items-center gap-1.5 sm:gap-2'>
-                {sectionActions}
-              </div>
-            )}
+    <OverviewDashboard
+      actions={
+        isAdmin && (
+          <Button variant='outline' size='sm' onClick={() => setCustom(true)}>
+            {t('My dashboards')}
+          </Button>
+        )
+      }
+      analytics={
+        !isAdmin && (
+          <div className='space-y-3 sm:space-y-4'>
+            <div className='flex flex-wrap items-center justify-end gap-1.5 sm:gap-2'>
+              {modelActions}
+            </div>
+            {modelContent}
+            <PanelWrapper title={t('Flow')}>
+              <Suspense fallback={<ModelChartsFallback />}>
+                <LazyFlowCharts filters={modelFilters} />
+              </Suspense>
+            </PanelWrapper>
           </div>
-          {activeSection === 'models' && modelContent}
-          {activeSection === 'users' && (
-            <FadeIn>
-              <Suspense fallback={<ModelChartsFallback />}>
-                <LazyUserCharts
-                  filters={userChartsFilters}
-                  onFiltersChange={setUserChartsFilters}
-                />
-              </Suspense>
-            </FadeIn>
-          )}
-          {activeSection === 'flow' && (
-            <FadeIn>
-              <Suspense fallback={<ModelChartsFallback />}>
-                <LazyFlowCharts
-                  filters={modelFilters}
-                  sensitiveVisible={flowSensitiveVisible}
-                />
-              </Suspense>
-            </FadeIn>
-          )}
-        </div>
-      </SectionPageLayout.Content>
-    </SectionPageLayout>
+        )
+      }
+    />
   )
 }

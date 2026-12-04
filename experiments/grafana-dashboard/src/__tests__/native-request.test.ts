@@ -120,6 +120,20 @@ function keyPanelRequest(
 }
 
 describe("retained Grafana runRequest", () => {
+  it("does not query ordinary metrics for a flow panel's retained runner", async () => {
+    const transport = vi.spyOn(SharedMetrics.prototype, "observe").mockImplementation(() => {
+      throw new Error("Flow must not query ordinary metrics");
+    });
+    try {
+      const result = await firstValueFrom(
+        new NewApiDataSource().query(keyPanelRequest("avg_latency_ms", "sankey")),
+      );
+      expect(result).toEqual({ data: [], state: LoadingState.Done });
+      expect(transport).not.toHaveBeenCalled();
+    } finally {
+      transport.mockRestore();
+    }
+  });
   it.each([
     "channel_key_tokens",
     "channel_key_official_cost",

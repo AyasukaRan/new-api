@@ -70,6 +70,8 @@ export interface FlowQuotaDataItem {
   token_name?: string
   channel_id?: number
   channel_name?: string
+  channel_key_identity?: string
+  channel_key_name?: string
   model_name?: string
   token_used?: number
   count?: number
@@ -89,6 +91,21 @@ export type FlowNodeKind =
   | 'group'
   | 'model'
   | 'channel'
+  | 'channel_key'
+
+export interface FlowCoverage {
+  channel_id?: number
+  channel?: string
+  status: 'ok' | 'partial' | 'unavailable'
+  reason?: string
+}
+
+export interface FlowPanelOptions {
+  metric?: FlowMetric
+  dimensions?: FlowNodeKind[]
+  topNodeLimit?: number
+  overflowMode?: FlowOverflowMode
+}
 
 export interface FlowNodeFilter {
   kind: FlowNodeKind
@@ -117,6 +134,7 @@ export interface FlowBuildOptions {
   // Resolves the label for a token whose record no longer exists (deleted).
   // Lets the caller inject a localized string such as "Deleted (123)".
   deletedTokenLabel?: (tokenId: number) => string
+  unknownChannelKeyLabel?: string
   otherNodeLabel?: (kind: FlowNodeKind) => string
 }
 
@@ -214,6 +232,17 @@ export interface UptimeGroupResult {
 // ============================================================================
 // Dashboard Filter Types
 // ============================================================================
+
+export interface DashboardAnalyticsScope {
+  from: number
+  to: number
+  users: string[]
+  models: string[]
+  groups: string[]
+  channels: number[]
+  nodes: string[]
+  editing: boolean
+}
 
 export interface DashboardFilters {
   start_timestamp?: Date

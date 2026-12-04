@@ -9,14 +9,21 @@ import statMetadata from "../../vendor/grafana/public/app/plugins/panel/stat/plu
 import tableMetadata from "../../vendor/grafana/public/app/plugins/panel/table/plugin.json";
 import upstream from "../../upstream/manifest.json";
 
-export type NativePanelId = "timeseries" | "stat" | "table";
+export type NativePanelId = "timeseries" | "stat" | "table" | "sankey";
 
 const metadataSources = {
   timeseries: timeseriesMetadata,
   stat: statMetadata,
   table: tableMetadata,
+  sankey: {
+    ...tableMetadata,
+    id: "sankey",
+    name: "Flow",
+    info: { ...tableMetadata.info, description: "Flow" },
+  },
 };
 const logos = {
+  sankey: new URL("../panels/sankey.svg", import.meta.url).href,
   timeseries: new URL(
     "../../vendor/grafana/public/app/plugins/panel/timeseries/img/icn-timeseries-panel.svg",
     import.meta.url,
@@ -31,6 +38,7 @@ const logos = {
   ).href,
 };
 const loaders = {
+  sankey: () => import("../panels/sankey"),
   timeseries: () => import("app/plugins/panel/timeseries/module"),
   stat: () => import("app/plugins/panel/stat/module"),
   table: () => import("app/plugins/panel/table/module"),
@@ -71,7 +79,7 @@ export function loadNativePanelPlugin(id: string): Promise<PanelPlugin> {
     .then(({ plugin }) => {
       plugin.meta = nativePanelMetadata[id];
       const NativePanel: PanelPlugin["panel"] = plugin.panel;
-      if (NativePanel)
+      if (NativePanel && id !== "sankey")
         plugin.panel = (props: PanelProps) =>
           createElement(PanelDataState, {
             data: props.data,
@@ -96,6 +104,8 @@ export async function initializeNativePanelPlugins(): Promise<void> {
   nativePanelMetadata.timeseries.name = i18n.t("Trend");
   nativePanelMetadata.stat.name = i18n.t("Number");
   nativePanelMetadata.table.name = i18n.t("Table view");
+  nativePanelMetadata.sankey.name = i18n.t("Flow");
+  nativePanelMetadata.sankey.info.description = i18n.t("Flow");
   if (!initialized) {
     // Grafana's plugin metadata service seeds its normal non-MT path from boot config.
     config.panels = nativePanelMetadata;

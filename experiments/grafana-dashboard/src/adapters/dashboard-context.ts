@@ -1,5 +1,8 @@
 import type { SceneObject, VizPanel } from "@grafana/scenes";
+import { createContext } from "react";
 import type { HostDashboard } from "../host-dashboard";
+
+export const HostDashboardContext = createContext<HostDashboard | null>(null);
 
 // The native editor asks for Grafana's application shell here. The host owns navigation and storage.
 export function getDashboardSceneFor(object: SceneObject): HostDashboard {
