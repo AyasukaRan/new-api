@@ -15,6 +15,23 @@ type ChannelKeyDashboardSource struct {
 	Revision    int64
 }
 
+type ChannelKeyDashboardChannel struct {
+	ID   int
+	Name string
+}
+
+// Keep the management directory bounded and never load channel credentials.
+// Disabled channels remain visible because their historical usage still counts.
+func ListChannelKeyDashboardChannels(ctx context.Context, ids []int) ([]ChannelKeyDashboardChannel, error) {
+	var channels []ChannelKeyDashboardChannel
+	query := DB.WithContext(ctx).Model(&Channel{}).Select("id", "name").Order("id").Limit(101)
+	if len(ids) > 0 {
+		query = query.Where("id IN ?", ids)
+	}
+	err := query.Find(&channels).Error
+	return channels, err
+}
+
 func channelKeyDashboardLogs(db *gorm.DB, channelID int, hour int64) *gorm.DB {
 	return applyLogSourceFilter(db.Model(&Log{}).Where("channel_id = ? AND created_at >= ? AND created_at < ?", channelID, hour, hour+3600).
 		Where("type IN ?", []int{LogTypeConsume, LogTypeError}))

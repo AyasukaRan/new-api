@@ -75,53 +75,85 @@ function scene(value = ["alice", "bob"]) {
 }
 
 describe("native editor template adapter", () => {
-  it("edits monitoring summary mode and clears it when switching to an ordinary metric", async () => {
-    const translations = i18n.createInstance();
-    await translations.init({ lng: "en", resources: { en: { translation: {} } } });
-    const runner = new SceneQueryRunner({
-      datasource: { type: "new-api", uid: "new-api" },
-      queries: [{ refId: "A", metric: "monitor_latency_p95_ms", instant: true }],
-      runQueriesMode: "manual",
-    });
-    const refresh = vi.spyOn(runner, "runQueries").mockImplementation(() => {});
-    const panel = new VizPanel({ pluginId: "stat", title: "P95", $data: runner });
-    const model = new PanelDataQueriesTab({ panelRef: panel.getRef() });
-    const element = document.createElement("div");
-    document.body.append(element);
-    const root = createRoot(element);
-    try {
-      await act(async () =>
-        root.render(
-          createElement(
-            I18nextProvider,
-            { i18n: translations },
-            createElement(PanelDataQueriesTab.Component, { model }),
+  it.each(["monitor_latency_p95_ms", "channel_key_tokens"] as const)(
+    "edits %s summary mode and clears it when switching to an ordinary metric",
+    async (metricName) => {
+      const translations = i18n.createInstance();
+      await translations.init({ lng: "en", resources: { en: { translation: {} } } });
+      const runner = new SceneQueryRunner({
+        datasource: { type: "new-api", uid: "new-api" },
+        queries: [{ refId: "A", metric: metricName, instant: true }],
+        runQueriesMode: "manual",
+      });
+      const refresh = vi.spyOn(runner, "runQueries").mockImplementation(() => {});
+      const panel = new VizPanel({ pluginId: "stat", title: "P95", $data: runner });
+      const model = new PanelDataQueriesTab({ panelRef: panel.getRef() });
+      const element = document.createElement("div");
+      document.body.append(element);
+      const root = createRoot(element);
+      try {
+        await act(async () =>
+          root.render(
+            createElement(
+              I18nextProvider,
+              { i18n: translations },
+              createElement(PanelDataQueriesTab.Component, { model }),
+            ),
           ),
-        ),
-      );
-      const mode = element.querySelector<HTMLSelectElement>('select[aria-label="A Query mode"]')!;
-      expect(mode.value).toBe("instant");
-      await act(async () => {
-        mode.value = "range";
-        mode.dispatchEvent(new Event("change", { bubbles: true }));
-      });
-      expect(runner.state.queries[0]).toMatchObject({
-        metric: "monitor_latency_p95_ms",
-        instant: false,
-      });
-      const metric = element.querySelector<HTMLSelectElement>('select[aria-label="A Metric"]')!;
-      await act(async () => {
-        metric.value = "requests";
-        metric.dispatchEvent(new Event("change", { bubbles: true }));
-      });
-      expect(runner.state.queries[0].instant).toBeUndefined();
-      expect(element.querySelector('select[aria-label="A Query mode"]')).toBeNull();
-      expect(refresh).toHaveBeenCalledTimes(2);
-    } finally {
-      await act(async () => root.unmount());
-      element.remove();
-      refresh.mockRestore();
-    }
+        );
+        const mode = element.querySelector<HTMLSelectElement>('select[aria-label="A Query mode"]')!;
+        expect(mode.value).toBe("instant");
+        await act(async () => {
+          mode.value = "range";
+          mode.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        expect(runner.state.queries[0]).toMatchObject({
+          metric: metricName,
+          instant: false,
+        });
+        const metric = element.querySelector<HTMLSelectElement>('select[aria-label="A Metric"]')!;
+        await act(async () => {
+          metric.value = "requests";
+          metric.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        expect(runner.state.queries[0].instant).toBeUndefined();
+        expect(element.querySelector('select[aria-label="A Query mode"]')).toBeNull();
+        expect(refresh).toHaveBeenCalledTimes(2);
+      } finally {
+        await act(async () => root.unmount());
+        element.remove();
+        refresh.mockRestore();
+      }
+    },
+  );
+
+  it("preserves a saved custom key timeseries instead of converting it to a summary table", () => {
+    const document = createDashboard("Dashboard", true, true);
+    document.panels = [
+      {
+        ...document.panels.find((panel) => panel.targets[0].metric === "channel_key_tokens")!,
+        type: "timeseries",
+        title: "Custom key trend",
+        targets: [
+          {
+            refId: "A",
+            metric: "channel_key_tokens",
+            groupBy: "channel",
+            filters: { channels: [2, 17] },
+          },
+        ],
+        options: { legend: { displayMode: "table", calcs: ["sum"] } },
+        fieldConfig: {
+          defaults: { custom: { drawStyle: "bars", stacking: { mode: "normal", group: "A" } } },
+          overrides: [],
+        },
+      },
+    ];
+    const model = new HostDashboard(
+      { revision: 8, dashboard: document },
+      { save: vi.fn(), load: vi.fn() },
+    );
+    expect(model.serialize().panels[0]).toMatchObject(document.panels[0]);
   });
 
   it("opens the complete monitoring layout with server-side summaries and preserves the saved layout", () => {
@@ -147,7 +179,7 @@ describe("native editor template adapter", () => {
       panel.targets.map((target) => target.metric),
     );
     expect(requested).toEqual(expect.arrayContaining([...monitoringMetricNames]));
-    expect(document.panels.some((panel) => panel.type === "table")).toBe(false);
+    expect(document.panels.filter((panel) => panel.type === "table")).toHaveLength(3);
     expect(
       document.panels.find((panel) => panel.targets[0].metric === "monitor_billing_cny_per_minute")
         ?.fieldConfig.defaults.min,
@@ -199,7 +231,7 @@ describe("native editor template adapter", () => {
     ).toBe(false);
   });
 
-  it("adds channel key panels only with channel read permission and leaves channel selection to the viewer", () => {
+  it("adds compact channel key summary tables only with channel read permission and preserves All selection", () => {
     const withoutPermission = createDashboard("Dashboard");
     const metrics = withoutPermission.panels
       .flatMap((panel) => panel.targets)
@@ -215,14 +247,14 @@ describe("native editor template adapter", () => {
         grid: panel.gridPos,
       })),
     ).toEqual([
-      { type: "timeseries", metric: "channel_key_tokens", grid: { x: 0, y: 92, w: 12, h: 8 } },
+      { type: "table", metric: "channel_key_tokens", grid: { x: 0, y: 92, w: 12, h: 8 } },
       {
-        type: "timeseries",
+        type: "table",
         metric: "channel_key_official_cost",
         grid: { x: 12, y: 92, w: 12, h: 8 },
       },
       {
-        type: "timeseries",
+        type: "table",
         metric: "channel_account_balance_decrease",
         grid: { x: 0, y: 100, w: 24, h: 8 },
       },
@@ -230,18 +262,11 @@ describe("native editor template adapter", () => {
     for (const panel of panels) {
       expect(panel.targets[0].groupBy).toBeUndefined();
       expect(panel.targets[0].filters).toBeUndefined();
+      expect(panel.targets[0].instant).toBe(true);
       expect(panel.fieldConfig.defaults.unit).toBeUndefined();
-      expect(panel.fieldConfig.defaults.custom).toMatchObject({
-        drawStyle: "bars",
-        stacking: { mode: "normal", group: "A" },
-        spanNulls: false,
-      });
-      expect(panel.options.legend).toEqual({
-        showLegend: true,
-        displayMode: "table",
-        placement: "bottom",
-        calcs: ["sum"],
-      });
+      expect(panel.fieldConfig.defaults.noValue).toBe("—");
+      expect(panel.options).toMatchObject({ cellHeight: "sm", showHeader: true });
+      expect(panel.options.legend).toBeUndefined();
     }
   });
 

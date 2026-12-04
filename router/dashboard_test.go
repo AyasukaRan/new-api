@@ -623,7 +623,7 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 				require.NoError(t, err)
 				require.True(t, done)
 				query := model.DashboardQuery{From: hour * 1000, To: (hour + 3600) * 1000, IntervalMS: 60000, Queries: []model.DashboardTarget{{RefID: "key_tokens", Metric: "channel_key_tokens", Filters: model.DashboardFilters{Channels: []int{7001}}}, {RefID: "official", Metric: "channel_key_official_cost", Filters: model.DashboardFilters{Channels: []int{7001}}}, {RefID: "balances", Metric: "channel_account_balance_decrease", Filters: model.DashboardFilters{Channels: []int{7001}}}}}
-				result := service.QueryChannelKeyDashboard(query)
+				result := service.QueryChannelKeyDashboard(ctx, query)
 				require.Len(t, result.Series, 5)
 				var official float64
 				for _, series := range result.Series {
@@ -654,6 +654,105 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 				encoded, err := common.Marshal(result)
 				require.NoError(t, err)
 				assert.NotContains(t, string(encoded), "never-expose-key")
+				t.Run("multi-channel interval summaries preserve unknown values", func(t *testing.T) {
+					other := model.Channel{Id: 7003, Name: "Disabled historical channel", Status: 2, Type: constant.ChannelTypeOpenAI, Key: "sk-summary-never-expose"}
+					require.NoError(t, db.Create(&other).Error)
+					otherMetadata := fmt.Sprintf(`{"input_tokens_total":30,"admin_info":{"official_usage_key_identity":%q}}`, other.KeyIdentity(other.Key))
+					additional := []model.Log{
+						{Id: 701001, ChannelId: 7001, CreatedAt: hour + 3610, Type: model.LogTypeConsume, ModelName: "deepseek-flash", PromptTokens: 100, CompletionTokens: 10, Other: metadata},
+						{Id: 701002, ChannelId: 7003, CreatedAt: hour + 10, Type: model.LogTypeConsume, ModelName: "other-model", PromptTokens: 30, CompletionTokens: 10, Other: otherMetadata},
+					}
+					require.NoError(t, db.Create(&additional).Error)
+					t.Cleanup(func() {
+						assert.NoError(t, db.Where("id IN ?", []int{701001, 701002, 701003}).Delete(&model.Log{}).Error)
+						assert.NoError(t, db.Delete(&other).Error)
+					})
+					for _, id := range []int{7001, 7003} {
+						for _, stamp := range []int64{hour, hour + 3600} {
+							complete, err := service.RefreshChannelKeyDashboardHour(ctx, id, stamp)
+							require.NoError(t, err)
+							require.True(t, complete)
+						}
+					}
+					summary := query
+					summary.To = (hour + 7200) * 1000
+					summary.Queries = slices.Clone(query.Queries)
+					for i := range summary.Queries {
+						summary.Queries[i].Instant = true
+						summary.Queries[i].GroupBy = "channel"
+						summary.Queries[i].Filters.Channels = []int{7003, 7001, 7003}
+					}
+					multi := service.QueryChannelKeyDashboard(ctx, summary)
+					require.Len(t, multi.Coverage, 6)
+					for _, item := range multi.Series {
+						require.Len(t, item.Points, 1)
+						assert.Equal(t, summary.From, item.Points[0].Ts)
+						if item.Labels["channel_id"] == "7003" {
+							assert.Equal(t, other.Name, item.Labels["channel"])
+							if item.Metric == "channel_key_official_cost" {
+								assert.Nil(t, item.Points[0].Value, "an unsupported official price is not zero")
+							} else {
+								require.NotNil(t, item.Points[0].Value)
+								assert.Equal(t, float64(40), *item.Points[0].Value)
+							}
+						} else if item.Metric == "channel_key_tokens" {
+							require.NotNil(t, item.Points[0].Value)
+							want := float64(0)
+							if item.Labels["key_identity"] == views[0].KeyIdentity {
+								want = 330
+							}
+							assert.Equal(t, want, *item.Points[0].Value, "sum the interval and retain a real unused Key zero")
+						} else if item.Metric == "channel_account_balance_decrease" {
+							require.NotNil(t, item.Points[0].Value)
+							assert.Equal(t, float64(15), *item.Points[0].Value, "shared balances are counted once across the interval")
+						}
+					}
+					for _, coverage := range multi.Coverage {
+						assert.Contains(t, []int{7001, 7003}, coverage.ChannelID)
+						assert.NotEmpty(t, coverage.Channel)
+					}
+					all := summary
+					all.Queries = slices.Clone(summary.Queries)
+					for i := range all.Queries {
+						all.Queries[i].Filters.Channels = nil
+					}
+					assert.Equal(t, multi, service.QueryChannelKeyDashboard(ctx, all), "All includes disabled channels without credentials")
+					encoded, err := common.Marshal(multi)
+					require.NoError(t, err)
+					assert.NotContains(t, string(encoded), "never-expose")
+					// One malformed measurement makes that Key's interval unknown,
+					// rather than presenting the known subset as its full total.
+					unknown := model.Log{Id: 701003, ChannelId: 7003, CreatedAt: hour + 20, Type: model.LogTypeConsume, Other: strings.Replace(otherMetadata, `"input_tokens_total":30`, `"input_tokens_total":-1`, 1)}
+					require.NoError(t, db.Create(&unknown).Error)
+					complete, err := service.RefreshChannelKeyDashboardHour(ctx, 7003, hour)
+					require.NoError(t, err)
+					require.True(t, complete)
+					for _, item := range service.QueryChannelKeyDashboard(ctx, summary).Series {
+						if item.Labels["channel_id"] == "7003" {
+							assert.Nil(t, item.Points[0].Value)
+						}
+					}
+					missing := summary
+					missing.Queries = slices.Clone(summary.Queries[:1])
+					pending := model.Channel{Id: 7005, Name: "Preparing", Type: constant.ChannelTypeDeepSeek, Key: "sk-pending-private"}
+					require.NoError(t, db.Create(&pending).Error)
+					t.Cleanup(func() { assert.NoError(t, db.Delete(&pending).Error) })
+					missing.Queries[0].Filters.Channels = []int{7001, 7005, 7999}
+					isolated := service.QueryChannelKeyDashboard(ctx, missing)
+					require.Len(t, isolated.Series, 2)
+					require.Len(t, isolated.Coverage, 3)
+					assert.Equal(t, "channel_key_aggregation_pending", isolated.Coverage[1].Reason)
+					assert.Equal(t, 7999, isolated.Coverage[2].ChannelID)
+					assert.Equal(t, "#7999", isolated.Coverage[2].Channel)
+					assert.Equal(t, "unavailable", isolated.Coverage[2].Status)
+					oversized := summary
+					oversized.To = oversized.From + 31*24*3600*1000
+					limited := service.QueryChannelKeyDashboard(ctx, oversized)
+					assert.Empty(t, limited.Series)
+					for _, coverage := range limited.Coverage {
+						assert.Equal(t, "channel_key_scope_limit", coverage.Reason)
+					}
+				})
 				// A low-ID commit arrives after the previous watermark, as can occur
 				// with concurrent inserts or imported US records. It must be included.
 				late := logs[0]
@@ -663,7 +762,7 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 				done, err = service.RefreshChannelKeyDashboardHour(ctx, 7001, hour)
 				require.NoError(t, err)
 				require.True(t, done)
-				result = service.QueryChannelKeyDashboard(query)
+				result = service.QueryChannelKeyDashboard(ctx, query)
 				for _, series := range result.Series {
 					if series.RefID == "key_tokens" && series.Labels["key_identity"] == views[0].KeyIdentity {
 						assert.Equal(t, float64(330), *series.Points[0].Value)
@@ -676,7 +775,7 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 				done, err = service.RefreshChannelKeyDashboardHour(ctx, 7001, hour)
 				require.NoError(t, err)
 				require.True(t, done)
-				result = service.QueryChannelKeyDashboard(query)
+				result = service.QueryChannelKeyDashboard(ctx, query)
 				for _, series := range result.Series {
 					if series.RefID == "key_tokens" && series.Labels["key_identity"] == views[0].KeyIdentity {
 						assert.Equal(t, float64(170), *series.Points[0].Value)
@@ -705,7 +804,7 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 				require.True(t, done)
 				require.NoError(t, db.Callback().Query().Remove(hook))
 				require.True(t, appended)
-				result = service.QueryChannelKeyDashboard(query)
+				result = service.QueryChannelKeyDashboard(ctx, query)
 				for _, series := range result.Series {
 					if series.RefID == "key_tokens" && series.Labels["key_identity"] == views[0].KeyIdentity {
 						assert.Equal(t, float64(170), *series.Points[0].Value, "snapshot ends at the fixed source watermark")
@@ -714,7 +813,7 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 				done, err = service.RefreshChannelKeyDashboardHour(ctx, 7001, hour)
 				require.NoError(t, err)
 				require.True(t, done)
-				result = service.QueryChannelKeyDashboard(query)
+				result = service.QueryChannelKeyDashboard(ctx, query)
 				for _, series := range result.Series {
 					if series.RefID == "key_tokens" && series.Labels["key_identity"] == views[0].KeyIdentity {
 						assert.Equal(t, float64(280), *series.Points[0].Value, "next pass adds the late high-ID record once")
@@ -727,7 +826,7 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 				edge.From = (hour + 20) * 1000
 				edge.To = (hour + 35) * 1000
 				edge.Queries = query.Queries[:1]
-				result = service.QueryChannelKeyDashboard(edge)
+				result = service.QueryChannelKeyDashboard(ctx, edge)
 				for _, series := range result.Series {
 					if series.Labels["key_identity"] == views[0].KeyIdentity {
 						assert.Equal(t, float64(110), *series.Points[0].Value, "partial hours are clipped using request seconds")
@@ -735,7 +834,7 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 				}
 				edge.From += 17
 				edge.To += 29
-				result = service.QueryChannelKeyDashboard(edge)
+				result = service.QueryChannelKeyDashboard(ctx, edge)
 				for _, coverage := range result.Coverage {
 					assert.GreaterOrEqual(t, coverage.ObservedFrom, edge.From)
 					assert.LessOrEqual(t, coverage.ObservedUntil, edge.To)
@@ -776,7 +875,7 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 				busyQuery.From = (hour + 3600) * 1000
 				busyQuery.To = (hour + 7200) * 1000
 				busyQuery.Queries = query.Queries[:1]
-				result = service.QueryChannelKeyDashboard(busyQuery)
+				result = service.QueryChannelKeyDashboard(ctx, busyQuery)
 				for _, series := range result.Series {
 					if series.Labels["key_identity"] == views[0].KeyIdentity {
 						assert.Equal(t, float64(4099), *series.Points[0].Value)
@@ -785,7 +884,7 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 				// Single-channel and dimension rules produce isolated coverage,
 				// rather than an unfiltered total under a filtered panel title.
 				query.Queries[0].Filters.Users = []string{"not-supported"}
-				result = service.QueryChannelKeyDashboard(query)
+				result = service.QueryChannelKeyDashboard(ctx, query)
 				assert.Equal(t, "channel_key_scope_unsupported", result.Coverage[0].Reason)
 			})
 			const start int64 = 1_760_000_400 // Whole hour, independent of the test clock.
@@ -1364,6 +1463,13 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 				require.NoError(t, separateLogs.Create(&logRows).Error)
 				require.NoError(t, separateLogs.Create(&satelliteLogReceipt{SourceNode: "us2", Kind: "log", SourceID: "separate", TargetID: logRows[1].Id}).Error)
 				model.LOG_DB = separateLogs
+				require.NoError(t, db.AutoMigrate(&model.Channel{}))
+				directoryChannel := model.Channel{Id: 7010, Name: "Primary database directory", Key: "sk-directory-private"}
+				require.NoError(t, db.Create(&directoryChannel).Error)
+				directory, err := model.ListChannelKeyDashboardChannels(t.Context(), []int{7010})
+				require.NoError(t, err)
+				assert.Equal(t, []model.ChannelKeyDashboardChannel{{ID: 7010, Name: directoryChannel.Name}}, directory)
+				t.Cleanup(func() { assert.NoError(t, db.Migrator().DropTable(&model.Channel{})) })
 				require.NoError(t, model.PrepareDashboardBusinessIndex(t.Context()))
 				t.Cleanup(func() {
 					model.LOG_DB = db
@@ -1430,19 +1536,22 @@ func TestDashboardQueryRouteAndStream(t *testing.T) {
 		t.Cleanup(func() { common.IsMasterNode = oldMaster })
 		require.NoError(t, authz.Init(model.DB))
 		require.NoError(t, authz.SetUserPermissions(users[1].Id, authz.PermissionsMap{authz.ResourceChannel: {authz.ActionRead: false}}))
-		channel := model.Channel{Id: 7002, Type: constant.ChannelTypeDeepSeek, Key: "sk-private-dashboard-fixture-key"}
+		channel := model.Channel{Id: 7002, Name: "First channel", Type: constant.ChannelTypeDeepSeek, Key: "sk-private-dashboard-fixture-key"}
+		otherChannel := model.Channel{Id: 7004, Name: "Second channel", Type: constant.ChannelTypeDeepSeek, Key: "sk-second-private-dashboard-fixture-key"}
 		t.Cleanup(func() {
-			assert.NoError(t, model.DB.Where("channel_id = ?", 7002).Delete(&model.Log{}).Error)
-			assert.NoError(t, model.DB.Delete(&channel).Error)
+			assert.NoError(t, model.DB.Where("channel_id IN ?", []int{7002, 7004}).Delete(&model.Log{}).Error)
+			assert.NoError(t, model.DB.Delete(&[]model.Channel{channel, otherChannel}).Error)
 		})
-		require.NoError(t, model.DB.Create(&channel).Error)
+		require.NoError(t, model.DB.Create(&[]model.Channel{channel, otherChannel}).Error)
 		hour := start - start%3600
-		metadata := fmt.Sprintf(`{"input_tokens_total":100,"admin_info":{"official_usage_key_identity":%q}}`, channel.KeyIdentity(channel.Key))
-		require.NoError(t, model.DB.Create(&model.Log{ChannelId: 7002, CreatedAt: hour + 1, Type: model.LogTypeConsume, PromptTokens: 100, CompletionTokens: 10, Other: metadata}).Error)
-		done, err := service.RefreshChannelKeyDashboardHour(context.Background(), 7002, hour)
-		require.NoError(t, err)
-		require.True(t, done)
-		combined := model.DashboardQuery{From: hour * 1000, To: (hour + 3600) * 1000, IntervalMS: 3600000, Queries: []model.DashboardTarget{{RefID: "ordinary", Metric: "requests"}, {RefID: "keys", Metric: "channel_key_tokens", Filters: model.DashboardFilters{Channels: []int{7002}}}}}
+		for _, current := range []model.Channel{channel, otherChannel} {
+			metadata := fmt.Sprintf(`{"input_tokens_total":100,"admin_info":{"official_usage_key_identity":%q}}`, current.KeyIdentity(current.Key))
+			require.NoError(t, model.DB.Create(&model.Log{ChannelId: current.Id, CreatedAt: hour + 1, Type: model.LogTypeConsume, PromptTokens: 100, CompletionTokens: 10, Other: metadata}).Error)
+			done, err := service.RefreshChannelKeyDashboardHour(context.Background(), current.Id, hour)
+			require.NoError(t, err)
+			require.True(t, done)
+		}
+		combined := model.DashboardQuery{From: hour * 1000, To: (hour + 3600) * 1000, IntervalMS: 3600000, Queries: []model.DashboardTarget{{RefID: "ordinary", Metric: "requests"}, {RefID: "keys", Metric: "channel_key_tokens", GroupBy: "channel", Instant: true}}}
 		payload, err := common.Marshal(combined)
 		require.NoError(t, err)
 		for _, role := range []int{common.RoleRootUser, common.RoleAdminUser, common.RoleRootUser} {
@@ -1457,16 +1566,30 @@ func TestDashboardQueryRouteAndStream(t *testing.T) {
 			}
 			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
 			hasOrdinary, hasKeys := false, false
+			keyChannels := map[string]bool{}
 			for _, series := range response.Data.Series {
 				hasOrdinary = hasOrdinary || series.RefID == "ordinary"
 				hasKeys = hasKeys || series.RefID == "keys"
+				if series.RefID == "keys" {
+					keyChannels[series.Labels["channel_id"]] = true
+					require.Len(t, series.Points, 1)
+					assert.Equal(t, combined.From, series.Points[0].Ts)
+					require.NotNil(t, series.Points[0].Value)
+					assert.Equal(t, float64(110), *series.Points[0].Value)
+				}
 			}
 			assert.True(t, hasOrdinary)
 			assert.Equal(t, role == common.RoleRootUser, hasKeys)
 			assert.NotContains(t, recorder.Body.String(), channel.Key)
+			assert.NotContains(t, recorder.Body.String(), otherChannel.Key)
+			if role == common.RoleRootUser {
+				assert.True(t, keyChannels["7002"])
+				assert.True(t, keyChannels["7004"])
+			}
 			if role == common.RoleAdminUser {
 				assert.Contains(t, recorder.Body.String(), "channel_read_required")
 				assert.NotContains(t, recorder.Body.String(), channel.KeyIdentity(channel.Key))
+				assert.NotContains(t, recorder.Body.String(), otherChannel.KeyIdentity(otherChannel.Key))
 			}
 		}
 	})

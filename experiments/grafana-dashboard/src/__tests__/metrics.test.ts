@@ -126,6 +126,28 @@ describe("metric data protocol", () => {
     },
   );
 
+  it("preserves separate channel coverage for one key query", () => {
+    const coverage = [
+      { ...initial.coverage[0], channel_id: 2, channel: "DeepSeek", status: "partial" },
+      { ...initial.coverage[0], channel_id: 17, channel: "GLM", status: "unavailable" },
+    ];
+    expect(parseMetricBatch({ ...initial, coverage }).coverage).toEqual(coverage);
+  });
+
+  it.each([
+    { channel_id: "2", channel: "DeepSeek" },
+    { channel_id: 0, channel: "DeepSeek" },
+    { channel_id: 2.5, channel: "DeepSeek" },
+    { channel_id: 2, channel: 17 },
+  ])("rejects malformed channel coverage %j", (channel) => {
+    expect(() =>
+      parseMetricBatch({
+        ...initial,
+        coverage: [{ ...initial.coverage[0], ...channel }],
+      }),
+    ).toThrow("Invalid metric coverage");
+  });
+
   it("merges corrected and out-of-order timestamps and prunes expired buckets", () => {
     const delta = structuredClone(initial);
     delta.from = 2000;
@@ -161,6 +183,28 @@ describe("metric data protocol", () => {
 
   it("replaces stale state with an empty reconnect snapshot", () => {
     expect(mergeMetricBatch(initial, { ...initial, series: [] }, true).series).toEqual([]);
+  });
+
+  it("replaces rolling instant totals and removes retired key identities instead of accumulating them", () => {
+    const first: MetricBatch = {
+      ...initial,
+      series: ["key-a", "key-b"].map((key_identity) => ({
+        refId: "A",
+        metric: "channel_key_tokens",
+        labels: { channel_id: "2", key_identity },
+        points: [{ ts: 1000, value: 10 }],
+      })),
+    };
+    const incoming: MetricBatch = {
+      ...first,
+      from: 2000,
+      to: 5000,
+      series: [{ ...first.series[0], points: [{ ts: 2000, value: 15 }] }],
+      removed_series: [first.series[1]],
+    };
+    const merged = mergeMetricBatch(first, incoming, false);
+    expect(merged.series).toEqual(incoming.series);
+    expect(mergeMetricBatch(merged, incoming, false).series).toEqual(incoming.series);
   });
 
   it("rejects malformed coverage instead of claiming precise or complete samples", () => {

@@ -5,7 +5,12 @@ import {
   type DataQueryRequest,
   type DataQueryResponse,
 } from "@grafana/data";
-import { RuntimeDataSource, SafeSerializableSceneObject, sceneGraph } from "@grafana/scenes";
+import {
+  RuntimeDataSource,
+  SafeSerializableSceneObject,
+  VizPanel,
+  sceneGraph,
+} from "@grafana/scenes";
 import { map, of, type Observable } from "rxjs";
 import i18n from "i18next";
 import { ROLE } from "@/lib/roles";
@@ -21,7 +26,7 @@ import {
   type MetricTarget,
 } from "./dashboard-config";
 import { SharedMetrics } from "./shared-metrics";
-import { metricCoverageLabels, type MetricSeries } from "./metrics";
+import { metricCoverageLabels, type MetricCoverage, type MetricSeries } from "./metrics";
 
 const dimensions: Dimension[] = ["users", "models", "groups", "channels", "nodes"];
 const informationalCoverage = new Set([
@@ -39,6 +44,154 @@ const informationalCoverage = new Set([
   "no_records",
   "prometheus_sampled",
 ]);
+
+// These totals describe one channel and one metric's recorded range. In particular,
+// balance groups must never be combined into a supplier-wide account balance.
+function channelKeySummaryFrame(
+  target: MetricTarget,
+  series: MetricSeries[],
+  coverage: MetricCoverage[],
+  notices: NonNullable<DataFrame["meta"]>["notices"],
+): DataFrame | undefined {
+  const channels = new Map<
+    string,
+    { name: string; coverage?: MetricCoverage; members: MetricSeries[] }
+  >();
+  for (const entry of coverage) {
+    if (entry.channel_id !== undefined)
+      channels.set(String(entry.channel_id), {
+        name: entry.channel || `#${entry.channel_id}`,
+        coverage: entry,
+        members: [],
+      });
+  }
+  for (const member of series) {
+    const id = member.labels.channel_id;
+    if (!id) continue;
+    let channel = channels.get(id);
+    if (!channel) {
+      channel = { name: member.labels.channel || `#${id}`, members: [] };
+      channels.set(id, channel);
+    }
+    if (member.labels.key || member.labels.account) channel.members.push(member);
+  }
+  if (!channels.size) return undefined;
+
+  const rows: Array<{
+    channel: string;
+    key: string;
+    usage: number | null;
+    share: number | null;
+    status: string;
+  }> = [];
+  const identities: Array<Record<string, string>> = [];
+  for (const [id, channel] of [...channels].sort(([a], [b]) => Number(a) - Number(b))) {
+    const amounts = channel.members.map((member) =>
+      channel.coverage?.status !== "unavailable" && member.points.length === 1
+        ? member.points[0].value
+        : null,
+    );
+    const sum =
+      amounts.length && amounts.every((amount) => amount !== null)
+        ? amounts.reduce<number>((total, amount) => total + amount!, 0)
+        : null;
+    const total = sum !== null && Number.isFinite(sum) ? sum : null;
+    const reason = channel.coverage?.reason;
+    const status =
+      reason &&
+      (!informationalCoverage.has(reason) ||
+        reason === "channel_key_aggregation_pending" ||
+        reason === "no_records")
+        ? i18n.t(metricCoverageLabels[reason] ?? "Data is incomplete.")
+        : total === null
+          ? i18n.t("Data is incomplete.")
+          : "";
+    rows.push({
+      channel: channel.name,
+      key: i18n.t("Total"),
+      usage: total,
+      share: total !== null && total > 0 ? 100 : null,
+      status,
+    });
+    identities.push({ channel_id: id });
+    channel.members.forEach((member, index) => {
+      const key =
+        member.labels.key_identity === "unknown" || member.labels.key === "Unknown key"
+          ? i18n.t("Unknown key")
+          : member.labels.key || member.labels.account;
+      const usage = amounts[index];
+      rows.push({
+        channel: channel.name,
+        key,
+        usage,
+        share: total !== null && total > 0 && usage !== null ? (usage / total) * 100 : null,
+        status: usage === null ? i18n.t("Unavailable") : "",
+      });
+      identities.push(member.labels);
+    });
+  }
+  return {
+    name: target.metric,
+    refId: target.refId,
+    length: rows.length,
+    fields: [
+      {
+        name: "Channel",
+        type: FieldType.string,
+        config: { displayNameFromDS: i18n.t("Channel"), custom: { width: 140 } },
+        values: rows.map((row) => row.channel),
+      },
+      {
+        name: "Key",
+        type: FieldType.string,
+        config: {
+          displayNameFromDS: i18n.t(
+            target.metric === "channel_account_balance_decrease" ? "Shared balance keys" : "Key",
+          ),
+          custom: { width: 190 },
+        },
+        values: rows.map((row) => row.key),
+      },
+      {
+        name: "Usage",
+        type: FieldType.number,
+        config: {
+          displayNameFromDS: i18n.t("Usage"),
+          unit: target.metric === "channel_key_tokens" ? "sishort" : "currency:financial:¥",
+          decimals: target.metric === "channel_key_tokens" ? undefined : 8,
+          noValue: "—",
+          custom: { width: 120 },
+        },
+        values: rows.map((row) => row.usage),
+      },
+      {
+        name: "Share",
+        type: FieldType.number,
+        config: {
+          displayNameFromDS: i18n.t("Share"),
+          unit: "percent",
+          min: 0,
+          max: 100,
+          decimals: 1,
+          noValue: "—",
+          color: { mode: "fixed", fixedColor: "blue" },
+          custom: {
+            width: 130,
+            cellOptions: { type: "gauge", mode: "basic", valueDisplayMode: "text" },
+          },
+        },
+        values: rows.map((row) => row.share),
+      },
+      {
+        name: "Status",
+        type: FieldType.string,
+        config: { displayNameFromDS: i18n.t("Status"), custom: { minWidth: 140 } },
+        values: rows.map((row) => row.status),
+      },
+    ],
+    meta: { notices, custom: { coverage, identities } },
+  };
+}
 
 export class NewApiDataSource extends RuntimeDataSource {
   private transport = new SharedMetrics();
@@ -68,6 +221,8 @@ export class NewApiDataSource extends RuntimeDataSource {
     }
     const context = request.scopedVars.__sceneObject;
     const scene = context instanceof SafeSerializableSceneObject ? context.valueOf() : undefined;
+    let panel = scene;
+    while (panel && !(panel instanceof VizPanel)) panel = panel.parent;
     const global: MetricFilters = {};
     for (const dimension of dimensions) {
       const variable = scene && sceneGraph.getVariables(scene).getByName(dimension);
@@ -129,25 +284,50 @@ export class NewApiDataSource extends RuntimeDataSource {
           for (const coverage of update.batch?.coverage ?? []) {
             if (
               coverage.reason !== "hidden_query" &&
-              !seriesWithCoverage.some((series) => series.refId === coverage.refId)
+              !seriesWithCoverage.some(
+                (series) =>
+                  series.refId === coverage.refId &&
+                  (coverage.channel_id === undefined ||
+                    series.labels.channel_id === String(coverage.channel_id)),
+              )
             ) {
               seriesWithCoverage.push({
                 refId: coverage.refId,
                 metric: coverage.metric,
-                labels: {},
+                labels:
+                  coverage.channel_id === undefined
+                    ? {}
+                    : {
+                        channel_id: String(coverage.channel_id),
+                        channel: coverage.channel || `#${coverage.channel_id}`,
+                      },
                 points: [],
               });
             }
           }
-          const frames: DataFrame[] = seriesWithCoverage.map((series) => {
-            const coverage = update.batch?.coverage.find((item) => item.refId === series.refId);
+          let frames: DataFrame[] = seriesWithCoverage.map((series) => {
+            const coverage =
+              update.batch?.coverage.find(
+                (item) =>
+                  item.refId === series.refId &&
+                  item.channel_id !== undefined &&
+                  String(item.channel_id) === series.labels.channel_id,
+              ) ??
+              update.batch?.coverage.find(
+                (item) => item.refId === series.refId && item.channel_id === undefined,
+              );
             const notices = [];
             if (coverage?.reason)
               notices.push({
                 severity: informationalCoverage.has(coverage.reason)
                   ? ("info" as const)
                   : ("warning" as const),
-                text: i18n.t(metricCoverageLabels[coverage.reason] ?? "Data is incomplete."),
+                text: [
+                  coverage.channel,
+                  i18n.t(metricCoverageLabels[coverage.reason] ?? "Data is incomplete."),
+                ]
+                  .filter(Boolean)
+                  .join(" · "),
               });
             if (coverage?.observed_from !== undefined && coverage.observed_until !== undefined) {
               notices.push({
@@ -171,6 +351,7 @@ export class NewApiDataSource extends RuntimeDataSource {
               if (series.labels.key_identity === "unknown" || series.labels.key === "Unknown key")
                 displayLabels = [i18n.t("Unknown key")];
               if (series.labels.account) displayLabels.push(i18n.t("Balance-matched group"));
+              if (series.labels.channel) displayLabels.unshift(series.labels.channel);
             }
             // Grafana's sum reducer returns zero for an all-null numeric field.
             // Keep coverage on an empty frame instead, so missing data cannot
@@ -206,6 +387,26 @@ export class NewApiDataSource extends RuntimeDataSource {
               meta: { notices, custom: { coverage } },
             };
           });
+          if (panel instanceof VizPanel && panel.state.pluginId === "table") {
+            for (const target of queries) {
+              if (!target.instant || !isChannelKeyMetric(target.metric)) continue;
+              const notices = frames
+                .filter((frame) => frame.refId === target.refId)
+                .flatMap((frame) => frame.meta?.notices ?? []);
+              const summary = channelKeySummaryFrame(
+                target,
+                seriesWithCoverage.filter((series) => series.refId === target.refId),
+                update.batch?.coverage.filter((coverage) => coverage.refId === target.refId) ?? [],
+                [
+                  ...new Map(
+                    notices.map((notice) => [`${notice.severity}:${notice.text}`, notice]),
+                  ).values(),
+                ],
+              );
+              if (summary)
+                frames = [...frames.filter((frame) => frame.refId !== target.refId), summary];
+            }
+          }
           return {
             key: "new-api-dashboard-batch",
             data: frames,

@@ -365,13 +365,13 @@ export function createDashboard(
   }
   if (canReadChannels) {
     const descriptions = [
-      "Select one channel. Recorded input and output tokens per key in the selected time range.",
-      "Select one channel. Reference consumption at official prices in RMB; not the supplier's actual charge.",
-      "Select one channel. Balance decreases are measured in the original currency before conversion to RMB. Keys with matching balance histories share one inferred group; recharges and missing readings break the series.",
+      "Recorded input and output tokens by channel and key in the selected time range. Shares are calculated within each channel.",
+      "Reference consumption at official prices in RMB by channel and key; not actual supplier charges. Shares are calculated within each channel.",
+      "Supplier balance decreases in RMB by channel and inferred account group. Matching balance histories are counted once; recharges and missing readings are excluded.",
     ];
     for (const [index, metric] of channelKeyMetricNames.entries()) {
       panels.push({
-        ...createPanel(index + 31, "timeseries", i18n.t(metricLabels[metric])),
+        ...createPanel(index + 31, "table", i18n.t(metricLabels[metric])),
         description: i18n.t(descriptions[index]),
         gridPos: {
           x: (index % 2) * 12,
@@ -379,20 +379,15 @@ export function createDashboard(
           w: index === 2 ? 24 : 12,
           h: 8,
         },
-        targets: [{ refId: "A", metric }],
+        targets: [{ refId: "A", metric, instant: true }],
         options: {
-          legend: { showLegend: true, displayMode: "table", placement: "bottom", calcs: ["sum"] },
+          cellHeight: "sm",
+          showHeader: true,
+          enablePagination: false,
         },
         fieldConfig: {
           defaults: {
-            min: 0,
-            custom: {
-              drawStyle: "bars",
-              stacking: { mode: "normal", group: "A" },
-              fillOpacity: 68,
-              lineWidth: 0,
-              spanNulls: false,
-            },
+            noValue: "—",
           },
           overrides: [],
         },

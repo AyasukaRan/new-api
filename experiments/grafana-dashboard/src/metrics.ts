@@ -27,6 +27,8 @@ export interface MetricCoverage {
   unit: string;
   observed_from?: number;
   observed_until?: number;
+  channel_id?: number;
+  channel?: string;
 }
 
 export const metricCoverageLabels: Record<string, string> = {
@@ -54,6 +56,7 @@ export const metricCoverageLabels: Record<string, string> = {
   channel_read_required: "You do not have permission to perform this action.",
   channel_key_single_channel_required: "Select exactly one channel to view key consumption.",
   channel_key_scope_unsupported: "Key consumption supports only the channel filter.",
+  channel_key_scope_limit: "Select fewer channels or a shorter time range to view key usage.",
   channel_key_aggregation_pending: "Key consumption is being prepared.",
   channel_key_aggregation_failed: "Key usage statistics are temporarily unavailable.",
   channel_key_recorded_usage:
@@ -155,7 +158,10 @@ export function parseMetricBatch(value: unknown): MetricBatch {
       typeof entry.effective_interval_ms !== "number" ||
       !Number.isFinite(entry.effective_interval_ms) ||
       entry.effective_interval_ms < 0 ||
-      (entry.reason !== undefined && typeof entry.reason !== "string")
+      (entry.reason !== undefined && typeof entry.reason !== "string") ||
+      (entry.channel_id !== undefined &&
+        (!Number.isSafeInteger(entry.channel_id) || Number(entry.channel_id) <= 0)) ||
+      (entry.channel !== undefined && typeof entry.channel !== "string")
     )
       throw new Error("Invalid metric coverage");
     if (entry.observed_from !== undefined || entry.observed_until !== undefined) {

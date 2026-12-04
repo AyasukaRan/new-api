@@ -420,10 +420,63 @@ func channelKeyDashboardHours(channelID int, from, to int64) (map[int64]*channel
 	return result, status
 }
 
-// QueryChannelKeyDashboard returns only cached management aggregates. Calling
-// it from SSE never scans logs or waits for the background projection.
-func QueryChannelKeyDashboard(query model.DashboardQuery) *model.DashboardQueryResult {
+// QueryChannelKeyDashboard reads a bounded channel directory and cached
+// aggregates. SSE never scans logs or waits for the background projection.
+func QueryChannelKeyDashboard(ctx context.Context, query model.DashboardQuery) *model.DashboardQueryResult {
 	result := &model.DashboardQueryResult{From: query.From, To: query.To, Series: []model.DashboardSeries{}, Coverage: []model.DashboardCoverage{}}
+	allChannels, hasTargets := false, false
+	var requested []int
+	for _, target := range query.Queries {
+		if target.Hide || (target.GroupBy != "" && target.GroupBy != "channel") || len(target.Filters.Users)+len(target.Filters.Models)+len(target.Filters.Groups)+len(target.Filters.Nodes) != 0 {
+			continue
+		}
+		hasTargets = true
+		allChannels = allChannels || len(target.Filters.Channels) == 0
+		requested = append(requested, target.Filters.Channels...)
+	}
+	slices.Sort(requested)
+	requested = slices.Compact(requested)
+	channels := map[int]string{}
+	var available []int
+	directoryReason := ""
+	if hasTargets {
+		if !allChannels && len(requested) > 100 {
+			directoryReason = "channel_key_scope_limit"
+		} else {
+			ids := requested
+			if allChannels {
+				ids = nil
+			}
+			read, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+			catalog, err := model.ListChannelKeyDashboardChannels(read, ids)
+			cancel()
+			if err != nil {
+				directoryReason = "channel_key_aggregation_failed"
+			} else if len(catalog) > 100 {
+				directoryReason = "channel_key_scope_limit"
+			} else {
+				for _, channel := range catalog {
+					name := channel.Name
+					if name == "" {
+						name = fmt.Sprintf("#%d", channel.ID)
+					}
+					channels[channel.ID] = name
+					available = append(available, channel.ID)
+				}
+			}
+		}
+	}
+	type projection struct {
+		hours  map[int64]*channelKeyDashboardHour
+		reason string
+	}
+	projections := map[int]projection{}
+	reserved := map[int]bool{}
+	from, to := (query.From+999)/1000, (query.To+999)/1000
+	hourCount := int64(0)
+	if from < to {
+		hourCount = ((to-1)/3600 - from/3600) + 1
+	}
 	points := 0
 	for _, target := range query.Queries {
 		if target.Hide {
@@ -433,41 +486,94 @@ func QueryChannelKeyDashboard(query model.DashboardQuery) *model.DashboardQueryR
 		if target.Metric != "channel_key_tokens" {
 			coverage.Unit = "currency:financial:¥"
 		}
-		if points >= 50000 || len(result.Series) >= 2048 {
-			coverage.Reason = "channel_key_aggregation_failed"
+		if target.Instant {
+			coverage.EffectiveIntervalMS = query.To - query.From
+		}
+		if (target.GroupBy != "" && target.GroupBy != "channel") || len(target.Filters.Users)+len(target.Filters.Models)+len(target.Filters.Groups)+len(target.Filters.Nodes) != 0 {
+			coverage.Reason = "channel_key_scope_unsupported"
 			result.Coverage = append(result.Coverage, coverage)
 			continue
 		}
-		previousSeries := len(result.Series)
-		switch {
-		case len(target.Filters.Channels) != 1:
-			coverage.Reason = "channel_key_single_channel_required"
-		case target.GroupBy != "" || len(target.Filters.Users)+len(target.Filters.Models)+len(target.Filters.Groups)+len(target.Filters.Nodes) != 0:
-			coverage.Reason = "channel_key_scope_unsupported"
-		default:
-			from, to := (query.From+999)/1000, (query.To+999)/1000
-			if from >= to {
-				coverage.Status, coverage.Reason = "partial", "channel_key_recorded_usage"
-				result.Coverage = append(result.Coverage, coverage)
-				continue
-			}
-			hours, reason := channelKeyDashboardHours(target.Filters.Channels[0], from, to)
-			coverage.Reason = reason
-			if reason == "" {
-				coverage.Status, coverage.Reason = "partial", "channel_key_recorded_usage"
-				coverage.ObservedFrom, coverage.ObservedUntil = max(query.From, from*1000), query.To
-				if target.Metric == "channel_account_balance_decrease" {
-					series := channelKeyDashboardBalances(query, target, hours, &coverage)
-					result.Series = append(result.Series, series...)
-				} else {
-					series := channelKeyDashboardSeries(query, target, hours, &coverage)
-					result.Series = append(result.Series, series...)
-				}
+		if directoryReason != "" {
+			coverage.Reason = directoryReason
+			result.Coverage = append(result.Coverage, coverage)
+			continue
+		}
+		selected := slices.Clone(target.Filters.Channels)
+		if len(selected) == 0 {
+			selected = available
+		} else {
+			slices.Sort(selected)
+			selected = slices.Compact(selected)
+		}
+		newChannels := 0
+		for _, id := range selected {
+			if !reserved[id] {
+				newChannels++
 			}
 		}
-		result.Coverage = append(result.Coverage, coverage)
-		for _, series := range result.Series[previousSeries:] {
-			points += len(series.Points)
+		if int64(len(reserved)+newChannels)*hourCount > 1024 {
+			coverage.Reason = "channel_key_scope_limit"
+			result.Coverage = append(result.Coverage, coverage)
+			continue
+		}
+		if len(selected) == 0 {
+			coverage.Status, coverage.Reason = "partial", "no_records"
+			result.Coverage = append(result.Coverage, coverage)
+		}
+		for _, id := range selected {
+			reserved[id] = true
+			channelCoverage := coverage
+			channelCoverage.ChannelID, channelCoverage.Channel = id, channels[id]
+			if channelCoverage.Channel == "" {
+				channelCoverage.Channel = fmt.Sprintf("#%d", id)
+				channelCoverage.Reason = "channel_key_aggregation_failed"
+				result.Coverage = append(result.Coverage, channelCoverage)
+				continue
+			}
+			if points >= 50000 || len(result.Series) >= 2048 {
+				channelCoverage.Reason = "channel_key_scope_limit"
+				result.Coverage = append(result.Coverage, channelCoverage)
+				continue
+			}
+			if from >= to {
+				channelCoverage.Status, channelCoverage.Reason = "partial", "no_records"
+				result.Coverage = append(result.Coverage, channelCoverage)
+				continue
+			}
+			data, found := projections[id]
+			if !found {
+				data.hours, data.reason = channelKeyDashboardHours(id, from, to)
+				projections[id] = data
+			}
+			channelCoverage.Reason = data.reason
+			if data.reason != "" {
+				result.Coverage = append(result.Coverage, channelCoverage)
+				continue
+			}
+			channelCoverage.Status, channelCoverage.Reason = "partial", "channel_key_recorded_usage"
+			channelCoverage.ObservedFrom, channelCoverage.ObservedUntil = max(query.From, from*1000), query.To
+			var series []model.DashboardSeries
+			if target.Metric == "channel_account_balance_decrease" {
+				series = channelKeyDashboardBalances(query, target, data.hours, &channelCoverage)
+			} else {
+				series = channelKeyDashboardSeries(query, target, data.hours, &channelCoverage)
+			}
+			channelPoints := 0
+			for _, item := range series {
+				channelPoints += len(item.Points)
+			}
+			if points+channelPoints > 50000 || len(result.Series)+len(series) > 2048 {
+				channelCoverage.Status, channelCoverage.Reason = "unavailable", "channel_key_scope_limit"
+				channelCoverage.ObservedFrom, channelCoverage.ObservedUntil = 0, 0
+			} else {
+				for _, item := range series {
+					item.Labels["channel_id"], item.Labels["channel"] = fmt.Sprint(id), channelCoverage.Channel
+					result.Series = append(result.Series, item)
+				}
+				points += channelPoints
+			}
+			result.Coverage = append(result.Coverage, channelCoverage)
 		}
 	}
 	return result
@@ -477,7 +583,7 @@ func channelKeyDashboardSeries(query model.DashboardQuery, target model.Dashboar
 	labels := map[string]string{}
 	buckets := map[string]map[int64]channelKeyDashboardAmount{}
 	from, to := (query.From+999)/1000, (query.To+999)/1000
-	step := coverage.EffectiveIntervalMS / 1000
+	step := max(int64(1), coverage.EffectiveIntervalMS/1000)
 	officialSupported := true
 	identitiesInRange := map[string]bool{}
 	for _, data := range hours {
@@ -488,8 +594,10 @@ func channelKeyDashboardSeries(query model.DashboardQuery, target model.Dashboar
 			identitiesInRange[id] = true
 		}
 	}
-	step = max(step, ((to-from)*int64(max(1, len(identitiesInRange)))+16000*3600-1)/(16000*3600)*3600)
-	coverage.EffectiveIntervalMS = step * 1000
+	if !target.Instant {
+		step = max(step, ((to-from)*int64(max(1, len(identitiesInRange)))+16000*3600-1)/(16000*3600)*3600)
+		coverage.EffectiveIntervalMS = step * 1000
+	}
 	ordered := make([]int64, 0, len(hours))
 	for hour := range hours {
 		ordered = append(ordered, hour)
@@ -515,6 +623,9 @@ func channelKeyDashboardSeries(query model.DashboardQuery, target model.Dashboar
 				buckets[key] = map[int64]channelKeyDashboardAmount{}
 			}
 			bucket := max(from, hour-hour%step)
+			if target.Instant {
+				bucket = from
+			}
 			buckets[key][bucket] = buckets[key][bucket].add(amount)
 		}
 		if target.Metric == "channel_key_official_cost" {
@@ -553,12 +664,18 @@ func channelKeyDashboardSeries(query model.DashboardQuery, target model.Dashboar
 				unknown = 1
 			}
 			point := model.DashboardPoint{Ts: at * 1000}
+			if target.Instant {
+				point.Ts = query.From
+			}
 			if unknown == 0 {
 				point.Value = &value
 			} else if target.Metric == "channel_key_official_cost" {
 				coverage.Reason = "channel_key_official_price_unavailable"
 			}
 			item.Points = append(item.Points, point)
+			if target.Instant {
+				break
+			}
 		}
 		series = append(series, item)
 	}
@@ -595,7 +712,7 @@ func channelKeyDashboardBalances(query model.DashboardQuery, target model.Dashbo
 	previousConfiguration := ""
 	values := map[string]map[int64]float64{}
 	labels := map[string]string{}
-	from, to, step := (query.From+999)/1000, (query.To+999)/1000, coverage.EffectiveIntervalMS/1000
+	from, to, step := (query.From+999)/1000, (query.To+999)/1000, max(int64(1), coverage.EffectiveIntervalMS/1000)
 	coverage.ObservedFrom, coverage.ObservedUntil = 0, 0
 	for _, sample := range samples {
 		if sample.ConfigurationHash != previousConfiguration {
@@ -676,7 +793,11 @@ func channelKeyDashboardBalances(query model.DashboardQuery, target model.Dashbo
 			if values[id] == nil {
 				values[id] = map[int64]float64{}
 			}
-			values[id][max(from, entry.at-entry.at%step)] += amount
+			bucket := max(from, entry.at-entry.at%step)
+			if target.Instant {
+				bucket = from
+			}
+			values[id][bucket] += amount
 		}
 	}
 	ids := make([]string, 0, len(values))
@@ -688,7 +809,7 @@ func channelKeyDashboardBalances(query model.DashboardQuery, target model.Dashbo
 		coverage.Status, coverage.Reason = "unavailable", "channel_key_aggregation_failed"
 		return nil
 	}
-	if int64(len(ids))*((to-from+step-1)/step) > 16000 {
+	if !target.Instant && int64(len(ids))*((to-from+step-1)/step) > 16000 {
 		coverage.Status, coverage.Reason = "unavailable", "channel_key_aggregation_failed"
 		coverage.ObservedFrom, coverage.ObservedUntil = 0, 0
 		return nil
@@ -699,10 +820,16 @@ func channelKeyDashboardBalances(query model.DashboardQuery, target model.Dashbo
 		for bucket := from - from%step; bucket < to; bucket += step {
 			at := max(from, bucket)
 			point := model.DashboardPoint{Ts: at * 1000}
+			if target.Instant {
+				point.Ts = query.From
+			}
 			if value, exists := values[id][at]; exists {
 				point.Value = &value
 			}
 			item.Points = append(item.Points, point)
+			if target.Instant {
+				break
+			}
 		}
 		result = append(result, item)
 	}

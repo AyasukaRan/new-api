@@ -15,6 +15,7 @@ import { metricCoverageLabels } from "../metrics";
 const emptyKeyInstructions = new Set([
   "channel_key_single_channel_required",
   "channel_key_scope_unsupported",
+  "channel_key_scope_limit",
   "channel_key_aggregation_pending",
 ]);
 
