@@ -1160,6 +1160,19 @@ describe("retained Grafana runRequest", () => {
     });
   });
 
+  it("formats billing rates with the yuan-per-minute unit after the amount", () => {
+    for (const [value, decimals, text] of [
+      [4, 0, "4"],
+      [0, 0, "0"],
+      [-0.25, 2, "-0.25"],
+      [0.000032, 6, "0.000032"],
+    ] as const) {
+      const formatted = getValueFormat("suffix:¥/min")(value, decimals);
+      expect(formatted).toMatchObject({ text, suffix: " ¥/min" });
+      expect(formatted.prefix).toBeUndefined();
+    }
+  });
+
   it("replaces a stable multi-query snapshot even when its first frame is removed or it becomes empty", () => {
     const packets = new Subject<DataQueryResponse>();
     const datasource = { query: () => packets } as unknown as DataSourceApi;
