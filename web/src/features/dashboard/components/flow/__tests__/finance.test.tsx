@@ -48,6 +48,7 @@ afterEach(() => {
   client.clear()
   useAuthStore.getState().auth.reset()
   vi.restoreAllMocks()
+  vi.useRealTimers()
 })
 
 it('restricts cost controls and financial summary to administrators when the session role changes', async () => {
@@ -164,23 +165,22 @@ const keyOptions = {
   overflowMode: 'aggregate' as const,
 }
 
-it('queries real channel key tuples with repeated multiselect filters and shows pending coverage without zero data', async () => {
-  const request = vi
-    .spyOn(api, 'get')
-    .mockResolvedValue({
-      data: {
-        success: true,
-        data: [],
-        coverage: [
-          {
-            channel_id: 2,
-            channel: 'DeepSeek',
-            status: 'partial',
-            reason: 'channel_key_aggregation_pending',
-          },
-        ],
-      },
-    })
+it('refreshes pending key tuples promptly, returns to the normal interval when ready, and preserves filter scope', async () => {
+  vi.useFakeTimers()
+  const request = vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: [],
+      coverage: [
+        {
+          channel_id: 2,
+          channel: 'DeepSeek',
+          status: 'partial',
+          reason: 'channel_key_aggregation_pending',
+        },
+      ],
+    },
+  })
   useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
   const view = render(
     <QueryClientProvider client={client}>
@@ -193,9 +193,11 @@ it('queries real channel key tuples with repeated multiselect filters and shows 
       />
     </QueryClientProvider>
   )
+  await act(() => vi.advanceTimersByTimeAsync(1))
   expect(
-    await screen.findByText('DeepSeek: Key consumption is being prepared.')
+    screen.getByText('DeepSeek: Key consumption is being prepared.')
   ).toBeVisible()
+  expect(request).toHaveBeenCalledTimes(1)
   expect(request).toHaveBeenCalledWith('/api/data/flow', {
     params: {
       start_timestamp: 1790035200,
@@ -216,6 +218,60 @@ it('queries real channel key tuples with repeated multiselect filters and shows 
     screen.queryByRole('tablist', { name: 'Flow width metric' })
   ).toBeNull()
   expect(screen.queryByRole('region', { name: 'Financial summary' })).toBeNull()
+  request.mockResolvedValue({
+    data: {
+      success: true,
+      data: [
+        {
+          user_id: 2,
+          username: 'alice',
+          model_name: 'model-a',
+          channel_id: 2,
+          channel_name: 'DeepSeek',
+          channel_key_identity: 'key-one',
+          channel_key_name: 'Key #1 · sk-***fixture',
+          use_group: 'default',
+          count: 1,
+          token_used: 20,
+          quota: 100,
+        },
+      ],
+      coverage: [
+        {
+          channel_id: 2,
+          channel: 'DeepSeek',
+          status: 'partial',
+          reason: 'channel_key_recorded_usage',
+        },
+      ],
+    },
+  })
+  await act(() => vi.advanceTimersByTimeAsync(1_998))
+  expect(request).toHaveBeenCalledTimes(1)
+  await act(() => vi.advanceTimersByTimeAsync(2))
+  expect(request).toHaveBeenCalledTimes(2)
+  expect(
+    screen.queryByText('DeepSeek: Key consumption is being prepared.')
+  ).toBeNull()
+  expect(screen.getByLabelText('Rendered flow')).toHaveTextContent('Key #1')
+  await act(() => vi.advanceTimersByTimeAsync(59_998))
+  expect(request).toHaveBeenCalledTimes(2)
+  await act(() => vi.advanceTimersByTimeAsync(2))
+  expect(request).toHaveBeenCalledTimes(3)
+  request.mockResolvedValue({
+    data: {
+      success: true,
+      data: [],
+      coverage: [
+        {
+          channel_id: 2,
+          channel: 'DeepSeek',
+          status: 'partial',
+          reason: 'channel_key_aggregation_pending',
+        },
+      ],
+    },
+  })
   view.rerender(
     <QueryClientProvider client={client}>
       <FlowCharts
@@ -225,22 +281,27 @@ it('queries real channel key tuples with repeated multiselect filters and shows 
       />
     </QueryClientProvider>
   )
-  await waitFor(() =>
-    expect(request).toHaveBeenLastCalledWith(
-      '/api/data/flow',
-      expect.objectContaining({
-        params: expect.objectContaining({
-          include_channel_keys: 1,
-          users: ['charlie'],
-          models: ['model-a'],
-          channels: [2, 3],
-        }),
-      })
-    )
+  await act(() => vi.advanceTimersByTimeAsync(1))
+  expect(request).toHaveBeenLastCalledWith(
+    '/api/data/flow',
+    expect.objectContaining({
+      params: expect.objectContaining({
+        include_channel_keys: 1,
+        users: ['charlie'],
+        models: ['model-a'],
+        channels: [2, 3],
+      }),
+    })
   )
   expect(
-    await screen.findByText('DeepSeek: Key consumption is being prepared.')
+    screen.getByText('DeepSeek: Key consumption is being prepared.')
   ).toBeVisible()
+  expect(screen.queryByLabelText('Rendered flow')).toBeNull()
+  request.mockRejectedValueOnce(new Error('Temporary failure'))
+  await act(() => vi.advanceTimersByTimeAsync(2_000))
+  expect(request).toHaveBeenCalledTimes(5)
+  await act(() => vi.advanceTimersByTimeAsync(2_000))
+  expect(request).toHaveBeenCalledTimes(5)
 })
 
 it.each([0, 500])(
@@ -278,14 +339,12 @@ it.each([0, 500])(
 
 it('does not request channel key data without channel-read permission or pretend costs are known', async () => {
   const request = vi.spyOn(api, 'get')
-  useAuthStore
-    .getState()
-    .auth.setUser({
-      id: 1,
-      username: 'admin',
-      role: 10,
-      permissions: { admin_permissions: { channel: { read: false } } },
-    })
+  useAuthStore.getState().auth.setUser({
+    id: 1,
+    username: 'admin',
+    role: 10,
+    permissions: { admin_permissions: { channel: { read: false } } },
+  })
   const view = render(
     <QueryClientProvider client={client}>
       <FlowCharts embedded scope={nativeScope} options={keyOptions} />
