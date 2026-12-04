@@ -7,6 +7,7 @@ import {
   createDataFrame,
   createTheme,
   dateTime,
+  rangeUtil,
   getValueFormat,
   getDisplayProcessor,
   getFieldDisplayValues,
@@ -30,6 +31,7 @@ import {
   SceneFlexItem,
   SceneFlexLayout,
   SceneQueryRunner,
+  SceneTimeRange,
   SceneVariableSet,
   VizPanel,
 } from "@grafana/scenes";
@@ -120,6 +122,78 @@ function keyPanelRequest(
 }
 
 describe("retained Grafana runRequest", () => {
+  it.each([
+    { from: "now/d", to: "now", zone: "Asia/Shanghai", live: true, calendar: "Asia/Shanghai" },
+    { from: "now/d", to: "now", zone: "utc", live: true, calendar: "UTC" },
+    { from: "now-1d/d", to: "now-1d/d", zone: "Asia/Shanghai", live: false, calendar: undefined },
+    { from: "now-6h", to: "now", zone: "Asia/Shanghai", live: true, calendar: undefined },
+  ])(
+    "preserves the live and calendar semantics of $from to $to in $zone",
+    async ({ from, to, zone, live, calendar }) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-12-04T06:00:00Z"));
+      const transport = vi
+        .spyOn(SharedMetrics.prototype, "observe")
+        .mockReturnValue(of({ streaming: live }));
+      try {
+        const targets: MetricTarget[] = [{ refId: "A", metric: "avg_latency_ms" }];
+        const runner = new SceneQueryRunner({ queries: targets, runQueriesMode: "manual" });
+        const timeRange = new SceneTimeRange({ from, to, timeZone: zone });
+        new EmbeddedScene({
+          body: new SceneFlexLayout({ children: [] }),
+          $timeRange: timeRange,
+          $data: runner,
+          $variables: new SceneVariableSet({ variables: [] }),
+        });
+        await firstValueFrom(
+          new NewApiDataSource().query({
+            ...request(),
+            targets,
+            range: timeRange.state.value,
+            scopedVars: { __sceneObject: new SafeSerializableSceneObject(runner) },
+          }),
+        );
+        const [input, isLive] = transport.mock.calls[0];
+        expect(isLive).toBe(live);
+        expect(input).toMatchObject({
+          from: timeRange.state.value.from.valueOf(),
+          to: timeRange.state.value.to.valueOf(),
+        });
+        if (calendar) expect(input).toHaveProperty("calendar_day_timezone", calendar);
+        else expect(input).not.toHaveProperty("calendar_day_timezone");
+        if (from === "now-1d/d")
+          expect([input.from, input.to]).toEqual([
+            Date.parse("2026-12-02T16:00:00Z"),
+            Date.parse("2026-12-03T15:59:59.999Z"),
+          ]);
+      } finally {
+        transport.mockRestore();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("resolves a browser calendar day to the browser's IANA time zone", async () => {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const transport = vi
+      .spyOn(SharedMetrics.prototype, "observe")
+      .mockReturnValue(of({ streaming: true }));
+    try {
+      await firstValueFrom(
+        new NewApiDataSource().query({
+          ...request(),
+          targets: [{ refId: "A", metric: "avg_latency_ms" }],
+          timezone: "browser",
+          range: rangeUtil.convertRawToRange({ from: "now/d", to: "now" }, "browser"),
+        }),
+      );
+      expect(transport.mock.calls[0][0]).toHaveProperty("calendar_day_timezone", zone);
+      expect(transport.mock.calls[0][1]).toBe(true);
+    } finally {
+      transport.mockRestore();
+    }
+  });
+
   it("does not query ordinary metrics for a flow panel's retained runner", async () => {
     const transport = vi.spyOn(SharedMetrics.prototype, "observe").mockImplementation(() => {
       throw new Error("Flow must not query ordinary metrics");

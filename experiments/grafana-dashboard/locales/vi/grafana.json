@@ -1585,7 +1585,7 @@
   "time-picker": {
     "absolute": {
       "recent-title": "Khoảng thời gian tuyệt đối dùng gần đây",
-      "title": "Khoảng thời gian tuyệt đối"
+      "title": "Khoảng thời gian tùy chọn"
     },
     "calendar": {
       "apply-button": "Áp dụng khoảng thời gian",
@@ -1596,8 +1596,8 @@
       "select-time": "Chọn khoảng thời gian"
     },
     "content": {
-      "empty-recent-list-docs": "<0><0>Đọc tài liệu</0><1> để tìm hiểu cách nhập khoảng thời gian tùy chỉnh.</1></0>",
-      "empty-recent-list-info": "Bạn chưa sử dụng bộ chọn thời gian này. Sau khi nhập khoảng thời gian, các khoảng dùng gần đây sẽ xuất hiện ở đây.",
+      "empty-recent-list-docs": "<0><0>Cú pháp khoảng thời gian</0><1></1></0>",
+      "empty-recent-list-info": "Các khoảng thời gian tùy chọn gần đây sẽ hiển thị tại đây.",
       "filter-placeholder": "Tìm khoảng thời gian nhanh"
     },
     "copy-paste": {
@@ -1615,10 +1615,10 @@
       "apply-button": "Áp dụng khoảng thời gian",
       "default-error": "Nhập ngày ({{dateExample}}) hoặc thời gian tương đối ({{relativeTimeExample1}}, {{relativeTimeExample2}})",
       "fiscal-year": "Năm tài chính: {{from}} - {{to}}",
-      "from-input": "Từ",
+      "from-input": "Bắt đầu",
       "open-input-calendar": "Mở lịch",
       "range-error": "Ngày \"Từ\" phải trước ngày \"Đến\"",
-      "to-input": "Đến"
+      "to-input": "Kết thúc"
     },
     "range-picker": {
       "backwards-time-aria-label": "Lùi khoảng thời gian",

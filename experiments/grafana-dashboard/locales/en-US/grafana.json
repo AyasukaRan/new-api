@@ -1600,7 +1600,7 @@
   "time-picker": {
     "absolute": {
       "recent-title": "Recently used absolute ranges",
-      "title": "Absolute time range"
+      "title": "Custom time range"
     },
     "calendar": {
       "apply-button": "Apply time range",
@@ -1611,8 +1611,8 @@
       "select-time": "Select a time range"
     },
     "content": {
-      "empty-recent-list-docs": "<0><0>Read the documentation</0><1> to find out more about how to enter custom time ranges.</1></0>",
-      "empty-recent-list-info": "It looks like you haven't used this time picker before. As soon as you enter some time intervals, recently used intervals will appear here.",
+      "empty-recent-list-docs": "<0><0>Time range syntax</0><1></1></0>",
+      "empty-recent-list-info": "Recently used custom ranges will appear here.",
       "filter-placeholder": "Search quick ranges"
     },
     "copy-paste": {
@@ -1630,10 +1630,10 @@
       "apply-button": "Apply time range",
       "default-error": "Enter a date ({{dateExample}}) or relative time ({{relativeTimeExample1}}, {{relativeTimeExample2}})",
       "fiscal-year": "Fiscal year: {{from}} - {{to}}",
-      "from-input": "From",
+      "from-input": "Start time",
       "open-input-calendar": "Open calendar",
       "range-error": "\"From\" date must be before \"To\" date",
-      "to-input": "To"
+      "to-input": "End time"
     },
     "range-picker": {
       "backwards-time-aria-label": "Move time range backwards",

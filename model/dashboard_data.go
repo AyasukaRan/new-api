@@ -24,10 +24,11 @@ const DashboardMaxQueryCombinations = 32
 var dashboardNodeIdentifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
 type DashboardQuery struct {
-	From       int64             `json:"from"`
-	To         int64             `json:"to"`
-	IntervalMS int64             `json:"interval_ms"`
-	Queries    []DashboardTarget `json:"queries"`
+	From                int64             `json:"from"`
+	To                  int64             `json:"to"`
+	IntervalMS          int64             `json:"interval_ms"`
+	Queries             []DashboardTarget `json:"queries"`
+	CalendarDayTimezone string            `json:"calendar_day_timezone,omitempty"`
 }
 
 type DashboardPoint struct {
@@ -68,11 +69,33 @@ type DashboardVariableOption struct {
 	Value string `json:"value"`
 }
 
+// Calendar days follow the named zone, including 23/25-hour DST days. The
+// millisecond-wide interval at exactly midnight avoids an empty query without
+// carrying any of yesterday's samples into the new day.
+func DashboardCalendarDayWindow(now time.Time, timezone string) (int64, int64, error) {
+	if timezone == "" || timezone == "Local" || len(timezone) > 128 {
+		return 0, 0, ErrDashboardInvalid
+	}
+	location, err := time.LoadLocation(timezone)
+	if err != nil {
+		return 0, 0, ErrDashboardInvalid
+	}
+	local := now.In(location)
+	from := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, location).UnixMilli()
+	return from, max(from+1, now.UnixMilli()), nil
+}
+
 // ValidateDashboardQuery accepts only fixed metric identifiers and bound values.
 // Raw SQL, arbitrary endpoints and client supplied expressions never enter a query.
 func ValidateDashboardQuery(query *DashboardQuery) error {
 	if query == nil || query.From <= 0 || query.To <= query.From || query.To > time.Now().Add(time.Minute).UnixMilli() || query.To-query.From > 31*24*3600*1000 || query.IntervalMS < 1000 || query.IntervalMS > 24*3600*1000 || len(query.Queries) == 0 || len(query.Queries) > 768 {
 		return ErrDashboardInvalid
+	}
+	if query.CalendarDayTimezone != "" {
+		from, _, err := DashboardCalendarDayWindow(time.UnixMilli(query.To), query.CalendarDayTimezone)
+		if err != nil || query.From != from {
+			return ErrDashboardInvalid
+		}
 	}
 	refIDs := map[string]bool{}
 	for i := range query.Queries {

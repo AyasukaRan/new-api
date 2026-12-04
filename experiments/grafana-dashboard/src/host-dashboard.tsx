@@ -1,4 +1,4 @@
-import { CoreApp } from "@grafana/data";
+import { CoreApp, rangeUtil } from "@grafana/data";
 import { getTemplateSrv, setTemplateSrv } from "@grafana/runtime";
 import {
   ConstantVariable,
@@ -47,6 +47,19 @@ import { locationService } from "./adapters/location-service";
 export interface DashboardPersistence {
   save(revision: number, dashboard: DashboardConfig): Promise<DashboardEnvelope>;
   load(): Promise<DashboardEnvelope>;
+}
+
+function monitoringTimeRanges() {
+  return [
+    { from: "now-15m", to: "now" },
+    { from: "now-1h", to: "now" },
+    { from: "now-6h", to: "now" },
+    { from: "now-24h", to: "now" },
+    { from: "now/d", to: "now" },
+    { from: "now-1d/d", to: "now-1d/d" },
+    { from: "now-7d", to: "now" },
+    { from: "now-30d", to: "now" },
+  ].map((range) => ({ ...range, display: rangeUtil.describeTimeRange(range), section: 0 }));
 }
 
 class NativeGridItem extends SceneGridItem {
@@ -144,7 +157,11 @@ export class HostDashboard extends SceneObjectBase<HostDashboardState> {
       controls: new DashboardControls({
         items: [
           new VariableValueSelectors({ key: "variables" }),
-          new SceneTimePicker({ key: "time-range", hideTimeSettings: true }),
+          new SceneTimePicker({
+            key: "time-range",
+            hideTimeSettings: true,
+            quickRanges: monitoringTimeRanges(),
+          }),
         ],
       }),
       $timeRange: new SceneTimeRange({ from: document.time.from, to: document.time.to }),
@@ -158,6 +175,8 @@ export class HostDashboard extends SceneObjectBase<HostDashboardState> {
     this.persistence = persistence;
     this.restore(document);
     this.addActivationHandler(() => {
+      // Native locale bundles finish loading before the same scene is remounted.
+      this.updateTimeRangeLabels();
       const previousTemplate = getTemplateSrv();
       const template = new SceneTemplateService(this);
       setTemplateSrv(template);
@@ -165,6 +184,7 @@ export class HostDashboard extends SceneObjectBase<HostDashboardState> {
         payload.perform(),
       );
       const updateLanguage = () => {
+        this.updateTimeRangeLabels();
         for (const variable of this.saved.dashboard!.templating.list) {
           this.state.$variables
             ?.getByName(variable.name)
@@ -188,6 +208,13 @@ export class HostDashboard extends SceneObjectBase<HostDashboardState> {
 
   recordEditMutation() {
     this.setState({ hasChanges: true });
+  }
+
+  private updateTimeRangeLabels() {
+    for (const control of this.state.controls.state.items) {
+      if (control instanceof SceneTimePicker)
+        control.setState({ quickRanges: monitoringTimeRanges() });
+    }
   }
   getPageNav(_location?: unknown, _navIndex?: unknown) {
     return { text: this.state.title, url: locationService.getLocation().pathname };
@@ -260,7 +287,10 @@ export class HostDashboard extends SceneObjectBase<HostDashboardState> {
       isDraggable: false,
       isResizable: false,
     });
-    this.state.$timeRange?.setState({ from: document.time.from, to: document.time.to });
+    // Older dashboards saved Grafana's whole-day preset, which queries future data.
+    const to =
+      document.time.from === "now/d" && document.time.to === "now/d" ? "now" : document.time.to;
+    this.state.$timeRange?.setState({ from: document.time.from, to });
     this.setState({
       title: document.title,
       editor: undefined,

@@ -15,10 +15,27 @@ export function subscribeAnalyticsScope(
   let pending: ReturnType<typeof setTimeout> | undefined;
 
   const publish = () => {
-    const range = model.state.$timeRange!.state;
+    const timeRange = model.state.$timeRange!;
+    const range = timeRange.state;
+    const timeZone = timeRange.getTimeZone();
+    const now = Date.now();
     const scope: DashboardAnalyticsScope = {
-      from: (dateMath.parse(range.from, false) ?? range.value.from).valueOf(),
-      to: (dateMath.parse(range.to, true) ?? range.value.to).valueOf(),
+      from: (
+        dateMath.toDateTime(range.from, {
+          now,
+          timezone: timeZone,
+          roundUp: false,
+          fiscalYearStartMonth: range.fiscalYearStartMonth,
+        }) ?? range.value.from
+      ).valueOf(),
+      to: (
+        dateMath.toDateTime(range.to, {
+          now,
+          timezone: timeZone,
+          roundUp: true,
+          fiscalYearStartMonth: range.fiscalYearStartMonth,
+        }) ?? range.value.to
+      ).valueOf(),
       users: [],
       models: [],
       groups: [],
@@ -37,7 +54,7 @@ export function subscribeAnalyticsScope(
       else scope[dimension] = values.filter(Boolean);
     }
     if (deepEqual(scope, previous)) return;
-    const selectedRange = JSON.stringify([range.from, range.to]);
+    const selectedRange = JSON.stringify([range.from, range.to, timeZone]);
     const remaining = 60_000 - (Date.now() - lastEmission);
     const selectionUnchanged =
       previous &&

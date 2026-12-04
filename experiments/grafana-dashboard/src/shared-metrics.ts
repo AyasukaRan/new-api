@@ -1,4 +1,5 @@
 import { Observable, type Subscriber } from "rxjs";
+import { dateMath } from "@grafana/data";
 import { getServerErrorStatus } from "@/lib/server-error-message";
 import { queryMetrics, streamMetrics } from "./dashboard-api";
 import {
@@ -57,13 +58,16 @@ export class SharedMetrics {
   private reconcile() {
     const groups = new Map<string, Listener[]>();
     for (const listener of this.listeners.values()) {
-      const key = listener.live
-        ? "live"
-        : JSON.stringify([
-            listener.request.from,
-            listener.request.to,
-            listener.request.interval_ms,
-          ]);
+      let key = "live:rolling";
+      if (listener.live && listener.request.calendar_day_timezone)
+        key = `live:calendar:${listener.request.calendar_day_timezone}`;
+      else if (!listener.live)
+        key = JSON.stringify([
+          listener.request.from,
+          listener.request.to,
+          listener.request.interval_ms,
+          listener.request.calendar_day_timezone,
+        ]);
       groups.set(key, [...(groups.get(key) ?? []), listener]);
     }
     for (const [key, job] of this.jobs) {
@@ -80,13 +84,16 @@ export class SharedMetrics {
         queries: listeners.flatMap((item) =>
           item.request.queries.map((query, index) => ({ ...query, refId: `${item.id}_${index}` })),
         ),
+        ...(listeners[0].request.calendar_day_timezone
+          ? { calendar_day_timezone: listeners[0].request.calendar_day_timezone }
+          : {}),
       };
       const signature = JSON.stringify(request);
       if (this.jobs.get(key)?.signature === signature) continue;
       this.jobs.get(key)?.controller.abort();
       const job = { controller: new AbortController(), signature };
       this.jobs.set(key, job);
-      void this.run(job, request, listeners, key === "live");
+      void this.run(job, request, listeners, listeners[0].live);
     }
   }
 
@@ -99,9 +106,12 @@ export class SharedMetrics {
       );
       let batch: MetricBatch | undefined;
       if (job.result) {
-        const from = live
-          ? job.result.to - (listener.request.to - listener.request.from)
-          : listener.request.from;
+        let from = listener.request.from;
+        if (live) {
+          from = listener.request.calendar_day_timezone
+            ? job.result.from
+            : job.result.to - (listener.request.to - listener.request.from);
+        }
         batch = {
           ...job.result,
           from,
@@ -142,8 +152,18 @@ export class SharedMetrics {
       let cursor = 0;
       let hasSnapshot = false;
       try {
-        const to = Date.now();
-        await streamMetrics({ ...request, from: to - window, to }, signal, (event) => {
+        let to = Date.now();
+        const from = request.calendar_day_timezone
+          ? dateMath
+              .toDateTime("now/d", {
+                now: to,
+                timezone: request.calendar_day_timezone,
+                roundUp: false,
+              })!
+              .valueOf()
+          : to - window;
+        if (request.calendar_day_timezone) to = Math.max(to, from + 1);
+        await streamMetrics({ ...request, from, to }, signal, (event) => {
           if (signal.aborted) return;
           if (!event.event || !["snapshot", "update", "heartbeat", "error"].includes(event.event))
             return;

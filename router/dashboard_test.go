@@ -333,6 +333,36 @@ func TestDashboardRouteAccessAndValidation(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, dashboardTestRequest(t, engine, adminSession.AccessToken, http.MethodGet, nil).Code)
 }
 
+func TestDashboardCalendarDayWindow(t *testing.T) {
+	for _, test := range []struct {
+		name, zone, now, start string
+		duration               time.Duration
+	}{
+		{"UTC daytime", "UTC", "2026-12-01T12:00:00Z", "2026-12-01T00:00:00Z", 12 * time.Hour},
+		{"UTC later tick", "UTC", "2026-12-01T12:00:05Z", "2026-12-01T00:00:00Z", 12*time.Hour + 5*time.Second},
+		{"Shanghai midnight", "Asia/Shanghai", "2026-12-01T16:00:00Z", "2026-12-01T16:00:00Z", time.Millisecond},
+		{"Shanghai next day", "Asia/Shanghai", "2026-12-01T16:00:05Z", "2026-12-01T16:00:00Z", 5 * time.Second},
+		{"spring DST", "America/New_York", "2026-03-09T03:59:59Z", "2026-03-08T05:00:00Z", 23*time.Hour - time.Second},
+		{"fall DST", "America/New_York", "2026-11-02T04:59:59Z", "2026-11-01T04:00:00Z", 25*time.Hour - time.Second},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			now, err := time.Parse(time.RFC3339, test.now)
+			require.NoError(t, err)
+			start, err := time.Parse(time.RFC3339, test.start)
+			require.NoError(t, err)
+			from, to, err := model.DashboardCalendarDayWindow(now, test.zone)
+			require.NoError(t, err)
+			assert.Equal(t, start.UnixMilli(), from)
+			assert.Equal(t, test.duration.Milliseconds(), to-from)
+			query := model.DashboardQuery{
+				From: from, To: to, IntervalMS: 1000, CalendarDayTimezone: test.zone,
+				Queries: []model.DashboardTarget{{RefID: "day", Metric: "requests"}},
+			}
+			require.NoError(t, model.ValidateDashboardQuery(&query))
+		})
+	}
+}
+
 func TestDashboardSavedQueryLimit(t *testing.T) {
 	setupDashboardTestDB(t)
 	engine := gin.New()
@@ -1807,6 +1837,85 @@ func TestDashboardQueryRouteAndStream(t *testing.T) {
 	assert.Equal(t, http.StatusOK, recorder.Code)
 	assert.Contains(t, recorder.Body.String(), "dash-data-root")
 	assert.NotContains(t, recorder.Body.String(), "password")
+	t.Run("calendar day query bounds", func(t *testing.T) {
+		now := time.Now().UTC()
+		midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).UnixMilli()
+		for _, zone := range []string{"Local", "GMT+08:00", "Not/A_Timezone", strings.Repeat("x", 129)} {
+			payload, err := common.Marshal(map[string]any{"from": midnight, "to": now.UnixMilli(), "interval_ms": 1000, "queries": []model.DashboardTarget{{RefID: "today", Metric: "requests"}}, "calendar_day_timezone": zone})
+			require.NoError(t, err)
+			request := httptest.NewRequest(http.MethodPost, "/api/dashboard/query", bytes.NewReader(payload))
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("Authorization", "Bearer "+sessions[common.RoleRootUser])
+			recorder := httptest.NewRecorder()
+			engine.ServeHTTP(recorder, request)
+			assert.Equal(t, http.StatusBadRequest, recorder.Code, zone)
+		}
+		oldFrom, oldTo, err := model.DashboardCalendarDayWindow(now.Add(-2*time.Minute), "UTC")
+		require.NoError(t, err)
+		for _, bounds := range []struct {
+			name     string
+			from, to int64
+		}{
+			{"shifted start", midnight + 1, now.UnixMilli()},
+			{"old reconnect", oldFrom, oldTo},
+			{"future day end", midnight, midnight + 24*3600*1000},
+		} {
+			payload, err := common.Marshal(model.DashboardQuery{
+				From: bounds.from, To: bounds.to, IntervalMS: 1000, CalendarDayTimezone: "UTC",
+				Queries: []model.DashboardTarget{{RefID: "today", Metric: "requests"}},
+			})
+			require.NoError(t, err)
+			request := httptest.NewRequest(http.MethodPost, "/api/dashboard/query", bytes.NewReader(payload))
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("Authorization", "Bearer "+sessions[common.RoleRootUser])
+			recorder := httptest.NewRecorder()
+			engine.ServeHTTP(recorder, request)
+			assert.Equal(t, http.StatusBadRequest, recorder.Code, bounds.name)
+		}
+		payload, err := common.Marshal(model.DashboardQuery{
+			From: midnight, To: now.UnixMilli(), IntervalMS: 60000, CalendarDayTimezone: "UTC",
+			Queries: []model.DashboardTarget{{RefID: "today", Metric: "requests"}},
+		})
+		require.NoError(t, err)
+		request := httptest.NewRequest(http.MethodPost, "/api/dashboard/query", bytes.NewReader(payload))
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Authorization", "Bearer "+sessions[common.RoleRootUser])
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, request)
+		require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+		var response struct {
+			Data model.DashboardQueryResult `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+		responseFrom, _, err := model.DashboardCalendarDayWindow(time.UnixMilli(response.Data.To), "UTC")
+		require.NoError(t, err)
+		assert.Equal(t, responseFrom, response.Data.From)
+		assert.GreaterOrEqual(t, response.Data.To, now.UnixMilli())
+		server := httptest.NewServer(engine)
+		defer server.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		stream, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/api/dashboard/stream", bytes.NewReader(payload))
+		require.NoError(t, err)
+		stream.Header.Set("Content-Type", "application/json")
+		stream.Header.Set("Authorization", "Bearer "+sessions[common.RoleRootUser])
+		opened, err := server.Client().Do(stream)
+		require.NoError(t, err)
+		defer opened.Body.Close()
+		require.Equal(t, http.StatusOK, opened.StatusCode)
+		reader := bufio.NewReader(opened.Body)
+		var first, last model.DashboardQueryResult
+		event, data := readDashboardSSEFrame(t, reader)
+		require.Equal(t, "snapshot", event)
+		require.NoError(t, common.Unmarshal([]byte(data), &first))
+		event, data = readDashboardSSEFrame(t, reader)
+		require.Equal(t, "update", event)
+		require.NoError(t, common.Unmarshal([]byte(data), &last))
+		expected, _, err := model.DashboardCalendarDayWindow(time.UnixMilli(last.To), "UTC")
+		require.NoError(t, err)
+		assert.Equal(t, expected, last.From)
+		assert.Greater(t, last.To, first.To)
+	})
 	// Exercise the actual shared stream, changed-point upserts and revocation.
 	// The test waits for protocol events; it does not sleep or assert wall time.
 	server := httptest.NewServer(engine)

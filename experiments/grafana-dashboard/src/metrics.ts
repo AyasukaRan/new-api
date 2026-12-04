@@ -91,6 +91,7 @@ export interface MetricQueryRequest {
   to: number;
   interval_ms: number;
   queries: MetricTarget[];
+  calendar_day_timezone?: string;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

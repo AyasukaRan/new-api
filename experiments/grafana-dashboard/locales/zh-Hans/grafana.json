@@ -1584,7 +1584,7 @@
   "time-picker": {
     "absolute": {
       "recent-title": "最近使用的绝对范围",
-      "title": "绝对时间范围"
+      "title": "自定义时间范围"
     },
     "calendar": {
       "apply-button": "应用时间范围",
@@ -1595,8 +1595,8 @@
       "select-time": "选择时间范围"
     },
     "content": {
-      "empty-recent-list-docs": "<0><0>阅读文档</0><1>，了解如何输入自定义时间范围的更多信息。</1></0>",
-      "empty-recent-list-info": "看起来您之前没有使用过这个时间选择器。一旦您输入了某些时间间隔，最近使用的间隔就会出现在此处。",
+      "empty-recent-list-docs": "<0><0>时间范围语法</0><1></1></0>",
+      "empty-recent-list-info": "最近使用的自定义时间范围会显示在这里。",
       "filter-placeholder": "搜索快速范围"
     },
     "copy-paste": {
@@ -1614,10 +1614,10 @@
       "apply-button": "应用时间范围",
       "default-error": "输入日期 ({{dateExample}}) 或相对时间 ({{relativeTimeExample1}}, {{relativeTimeExample2}})",
       "fiscal-year": "财政年度：{{from}} - {{to}}",
-      "from-input": "来自",
+      "from-input": "开始时间",
       "open-input-calendar": "打开日历",
       "range-error": "“开始”日期必须早于“结束”日期",
-      "to-input": "结束"
+      "to-input": "结束时间"
     },
     "range-picker": {
       "backwards-time-aria-label": "向后移动时间范围",
