@@ -41,6 +41,8 @@ type prometheusMetrics struct {
 	tasks         *prometheus.CounterVec
 	billed        *prometheus.CounterVec
 	refunded      *prometheus.CounterVec
+	upstreamHTTP  *prometheus.HistogramVec
+	upstreamEnd   *prometheus.CounterVec
 }
 
 var exportedMetrics *prometheusMetrics
@@ -66,8 +68,15 @@ func newPrometheusMetrics(secret string) *prometheusMetrics {
 		tasks:    prometheus.NewCounterVec(prometheus.CounterOpts{Name: "new_api_tasks_total", Help: "Asynchronous tasks observed at their terminal transition, separate from synchronous requests."}, []string{"model", "channel", "outcome"}),
 		billed:   prometheus.NewCounterVec(prometheus.CounterOpts{Name: "new_api_billed_quota_total", Help: "User billed quota units observed during settlement, not upstream cost."}, labels),
 		refunded: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "new_api_refunded_quota_total", Help: "Negative quota adjustments observed during settlement, represented as positive refunded units."}, labels),
+		upstreamHTTP: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name: "new_api_deepseek_http_phase_seconds", Help: "DeepSeek HTTP phase elapsed spans per transport attempt. Repeated connection operations span first start to last completion and may overlap. Connection acquisition includes new connection setup; request_write includes headers, body writing and scheduling, not pure wire time; response_headers measures request-written to first response-header byte. Body includes upstream generation and consumer read time. Unobserved phases are absent.",
+			Buckets: []float64{.001, .005, .01, .025, .05, .1, .25, .5, 1, 2, 5, 10, 30, 60, 90, 120, 300, 600, 1800},
+		}, []string{"phase", "connection"}),
+		upstreamEnd: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "new_api_deepseek_http_results_total", Help: "DeepSeek HTTP headers and body terminal results. Cause comes from the original transport error; client_context is an independent observation, not an attribution. Closed bodies without EOF are not successful reads.",
+		}, []string{"stage", "cause", "client_context", "protocol"}),
 	}
-	p.registry.MustRegister(p.active, p.started, p.requests, p.attempts, p.latency, p.ttft, p.generation, p.output, p.tokens, p.requestTokens, p.cache, p.tasks, p.billed, p.refunded,
+	p.registry.MustRegister(p.active, p.started, p.requests, p.attempts, p.latency, p.ttft, p.generation, p.output, p.tokens, p.requestTokens, p.cache, p.tasks, p.billed, p.refunded, p.upstreamHTTP, p.upstreamEnd,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 		prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "new_api_quota_per_usd", Help: "Configured quota units per billing USD."}, func() float64 { return common.QuotaPerUnit }),
 		prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "new_api_usd_to_cny", Help: "Configured CNY display value per billing USD; not a market or historical exchange rate."}, func() float64 {

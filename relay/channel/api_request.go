@@ -17,6 +17,7 @@ import (
 	common2 "github.com/QuantumNous/new-api/common"
 	appconstant "github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
+	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -630,6 +631,7 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 			}
 		})
 	}
+	req, upstreamTrace := perfmetrics.TraceUpstreamRequest(req, info, c.Request.Context())
 	resp, err := relayClient.Do(req)
 	if headerTimer != nil {
 		// Exactly one side owns the transition. A timer that has already won
@@ -651,6 +653,7 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 			resp.Body = &headerDeadlineBody{ReadCloser: resp.Body, cancel: cancelHeaderWait}
 		}
 	}
+	upstreamTrace.Response(resp, err)
 	if err != nil {
 		var timeoutError interface{ Timeout() bool }
 		info.UpstreamRequestTimedOut = errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &timeoutError) && timeoutError.Timeout())

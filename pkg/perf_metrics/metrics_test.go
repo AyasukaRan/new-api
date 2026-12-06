@@ -15,10 +15,13 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -1023,6 +1026,212 @@ func TestGlobalDashboardQueriesHaveBoundedIndependentAdmission(t *testing.T) {
 		require.NoError(t, <-answers)
 	}
 	assert.EqualValues(t, 4, calls.Load(), "two admitted scopes each use one summary and one range query; duplicates coalesce")
+}
+
+func TestDeepSeekHTTPTrace(t *testing.T) {
+	old := exportedMetrics
+	t.Cleanup(func() { exportedMetrics = old })
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelType: constant.ChannelTypeDeepSeek}}
+	request := httptest.NewRequest(http.MethodGet, "https://example.test/?key=private", nil)
+	exportedMetrics = nil
+	unchanged, disabled := TraceUpstreamRequest(request, info, t.Context())
+	assert.Same(t, request, unchanged)
+	assert.Nil(t, disabled)
+	disabled.Response(nil, context.Canceled)
+	exportedMetrics = newPrometheusMetrics("test-only-deepseek-http-trace")
+	for _, other := range []*relaycommon.RelayInfo{nil, {}, {ChannelMeta: &relaycommon.ChannelMeta{ChannelType: constant.ChannelTypeOpenAI}}, {ChannelMeta: info.ChannelMeta, IsChannelTest: true}} {
+		unchanged, disabled = TraceUpstreamRequest(request, other, t.Context())
+		assert.Same(t, request, unchanged)
+		assert.Nil(t, disabled)
+	}
+	count := func(p *prometheusMetrics, stage, cause, state, protocol string) float64 {
+		var sample promdto.Metric
+		require.NoError(t, p.upstreamEnd.WithLabelValues(stage, cause, state, protocol).Write(&sample))
+		return sample.GetCounter().GetValue()
+	}
+	exported := func(p *prometheusMetrics) string {
+		response := httptest.NewRecorder()
+		p.handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		return response.Body.String()
+	}
+	t.Run("real HTTP2 POST and reused connection preserve body and EOF", func(t *testing.T) {
+		p := newPrometheusMetrics("test-only-http-success")
+		exportedMetrics = p
+		const payload = "request-body-must-remain-unchanged"
+		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, err := io.ReadAll(r.Body)
+			if !assert.NoError(t, err) || !assert.Equal(t, payload, string(body)) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("X-Test", "unchanged")
+			_, _ = io.WriteString(w, "response-body-must-remain-unchanged")
+		}))
+		server.EnableHTTP2 = true
+		server.StartTLS()
+		defer server.Close()
+		client := server.Client()
+		for range 2 {
+			ctx, cancel := context.WithCancel(t.Context())
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL, strings.NewReader(payload))
+			require.NoError(t, err)
+			req, trace := TraceUpstreamRequest(req, info, ctx)
+			response, err := client.Do(req)
+			trace.Response(response, err)
+			require.NoError(t, err)
+			require.Equal(t, 2, response.ProtoMajor)
+			body, err := io.ReadAll(response.Body)
+			require.NoError(t, err)
+			assert.Equal(t, "response-body-must-remain-unchanged", string(body))
+			assert.Equal(t, "unchanged", response.Header.Get("X-Test"))
+			cancel()
+			require.NoError(t, response.Body.Close())
+			// Late callbacks and repeated completion cannot create another sample.
+			hooks := httptrace.ContextClientTrace(req.Context())
+			hooks.DNSStart(httptrace.DNSStartInfo{Host: "private-host"})
+			hooks.DNSDone(httptrace.DNSDoneInfo{})
+			trace.Response(response, context.Canceled)
+		}
+		assert.Equal(t, 2.0, count(p, "body", "success", "active", "http2"))
+		assert.Zero(t, count(p, "body", "closed", "canceled", "http2"))
+		text := exported(p)
+		for _, phase := range []string{"connection_acquire", "request_write", "response_headers", "body"} {
+			assert.Contains(t, text, `new_api_deepseek_http_phase_seconds_count{connection="reused",phase="`+phase+`"} 1`)
+		}
+		assert.Contains(t, text, `new_api_deepseek_http_phase_seconds_count{connection="new",phase="tls"} 1`)
+		assert.NotContains(t, text, `connection="reused",phase="tls"`)
+		assert.NotContains(t, text, `phase="dns"`, "an IP literal/reused connection has no observed DNS phase")
+		assert.NotContains(t, text, payload)
+		assert.NotContains(t, text, "private-host")
+	})
+	for _, stage := range []string{"headers", "body"} {
+		t.Run("actual cancellation during "+stage, func(t *testing.T) {
+			p := newPrometheusMetrics("test-only-http-cancel")
+			exportedMetrics = p
+			entered := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if stage == "body" {
+					w.WriteHeader(http.StatusOK)
+					w.(http.Flusher).Flush()
+				}
+				close(entered)
+				<-r.Context().Done()
+			}))
+			defer server.Close()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
+			require.NoError(t, err)
+			req, trace := TraceUpstreamRequest(req, info, ctx)
+			answer := make(chan error, 1)
+			headersReceived := make(chan struct{})
+			go func() {
+				response, doErr := server.Client().Do(req)
+				trace.Response(response, doErr)
+				if doErr == nil {
+					close(headersReceived)
+					_, doErr = io.ReadAll(response.Body)
+					_ = response.Body.Close()
+				}
+				answer <- doErr
+			}()
+			<-entered
+			if stage == "body" {
+				<-headersReceived
+			}
+			cancel()
+			require.ErrorIs(t, <-answer, context.Canceled)
+			protocol := "unknown"
+			if stage == "body" {
+				protocol = "http1"
+			}
+			assert.Equal(t, 1.0, count(p, stage, "canceled", "canceled", protocol))
+		})
+	}
+	t.Run("read cause is independent of client cancellation and close", func(t *testing.T) {
+		for _, tc := range []struct {
+			err   error
+			cause string
+		}{{fmt.Errorf("private upstream text: %w", syscall.ECONNRESET), "connection_reset"}, {io.ErrUnexpectedEOF, "unexpected_eof"}, {nil, "closed"}} {
+			p := newPrometheusMetrics("test-only-original-error")
+			exportedMetrics = p
+			ctx, cancel := context.WithCancel(t.Context())
+			req, trace := TraceUpstreamRequest(request, info, ctx)
+			response := &http.Response{ProtoMajor: 1, Body: io.NopCloser(strings.NewReader("unread"))}
+			if tc.err != nil {
+				response.Body = io.NopCloser(iotest.ErrReader(tc.err))
+			}
+			trace.Response(response, nil)
+			cancel()
+			if tc.err != nil {
+				_, readErr := io.ReadAll(response.Body)
+				assert.ErrorIs(t, readErr, tc.err)
+			}
+			require.NoError(t, response.Body.Close())
+			require.NoError(t, response.Body.Close())
+			httptrace.ContextClientTrace(req.Context()).GotConn(httptrace.GotConnInfo{Reused: true})
+			assert.Equal(t, 1.0, count(p, "body", tc.cause, "canceled", "http1"))
+			assert.Zero(t, count(p, "body", "canceled", "canceled", "http1"))
+			assert.NotContains(t, exported(p), "private upstream text")
+		}
+	})
+	t.Run("Close interrupts an in-flight read without duplicate completion", func(t *testing.T) {
+		p := newPrometheusMetrics("test-only-concurrent-close")
+		exportedMetrics = p
+		reader, writer := io.Pipe()
+		defer writer.Close()
+		entered := make(chan struct{})
+		response := &http.Response{ProtoMajor: 1, Body: &upstreamTraceTestBody{ReadCloser: reader, entered: entered}}
+		_, trace := TraceUpstreamRequest(request, info, t.Context())
+		trace.Response(response, nil)
+		answer := make(chan error, 1)
+		go func() {
+			_, err := response.Body.Read(make([]byte, 1))
+			answer <- err
+		}()
+		<-entered
+		require.NoError(t, response.Body.Close())
+		require.ErrorIs(t, <-answer, io.ErrClosedPipe)
+		require.NoError(t, response.Body.Close())
+		assert.Equal(t, 1.0, count(p, "body", "closed", "active", "http1"))
+	})
+	t.Run("parallel connection callbacks seal once", func(t *testing.T) {
+		p := newPrometheusMetrics("test-only-parallel-callbacks")
+		exportedMetrics = p
+		req, trace := TraceUpstreamRequest(request, info, t.Context())
+		hooks := httptrace.ContextClientTrace(req.Context())
+		hooks.GetConn("private-host")
+		hooks.DNSStart(httptrace.DNSStartInfo{Host: "private-host"})
+		hooks.DNSDone(httptrace.DNSDoneInfo{})
+		var callbacks sync.WaitGroup
+		for _, network := range []string{"tcp4", "tcp6"} {
+			callbacks.Go(func() {
+				hooks.ConnectStart(network, "private-address")
+				hooks.ConnectDone(network, "private-address", nil)
+			})
+		}
+		callbacks.Wait()
+		trace.Response(nil, context.DeadlineExceeded)
+		hooks.GotConn(httptrace.GotConnInfo{Reused: true})
+		trace.Response(nil, context.Canceled)
+		assert.Equal(t, 1.0, count(p, "headers", "deadline", "active", "unknown"))
+		text := exported(p)
+		for _, phase := range []string{"dns", "connect", "connection_acquire"} {
+			assert.Contains(t, text, `new_api_deepseek_http_phase_seconds_count{connection="unknown",phase="`+phase+`"} 1`)
+		}
+		assert.NotContains(t, text, "private-host")
+		assert.NotContains(t, text, "private-address")
+	})
+}
+
+type upstreamTraceTestBody struct {
+	io.ReadCloser
+	entered chan struct{}
+}
+
+func (body *upstreamTraceTestBody) Read(p []byte) (int, error) {
+	close(body.entered)
+	return body.ReadCloser.Read(p)
 }
 
 func TestPrometheusExportUsesLiveEventsAndIsolatedCredentials(t *testing.T) {
