@@ -755,8 +755,10 @@ class RollingReleaseTests(unittest.TestCase):
                                                                    'new': {'version': 'new'}}) as prepare, \
                     contextlib.redirect_stdout(io.StringIO()):
                 satellite.main(['--image', 'new', '--commit', 'a' * 40, '--version', 'ran-aaaaaaaaa',
-                                '--state', str(root / 'state.json'), '--observability-env', str(path)])
+                                '--state', str(root / 'state.json'), '--observability-env', str(path),
+                                '--stdout-only-logs'])
                 self.assertEqual(prepare.call_args.args[0].observability_env, path)
+                self.assertTrue(prepare.call_args.args[0].stdout_only_logs)
             self.assertEqual(list(root.iterdir()), [path])
 
     def test_satellite_environment_rejects_extra_keys_weak_secrets_and_unsafe_files(self):
@@ -1068,6 +1070,92 @@ class SatelliteReleaseTests(unittest.TestCase):
         self.assertEqual(config['HostConfig'], old['HostConfig'])
         self.assertEqual(config['Healthcheck']['Test'][-1], 'http://127.0.0.1:3001/api/status')
         self.assertNotIn('com.docker.compose.project', config['Labels'])
+
+    def test_satellite_stdout_logs_enable_inherit_compose_and_rollback(self):
+        for old_command, enable in ((None, True), ([], True), (['--log-dir='], False)):
+            with self.subTest(command=old_command, enable=enable), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                old = self.runtime()
+                old['Config']['Cmd'] = old_command
+                old['HostConfig']['LogConfig'] = {'Type': 'json-file', 'Config': {'max-size': '10m', 'max-file': '3'}}
+                original = {'services': {'app': {'image': old['Image'], 'container_name': 'old',
+                            'environment': release.environment(old['Config']['Env']), 'healthcheck': {'test': []},
+                            'logging': {'driver': 'json-file', 'options': {'max-size': '10m', 'max-file': '3'}}}}}
+                if old_command is not None:
+                    original['services']['app']['command'] = old_command
+                (root / 'app.before.json').write_bytes(release.json_bytes(old))
+                (root / 'compose.before.json').write_bytes(release.json_bytes(original))
+                flow = object.__new__(satellite.SatelliteRollout)
+                flow.private, flow.args = root, argparse.Namespace(state=root / 'state.json', stdout_only_logs=enable)
+                old_target = {'name': 'old', 'id': 'old-id', 'image_id': old['Image'], 'slot': 'blue', 'version': 'old'}
+                new_target = {'name': 'new', 'id': 'new-id', 'image_id': old['Image'], 'slot': 'green', 'version': 'old'}
+                flow.state = {'old': old_target, 'new': new_target, 'stdout_only_logs': enable}
+                config = satellite.candidate_config(old, old['Image'], 'green', flow.args.state, stdout_only_logs=enable)
+                candidate = copy.deepcopy(old)
+                candidate.update(Id='new-id', HostConfig=config['HostConfig'])
+                candidate['Config'].update(Env=config['Env'], Cmd=config['Cmd'])
+                flow.item = lambda target: candidate if target['id'] == 'new-id' else old
+                self.assertEqual(config['Image'], old['Image'])
+                self.assertEqual(config['Cmd'], ['--log-dir='])
+                self.assertEqual(config['HostConfig'], old['HostConfig'])
+                inherited = satellite.candidate_config(candidate, 'next-image', 'blue', root / 'next.json')
+                self.assertEqual(inherited['Cmd'], ['--log-dir='])
+                self.assertEqual(inherited['HostConfig']['LogConfig'], old['HostConfig']['LogConfig'])
+                with patch.object(satellite.edge_switch, 'status', return_value=True), \
+                        patch.object(satellite, 'APP_COMPOSE', root / 'compose.active.json'), \
+                        patch.object(satellite, 'REGISTRY', root / 'active.json'):
+                    self.assertTrue(flow.ready(new_target))
+                    flow.record_active(new_target)
+                    saved = release.read_json(root / 'compose.active.json')['services']['app']
+                    self.assertEqual(saved['command'], ['--log-dir='])
+                    self.assertEqual(saved['logging'], original['services']['app']['logging'])
+                    candidate['Config']['Cmd'] = None
+                    with self.assertRaisesRegex(RuntimeError, 'application_logging_configuration_changed'):
+                        flow.ready(new_target)
+                    candidate['Config']['Cmd'] = ['--log-dir=']
+                    candidate['HostConfig']['LogConfig']['Config']['max-size'] = '20m'
+                    with self.assertRaisesRegex(RuntimeError, 'application_logging_configuration_changed'):
+                        flow.ready(new_target)
+                    self.assertTrue(flow.ready(old_target))
+                    flow.record_active(old_target)
+                    restored = release.read_json(root / 'compose.active.json')['services']['app']
+                    self.assertEqual(restored.get('command'), original['services']['app'].get('command'))
+                    self.assertEqual('command' in restored, 'command' in original['services']['app'])
+                    self.assertEqual(restored['logging'], original['services']['app']['logging'])
+                    self.assertEqual(restored['environment'], original['services']['app']['environment'])
+                self.assertEqual(release.read_json(root / 'app.before.json'), old)
+                self.assertEqual(release.read_json(root / 'compose.before.json'), original)
+
+    def test_satellite_stdout_logs_reject_unsafe_commands_and_unbounded_rotation(self):
+        for command in ('', '--log-dir=', ['--log-dir'], ['--log-dir=./logs'], ['--log-dir=', '--port=9999']):
+            old = self.runtime()
+            old['Config']['Cmd'] = command
+            with self.subTest(command=command), self.assertRaisesRegex(RuntimeError, 'unsupported_container_configuration'):
+                satellite.candidate_config(old, 'new', 'green', Path('/private/state.json'), stdout_only_logs=True)
+        for logging in (None, {}, {'Type': 'local', 'Config': {'max-size': '10m', 'max-file': '3'}},
+                        {'Type': 'json-file', 'Config': {}},
+                        *({'Type': 'json-file', 'Config': {'max-size': size, 'max-file': files}}
+                          for size, files in (('10m', ''), ('', '3'), ('0', '3'), ('-1', '3'), ('0m', '3'),
+                                              ('1.5m', '3'), ('10m', '0'), ('10m', '-1'), ('10m', 3)))):
+            for command, enable in ((None, True), (['--log-dir='], False)):
+                old = self.runtime()
+                old['Config']['Cmd'], old['HostConfig']['LogConfig'] = command, logging
+                with self.subTest(logging=logging, inherited=not enable), \
+                        self.assertRaisesRegex(RuntimeError, 'stdout_logs_require_bounded_json_file'):
+                    satellite.candidate_config(old, 'new', 'green', Path('/private/state.json'), stdout_only_logs=enable)
+
+    def test_satellite_stdout_logs_flag_is_pinned_on_resume(self):
+        flow = object.__new__(satellite.SatelliteRollout)
+        for stored, requested in ((True, False), (False, True), (None, True)):
+            flow.state = {} if stored is None else {'stdout_only_logs': stored}
+            flow.args = argparse.Namespace(stdout_only_logs=requested)
+            with self.subTest(stored=stored, requested=requested), \
+                    self.assertRaisesRegex(RuntimeError, 'stdout_logs_release_changed'):
+                flow.guard()
+        flow.state, flow.args = {}, argparse.Namespace()
+        self.assertFalse(flow.stdout_only_logs(), 'old journals remain valid without the new flag')
+        flow.state, flow.args = {'stdout_only_logs': True}, argparse.Namespace(stdout_only_logs=True)
+        self.assertTrue(flow.stdout_only_logs())
 
     def test_satellite_trace_spool_requires_compatible_drained_release(self):
         old = self.runtime()

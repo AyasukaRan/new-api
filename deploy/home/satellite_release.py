@@ -28,6 +28,7 @@ ROLLOUT = PROJECT / 'caddy/config/rollout'
 ACTIVE = ROLLOUT / 'active-blue'
 REGISTRY = PROJECT / 'rollout/active.json'
 TRACE_SPOOL_LATCH = PROJECT / 'rollout/trace-spool.json'
+STDOUT_ONLY_CMD = ['--log-dir=']
 WRITE_FAILURES = ('pending quota updates did not finish', 'request trace writes did not finish',
                   'failed to persist performance metrics during shutdown',
                   'server forced to shutdown', '服务未能正常关闭，已强制退出')
@@ -109,11 +110,23 @@ def validate_runtime(item):
     check(dsn.scheme in ('postgres', 'postgresql') and dsn.hostname in ('127.0.0.1', 'localhost')
           and bool(dsn.path.strip('/')), 'postgresql_local_database_required')
     check(item['HostConfig']['NetworkMode'] == 'host' and not item['HostConfig'].get('AutoRemove')
-          and not item['HostConfig'].get('Privileged') and not item['Config'].get('Cmd'),
+          and not item['HostConfig'].get('Privileged') and item['Config'].get('Cmd') in (None, [], STDOUT_ONLY_CMD),
           'unsupported_container_configuration')
+    if item['Config'].get('Cmd') == STDOUT_ONLY_CMD:
+        validate_stdout_logging(item)
     check(any(m['Destination'] == '/data' and m['RW'] for m in item['Mounts']), 'shared_data_mount_required')
     check(values.get('PORT') in tuple(map(str, PORTS.values())), 'unsupported_application_port')
     return values
+
+
+def validate_stdout_logging(item):
+    logging = item['HostConfig'].get('LogConfig') or {}
+    options = logging.get('Config') or {}
+    size, files = options.get('max-size'), options.get('max-file')
+    check(logging.get('Type') == 'json-file'
+          and isinstance(size, str) and re.fullmatch(r'[1-9][0-9]*[kKmMgG]?', size) is not None
+          and isinstance(files, str) and re.fullmatch(r'[1-9][0-9]*', files) is not None,
+          'stdout_logs_require_bounded_json_file')
 
 
 def trace_spool_environment(mode, max_files=None):
@@ -156,8 +169,10 @@ def sync_transport_environment(args):
 
 
 def candidate_config(old, image, slot, journal, observability=None, trace_spool=None, sync_transport=None,
-                     trace_spool_max_files=None):
+                     trace_spool_max_files=None, stdout_only_logs=False):
     values = validate_runtime(old)
+    if stdout_only_logs:
+        validate_stdout_logging(old)
     spool_values = trace_spool_environment(trace_spool, trace_spool_max_files)
     if trace_spool_max_files is not None:
         check(old['Image'] == image
@@ -177,6 +192,8 @@ def candidate_config(old, image, slot, journal, observability=None, trace_spool=
     config = {key: copy.deepcopy(old['Config'][key]) for key in (
         'User', 'WorkingDir', 'Entrypoint', 'Cmd', 'Volumes', 'StopSignal', 'StopTimeout')
         if key in old['Config']}
+    if stdout_only_logs:
+        config['Cmd'] = list(STDOUT_ONLY_CMD)
     config.update(Image=image, Env=[key + '=' + value for key, value in sorted(values.items())],
                   Labels={'io.new-api.satellite-rollout': str(journal)},
                   Healthcheck={'Test': ['CMD', 'wget', '-q', '-T', '3', '-O', '/dev/null',
@@ -241,6 +258,11 @@ class SatelliteRollout:
         check(self.state.get('sync_transport', {}) == values, 'satellite_sync_transport_changed')
         return values
 
+    def stdout_only_logs(self):
+        enabled = getattr(self.args, 'stdout_only_logs', False)
+        check(self.state.get('stdout_only_logs', False) == enabled, 'stdout_logs_release_changed')
+        return enabled
+
     def guard_trace_spool_rollback(self):
         check(not TRACE_SPOOL_LATCH.is_symlink(), 'unsafe_trace_spool_latch')
         if not TRACE_SPOOL_LATCH.exists():
@@ -264,6 +286,12 @@ class SatelliteRollout:
             values.update(self.observability_values())
             values.update(self.trace_spool_values())
             values.update(self.sync_transport_values())
+            before = read_json(self.private / 'app.before.json')
+            log_command = STDOUT_ONLY_CMD if self.stdout_only_logs() else before['Config'].get('Cmd')
+            if log_command is None:
+                service.pop('command', None)
+            else:
+                service['command'] = list(log_command)
         service['environment'] = values
         service['healthcheck']['test'] = ['CMD', 'wget', '-q', '-T', '3', '-O', '/dev/null',
                                         f'http://127.0.0.1:{PORTS[target["slot"]]}/api/status']
@@ -276,14 +304,20 @@ class SatelliteRollout:
         expected = read_json(self.private / 'app.before.json')
         values = validate_runtime(item)
         before = validate_runtime(expected)
+        log_command = expected['Config'].get('Cmd')
         before['PORT'] = str(PORTS[target['slot']])
         if target['id'] == self.state['new'].get('id'):
             before['SATELLITE_DIRECT_UPSTREAM'] = 'true'
             before.update(self.observability_values())
             before.update(self.trace_spool_values())
             before.update(self.sync_transport_values())
+            if self.stdout_only_logs():
+                log_command = STDOUT_ONLY_CMD
         check(values == before and item['HostConfig']['Binds'] == expected['HostConfig']['Binds'],
               'application_configuration_changed')
+        check(item['Config'].get('Cmd') == log_command
+              and item['HostConfig'].get('LogConfig') == expected['HostConfig'].get('LogConfig'),
+              'application_logging_configuration_changed')
         edge_switch.status('127.0.0.1', PORTS[target['slot']], target['version'])
         return True
 
@@ -342,7 +376,8 @@ class SatelliteRollout:
             self.trace_spool_values()
             config = candidate_config(read_json(self.private / 'app.before.json'), target['image_id'],
                                       target['slot'], self.args.state, self.observability_values(), spool_mode,
-                                      self.sync_transport_values(), getattr(self.args, 'trace_spool_max_files', None))
+                                      self.sync_transport_values(), getattr(self.args, 'trace_spool_max_files', None),
+                                      self.stdout_only_logs())
             response = command('curl', '--fail', '--silent', '--show-error', '--unix-socket', '/var/run/docker.sock',
                                '-H', 'Content-Type: application/json', '--data-binary', '@-',
                                'http://localhost/containers/create?name=' + target['name'], input=json.dumps(config))
@@ -377,6 +412,7 @@ class SatelliteRollout:
                 time.sleep(.5)
 
     def guard(self):
+        self.stdout_only_logs()
         self.observability_values()
         self.trace_spool_values()
         self.sync_transport_values()
@@ -547,7 +583,8 @@ def prepare(args):
               'legacy_satellite_worker_still_running')
     # Validate the second phase before writing a journal or creating a slot.
     candidate_config(item, image['Id'], slot, args.state, trace_spool=getattr(args, 'trace_spool', None),
-                     sync_transport=sync_transport, trace_spool_max_files=max_files)
+                     sync_transport=sync_transport, trace_spool_max_files=max_files,
+                     stdout_only_logs=getattr(args, 'stdout_only_logs', False))
     old_slot = next(key for key, port in PORTS.items() if str(port) == values['PORT'])
     connection = http.client.HTTPConnection('127.0.0.1', PORTS[old_slot], timeout=5)
     try:
@@ -560,6 +597,7 @@ def prepare(args):
     old = {'name': item['Name'].lstrip('/'), 'id': item['Id'], 'image_id': item['Image'],
            'slot': old_slot, 'version': payload['data']['version']}
     state = {'phase': 'prepared', 'started_at': int(time.time()), 'bootstrap': args.bootstrap,
+             'stdout_only_logs': getattr(args, 'stdout_only_logs', False),
              'observability_env': observability_binding,
              'trace_spool': getattr(args, 'trace_spool', None),
              'trace_spool_max_files': max_files,
@@ -592,6 +630,8 @@ def main(argv=None):
                         help='Install the compatible reader first; enable file writes only after the first rollout has drained')
     parser.add_argument('--trace-spool-max-files', type=int,
                         help='Set 1..65536 spool files on an already enabled release using the same image')
+    parser.add_argument('--stdout-only-logs', action='store_true',
+                        help='Disable duplicate gateway log files; requires bounded Docker json-file rotation')
     parser.add_argument('--observability-env', type=Path,
                         help='Root-owned 0600 file with METRICS_TOKEN and optional dashboard collection settings for the new satellite')
     parser.add_argument('--sync-url', help='Control/log synchronization base URL for the new satellite')
