@@ -1,6 +1,8 @@
 package service
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -24,6 +26,20 @@ type recordedRelayError struct {
 	status    int
 	code      types.ErrorCode
 	message   string
+}
+
+// NormalizeClientCanceledRelayError keeps client disconnects out of server-500
+// logs without hiding an upstream failure merely followed by a cancellation.
+func NormalizeClientCanceledRelayError(ctx context.Context, err *types.NewAPIError) bool {
+	if ctx == nil || ctx.Err() != context.Canceled || err == nil || !errors.Is(err, context.Canceled) {
+		return false
+	}
+	if err.StatusCode != 499 {
+		err.SetMessage("client connection closed: " + err.Error())
+		err.StatusCode = 499
+	}
+	types.ErrOptionWithSkipRetry()(err)
+	return true
 }
 
 // RecordFinalRelayErrorLog covers failures before an upstream attempt can

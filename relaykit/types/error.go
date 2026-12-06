@@ -178,8 +178,17 @@ func (e *NewAPIError) MaskSensitiveErrorWithStatusCode(upstreamURLs ...string) s
 	return fmt.Sprintf("status_code=%d, %s", e.StatusCode, msg)
 }
 
+type errorWithMessage struct {
+	message string
+	cause   error
+}
+
+func (e *errorWithMessage) Error() string { return e.message }
+func (e *errorWithMessage) Unwrap() error { return e.cause }
+
 func (e *NewAPIError) SetMessage(message string) {
-	e.Err = errors.New(message)
+	// Redacting a public message must not discard cancellation/timeout causes.
+	e.Err = &errorWithMessage{message: message, cause: e.Err}
 }
 
 // ToOpenAIError masks the upstream addresses in the message; pass those of the
@@ -293,7 +302,12 @@ func NewOpenAIError(err error, errorCode ErrorCode, statusCode int, ops ...NewAP
 		Type:    string(errorCode),
 		Code:    errorCode,
 	}
-	return WithOpenAIError(openaiError, statusCode, ops...)
+	e := WithOpenAIError(openaiError, statusCode)
+	e.Err = err
+	for _, op := range ops {
+		op(e)
+	}
+	return e
 }
 
 func InitOpenAIError(errorCode ErrorCode, statusCode int, ops ...NewAPIErrorOptions) *NewAPIError {
@@ -409,7 +423,7 @@ func ErrOptionWithHideErrMsg(replaceStr string) NewAPIErrorOptions {
 		if kitutil.Debug.Load() {
 			fmt.Printf("ErrOptionWithHideErrMsg: %s, origin error: %s", replaceStr, e.Err)
 		}
-		e.Err = errors.New(replaceStr)
+		e.SetMessage(replaceStr)
 	}
 }
 
