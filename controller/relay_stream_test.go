@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -20,6 +22,7 @@ import (
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/relay/channel"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
@@ -112,7 +115,8 @@ func testRelayMultiKeyFailoverResponseHeaderTimeout(t *testing.T, kind, dsn stri
 		{name: "thinking_failure_preserves_first_token_and_reason", retries: 3, written: true, thinking: true, wantKeys: []string{"header-primary"}, wantStatus: 200},
 		{name: "client_validation_rejection_not_quarantined", retries: 3, responseStatus: 400, wantKeys: []string{"header-primary"}, wantStatus: 400},
 		{name: "timeout_respects_retry_budget", retries: 0, wantKeys: []string{"header-primary"}, wantStatus: 500},
-		{name: "client_cancel_stops_upstream_and_retry", retries: 3, cancel: true, wantKeys: []string{"header-primary"}, wantStatus: 500},
+		{name: "client_cancel_stops_upstream_and_retry", retries: 3, cancel: true, wantKeys: []string{"header-primary"}, wantStatus: 499},
+		{name: "client_cancel_after_keepalive_preserves_committed_status", retries: 3, cancel: true, ping: true, wantKeys: []string{"header-primary"}, wantStatus: 200},
 		{name: "business_output_is_never_replayed", retries: 3, written: true, wantKeys: []string{"header-primary"}, wantStatus: 200},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -266,9 +270,11 @@ func testRelayMultiKeyFailoverResponseHeaderTimeout(t *testing.T, kind, dsn stri
 			mutex.Lock()
 			assert.Equal(t, test.wantKeys, used)
 			mutex.Unlock()
-			assert.Equal(t, test.wantStatus, recorder.Code, recorder.Body.String())
+			assert.Equal(t, test.wantStatus, c.Writer.Status(), recorder.Body.String())
 			if test.cancel {
 				assert.ErrorIs(t, ctx.Err(), context.Canceled)
+				assert.EqualValues(t, 499, firstOther["status_code"])
+				assert.NotContains(t, recorder.Body.String(), "event: error")
 			} else {
 				assert.NoError(t, ctx.Err(), "a transport header timeout must not cancel the inbound request")
 			}
@@ -830,4 +836,157 @@ func TestRelayHeadersWithoutKeepaliveAreNotReplayable(t *testing.T) {
 	helper.SetEventStreamHeaders(c)
 	c.Writer.WriteHeaderNow()
 	assert.False(t, helper.RelayResponseReplayable(c), "headers committed outside our keepalive path do not prove replay is safe")
+}
+
+type relaySafeReadError struct{ cause error }
+
+func (e relaySafeReadError) Error() string { return "invalid upstream response" }
+func (e relaySafeReadError) Unwrap() error { return e.cause }
+
+func TestRelayErrorCausePreservesSafeMessages(t *testing.T) {
+	for _, fixture := range []struct {
+		name    string
+		cause   error
+		outcome perfmetrics.Outcome
+	}{
+		{"client canceled", context.Canceled, perfmetrics.OutcomeIgnored},
+		{"deadline", context.DeadlineExceeded, perfmetrics.OutcomeFailure},
+		{"truncated body", io.ErrUnexpectedEOF, perfmetrics.OutcomeFailure},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			underlying := relaySafeReadError{fmt.Errorf("private-provider-marker: %w", fixture.cause)}
+			apiErr := types.NewOpenAIError(underlying, types.ErrorCodeReadResponseBodyFailed, 500, types.ErrOptionWithHideErrMsg("safe read failure"))
+			require.ErrorIs(t, apiErr, fixture.cause)
+			assert.Equal(t, "safe read failure", apiErr.Error())
+			assert.Equal(t, types.ErrorTypeOpenAIError, apiErr.GetErrorType())
+			assert.Equal(t, types.ErrorCodeReadResponseBodyFailed, apiErr.GetErrorCode())
+			assert.Equal(t, 500, apiErr.StatusCode)
+			assert.Equal(t, fixture.outcome, perfmetrics.ClassifyRelayOutcome(ctx, &relaycommon.RelayInfo{}, apiErr))
+			apiErr.SetMessage("safe read failure (request id: local-fixture)")
+			require.ErrorIs(t, apiErr, fixture.cause)
+			assert.Contains(t, apiErr.Error(), "local-fixture")
+			assert.Equal(t, "invalid upstream response", apiErr.ToOpenAIError().Message)
+			for _, message := range []string{apiErr.Error(), apiErr.ToOpenAIError().Message, apiErr.ToClaudeError().Message} {
+				assert.NotContains(t, message, "private-provider-marker")
+			}
+			assert.Same(t, apiErr, types.NewOpenAIError(apiErr, types.ErrorCodeDoRequestFailed, 502))
+		})
+	}
+}
+
+type relayCancelOnReadBody struct {
+	io.Reader
+	cancel context.CancelFunc
+	closed bool
+}
+
+func (b *relayCancelOnReadBody) Read(p []byte) (int, error) {
+	if b.cancel != nil {
+		b.cancel()
+		b.cancel = nil
+	}
+	return b.Reader.Read(p)
+}
+
+func (b *relayCancelOnReadBody) Close() error { b.closed = true; return nil }
+
+func TestRelayClientCanceledResponseBody(t *testing.T) {
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env + " to run this database")
+			}
+			testRelayClientCanceledResponseBody(t, dialect.kind, os.Getenv(dialect.env))
+		})
+	}
+}
+
+func testRelayClientCanceledResponseBody(t *testing.T, kind, dsn string) {
+	require.NoError(t, i18n.Init())
+	db := modelManagementDB(t, kind, dsn)
+	require.NoError(t, db.AutoMigrate(&model.Log{}))
+	previousRetries, previousCount, previousTrace, previousLogs, previousErrors := common.RetryTimes, constant.CountToken, common.RequestTraceEnabled, common.LogConsumeEnabled, constant.ErrorLogEnabled
+	previousDisable := common.AutomaticDisableChannelEnabled
+	previousConfig := config.GlobalConfig.ExportAllConfigs()
+	previousGroups := ratio_setting.GroupRatio2JSONString()
+	general := operation_setting.GetGeneralSetting()
+	previousPing := general.PingIntervalEnabled
+	common.RetryTimes, constant.CountToken, common.RequestTraceEnabled, common.LogConsumeEnabled, constant.ErrorLogEnabled = 3, false, false, false, true
+	common.AutomaticDisableChannelEnabled, general.PingIntervalEnabled = false, false
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{"perf_metrics_setting.enabled": "false", "quota_setting.enable_free_model_pre_consume": "false"}))
+	t.Cleanup(func() {
+		common.RetryTimes, constant.CountToken, common.RequestTraceEnabled, common.LogConsumeEnabled, constant.ErrorLogEnabled = previousRetries, previousCount, previousTrace, previousLogs, previousErrors
+		common.AutomaticDisableChannelEnabled, general.PingIntervalEnabled = previousDisable, previousPing
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(previousGroups))
+		require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{"perf_metrics_setting.enabled": previousConfig["perf_metrics_setting.enabled"], "quota_setting.enable_free_model_pre_consume": previousConfig["quota_setting.enable_free_model_pre_consume"]}))
+		service.ResetProxyClientCache()
+		service.InitHttpClient()
+	})
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1}`))
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"deepseek-chat":0}`))
+	service.ResetProxyClientCache()
+	service.InitHttpClient()
+	user := &model.User{Username: "cancel-body-user", Password: "unused", Group: "default", Status: common.UserStatusEnabled, Quota: 1000, AffCode: "cancelbody"}
+	require.NoError(t, db.Create(user).Error)
+	ch := &model.Channel{Name: "cancel-body", Type: constant.ChannelTypeDeepSeek, Key: "private-fixture-key", Models: "deepseek-chat", Group: "default", Status: common.ChannelStatusEnabled, BaseURL: common.GetPointer("http://fixture.invalid")}
+	require.NoError(t, ch.Insert())
+	client, err := service.GetHttpClientWithProxyPolicy("", service.NormalizeHTTPTransportPolicy(dto.ChannelSettings{}))
+	require.NoError(t, err)
+	originalTransport := client.Transport
+	t.Cleanup(func() { client.Transport = originalTransport })
+	for _, fixture := range []struct {
+		name                       string
+		cause                      error
+		upstreamStatus, wantStatus int
+	}{
+		{"canceled", context.Canceled, 200, 499},
+		{"deadline despite client cancellation", context.DeadlineExceeded, 200, 500},
+		{"truncated despite client cancellation", io.ErrUnexpectedEOF, 200, 500},
+		{"upstream failure before client cancellation", nil, 500, 500},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var reader io.Reader = strings.NewReader(`{"error":{"type":"server_error","code":"server_error","message":"fixture upstream failure"}}`)
+			if fixture.cause != nil {
+				reader = iotest.ErrReader(fmt.Errorf("private-provider-marker: %w", fixture.cause))
+			}
+			body := &relayCancelOnReadBody{Reader: reader, cancel: cancel}
+			attempts := 0
+			client.Transport = channelProbeTestTransport(func(req *http.Request) (*http.Response, error) {
+				attempts++
+				return &http.Response{StatusCode: fixture.upstreamStatus, Header: http.Header{"Content-Type": {"application/json"}}, Body: body, Request: req}, nil
+			})
+			c, recorder := probeRoutingContext(ch.Models, "default")
+			c.Request = c.Request.WithContext(ctx)
+			common.SetContextKey(c, constant.ContextKeyUserId, user.Id)
+			common.SetContextKey(c, constant.ContextKeyTokenGroup, "default")
+			c.Set("username", user.Username)
+			c.Set(common.RequestIdKey, "body-"+fixture.name)
+			require.Nil(t, middleware.SetupContextForSelectedChannel(c, ch, ch.Models))
+			Relay(c, types.RelayFormatOpenAI)
+			assert.Equal(t, fixture.wantStatus, c.Writer.Status())
+			assert.Equal(t, 1, attempts, "a canceled client must not start another attempt")
+			assert.True(t, body.closed)
+			if fixture.wantStatus == 499 {
+				assert.Empty(t, recorder.Body.String(), "do not write a synthetic 500 to a disconnected client")
+			}
+			var logs []model.Log
+			require.NoError(t, db.Where("request_id = ?", "body-"+fixture.name).Find(&logs).Error)
+			require.Len(t, logs, 1, "the final defer must not duplicate the failed attempt")
+			var other map[string]any
+			require.NoError(t, common.UnmarshalJsonStr(logs[0].Other, &other))
+			assert.EqualValues(t, fixture.wantStatus, other["status_code"])
+			admin, ok := other["admin_info"].(map[string]any)
+			require.True(t, ok)
+			assert.EqualValues(t, fixture.upstreamStatus, admin["deepseek_upstream_http_status"])
+			assert.NotContains(t, logs[0].Content, "private-provider-marker")
+			assert.NotContains(t, recorder.Body.String(), "private-provider-marker")
+			if fixture.wantStatus == 499 {
+				assert.Contains(t, logs[0].Content, "client connection closed")
+			}
+		})
+	}
 }

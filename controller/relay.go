@@ -130,9 +130,18 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			defer finishMetadata()
 		}
 		if newAPIError != nil {
+			clientCanceled := service.NormalizeClientCanceledRelayError(c.Request.Context(), newAPIError)
 			service.RecordRequestPolicyTermination(c, newAPIError)
 			service.RecordFinalRelayErrorLog(c, newAPIError, relayInfo)
 			logger.LogError(c, common.LogText("relay error: %s", common.LocalLogPreview(newAPIError.Error())))
+			if clientCanceled {
+				// The client is gone. Preserve committed stream headers and never
+				// append a synthetic server error to its interrupted response.
+				if !c.Writer.Written() {
+					c.Status(newAPIError.StatusCode)
+				}
+				return
+			}
 			newAPIError.SetMessage(common.MessageWithRequestId(newAPIError.Error(), requestId))
 			if c.GetBool("deepseek_tts_upgrade_failed") {
 				return
@@ -366,6 +375,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			newAPIError = relayHandler(c, relayInfo)
 		}
 		finishReply()
+		service.NormalizeClientCanceledRelayError(c.Request.Context(), newAPIError)
 		service.FinishChannelKeyUsage(c, relayInfo)
 		observation = perfmetrics.RelayObservation(c.Request.Context(), relayInfo, newAPIError)
 		finishActivity(observation)
