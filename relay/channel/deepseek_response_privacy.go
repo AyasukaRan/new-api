@@ -31,6 +31,14 @@ func deepSeekResponseError(c *gin.Context, reason string) error {
 	return errors.New(i18n.T(c, i18n.MsgRelayInvalidUpstreamResponse))
 }
 
+// Keep transport causes available to diagnostics without exposing their text.
+type deepSeekResponseReadError struct {
+	error
+	cause error
+}
+
+func (e *deepSeekResponseReadError) Unwrap() error { return e.cause }
+
 // protectDeepSeekResponse runs after trace capture so operators retain the
 // provider's evidence while clients receive only this gateway's request IDs.
 func protectDeepSeekResponse(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) error {
@@ -173,7 +181,7 @@ func (r *deepSeekPrivateResponse) Read(p []byte) (int, error) {
 			var err error
 			r.gzipReader, err = gzip.NewReader(r.source)
 			if err != nil {
-				r.terminal = deepSeekResponseError(r.context, "invalid compressed DeepSeek response")
+				r.terminal = &deepSeekResponseReadError{deepSeekResponseError(r.context, "invalid compressed DeepSeek response"), err}
 				return 0, r.terminal
 			}
 			source = r.gzipReader
@@ -201,7 +209,7 @@ func (r *deepSeekPrivateResponse) Read(p []byte) (int, error) {
 			}
 			body, err := io.ReadAll(io.LimitReader(r.reader, int64(r.limit)+1))
 			if err != nil {
-				r.terminal = deepSeekResponseError(r.context, "failed to read DeepSeek response")
+				r.terminal = &deepSeekResponseReadError{deepSeekResponseError(r.context, "failed to read DeepSeek response"), err}
 			} else if len(body) > r.limit {
 				r.terminal = deepSeekResponseError(r.context, "DeepSeek response exceeds the response size limit")
 			} else if len(bytes.TrimSpace(body)) == 0 {
@@ -242,7 +250,7 @@ func (r *deepSeekPrivateResponse) readEvent() ([]byte, error) {
 			break
 		}
 		if readErr != nil && !errors.Is(readErr, io.EOF) {
-			return nil, deepSeekResponseError(r.context, "failed to read DeepSeek stream event")
+			return nil, &deepSeekResponseReadError{deepSeekResponseError(r.context, "failed to read DeepSeek stream event"), readErr}
 		}
 		line = bytes.TrimSuffix(line, []byte("\n"))
 		line = bytes.TrimSuffix(line, []byte("\r"))

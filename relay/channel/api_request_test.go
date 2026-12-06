@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -340,6 +341,44 @@ func TestDeepSeekPrivacyReadBoundaries(t *testing.T) {
 		require.NoError(t, response.Body.Close())
 		require.Error(t, <-readResult)
 	})
+}
+
+func TestDeepSeekPrivacyPreservesReadCause(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	require.NoError(t, i18n.Init())
+	for _, tc := range []struct {
+		name, contentType, encoding string
+		cause                       error
+	}{
+		{"JSON cancellation", "application/json", "", context.Canceled},
+		{"gzip deadline", "application/json", "gzip", context.DeadlineExceeded},
+		{"SSE interrupted body", "text/event-stream", "", io.ErrUnexpectedEOF},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			c.Request = httptest.NewRequest(http.MethodPost, "/relay", nil).WithContext(ctx)
+			c.Set(common.RequestIdKey, "local-request")
+			original := fmt.Errorf("private-provider-id credential: %w", tc.cause)
+			source := &privacyTestBody{Reader: iotest.ErrReader(original)}
+			response := &http.Response{StatusCode: http.StatusOK, Header: http.Header{
+				"Content-Type": []string{tc.contentType}, "Content-Encoding": []string{tc.encoding},
+			}, Body: source}
+			info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelType: constant.ChannelTypeDeepSeek}}
+			require.NoError(t, protectDeepSeekResponse(c, info, response))
+			body, err := io.ReadAll(response.Body)
+			require.ErrorIs(t, err, tc.cause)
+			assert.Empty(t, body)
+			cancel()
+			apiErr := types.NewError(err, types.ErrorCodeReadResponseBodyFailed)
+			assert.ErrorIs(t, apiErr, original, "later cancellation must not replace the original read failure")
+			assert.NotContains(t, apiErr.Error(), "private-provider-id")
+			assert.NotContains(t, apiErr.ToOpenAIError().Message, "credential")
+			require.NoError(t, response.Body.Close())
+			assert.True(t, source.closed)
+		})
+	}
 }
 
 func TestNewTaskAPIRequestInheritsClientCancellation(t *testing.T) {
