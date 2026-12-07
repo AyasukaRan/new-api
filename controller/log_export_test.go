@@ -144,13 +144,28 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 			require.NoError(t, model.LOG_DB.Raw(versionSQL).Scan(&version).Error)
 			t.Logf("log database: %s %s", tc.kind, version)
 			now := time.Now().Unix()
+			const resultIndexSQL = "SELECT indexrelid::bigint AS oid, indisvalid AS valid, indisunique AS is_unique FROM pg_index WHERE indexrelid = to_regclass('idx_logs_result_canceled_time_v1')"
+			var resultIndex struct {
+				OID      int64
+				Valid    bool
+				IsUnique bool
+			}
 			// Verify a fresh install, then restore the previous released log schema
 			// so old and malformed rows exercise the online upgrade below.
 			if tc.kind == "postgres" {
+				var previousOID int64
 				for range 2 {
 					require.NoError(t, model.MigrateLogFilterIndexes())
+					require.NoError(t, model.LOG_DB.Raw(resultIndexSQL).Row().Scan(&resultIndex.OID, &resultIndex.Valid, &resultIndex.IsUnique))
+					require.Positive(t, resultIndex.OID)
+					require.True(t, resultIndex.Valid)
+					require.False(t, resultIndex.IsUnique)
+					if previousOID != 0 {
+						assert.Equal(t, previousOID, resultIndex.OID, "startup must retain the valid index")
+					}
+					previousOID = resultIndex.OID
 				}
-				require.NoError(t, model.LOG_DB.Exec("DROP INDEX idx_logs_client_tool_time_v1, idx_logs_reasoning_effort_time_v1, idx_logs_transport_time_v1, idx_logs_request_path_time_v1").Error)
+				require.NoError(t, model.LOG_DB.Exec("DROP INDEX idx_logs_result_canceled_time_v1, idx_logs_client_tool_time_v1, idx_logs_reasoning_effort_time_v1, idx_logs_transport_time_v1, idx_logs_request_path_time_v1").Error)
 				require.NoError(t, model.LOG_DB.Exec("DROP FUNCTION new_api_log_text_v1(text,text)").Error)
 				require.NoError(t, model.LOG_DB.Exec("DROP FUNCTION new_api_log_transport_v1(text,bigint,boolean)").Error)
 				require.NoError(t, model.LOG_DB.Exec("DROP FUNCTION new_api_log_canceled_v1(text)").Error)
@@ -237,8 +252,6 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, "bob", orphan[0]["username"])
 
 			t.Run("model result and audit separation", func(t *testing.T) {
-				require.NoError(t, model.MigrateLogFilterIndexes())
-				require.NoError(t, model.MigrateLogFilterIndexes(), "result function migration is repeatable")
 				require.NoError(t, model.MigrateAuditLogs())
 				const userID = 731
 				fixtures := []struct {
@@ -296,6 +309,31 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 							quota[fixture.result] += row.Quota
 						}
 					}
+				}
+				require.NoError(t, model.MigrateLogFilterIndexes(), "upgrade must index existing malformed and charged rows")
+				require.NoError(t, model.MigrateLogFilterIndexes(), "result function migration is repeatable")
+				if tc.kind == "postgres" {
+					require.NoError(t, model.LOG_DB.Raw(resultIndexSQL).Row().Scan(&resultIndex.OID, &resultIndex.Valid, &resultIndex.IsUnique))
+					require.Positive(t, resultIndex.OID)
+					require.True(t, resultIndex.Valid)
+					// A failed concurrent build leaves an invalid index just as an
+					// interrupted deployment can. Repair it before any further writes.
+					require.NoError(t, model.LOG_DB.Exec("DROP INDEX idx_logs_result_canceled_time_v1").Error)
+					require.Error(t, model.LOG_DB.Exec("CREATE UNIQUE INDEX CONCURRENTLY idx_logs_result_canceled_time_v1 ON logs ((1))").Error)
+					require.NoError(t, model.LOG_DB.Raw(resultIndexSQL).Row().Scan(&resultIndex.OID, &resultIndex.Valid, &resultIndex.IsUnique))
+					require.Positive(t, resultIndex.OID)
+					require.False(t, resultIndex.Valid)
+					require.True(t, resultIndex.IsUnique)
+					invalidOID := resultIndex.OID
+					require.NoError(t, model.MigrateLogFilterIndexes())
+					require.NoError(t, model.LOG_DB.Raw(resultIndexSQL).Row().Scan(&resultIndex.OID, &resultIndex.Valid, &resultIndex.IsUnique))
+					require.True(t, resultIndex.Valid)
+					require.False(t, resultIndex.IsUnique)
+					assert.NotEqual(t, invalidOID, resultIndex.OID, "invalid index must be replaced")
+					repairedOID := resultIndex.OID
+					require.NoError(t, model.MigrateLogFilterIndexes())
+					require.NoError(t, model.LOG_DB.Raw(resultIndexSQL).Row().Scan(&resultIndex.OID, &resultIndex.Valid, &resultIndex.IsUnique))
+					assert.Equal(t, repairedOID, resultIndex.OID, "repaired index must survive the next startup")
 				}
 				for _, result := range []string{"", "success", "failure"} {
 					params := query + "&category=model&model_name=model-audit-fixture&result=" + result
@@ -465,6 +503,7 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 					require.NoError(t, separateMain.AutoMigrate(&model.Channel{}, &model.User{}))
 					require.False(t, separateMain.Migrator().HasTable(&model.Log{}))
 					if tc.kind == "postgres" {
+						require.NoError(t, logDB.Exec("DROP INDEX IF EXISTS idx_logs_result_canceled_time_v1").Error)
 						require.NoError(t, logDB.Exec("DROP FUNCTION IF EXISTS new_api_log_canceled_v1(text)").Error)
 					}
 					for range 2 {
