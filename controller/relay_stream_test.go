@@ -17,6 +17,7 @@ import (
 	"testing/iotest"
 	"time"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
@@ -31,6 +32,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
@@ -46,6 +48,240 @@ func TestRelayMultiKeyFailoverResponseHeaderTimeout(t *testing.T) {
 				t.Skip("set " + dialect.env + " to run this database")
 			}
 			testRelayMultiKeyFailoverResponseHeaderTimeout(t, dialect.kind, os.Getenv(dialect.env))
+		})
+	}
+}
+
+func TestRelayDeepSeekBufferedChat(t *testing.T) {
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env + " to run this database")
+			}
+			testRelayDeepSeekBufferedChat(t, dialect.kind, os.Getenv(dialect.env))
+		})
+	}
+}
+
+func testRelayDeepSeekBufferedChat(t *testing.T, kind, dsn string) {
+	require.NoError(t, i18n.Init())
+	db := modelManagementDB(t, kind, dsn)
+	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.Token{}, &model.UserSubscription{}))
+	oldRetries, oldCount, oldTrace, oldLogs, oldErrors := common.RetryTimes, constant.CountToken, common.RequestTraceEnabled, common.LogConsumeEnabled, constant.ErrorLogEnabled
+	oldDisable, oldGroups := common.AutomaticDisableChannelEnabled, ratio_setting.GroupRatio2JSONString()
+	oldStreamingTimeout := constant.StreamingTimeout
+	oldBatch := common.BatchUpdateEnabled
+	common.BatchUpdateEnabled = false
+	constant.StreamingTimeout = 30
+	oldConfig := config.GlobalConfig.ExportAllConfigs()
+	general := operation_setting.GetGeneralSetting()
+	oldPing, oldPassthrough := general.PingIntervalEnabled, model_setting.GetGlobalSettings().PassThroughRequestEnabled
+	common.RetryTimes, constant.CountToken, common.RequestTraceEnabled, common.LogConsumeEnabled, constant.ErrorLogEnabled = 0, false, false, true, true
+	common.AutomaticDisableChannelEnabled, general.PingIntervalEnabled = false, false
+	model_setting.GetGlobalSettings().PassThroughRequestEnabled = false
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{"perf_metrics_setting.enabled": "false", "quota_setting.enable_free_model_pre_consume": "false"}))
+	t.Cleanup(func() {
+		common.RetryTimes, constant.CountToken, common.RequestTraceEnabled, common.LogConsumeEnabled, constant.ErrorLogEnabled = oldRetries, oldCount, oldTrace, oldLogs, oldErrors
+		common.AutomaticDisableChannelEnabled, general.PingIntervalEnabled = oldDisable, oldPing
+		constant.StreamingTimeout = oldStreamingTimeout
+		common.BatchUpdateEnabled = oldBatch
+		model_setting.GetGlobalSettings().PassThroughRequestEnabled = oldPassthrough
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(oldGroups))
+		require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{"perf_metrics_setting.enabled": oldConfig["perf_metrics_setting.enabled"], "quota_setting.enable_free_model_pre_consume": oldConfig["quota_setting.enable_free_model_pre_consume"]}))
+		service.ResetProxyClientCache()
+		service.InitHttpClient()
+	})
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1}`))
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"deepseek-chat":0}`))
+	require.NoError(t, ratio_setting.UpdateCompletionRatioByJSONString(`{"deepseek-chat":1}`))
+	require.NoError(t, ratio_setting.UpdateCacheRatioByJSONString(`{"deepseek-chat":1}`))
+	service.ResetProxyClientCache()
+	service.InitHttpClient()
+	user := &model.User{Username: "buffer-chat-user", Password: "unused", Group: "default", Status: common.UserStatusEnabled, Quota: 1000000, AffCode: "bufferchat"}
+	require.NoError(t, db.Create(user).Error)
+	token := &model.Token{UserId: user.Id, Key: "synthetic-buffer-token", Name: "fixture", RemainQuota: 1000000}
+	require.NoError(t, db.Create(token).Error)
+	ch := &model.Channel{Name: "buffer-chat", Type: constant.ChannelTypeDeepSeek, Key: "synthetic-fixture-key", Models: "deepseek-chat", Group: "default", Status: common.ChannelStatusEnabled, BaseURL: common.GetPointer("http://fixture.invalid")}
+	require.NoError(t, ch.Insert())
+	client, err := service.GetHttpClientWithProxyPolicy("", service.NormalizeHTTPTransportPolicy(dto.ChannelSettings{}))
+	require.NoError(t, err)
+	oldTransport := client.Transport
+	t.Cleanup(func() { client.Transport = oldTransport })
+	const usage = `{"prompt_tokens":100,"completion_tokens":7,"total_tokens":107,"prompt_cache_hit_tokens":80,"prompt_cache_miss_tokens":20,"completion_tokens_details":{"reasoning_tokens":3},"server_tool_use":{"tool_search":0},"future_usage":{"integer":9007199254740993}}`
+	const first = ": heartbeat\r\n\r\ndata: {\"id\":\"upstream-private-id\",\"object\":\"chat.completion.chunk\",\"model\":\"deepseek-chat\",\"choices\":[{\"index\":1,\"delta\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"arguments\":\"{\\\"x\\\":\"}}]},\"finish_reason\":null},{\"index\":0,\"delta\":{\"role\":\"assistant\",\"reasoning_content\":\"think \"},\"logprobs\":{\"reasoning_content\":[{\"token\":\"think\",\"logprob\":-0.1}]},\"finish_reason\":null}]}\r\n\r\n"
+	const second = `data: {"id":"upstream-private-id","object":"chat.completion.chunk","model":"deepseek-chat","choices":[{"index":0,"delta":{"reasoning_content":"then answer","content":"hel"},"logprobs":{"content":[{"token":"hel","logprob":-0.2}]},"finish_reason":null},{"index":1,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"1}"}}]},"finish_reason":"tool_calls"}]}` + "\n\n"
+	last := `data: {"id":"upstream-private-id","object":"chat.completion.chunk","model":"deepseek-chat","future_top":{"integer":9007199254740993},"choices":[{"index":0,"delta":{"content":"lo","title":"Fixture","refusal":null,"annotations":[{"type":"fixture"}],"server_tool_calls":[{"calls":[{"id":"opaque-tool","signature":"sig=="}]}],"future_message":{"ok":true}},"logprobs":{"content":[{"token":"lo","logprob":-0.3}],"reasoning_content":[{"token":"answer","logprob":-0.4}]},"finish_reason":"stop"}],"usage":` + usage + "}\n\n"
+	complete := first + second + last + "data: [DONE]\n\n"
+	fixtures := []struct {
+		name, body                                          string
+		passthrough, downstreamStream, jsonResponse, cancel bool
+		channelType, status, consumed                       int
+	}{
+		{name: "complete fields and usage", body: complete, status: 200, consumed: 1},
+		{name: "raw passthrough keeps unknown request fields", body: complete, passthrough: true, status: 200, consumed: 1},
+		{name: "client stream stays SSE", body: complete, downstreamStream: true, status: 200, consumed: 1},
+		{name: "other provider stays nonstream", body: `{"choices":[{"message":{"role":"assistant","content":"ordinary"},"finish_reason":"stop"}],"usage":` + usage + `}`, jsonResponse: true, channelType: constant.ChannelTypeOpenAI, status: 200, consumed: 1},
+		{name: "upstream JSON compatibility", body: `{"choices":[{"message":{"role":"assistant","content":"ordinary"},"finish_reason":"stop"}],"usage":` + usage + `}`, jsonResponse: true, status: 200, consumed: 1},
+		{name: "provider finish reason retained", body: strings.ReplaceAll(complete, `"finish_reason":"stop"`, `"finish_reason":"aborted"`), status: 200, consumed: 1},
+		{name: "missing done retains confirmed bill", body: first + second + last, status: 502, consumed: 1},
+		{name: "unfinished choice rejects done", body: first + "data: [DONE]\n\n", status: 502},
+		{name: "empty done is not a successful answer", body: "data: [DONE]\n\n", status: 502},
+		{name: "malformed event fails", body: first + "data: {\n\n", status: 502},
+		{name: "error keeps confirmed bill", body: first + second + last + "data: {\"error\":{\"type\":\"server_error\",\"message\":\"fixture failure\"}}\n\n", status: 500, consumed: 1},
+		{name: "early usage is not a failure bill", body: `data: {"choices":[{"index":0,"delta":{"content":"partial"},"finish_reason":null}],"usage":` + usage + "}\n\ndata: {\"error\":{\"type\":\"server_error\",\"message\":\"fixture failure\"}}\n\n", status: 500},
+		{name: "error supplies its own bill", body: `data: {"error":{"type":"server_error","message":"fixture failure"},"usage":` + usage + "}\n\n", status: 500, consumed: 1},
+		{name: "cancel retains confirmed bill", body: first + second + last, cancel: true, status: 499, consumed: 1},
+		{name: "cancel with delivered terminal usage retains bill", body: first + second + last, cancel: true, status: 499, consumed: 1},
+	}
+	if kind == "sqlite" {
+		largeDelta := `data: {"choices":[{"index":0,"delta":{"content":"` + strings.Repeat("x", 16<<20) + `"},"finish_reason":null}]}` + "\n\n"
+		largeTerminal := strings.Replace(largeDelta, `"finish_reason":null}]}`, `"finish_reason":"stop"}],"usage":`+usage+`}`, 1)
+		fixtures = append(fixtures, struct {
+			name, body                                          string
+			passthrough, downstreamStream, jsonResponse, cancel bool
+			channelType, status, consumed                       int
+		}{name: "cumulative answer limit preserves delivered terminal bill", body: largeDelta + largeTerminal + "data: [DONE]\n\n", status: 502, consumed: 1})
+	}
+	for _, fixture := range fixtures {
+		t.Run(fixture.name, func(t *testing.T) {
+			if fixture.cancel {
+				require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"deepseek-chat":1}`))
+			} else {
+				require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"deepseek-chat":0}`))
+			}
+			var before model.User
+			require.NoError(t, db.First(&before, user.Id).Error)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			ch.Type = constant.ChannelTypeDeepSeek
+			if fixture.channelType != 0 {
+				ch.Type = fixture.channelType
+			}
+			settings := dto.ChannelSettings{PassThroughBodyEnabled: fixture.passthrough}
+			setting, marshalErr := common.Marshal(settings)
+			require.NoError(t, marshalErr)
+			ch.Setting = common.GetPointer(string(setting))
+			ch.ParamOverride = nil
+			if fixture.name == "complete fields and usage" {
+				ch.ParamOverride = common.GetPointer(`{"stream":false,"stream_options":{"include_usage":false}}`)
+			}
+			var captured []byte
+			attempts := 0
+			var c *gin.Context
+			var recorder *httptest.ResponseRecorder
+			var responseBody *relayCancelOnReadBody
+			client.Transport = channelProbeTestTransport(func(req *http.Request) (*http.Response, error) {
+				attempts++
+				captured, err = io.ReadAll(req.Body)
+				require.NoError(t, err)
+				if ch.Type == constant.ChannelTypeDeepSeek && !fixture.downstreamStream {
+					assert.Equal(t, ctx.Done(), req.Context().Done(), "single-key buffered calls retain client cancellation")
+				}
+				var reader io.Reader = strings.NewReader(fixture.body)
+				if fixture.cancel {
+					reader = io.MultiReader(reader, &relayCancelOnReadBody{Reader: iotest.ErrReader(context.Canceled), cancel: cancel})
+				}
+				if fixture.name == "cancel with delivered terminal usage retains bill" {
+					reader = io.MultiReader(strings.NewReader(first+second), &relayCancelOnReadBody{Reader: strings.NewReader(last), cancel: cancel})
+				}
+				responseBody = &relayCancelOnReadBody{Reader: reader, cancel: func() {
+					if !fixture.downstreamStream {
+						assert.Empty(t, recorder.Body.String(), "no partial answer or SSE heartbeat before aggregation completes")
+						assert.NotContains(t, recorder.Header().Get("Content-Type"), "text/event-stream")
+					}
+				}}
+				if fixture.passthrough {
+					original, bodyErr := common.GetBodyStorage(c)
+					require.NoError(t, bodyErr)
+					originalBytes, bodyErr := original.Bytes()
+					require.NoError(t, bodyErr)
+					assert.False(t, ojson.GetBytes(originalBytes, "stream").Bool(), "attempt changes must not mutate the replayable client body")
+					assert.False(t, ojson.GetBytes(originalBytes, "stream_options.include_usage").Bool())
+				}
+				contentType := "text/event-stream"
+				if fixture.jsonResponse {
+					contentType = "application/json"
+				}
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {contentType}}, Body: responseBody, Request: req}, nil
+			})
+			c, recorder = probeRoutingContext(ch.Models, "default")
+			requestBody := `{"model":"deepseek-chat","stream":` + strconv.FormatBool(fixture.downstreamStream) + `,"stream_options":{"include_usage":false,"future_option":true},"messages":[{"role":"user","content":"hi"}],"future_request":{"integer":9007199254740993}}`
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(requestBody)).WithContext(ctx)
+			c.Request.Header.Set("Content-Type", "application/json")
+			common.SetContextKey(c, constant.ContextKeyUserId, user.Id)
+			common.SetContextKey(c, constant.ContextKeyTokenGroup, "default")
+			common.SetContextKey(c, constant.ContextKeyTokenId, token.Id)
+			common.SetContextKey(c, constant.ContextKeyTokenKey, token.Key)
+			common.SetContextKey(c, constant.ContextKeyUserSetting, dto.UserSetting{BillingPreference: "wallet_only"})
+			c.Set("username", user.Username)
+			c.Set(common.RequestIdKey, "buffer-"+fixture.name)
+			require.Nil(t, middleware.SetupContextForSelectedChannel(c, ch, ch.Models))
+			Relay(c, types.RelayFormatOpenAI)
+			assert.Equal(t, fixture.status, c.Writer.Status())
+			assert.Equal(t, 1, attempts)
+			require.NotNil(t, responseBody)
+			assert.True(t, responseBody.closed)
+			wantUpstreamStream := ch.Type == constant.ChannelTypeDeepSeek || fixture.downstreamStream
+			assert.Equal(t, wantUpstreamStream, ojson.GetBytes(captured, "stream").Bool())
+			if !fixture.downstreamStream && ch.Type == constant.ChannelTypeDeepSeek {
+				assert.True(t, ojson.GetBytes(captured, "stream_options.include_usage").Bool())
+			}
+			if fixture.passthrough {
+				assert.Equal(t, "9007199254740993", ojson.GetBytes(captured, "future_request.integer").Raw)
+				assert.True(t, ojson.GetBytes(captured, "stream_options.future_option").Bool())
+			}
+			if fixture.status == 200 && !fixture.downstreamStream {
+				assert.Equal(t, "application/json", recorder.Header().Get("Content-Type"))
+				assert.True(t, ojson.ValidBytes(recorder.Body.Bytes()))
+				if !fixture.jsonResponse {
+					value := ojson.ParseBytes(recorder.Body.Bytes())
+					assert.Equal(t, "chat.completion", value.Get("object").String())
+					assert.Equal(t, "hello", value.Get("choices.0.message.content").String())
+					assert.Equal(t, "think then answer", value.Get("choices.0.message.reasoning_content").String())
+					assert.Equal(t, "null", value.Get("choices.1.message.content").Raw)
+					assert.Equal(t, `{"x":1}`, value.Get("choices.1.message.tool_calls.0.function.arguments").String())
+					assert.Equal(t, "lookup", value.Get("choices.1.message.tool_calls.0.function.name").String())
+					assert.Equal(t, "tool_calls", value.Get("choices.1.finish_reason").String())
+					if fixture.name == "provider finish reason retained" {
+						assert.Equal(t, "aborted", value.Get("choices.0.finish_reason").String())
+					}
+					assert.Len(t, value.Get("choices.0.logprobs.content").Array(), 2)
+					assert.Len(t, value.Get("choices.0.logprobs.reasoning_content").Array(), 2)
+					assert.Equal(t, "sig==", value.Get("choices.0.message.server_tool_calls.0.calls.0.signature").String())
+					assert.True(t, value.Get("choices.0.message.future_message.ok").Bool())
+					assert.Equal(t, "9007199254740993", value.Get("future_top.integer").Raw)
+					assert.JSONEq(t, usage, value.Get("usage").Raw)
+					assert.True(t, c.GetBool("upstream_usage_verified"))
+					assert.NotContains(t, recorder.Body.String(), "upstream-private-id")
+				}
+			} else if fixture.downstreamStream {
+				assert.Contains(t, recorder.Body.String(), "data: ")
+			} else if fixture.cancel {
+				assert.Empty(t, recorder.Body.String())
+			}
+			var logs []model.Log
+			require.NoError(t, db.Where("request_id = ? AND type = ?", "buffer-"+fixture.name, model.LogTypeConsume).Find(&logs).Error)
+			require.Len(t, logs, fixture.consumed, "reported usage must settle once, including a failed response")
+			if len(logs) > 0 {
+				assert.Equal(t, 100, logs[0].PromptTokens)
+				assert.Equal(t, 7, logs[0].CompletionTokens)
+				assert.Equal(t, fixture.downstreamStream, logs[0].IsStream)
+				if ch.Type == constant.ChannelTypeDeepSeek {
+					assert.EqualValues(t, 80, ojson.Get(logs[0].Other, "cache_tokens").Int())
+				}
+			}
+			if fixture.cancel {
+				var failures []model.Log
+				require.NoError(t, db.Where("request_id = ? AND type = ?", "buffer-"+fixture.name, model.LogTypeError).Find(&failures).Error)
+				require.Len(t, failures, 1)
+				assert.EqualValues(t, 499, ojson.Get(failures[0].Other, "status_code").Int())
+				assert.Contains(t, failures[0].Content, "client connection closed")
+				assert.NotContains(t, logs[0].Other, `"error_status":500`)
+				assert.Equal(t, 107, logs[0].Quota)
+				var after model.User
+				require.NoError(t, db.First(&after, user.Id).Error)
+				assert.Equal(t, before.Quota-logs[0].Quota, after.Quota, "the authoritative canceled request settles exactly once and is not refunded")
+			}
 		})
 	}
 }

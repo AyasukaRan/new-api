@@ -402,7 +402,13 @@ func TestDeepSeekThinkingHistoryKeepsPassthroughAndOtherProvidersUntouched(t *te
 				t.Fatal("the fixture upstream did not receive a request")
 			}
 			if test.globalPass || test.channelPass {
-				assert.Equal(t, payload, string(body), "raw passthrough remains byte-identical")
+				want := strings.TrimSuffix(payload, "}") + `,"stream":true,"stream_options":{"include_usage":true}}`
+				assert.Equal(t, want, string(body), "buffered DeepSeek changes only the upstream streaming fields")
+				storage, err := common.GetBodyStorage(c)
+				require.NoError(t, err)
+				originalBody, err := storage.Bytes()
+				require.NoError(t, err)
+				assert.Equal(t, payload, string(originalBody), "the original raw body remains byte-identical for retries")
 			}
 			wantSchema := originalSchema
 			if test.wantFilled && !test.override {

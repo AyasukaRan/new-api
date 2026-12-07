@@ -9,6 +9,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/relay/channel/deepseek"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -75,6 +76,8 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 	adaptor.Init(info)
 
 	passThroughGlobal := model_setting.GetGlobalSettings().PassThroughRequestEnabled
+	bufferDeepSeekChat := info.ChannelType == constant.ChannelTypeDeepSeek &&
+		info.RelayMode == relayconstant.RelayModeChatCompletions && info.RelayFormat == types.RelayFormatOpenAI && !info.IsStream
 	if info.RelayMode == relayconstant.RelayModeChatCompletions &&
 		!passThroughGlobal &&
 		!info.ChannelSetting.PassThroughBodyEnabled &&
@@ -102,6 +105,21 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 		storage, err := common.GetBodyStorage(c)
 		if err != nil {
 			return types.NewErrorWithStatusCode(err, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+		}
+		if bufferDeepSeekChat {
+			body, readErr := storage.Bytes()
+			if readErr != nil {
+				return types.NewError(readErr, types.ErrorCodeReadRequestBodyFailed, types.ErrOptionWithSkipRetry())
+			}
+			body, readErr = deepseek.StreamChatRequest(body)
+			if readErr != nil {
+				return types.NewError(readErr, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+			}
+			storage, readErr = common.CreateBodyStorage(body)
+			if readErr != nil {
+				return types.NewError(readErr, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+			}
+			defer storage.Close()
 		}
 		if newAPIError = requestplugin.PassThrough(c, info, storage); newAPIError != nil {
 			return newAPIError
@@ -144,6 +162,12 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 				return newAPIErrorFromParamOverride(err)
 			}
 		}
+		if bufferDeepSeekChat {
+			jsonData, err = deepseek.StreamChatRequest(jsonData)
+			if err != nil {
+				return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+			}
+		}
 		if newAPIError = requestplugin.Egress(c, info, jsonData); newAPIError != nil {
 			return newAPIError
 		}
@@ -160,6 +184,7 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 	}
 
 	var httpResp *http.Response
+	var bufferedError *types.NewAPIError
 	resp, err := adaptor.DoRequest(c, info, requestBody)
 	if err != nil {
 		return types.NewOpenAIError(err, types.ErrorCodeDoRequestFailed, http.StatusInternalServerError)
@@ -169,16 +194,39 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 
 	if resp != nil {
 		httpResp = resp.(*http.Response)
-		info.IsStream = info.IsStream || strings.HasPrefix(httpResp.Header.Get("Content-Type"), "text/event-stream")
+		upstreamStream := strings.HasPrefix(strings.ToLower(httpResp.Header.Get("Content-Type")), "text/event-stream")
+		if !bufferDeepSeekChat {
+			info.IsStream = info.IsStream || upstreamStream
+		}
 		if httpResp.StatusCode != http.StatusOK {
 			newApiErr := service.RelayErrorHandler(c.Request.Context(), httpResp, false)
 			// reset status code 重置状态码
 			service.ResetStatusCode(newApiErr, statusCodeMappingStr)
 			return newApiErr
 		}
+		if bufferDeepSeekChat && upstreamStream {
+			httpResp, bufferedError = deepseek.BufferChatResponse(c, info, httpResp)
+			if httpResp == nil {
+				return bufferedError
+			}
+		}
 	}
 
 	usage, newApiErr := adaptor.DoResponse(c, httpResp, info)
+	if bufferedError != nil {
+		// The JSON handler validates any reported failure bill; retain the
+		// actual read/cancellation cause for the controller's final outcome.
+		newApiErr = bufferedError
+		info.StreamStatus = relaycommon.NewStreamStatus()
+		info.StreamStatus.RequireTerminal()
+		if service.NormalizeClientCanceledRelayError(c.Request.Context(), newApiErr) {
+			info.StreamStatus.MarkCancelled()
+			info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, newApiErr)
+		} else {
+			info.StreamStatus.MarkFailed(string(newApiErr.GetErrorCode()), string(newApiErr.GetErrorType()), newApiErr.StatusCode)
+			info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonScannerErr, newApiErr)
+		}
+	}
 	if newApiErr != nil {
 		if billedUsage, ok := usage.(*dto.Usage); ok && billedUsage != nil && info.VendorToolUsage != nil {
 			// Generation failures may carry an authoritative bill. Settle it
