@@ -1,6 +1,8 @@
 package operation_setting
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"regexp"
 	"slices"
@@ -12,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/tidwall/gjson"
 )
 
@@ -27,6 +30,7 @@ type ErrorRecognitionRule struct {
 }
 
 type ErrorSummary struct {
+	Category        string `json:"category"`
 	Label           string `json:"label"`
 	RuleID          string `json:"rule_id,omitempty"`
 	Matched         bool   `json:"matched"`
@@ -34,6 +38,12 @@ type ErrorSummary struct {
 	ContextLimit    int64  `json:"context_limit,omitempty"`
 	RequestedTokens int64  `json:"requested_tokens,omitempty"`
 }
+
+const (
+	ErrorCategoryParameter = "parameter"
+	ErrorCategoryCanceled  = "canceled"
+	ErrorCategoryService   = "service"
+)
 
 type compiledErrorRule struct {
 	rule  ErrorRecognitionRule
@@ -73,7 +83,7 @@ var defaultErrorRules = sync.OnceValue(func() *errorRulesSnapshot {
 		{"connection", "Upstream connection failed", "connection (?:refused|reset)|dial tcp|do request failed|no such host|tls handshake|network is unreachable|连接.{0,12}(?:拒绝|重置|失败)"},
 		{"access", "Upstream access denied", "access forbidden|access denied|permission denied|拒绝访问|权限不足"},
 		{"unavailable", "Upstream unavailable", "service is too busy|Google服务波动|overload|temporarily unavailable|service unavailable|origin web server.{0,100}(?:invalid|incomplete)|服务.{0,10}(?:不可用|过载)"},
-		{"invalid_request", "Invalid request", "either input or instructions must be provided|invalid[_ ](?:request|parameter|max_tokens)|failed to deserialize|unknown variant|invalid.*(?:request|parameter)|invalid (?:temperature|base64|file_id)|invalid .tools\\[.{0,80}function.name|completion limit must|missing (?:required|field)|check the request parameters|参数非法|不支持关闭思考"},
+		{"invalid_request", "Invalid request", "either input or instructions must be provided|file must have (?:either )?(?:a )?(?:file_id|file_data)|invalid[_ ](?:request|parameter|max_tokens)|failed to deserialize|unknown variant|invalid.*(?:request|parameter)|invalid (?:temperature|base64|file_id)|invalid .tools\\[.{0,80}function.name|completion limit must|missing (?:required|field)|check the request parameters|参数非法|不支持关闭思考"},
 		{"internal_error", "Upstream error", "internal server error|无法安全处理上游响应"},
 		{"status_rejected", "Upstream request rejected", "bad response status code [0-9]+"},
 	}
@@ -113,6 +123,72 @@ func IsRequestParameterError(status int, message string) bool {
 		}
 	}
 	return false
+}
+
+// ClassifyRelayError preserves the cause of host wrappers. Editable display
+// rules must never change retry policy or service availability accounting.
+func ClassifyRelayError(err *types.NewAPIError) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, context.Canceled) {
+		return ErrorCategoryCanceled
+	}
+	for {
+		if types.IsChannelError(err) {
+			return ErrorCategoryService
+		}
+		var inner *types.NewAPIError
+		if !errors.As(err.Unwrap(), &inner) || inner == err {
+			break
+		}
+		err = inner
+	}
+	return RequestErrorCategory(err.StatusCode, string(err.GetErrorCode()), err.ToOpenAIError().Type, err.Error())
+}
+
+// RequestErrorCategory is shared by live relay outcomes and read-only log
+// projections. Status alone cannot turn a gateway conversion failure into a
+// client parameter error; known payload validation messages still can. Empty
+// means unclassified, preserving existing generic upstream status policy.
+func RequestErrorCategory(status int, code, errorType, message string) string {
+	if status == 499 {
+		return ErrorCategoryCanceled
+	}
+	if status == http.StatusRequestTimeout {
+		return ErrorCategoryService
+	}
+	code, errorType = strings.ToLower(code), strings.ToLower(errorType)
+	for _, value := range []string{code, errorType} {
+		if strings.HasPrefix(value, "channel:") {
+			return ErrorCategoryService
+		}
+		switch value {
+		case "invalid_api_key", "api_key_invalid", "api_key_expired", "api_key_service_blocked", "invalid_authentication",
+			"authentication_error", "unauthenticated", "permission_denied", "permission_error", "access_denied",
+			"insufficient_quota", "quota_exceeded", "resource_exhausted", "rate_limit_exceeded", "rate_limit_error",
+			"overloaded_error", "server_error", "internal_error", "service_unavailable", "model_not_found",
+			"insufficient_user_quota", "pre_consume_token_quota_failed",
+			"count_token_failed", "json_marshal_failed", "do_request_failed", "read_response_body_failed", "bad_response_body", "empty_response":
+			return ErrorCategoryService
+		}
+	}
+	if code == string(types.ErrorCodeConvertRequestFailed) || errorType == string(types.ErrorCodeConvertRequestFailed) {
+		if IsRequestParameterError(0, message) {
+			return ErrorCategoryParameter
+		}
+		return ErrorCategoryService
+	}
+	if IsRequestParameterError(status, message) {
+		return ErrorCategoryParameter
+	}
+	for _, value := range []string{code, errorType} {
+		switch value {
+		case "context_length_exceeded", "invalid_request", "invalid_request_error", "invalid_argument", "bad_request_body":
+			return ErrorCategoryParameter
+		}
+	}
+	return ""
 }
 
 func ErrorRecognitionRulesJSONString() string {
@@ -268,7 +344,15 @@ func ClassifyRequestError(content, otherJSON string) ErrorSummary {
 		snapshot = defaultErrorRules()
 	}
 	text, status := RequestErrorText(content, otherJSON)
-	return snapshot.classify(text, status, "stream_end_reason="+gjson.Get(otherJSON, "stream_status.end_reason").String(), requestErrorCodeHint(otherJSON), "stream_response_status="+gjson.Get(otherJSON, "stream_status.response_status").String())
+	result := snapshot.classify(text, status, "stream_end_reason="+gjson.Get(otherJSON, "stream_status.end_reason").String(), requestErrorCodeHint(otherJSON), "stream_response_status="+gjson.Get(otherJSON, "stream_status.response_status").String())
+	if category := RequestErrorCategory(status, gjson.Get(otherJSON, "error_code").String(), gjson.Get(otherJSON, "error_type").String(), text); category != "" {
+		result.Category = category
+	}
+	response := gjson.Get(otherJSON, "stream_status.response_status").String()
+	if status < 500 && status != http.StatusRequestTimeout && response == "cancelled" {
+		result.Category = ErrorCategoryCanceled
+	}
+	return result
 }
 func PreviewErrorRecognition(rules *string, content string, status int) (ErrorSummary, error) {
 	snapshot := errorRecognitionRules.Load()
@@ -290,7 +374,10 @@ func PreviewErrorRecognition(rules *string, content string, status int) (ErrorSu
 }
 func (snapshot *errorRulesSnapshot) classify(text string, status int, hints ...string) ErrorSummary {
 	matchText := text + "\n" + strings.Join(hints, "\n")
-	result := ErrorSummary{Label: "Request failed", StatusCode: status}
+	result := ErrorSummary{Label: "Request failed", StatusCode: status, Category: ErrorCategoryService}
+	if category := RequestErrorCategory(status, "", "", text); category != "" {
+		result.Category = category
+	}
 	for _, compiled := range snapshot.rules {
 		rule := compiled.rule
 		if len(rule.StatusCodes) > 0 && !slices.Contains(rule.StatusCodes, status) {

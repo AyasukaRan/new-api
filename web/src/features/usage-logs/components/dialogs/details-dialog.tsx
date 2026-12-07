@@ -553,11 +553,11 @@ export function DetailsDialog(props: DetailsDialogProps) {
       : (attempts.data?.[Number(selectedAttempt)] ?? props.log)
   const attemptOptions = (attempts.data ?? []).map((attempt, index) => ({
     value: String(index),
-    label: `${t('Attempt {{index}}', { index: index + 1 })} · ${formatTimestampToDate(attempt.created_at)} · ${t(getLogTypeConfig(attempt.type, props.source).label)}`,
+    label: `${t('Attempt {{index}}', { index: index + 1 })} · ${formatTimestampToDate(attempt.created_at)} · ${t(getLogTypeConfig(attempt.type, props.source, parseLogOther(attempt.other)).label)}`,
   }))
-  const typeConfig = getLogTypeConfig(log.type, props.source)
   const requestOverview = props.source !== 'test' && isTimingLogType(log.type)
   const other = parseLogOther(log.other)
+  const typeConfig = getLogTypeConfig(log.type, props.source, other)
   const isTieredBilling = other?.billing_mode === 'tiered_expr'
   return (
     <Dialog

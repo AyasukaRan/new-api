@@ -54,6 +54,7 @@ import {
 } from '../lib/utils'
 import { USAGE_BILLING_PATH, type LogOtherData } from '../types'
 import { DetailRow, DetailSection } from './dialogs/log-detail-layout'
+import { LogTokenBreakdown } from './log-token-breakdown'
 
 function formatRatio(ratio: number | undefined): string {
   if (ratio == null) return '-'
@@ -432,6 +433,14 @@ function TokenBreakdown(props: {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const { log, other } = props
+
+  if (other.usage_estimate_scope === 'received_output') {
+    return (
+      <DetailSection label={t('Token Breakdown')}>
+        <LogTokenBreakdown log={log} other={other} />
+      </DetailSection>
+    )
+  }
 
   const compiled = compileBillingExpression(
     decodeBillingExprB64(other.expr_b64)

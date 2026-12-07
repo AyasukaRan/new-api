@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"github.com/QuantumNous/new-api/common"
@@ -8,6 +9,8 @@ import (
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -129,6 +132,7 @@ func TestDeterministicRequestErrorsDoNotRetryOrDisableCredentials(t *testing.T) 
 		stop          bool
 	}{
 		{"reported JSON variant", "Failed to deserialize the JSON body into the target type: messages[3]: unknown variant `reasoning`, expected one of `text`, `image_url`, `file`", 422, true},
+		{"missing file source", "file must have a file_id or file_data", 400, true},
 		{"unprocessable body omitted", "bad response status code 422", 422, true},
 		{"oversized request", "request too large", 413, true},
 		{"unsupported media", "unsupported content type", 415, true},
@@ -164,6 +168,73 @@ func TestDeterministicRequestErrorsDoNotRetryOrDisableCredentials(t *testing.T) 
 			}
 		})
 	}
+}
+
+func TestRelayErrorCategoryHealthAndLogProjection(t *testing.T) {
+	previous := operation_setting.ErrorRecognitionRulesJSONString()
+	t.Cleanup(func() { require.NoError(t, operation_setting.LoadErrorRecognitionRulesJSON(previous)) })
+	// Custom short labels cannot change health accounting or retry decisions.
+	require.NoError(t, operation_setting.LoadErrorRecognitionRulesJSON(`[{"name":"custom","label":"Custom label","enabled":true,"match":"regex","pattern":".*"}]`))
+	for _, tc := range []struct {
+		name     string
+		err      *types.NewAPIError
+		category string
+		outcome  perfmetrics.Outcome
+	}{
+		{"file validation", types.NewErrorWithStatusCode(errors.New("file must have a file_id or file_data"), types.ErrorCodeConvertRequestFailed, 400), "parameter", perfmetrics.OutcomeIgnored},
+		{"upstream reasoning variant", types.NewOpenAIError(errors.New("Failed to deserialize the JSON body into the target type: messages[3]: unknown variant `reasoning`"), types.ErrorCodeBadResponseStatusCode, 422), "parameter", perfmetrics.OutcomeIgnored},
+		{"thinking validation", types.NewErrorWithStatusCode(errors.New("该模型始终思考，不支持关闭思考；请使用 low、high 或 max。"), types.ErrorCodeConvertRequestFailed, 400), "parameter", perfmetrics.OutcomeIgnored},
+		{"thinking wrapped upstream", types.NewOpenAIError(errors.New("该模型始终思考，不支持关闭思考；请使用 low、high 或 max。"), types.ErrorCodeBadResponseStatusCode, 500), "parameter", perfmetrics.OutcomeIgnored},
+		{"real local conversion failure", types.NewErrorWithStatusCode(errors.New("not implemented"), types.ErrorCodeConvertRequestFailed, 400), "service", perfmetrics.OutcomeFailure},
+		{"real OpenAI wrapped conversion failure", types.NewOpenAIError(errors.New("not implemented"), types.ErrorCodeConvertRequestFailed, 422), "service", perfmetrics.OutcomeFailure},
+		{"tokenizer failure", types.NewErrorWithStatusCode(errors.New("encoder unavailable"), types.ErrorCodeCountTokenFailed, 400), "service", perfmetrics.OutcomeFailure},
+		{"credential before broad type", types.WithOpenAIError(types.OpenAIError{Message: "invalid_api_key", Code: "invalid_api_key", Type: "invalid_request_error"}, 400), "service", perfmetrics.OutcomeFailure},
+		{"cancel 499", types.NewOpenAIError(context.Canceled, types.ErrorCodeReadResponseBodyFailed, 499), "canceled", perfmetrics.OutcomeIgnored},
+		{"upstream deadline", types.NewOpenAIError(context.DeadlineExceeded, types.ErrorCodeReadResponseBodyFailed, 504), "service", perfmetrics.OutcomeFailure},
+		{"unrelated upstream failure", types.NewOpenAIError(errors.New("internal server error"), types.ErrorCodeBadResponseStatusCode, 500), "service", perfmetrics.OutcomeFailure},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := newPinRetryContext()
+			if tc.category == "canceled" {
+				requestContext, cancel := context.WithCancel(ctx.Request.Context())
+				cancel()
+				ctx.Request = ctx.Request.WithContext(requestContext)
+				require.True(t, service.NormalizeClientCanceledRelayError(requestContext, tc.err))
+			}
+			info := &relaycommon.RelayInfo{}
+			assert.Equal(t, tc.outcome, perfmetrics.ClassifyRelayOutcome(ctx.Request.Context(), info, tc.err))
+			if tc.outcome == perfmetrics.OutcomeIgnored {
+				assert.Nil(t, perfmetrics.RelayObservation(ctx.Request.Context(), info, tc.err))
+			} else {
+				observation := perfmetrics.RelayObservation(ctx.Request.Context(), info, tc.err)
+				require.NotNil(t, observation)
+				assert.False(t, *observation)
+			}
+			assert.Equal(t, tc.category == "parameter", service.IsRequestParameterError(tc.err))
+			if tc.category == "parameter" || tc.category == "canceled" {
+				assert.Equal(t, "stop", service.DecideRelayRetry(ctx, tc.err, 3).Action)
+			}
+			metadata, err := common.Marshal(map[string]any{"status_code": tc.err.StatusCode, "error_code": tc.err.GetErrorCode(), "error_type": tc.err.GetErrorType()})
+			require.NoError(t, err)
+			summary := operation_setting.ClassifyRequestError(tc.err.ErrorWithStatusCode(), string(metadata))
+			assert.Equal(t, tc.category, summary.Category)
+			assert.Equal(t, "Custom label", summary.Label)
+		})
+	}
+	for _, tc := range []struct{ name, metadata, category string }{
+		{"paid client cancellation", `{"stream_status":{"status":"error","response_status":"cancelled","end_reason":"client_gone","end_error":"client connection closed"}}`, "canceled"},
+		{"upstream failure before close", `{"status_code":500,"stream_status":{"response_status":"failed","end_reason":"client_gone","end_error":"internal server error"}}`, "service"},
+		{"deadline is not cancellation", `{"stream_status":{"end_reason":"client_gone","end_error":"context deadline exceeded"}}`, "service"},
+		{"408 is not cancellation", `{"status_code":408,"stream_status":{"response_status":"cancelled"}}`, "service"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.category, operation_setting.ClassifyRequestError("", tc.metadata).Category)
+		})
+	}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	assert.Equal(t, perfmetrics.OutcomeFailure, perfmetrics.ClassifyRelayOutcome(canceled, &relaycommon.RelayInfo{}, types.InitOpenAIError("server_error", 500)))
+	assert.Equal(t, perfmetrics.OutcomeIgnored, perfmetrics.ClassifyRelayOutcome(t.Context(), &relaycommon.RelayInfo{}, types.InitOpenAIError("unknown", 400)), "retain legacy unknown upstream 400 accounting")
 }
 
 func TestRequestPolicyConfigReturnsSettingsWithoutMigration(t *testing.T) {

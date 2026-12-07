@@ -482,7 +482,7 @@ export class NewApiDataSource extends RuntimeDataSource {
             });
             if (isContainerMetric(series.metric)) {
               displayLabels = [series.labels.node, series.labels.container].filter(Boolean);
-              if (!displayLabels.length) displayLabels = [i18n.t("Total")];
+              if (!series.labels.container) displayLabels.push(i18n.t("Total"));
             }
             if (isChannelKeyMetric(series.metric)) {
               displayLabels = [series.labels.key || series.labels.account].filter(Boolean);

@@ -1036,6 +1036,7 @@ describe("retained Grafana runRequest", () => {
           .map((frame) => frame.fields.find((field: Field) => field.type === "number")!);
         expect(values.map((field: Field) => field.config.unit)).toEqual([unit, unit, unit, unit]);
         expect(values[0].config.displayNameFromDS).toContain(i18n.t("Total"));
+        expect(values[1].config.displayNameFromDS).toContain(`home · ${i18n.t("Total")}`);
         expect(values[2].config.displayNameFromDS).toContain("home · gateway");
         expect(values[3].config.displayNameFromDS).toContain("us · gateway");
         expect(values[2].values).toEqual([0]);

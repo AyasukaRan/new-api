@@ -130,7 +130,7 @@ func ShouldRetryRelayError(c *gin.Context, openaiErr *types.NewAPIError, retryTi
 // Channel configuration failures can be repaired by another channel; a client
 // payload rejection cannot, even when an upstream wraps it in a 5xx response.
 func IsRequestParameterError(err *types.NewAPIError) bool {
-	return err != nil && !types.IsChannelError(err) && operation_setting.IsRequestParameterError(err.StatusCode, err.Error())
+	return operation_setting.ClassifyRelayError(err) == operation_setting.ErrorCategoryParameter
 }
 
 func ProcessChannelError(c *gin.Context, channelError types.ChannelError, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo) {

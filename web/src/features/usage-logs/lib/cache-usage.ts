@@ -84,9 +84,20 @@ export function getLogTokenTotals(
   log: Pick<UsageLog, 'prompt_tokens' | 'completion_tokens'>,
   other: LogOtherData | null
 ) {
-  const cache = getLogCacheUsage(log.prompt_tokens, other)
+  const outputEstimated = other?.usage_estimate_scope === 'received_output'
+  const cache = outputEstimated
+    ? {
+        total: null,
+        read: null,
+        write: null,
+        percent: null,
+        uncached: null,
+        completeTotal: false,
+      }
+    : getLogCacheUsage(log.prompt_tokens, other)
   const completion = log.completion_tokens
   const hasUsage =
+    outputEstimated ||
     log.prompt_tokens > 0 ||
     completion > 0 ||
     other?.input_tokens_total != null ||
@@ -104,5 +115,5 @@ export function getLogTokenTotals(
     Number.isSafeInteger(cache.total + output)
       ? cache.total + output
       : null
-  return { cache, output, total, hasUsage }
+  return { cache, output, total, hasUsage, outputEstimated }
 }

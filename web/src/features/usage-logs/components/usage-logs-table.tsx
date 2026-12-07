@@ -57,6 +57,7 @@ import {
   toggleLogFilterValue,
 } from '../lib/filter'
 import { getLogMetadata } from '../lib/format'
+import { getRequestFailureCategory } from '../lib/request-failure-summary'
 import { getLogTimePreset, getRelativeLogTimeRange } from '../lib/time-range'
 import { fetchLogsByCategory } from '../lib/utils'
 import type { LogCategory, UsageLogDetailSelection } from '../types'
@@ -532,9 +533,13 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
                 isCommon && logType != null
                   ? (logTypeRowTint[logType] ?? '')
                   : ''
-              if (isCommon && isAdmin) {
+              if (isCommon) {
                 const other = getLogMetadata(row.original as UsageLog)
-                if (other?.admin_info?.quota_saturation) {
+                const category = getRequestFailureCategory(other)
+                if (category === 'canceled' || category === 'parameter') {
+                  tintClass = ''
+                }
+                if (isAdmin && other?.admin_info?.quota_saturation) {
                   tintClass = quotaSaturationRowTint
                 }
               }

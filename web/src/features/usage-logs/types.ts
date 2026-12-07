@@ -261,6 +261,7 @@ export interface LogOtherData {
   error_code?: string
   error_type?: string
   error_summary?: {
+    category?: 'canceled' | 'parameter' | 'service'
     label: string
     rule_id?: string
     matched: boolean
@@ -369,6 +370,7 @@ export interface LogOtherData {
   reasoning_tokens?: number
   cache_write_tokens?: number
   usage_semantic?: string
+  usage_estimate_scope?: 'received_output'
   image_cache_tokens?: number
   billing_tokens?: Record<string, number>
   billing_quota_per_unit?: number

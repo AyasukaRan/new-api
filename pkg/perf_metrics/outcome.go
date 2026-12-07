@@ -8,6 +8,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 )
 
 type Outcome string
@@ -51,7 +52,11 @@ func ClassifyRelayOutcome(ctx context.Context, info *relaycommon.RelayInfo, apiE
 		if stream.HasErrors && info.StreamStatus.TotalErrorCount() > 1 {
 			return OutcomeFailure
 		}
-		return classifyFailure(false, stream.ErrorCode, stream.ErrorType, stream.ErrorStatus)
+		message := ""
+		if info.StreamStatus.EndError != nil {
+			message = info.StreamStatus.EndError.Error()
+		}
+		return classifyFailure(false, stream.ErrorCode, stream.ErrorType, stream.ErrorStatus, message)
 	}
 	if apiErr != nil {
 		if stream.HasErrors {
@@ -59,7 +64,7 @@ func ClassifyRelayOutcome(ctx context.Context, info *relaycommon.RelayInfo, apiE
 		}
 		root := rootAPIError(apiErr)
 		local := root.GetErrorType() == types.ErrorTypeNewAPIError
-		return classifyFailure(local, string(root.GetErrorCode()), root.ToOpenAIError().Type, root.StatusCode)
+		return classifyFailure(local, string(root.GetErrorCode()), root.ToOpenAIError().Type, root.StatusCode, root.Error())
 	}
 	if info.StreamStatus != nil && errors.Is(info.StreamStatus.EndError, context.Canceled) {
 		return OutcomeIgnored
@@ -107,8 +112,12 @@ func rootAPIError(apiErr *types.NewAPIError) *types.NewAPIError {
 	}
 }
 
-func classifyFailure(local bool, code, errorType string, status int) Outcome {
+func classifyFailure(local bool, code, errorType string, status int, message string) Outcome {
 	code, errorType = strings.ToLower(code), strings.ToLower(errorType)
+	category := operation_setting.RequestErrorCategory(status, code, errorType, message)
+	if category == operation_setting.ErrorCategoryCanceled || category == operation_setting.ErrorCategoryParameter {
+		return OutcomeIgnored
+	}
 	if local {
 		if strings.HasPrefix(code, "violation_fee.") {
 			return OutcomeIgnored
@@ -119,10 +128,13 @@ func classifyFailure(local bool, code, errorType string, status int) Outcome {
 			// the provider, so it is not another availability observation.
 			return OutcomeIgnored
 		case types.ErrorCodeInvalidRequest, types.ErrorCodeSensitiveWordsDetected, types.ErrorCodeReadRequestBodyFailed,
-			types.ErrorCodeConvertRequestFailed, types.ErrorCodeAccessDenied, types.ErrorCodeBadRequestBody,
+			types.ErrorCodeAccessDenied, types.ErrorCodeBadRequestBody,
 			types.ErrorCodeInsufficientUserQuota, types.ErrorCodePreConsumeTokenQuotaFailed, types.ErrorCodePromptBlocked:
 			return OutcomeIgnored
 		}
+		return OutcomeFailure
+	}
+	if category == operation_setting.ErrorCategoryService {
 		return OutcomeFailure
 	}
 	// Specific codes take precedence over broad protocol types, because

@@ -80,6 +80,8 @@ export function getLogCsvRow(
   source: LogSource = 'usage'
 ): string[] {
   const other = parseLogOther(log.other ?? '')
+  const outputEstimated = other?.usage_estimate_scope === 'received_output'
+  const outputPrefix = outputEstimated ? '≈' : ''
   const usage = isDisplayableLogType(log.type)
   const showCost = isAdmin && source !== 'test'
   const billable = log.type === 2 && !isViolationFeeLog(other)
@@ -109,17 +111,17 @@ export function getLogCsvRow(
   }
   return [
     formatTimestampToDate(log.created_at),
-    t(getLogTypeConfig(log.type).label),
+    t(getLogTypeConfig(log.type, 'usage', other).label),
     ...(isAdmin ? [log.username ?? ''] : []),
     logTokenName(log, t),
     log.group ?? '',
     log.model_name ?? '',
     ...(isAdmin ? [channel] : []),
     usage ? t(log.is_stream ? 'Yes' : 'No') : '',
-    usage ? String(log.prompt_tokens ?? 0) : '',
-    usage ? String(log.completion_tokens ?? 0) : '',
-    usage ? String(other?.cache_tokens ?? 0) : '',
-    usage ? String(cacheWrite) : '',
+    usage && !outputEstimated ? String(log.prompt_tokens ?? 0) : '',
+    usage ? `${outputPrefix}${log.completion_tokens ?? 0}` : '',
+    usage && !outputEstimated ? String(other?.cache_tokens ?? 0) : '',
+    usage && !outputEstimated ? String(cacheWrite) : '',
     usage ? formatLogQuota(log.quota ?? 0) : '',
     ...(source !== 'test'
       ? [

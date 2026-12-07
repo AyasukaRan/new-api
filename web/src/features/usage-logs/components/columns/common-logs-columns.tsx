@@ -74,7 +74,10 @@ import {
   getRetryDecisionReason,
   isFailedStreamResponse,
 } from '../../lib/format'
-import { summarizeRequestFailure } from '../../lib/request-failure-summary'
+import {
+  getRequestFailureCategory,
+  summarizeRequestFailure,
+} from '../../lib/request-failure-summary'
 import {
   isDisplayableLogType,
   isTimingLogType,
@@ -379,6 +382,7 @@ function hasLogEventDetail(log: UsageLog, isAdmin: boolean): boolean {
   if (!isConsumeLogType(log.type)) return true
   const other = getLogMetadata(log)
   return Boolean(
+    getRequestFailureCategory(other) ||
     isFailedStreamResponse(other?.stream_status) ||
     other?.retry_decision ||
     other?.is_system_prompt_overwritten ||
@@ -419,7 +423,7 @@ export function useCommonLogsColumns(
         cell: ({ row }) => {
           const log = row.original
           const timestamp = row.getValue('created_at') as number
-          const config = getLogTypeConfig(log.type, source)
+          const config = getLogTypeConfig(log.type, source, getLogMetadata(log))
           const dateTime = formatTimestampToDate(timestamp)
           const [date, time] = dateTime.split(' ')
           const retryCount = log.retry_count ?? 0
@@ -980,9 +984,11 @@ export function useCommonLogsColumns(
         primaryTextClass = 'text-red-600 dark:text-red-400'
       }
       let detailPreview = <span className='text-muted-foreground/40'>—</span>
+      const failureCategory = getRequestFailureCategory(other)
       const failedRequest =
         log.type === LOG_TYPE_ENUM.ERROR ||
-        isFailedStreamResponse(other?.stream_status)
+        isFailedStreamResponse(other?.stream_status) ||
+        failureCategory !== undefined
       if (failedRequest) {
         const failureReason =
           other?.stream_status?.end_error ||
@@ -990,14 +996,32 @@ export function useCommonLogsColumns(
           log.content ||
           other?.stream_status?.errors?.at(-1)
         const failure = summarizeRequestFailure(failureReason, other)
+        let failureColor = 'text-destructive'
+        if (failureCategory === 'canceled') {
+          failureColor = 'text-muted-foreground'
+        }
+        if (failureCategory === 'parameter') {
+          failureColor = 'text-warning'
+        }
         detailPreview = (
-          <span className='text-destructive flex min-w-0 items-center gap-1.5 leading-snug'>
+          <span
+            className={cn(
+              'flex min-w-0 items-center gap-1.5 leading-snug',
+              failureColor
+            )}
+          >
             {failure.statusCode ? (
               <span className='shrink-0 font-mono tabular-nums'>
                 {failure.statusCode}
               </span>
             ) : null}{' '}
-            <span className='truncate'>{t(failure.label)}</span>
+            <span className='truncate'>
+              {t(
+                failureCategory === 'canceled'
+                  ? 'Request canceled'
+                  : failure.label
+              )}
+            </span>
           </span>
         )
       } else if (primary) {

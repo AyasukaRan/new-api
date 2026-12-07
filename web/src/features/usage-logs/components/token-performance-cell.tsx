@@ -140,6 +140,11 @@ export function TokenPerformanceCell(props: {
       : null
   let output = hasTokens ? formatCount(log.completion_tokens) : '—'
   let speedPrefix = ''
+  if (!log.in_progress && totals.outputEstimated) {
+    output = totals.output == null ? '—' : `≈${formatCount(totals.output)}`
+    outputTitle = t('Estimated usage')
+    speedPrefix = '≈'
+  }
   if (log.in_progress) {
     speed = null
     if (outputKnown) {
@@ -214,7 +219,28 @@ export function TokenPerformanceCell(props: {
               className='text-blue-700 dark:text-blue-300'
               title={outputTitle}
             >
-              {output}
+              {totals.outputEstimated && !log.in_progress ? (
+                <LogMetricPopover
+                  label={t('Estimated usage')}
+                  trigger={
+                    <Button
+                      variant='link'
+                      size='xs'
+                      aria-label={t('Estimated usage')}
+                      className={cn(
+                        tokenTriggerClass,
+                        'relative z-10 after:hidden'
+                      )}
+                    >
+                      {output}
+                    </Button>
+                  }
+                >
+                  {tokenDetails}
+                </LogMetricPopover>
+              ) : (
+                output
+              )}
             </dd>
           </dl>
         )

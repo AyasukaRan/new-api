@@ -139,6 +139,29 @@ describe('usage log CSV export', () => {
     expect(row[header.indexOf('Cache Write')]).toBe('1500')
   })
 
+  test('exports partial output as estimated without claiming input or cache zero', async () => {
+    const t = await chineseTranslator()
+    const header = getLogCsvHeader(false, t)
+    const row = getLogCsvRow(
+      {
+        ...consumeLog,
+        prompt_tokens: 0,
+        other: JSON.stringify({
+          usage_estimate_scope: 'received_output',
+          cache_tokens: 0,
+          cache_creation_tokens: 0,
+        }),
+      },
+      false,
+      t
+    )
+    for (const key of ['Input Tokens', 'Cache Read', 'Cache Write']) {
+      expect(row[header.indexOf(key)]).toBe('')
+    }
+    expect(row[header.indexOf('Output Tokens')]).toBe('≈16')
+    expect(row[header.indexOf('Cost')]).toBe('$0.5')
+  })
+
   test('top-up log row leaves usage cells empty and shows the translated content', async () => {
     const t = await chineseTranslator()
     const topup: UsageLog = {

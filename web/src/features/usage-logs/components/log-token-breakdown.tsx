@@ -49,8 +49,19 @@ export function LogTokenBreakdown(props: {
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const { log, other } = props
   const detail = props.variant === 'detail'
-  const { cache, output, total, hasUsage } = getLogTokenTotals(log, other)
-  const reasoning = other?.reasoning_tokens
+  const { cache, output, total, hasUsage, outputEstimated } = getLogTokenTotals(
+    log,
+    other
+  )
+  const missing = outputEstimated ? '—' : t('Not recorded')
+  const estimateNotice = outputEstimated ? (
+    <p className='text-muted-foreground text-xs'>
+      {t(
+        'Only received output, reasoning and tool arguments are estimated. Input and cache usage are unknown.'
+      )}
+    </p>
+  ) : null
+  const reasoning = outputEstimated ? undefined : other?.reasoning_tokens
   const recordedReasoning =
     isTokenCount(reasoning) && output != null && reasoning <= output
       ? reasoning
@@ -119,7 +130,10 @@ export function LogTokenBreakdown(props: {
     },
   ].filter(
     (row) =>
-      row.value != null && Number.isSafeInteger(row.value) && row.value > 0
+      !outputEstimated &&
+      row.value != null &&
+      Number.isSafeInteger(row.value) &&
+      row.value > 0
   )
   const remaining = consistentShares ? total - measuredTotal : 0
   const legend =
@@ -150,7 +164,12 @@ export function LogTokenBreakdown(props: {
                 value == null ? 'border border-muted-foreground/40' : color
               )}
             />
-            <span>{label}</span>
+            <span>
+              {label}
+              {key === 'output' &&
+                outputEstimated &&
+                ` · ${t('Estimated usage')}`}
+            </span>
             {consistentShares && value != null && (
               <span className='ms-auto text-xs tabular-nums'>
                 {percentages.format(value / total)}
@@ -163,7 +182,14 @@ export function LogTokenBreakdown(props: {
               value == null && 'text-muted-foreground font-normal'
             )}
           >
-            {value == null ? t('Not recorded') : formatNumber(value, locale)}
+            {value == null ? (
+              missing
+            ) : (
+              <>
+                {key === 'output' && outputEstimated && '≈'}
+                {formatNumber(value, locale)}
+              </>
+            )}
           </dd>
         </div>
       ))}
@@ -217,14 +243,14 @@ export function LogTokenBreakdown(props: {
           )}
         >
           {recordedReasoning == null
-            ? t('Not recorded')
+            ? missing
             : formatNumber(recordedReasoning, locale)}
         </dd>
       </div>
       <div className='col-span-full mt-1 grid grid-cols-subgrid items-baseline border-t pt-2 font-semibold'>
         <dt>{t('Total tokens')}</dt>
         <dd className='text-end tabular-nums'>
-          {total != null ? formatNumber(total, locale) : t('Not recorded')}
+          {total != null ? formatNumber(total, locale) : missing}
         </dd>
       </div>
     </dl>
@@ -232,6 +258,7 @@ export function LogTokenBreakdown(props: {
   if (!detail) {
     return (
       <>
+        {estimateNotice}
         {showChart && (
           <LogBreakdownBar
             label={t('Token distribution')}
@@ -292,7 +319,7 @@ export function LogTokenBreakdown(props: {
         undefined,
       ],
     },
-  ].filter((row) => row.counts.some(isTokenCount))
+  ].filter((row) => !outputEstimated && row.counts.some(isTokenCount))
   const modalityColumns = [t('Input'), t('Cache Read'), t('Output')]
   // The neutral track is visible for unclassified input and for unavailable splits.
   let offset = 0
@@ -308,6 +335,7 @@ export function LogTokenBreakdown(props: {
     : []
   return (
     <div className='@container space-y-4'>
+      {estimateNotice}
       <div className='grid items-center gap-4 @min-[21rem]:grid-cols-[minmax(7rem,0.8fr)_minmax(0,1.5fr)]'>
         <div className='relative mx-auto grid aspect-square w-32 max-w-full place-items-center @min-[28rem]:w-36'>
           <svg
@@ -366,7 +394,7 @@ export function LogTokenBreakdown(props: {
                   value == null && 'text-muted-foreground text-xs font-normal'
                 )}
               >
-                {value ?? t('Not recorded')}
+                {value ?? missing}
               </dd>
             </div>
           ))}

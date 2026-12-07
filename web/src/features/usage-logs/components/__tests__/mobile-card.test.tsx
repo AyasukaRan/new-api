@@ -164,6 +164,108 @@ it('marks the active mobile request Processing without displaying final usage or
   ).not.toBeInTheDocument()
 })
 
+it.each([
+  {
+    type: 5,
+    category: 'canceled',
+    status: 499,
+    label: 'Request canceled',
+    reason: 'Client disconnected',
+    red: false,
+  },
+  {
+    type: 5,
+    category: 'parameter',
+    status: 400,
+    label: 'Parameter error',
+    reason: 'Invalid tool definition',
+    red: false,
+  },
+  {
+    type: 2,
+    category: undefined,
+    status: undefined,
+    label: 'Request canceled',
+    reason: 'Client disconnected',
+    red: false,
+  },
+  {
+    type: 5,
+    category: 'service',
+    status: 500,
+    label: 'Error',
+    reason: 'Upstream error',
+    red: true,
+  },
+])(
+  'shows $label separately from service errors for log type $type',
+  async ({ type, category, status, label, reason, red }) => {
+    const error =
+      category === 'service'
+        ? 'upstream failed before context canceled'
+        : 'original request diagnostic'
+    const entry = {
+      ...log,
+      type,
+      content: error,
+      other: JSON.stringify({
+        status_code: status,
+        error_code: category === 'service' ? 'upstream_error' : undefined,
+        error_summary: {
+          category,
+          label: reason,
+          matched: true,
+          status_code: status,
+        },
+        stream_status:
+          type === 2
+            ? {
+                status: 'error',
+                response_status: 'cancelled',
+                end_reason: 'client_gone',
+                end_error: error,
+              }
+            : undefined,
+      }),
+    }
+    renderLogs({ logs: [entry] })
+    const badge = screen
+      .getAllByText(label)
+      .find((element) => element.closest('[data-slot="status-badge"]'))
+    if (!badge) {
+      throw new Error('Request category badge is missing')
+    }
+    expect(badge).toBeVisible()
+    const card = badge.closest('.rounded-xl')
+    const dot = badge
+      .closest('[data-slot="status-badge"]')
+      ?.querySelector('[aria-hidden="true"]')
+    if (!card || !dot) {
+      throw new Error('Request category card or status dot is missing')
+    }
+    expect(card.className.includes('bg-rose')).toBe(red)
+    expect(dot.className.includes('bg-destructive')).toBe(red)
+    const previewLabel = label === 'Request canceled' ? label : reason
+    const preview = screen.getByRole('button', {
+      name: status ? `${status} ${previewLabel}` : previewLabel,
+    })
+    const previewText = preview.firstElementChild
+    if (!previewText) {
+      throw new Error('Request failure preview is missing')
+    }
+    expect(previewText.className.includes('text-destructive')).toBe(red)
+    await userEvent.click(preview)
+    const dialog = await screen.findByRole('dialog', { name: /Log Details/ })
+    expect(within(dialog).getAllByText(error)[0]).toBeVisible()
+    if (!red) {
+      expect(
+        within(dialog).queryByText('Request failed')
+      ).not.toBeInTheDocument()
+      expect(within(dialog).getAllByText(label).length).toBeGreaterThan(0)
+    }
+  }
+)
+
 it('keeps the selected personal request open from Details when a newer request arrives with the event column hidden', async () => {
   const user = userEvent.setup()
   const clipboard = vi
@@ -411,6 +513,51 @@ it('retains the user avatar and model badge in the mobile summary', () => {
   const modelButton = screen.getByRole('button', { name: `Model: ${longName}` })
   expect(modelButton.querySelector('[data-slot="status-badge"]')).not.toBeNull()
 })
+
+it.each([true, false])(
+  'shows received-output estimates without invented input or cache for admin=%s',
+  async (admin) => {
+    renderLogs({
+      admin,
+      logs: [
+        {
+          ...log,
+          prompt_tokens: 0,
+          completion_tokens: 37,
+          other: JSON.stringify({
+            usage_estimate_scope: 'received_output',
+            status_code: 499,
+            cache_tokens: 0,
+            cache_write_tokens: 0,
+          }),
+        },
+      ],
+    })
+    for (const label of [
+      'Total input tokens',
+      'Cache read tokens',
+      'Cache write tokens',
+    ]) {
+      expect(
+        screen.getByRole('term', { name: label }).nextElementSibling
+      ).toHaveTextContent('—')
+    }
+    expect(
+      screen.getByRole('term', { name: 'Output Tokens' }).nextElementSibling
+    ).toHaveTextContent('≈37')
+    expect(
+      screen.queryByRole('progressbar', { name: 'Cache hit rate' })
+    ).not.toBeInTheDocument()
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Estimated usage' })
+    )
+    expect(
+      await screen.findByText(
+        'Only received output, reasoning and tool arguments are estimated. Input and cache usage are unknown.'
+      )
+    ).toBeVisible()
+  }
+)
 
 it('omits unused token and throughput placeholders for async jobs', () => {
   renderLogs({

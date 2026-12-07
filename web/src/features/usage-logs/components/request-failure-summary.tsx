@@ -27,7 +27,10 @@ import {
   getRetryDecisionReason,
   isFailedStreamResponse,
 } from '../lib/format'
-import { summarizeRequestFailure } from '../lib/request-failure-summary'
+import {
+  getRequestFailureCategory,
+  summarizeRequestFailure,
+} from '../lib/request-failure-summary'
 import type { LogOtherData } from '../types'
 import { DetailRow, LogOverviewCard } from './dialogs/log-detail-layout'
 
@@ -41,18 +44,27 @@ export function RequestFailureSummary(props: {
   const firstResponseMs = metadata?.frt
   const failedStream = isFailedStreamResponse(metadata?.stream_status)
   const retryReason = getRetryDecisionReason(metadata?.retry_decision, t)
-  if (props.error === undefined && !failedStream && !retryReason) return null
+  const category = getRequestFailureCategory(metadata)
+  if (props.error === undefined && !failedStream && !retryReason && !category) {
+    return null
+  }
   const originalError =
     metadata?.stream_status?.end_error ||
     props.error ||
     metadata?.stream_status?.errors?.at(-1)
   const failure = summarizeRequestFailure(originalError, metadata)
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  let title = 'Request failed'
+  let emphasis = 'ring-destructive/25'
+  if (category === 'canceled') {
+    title = 'Request canceled'
+    emphasis = ''
+  } else if (category === 'parameter') {
+    title = 'Parameter error'
+    emphasis = 'ring-warning/25'
+  }
   return (
-    <LogOverviewCard
-      title={t('Request failed')}
-      className='ring-destructive/25'
-    >
+    <LogOverviewCard title={t(title)} className={emphasis}>
       <div className='space-y-2'>
         <DetailRow label={t('Failure reason')} value={t(failure.label)} />
         {failure.contextLimit !== undefined && (

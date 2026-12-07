@@ -113,11 +113,12 @@ func testRelayDeepSeekBufferedChat(t *testing.T, kind, dsn string) {
 		`data: {"id":"upstream-private-id","object":"chat.completion.chunk","model":"deepseek-chat","choices":[{"index":0,"delta":{"role":"","reasoning_content":"then answer","content":"hel"},"logprobs":{"content":[{"token":"hel","logprob":-0.2}]},"finish_reason":null},{"index":1,"delta":{"role":"","tool_calls":[{"index":0,"id":"","type":"","function":{"name":"","arguments":"1}"}}]},"finish_reason":"tool_calls"}]}` + "\n\n"
 	last := `data: {"id":"upstream-private-id","object":"chat.completion.chunk","model":"deepseek-chat","future_top":{"integer":9007199254740993},"choices":[{"index":0,"delta":{"content":"lo","title":"Fixture","refusal":null,"annotations":[{"type":"fixture"}],"server_tool_calls":[{"calls":[{"id":"opaque-tool","signature":"sig=="}]}],"future_message":{"ok":true},"future_null":null},"logprobs":{"content":[{"token":"lo","logprob":-0.3}],"reasoning_content":[{"token":"answer","logprob":-0.4}]},"finish_reason":"stop"}],"usage":` + usage + "}\n\n"
 	complete := first + second + last + "data: [DONE]\n\n"
-	fixtures := []struct {
-		name, body                                          string
-		passthrough, downstreamStream, jsonResponse, cancel bool
-		channelType, status, consumed                       int
-	}{
+	type chatFixture struct {
+		name, body                                                     string
+		passthrough, downstreamStream, jsonResponse, cancel, estimated bool
+		channelType, status, consumed, output                          int
+	}
+	fixtures := []chatFixture{
 		{name: "complete fields and usage", body: complete, status: 200, consumed: 1},
 		{name: "raw passthrough keeps unknown request fields", body: complete, passthrough: true, status: 200, consumed: 1},
 		{name: "client stream stays SSE", body: complete, downstreamStream: true, status: 200, consumed: 1},
@@ -133,15 +134,14 @@ func testRelayDeepSeekBufferedChat(t *testing.T, kind, dsn string) {
 		{name: "error supplies its own bill", body: `data: {"error":{"type":"server_error","message":"fixture failure"},"usage":` + usage + "}\n\n", status: 500, consumed: 1},
 		{name: "cancel retains confirmed bill", body: first + second + last, cancel: true, status: 499, consumed: 1},
 		{name: "cancel with delivered terminal usage retains bill", body: first + second + last, cancel: true, status: 499, consumed: 1},
+		{name: "cancel charges received answer reasoning and tools", body: first + second, cancel: true, estimated: true, output: 11, status: 499, consumed: 1},
+		{name: "cancel charges reasoning before visible answer", body: "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"think \"},\"finish_reason\":null}]}\n\n", cancel: true, estimated: true, output: 2, status: 499, consumed: 1},
+		{name: "cancel without received work refunds reservation", body: ": heartbeat\n\n", cancel: true, status: 499},
 	}
 	if kind == "sqlite" {
 		largeDelta := `data: {"choices":[{"index":0,"delta":{"content":"` + strings.Repeat("x", 16<<20) + `"},"finish_reason":null}]}` + "\n\n"
 		largeTerminal := strings.Replace(largeDelta, `"finish_reason":null}]}`, `"finish_reason":"stop"}],"usage":`+usage+`}`, 1)
-		fixtures = append(fixtures, struct {
-			name, body                                          string
-			passthrough, downstreamStream, jsonResponse, cancel bool
-			channelType, status, consumed                       int
-		}{name: "cumulative answer limit preserves delivered terminal bill", body: largeDelta + largeTerminal + "data: [DONE]\n\n", status: 502, consumed: 1})
+		fixtures = append(fixtures, chatFixture{name: "cumulative answer limit preserves delivered terminal bill", body: largeDelta + largeTerminal + "data: [DONE]\n\n", status: 502, consumed: 1})
 	}
 	for _, fixture := range fixtures {
 		t.Run(fixture.name, func(t *testing.T) {
@@ -270,14 +270,23 @@ func testRelayDeepSeekBufferedChat(t *testing.T, kind, dsn string) {
 			require.NoError(t, db.Where("request_id = ? AND type = ?", "buffer-"+fixture.name, model.LogTypeConsume).Find(&logs).Error)
 			require.Len(t, logs, fixture.consumed, "reported usage must settle once, including a failed response")
 			if len(logs) > 0 {
-				assert.Equal(t, 100, logs[0].PromptTokens)
-				assert.Equal(t, 7, logs[0].CompletionTokens)
+				if fixture.estimated {
+					assert.Zero(t, logs[0].PromptTokens, "unknown input/cache must not be charged at guessed rates")
+					assert.Equal(t, fixture.output, logs[0].CompletionTokens)
+					assert.Equal(t, "received_output", ojson.Get(logs[0].Other, "usage_estimate_scope").String())
+					assert.True(t, ojson.Get(logs[0].Other, "admin_info.local_count_tokens").Bool())
+					assert.False(t, ojson.Get(logs[0].Other, "admin_info.upstream_usage_verified").Bool())
+				} else {
+					assert.Equal(t, 100, logs[0].PromptTokens)
+					assert.Equal(t, 7, logs[0].CompletionTokens)
+					assert.False(t, ojson.Get(logs[0].Other, "usage_estimate_scope").Exists())
+				}
 				assert.Equal(t, fixture.downstreamStream, logs[0].IsStream)
 				buffered := ojson.Get(logs[0].Other, "upstream_stream_buffered")
 				wantBuffered := !fixture.downstreamStream && !fixture.jsonResponse && ch.Type == constant.ChannelTypeDeepSeek
 				assert.Equal(t, wantBuffered, buffered.Exists())
 				assert.Equal(t, wantBuffered, buffered.Bool())
-				if ch.Type == constant.ChannelTypeDeepSeek {
+				if ch.Type == constant.ChannelTypeDeepSeek && !fixture.estimated {
 					assert.EqualValues(t, 80, ojson.Get(logs[0].Other, "cache_tokens").Int())
 				}
 			}
@@ -290,11 +299,19 @@ func testRelayDeepSeekBufferedChat(t *testing.T, kind, dsn string) {
 			if fixture.cancel {
 				assert.EqualValues(t, 499, ojson.Get(failures[0].Other, "status_code").Int())
 				assert.Contains(t, failures[0].Content, "client connection closed")
-				assert.NotContains(t, logs[0].Other, `"error_status":500`)
-				assert.Equal(t, 107, logs[0].Quota)
+				charged := 0
+				if len(logs) > 0 {
+					charged = 107
+					if fixture.estimated {
+						charged = fixture.output
+					}
+					assert.NotContains(t, logs[0].Other, `"error_status":500`)
+					assert.Equal(t, "cancelled", ojson.Get(logs[0].Other, "stream_status.response_status").String())
+					assert.Equal(t, charged, logs[0].Quota)
+				}
 				var after model.User
 				require.NoError(t, db.First(&after, user.Id).Error)
-				assert.Equal(t, before.Quota-logs[0].Quota, after.Quota, "the authoritative canceled request settles exactly once and is not refunded")
+				assert.Equal(t, before.Quota-charged, after.Quota, "consumed work settles exactly once; an empty canceled response costs nothing")
 			}
 		})
 	}

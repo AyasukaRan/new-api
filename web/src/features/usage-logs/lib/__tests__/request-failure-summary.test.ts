@@ -18,10 +18,61 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { describe, expect, test } from 'vitest'
 
+import type { LogOtherData } from '../../types'
 import { isFailedStreamResponse } from '../format'
 import { summarizeRequestFailure } from '../request-failure-summary'
+import { getLogTypeConfig } from '../utils'
 
 describe('request failure summaries', () => {
+  test.each<[LogOtherData, string]>([
+    [{ status_code: 499 }, 'Request canceled'],
+    [{ error_code: 'client_canceled' }, 'Request canceled'],
+    [{ stream_status: { response_status: 'cancelled' } }, 'Request canceled'],
+    [
+      {
+        status_code: 500,
+        error_code: 'client_canceled',
+        stream_status: { end_reason: 'client_gone' },
+      },
+      'Error',
+    ],
+    [
+      { status_code: 408, stream_status: { end_reason: 'client_gone' } },
+      'Error',
+    ],
+    [
+      {
+        stream_status: { response_status: 'failed', end_reason: 'client_gone' },
+      },
+      'Error',
+    ],
+    [
+      {
+        stream_status: {
+          end_reason: 'client_gone',
+          end_error: 'context deadline exceeded',
+        },
+      },
+      'Error',
+    ],
+    [{ status_code: 400 }, 'Error'],
+    [
+      {
+        error_summary: {
+          category: 'service',
+          label: 'Custom cancel text',
+          matched: true,
+        },
+        status_code: 499,
+      },
+      'Error',
+    ],
+  ])(
+    'keeps request classification based on structured evidence %#',
+    (metadata, label) => {
+      expect(getLogTypeConfig(5, 'usage', metadata).label).toBe(label)
+    }
+  )
   test('an incomplete model response fails even when transport ended normally', () => {
     expect(
       isFailedStreamResponse({ status: 'ok', response_status: 'incomplete' })
