@@ -352,6 +352,7 @@ export interface LogOtherData {
   request_conversion?: string[]
   response_transport?: 'ws' | 'sse' | 'http'
   prepared_response_transport?: 'sse'
+  upstream_stream_buffered?: boolean
   ws?: boolean
   audio?: boolean
   audio_input?: number

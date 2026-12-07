@@ -29,6 +29,7 @@ type DashboardQuery struct {
 	IntervalMS          int64             `json:"interval_ms"`
 	Queries             []DashboardTarget `json:"queries"`
 	CalendarDayTimezone string            `json:"calendar_day_timezone,omitempty"`
+	Rolling             *bool             `json:"rolling,omitempty"`
 }
 
 type DashboardPoint struct {
@@ -55,6 +56,9 @@ type DashboardCoverage struct {
 	Unit                string `json:"unit"`
 	ObservedFrom        int64  `json:"observed_from,omitempty"`
 	ObservedUntil       int64  `json:"observed_until,omitempty"`
+	SnapshotFrom        int64  `json:"snapshot_from,omitempty"`
+	SnapshotTo          int64  `json:"snapshot_to,omitempty"`
+	SnapshotComputedAt  int64  `json:"snapshot_computed_at,omitempty"`
 }
 
 type DashboardQueryResult struct {

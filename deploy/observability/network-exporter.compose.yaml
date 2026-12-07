@@ -12,8 +12,12 @@ services:
       - --web.disable-exporter-metrics
       - --collector.disable-defaults
       - --collector.netdev
+      - --collector.textfile
+      - --collector.textfile.directory=/var/lib/node_exporter/textfile
       # Select one interface layer only; never combine a bridge/bond with its members.
       - --collector.netdev.device-include=${NODE_NETWORK_DEVICE_INCLUDE:?Set the verified host interface regex}
+    volumes:
+      - /var/lib/new-api-node-network/textfile:/var/lib/node_exporter/textfile:ro
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]

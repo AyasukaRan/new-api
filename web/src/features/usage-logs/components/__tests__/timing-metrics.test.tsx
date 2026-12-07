@@ -42,6 +42,65 @@ const messagesStream: LogOtherData = {
 }
 
 test.each([
+  [2, 'http', 'HTTP'],
+  [5, undefined, 'Non-streamed response'],
+] as const)(
+  'explains recorded upstream stream aggregation without changing client transport (log type %s)',
+  async (logType, responseTransport, label) => {
+    const metadata = {
+      request_path: '/v1/chat/completions',
+      response_transport: responseTransport,
+      upstream_stream_buffered: true,
+    }
+    render(
+      <StreamModeCell
+        logType={logType}
+        isStream={false}
+        metadata={metadata}
+        showEndpoint={false}
+      />
+    )
+    expect(screen.getByText(label)).toBeVisible()
+    expect(screen.queryByText('SSE')).not.toBeInTheDocument()
+    await userEvent.tab()
+    expect(screen.getByLabelText('Upstream stream aggregation')).toHaveFocus()
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'Client mode: complete JSON. Upstream mode: SSE buffered by the gateway.'
+    )
+    expect(screen.queryByLabelText('Stream Status')).not.toBeInTheDocument()
+  }
+)
+
+test.each([
+  [false, undefined, 'http', 'HTTP'],
+  [false, false, 'http', 'HTTP'],
+  [true, undefined, 'sse', 'SSE'],
+  [true, true, 'sse', 'SSE'],
+] as const)(
+  'does not infer aggregation from a model or replace ordinary streaming (%s, %s)',
+  (isStream, buffered, responseTransport, label) => {
+    const metadata = {
+      request_path: '/v1/chat/completions',
+      upstream_model_name: 'deepseek-chat',
+      response_transport: responseTransport,
+      upstream_stream_buffered: buffered,
+    }
+    render(
+      <StreamModeCell
+        logType={2}
+        isStream={isStream}
+        metadata={metadata}
+        showEndpoint
+      />
+    )
+    expect(screen.getByText(label)).toBeVisible()
+    expect(
+      screen.queryByLabelText('Upstream stream aggregation')
+    ).not.toBeInTheDocument()
+  }
+)
+
+test.each([
   [true, 'Identified from the Messages endpoint and recorded stream output.'],
   [false, 'Identified from recorded stream output.'],
 ] as const)(

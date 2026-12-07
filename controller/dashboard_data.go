@@ -183,7 +183,7 @@ func readDashboardQuery(c *gin.Context) (model.DashboardQuery, bool) {
 	}
 	if c.GetInt("role") < common.RoleRootUser {
 		for _, target := range query.Queries {
-			if target.GroupBy == "node" || len(target.Filters.Nodes) > 0 {
+			if target.GroupBy == "node" || target.GroupBy == "container" || len(target.Filters.Nodes) > 0 {
 				common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Unauthorized, insufficient privileges"))
 				return query, false
 			}
@@ -436,6 +436,10 @@ func StreamDashboard(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if query.Rolling == nil {
+		live := query.To >= time.Now().Add(-time.Minute).UnixMilli()
+		query.Rolling = &live
+	}
 	lifetime := 10 * time.Minute
 	if expires := middleware.DashboardAccessTokenExpiry(c); expires > 0 {
 		lifetime = min(lifetime, time.Until(time.Unix(expires, 0)))
@@ -482,7 +486,7 @@ func StreamDashboard(c *gin.Context) {
 		return
 	}
 	previous := initial
-	live := query.To >= time.Now().Add(-time.Minute).UnixMilli()
+	live := *query.Rolling
 	width := query.To - query.From
 	updates := time.NewTicker(5 * time.Second)
 	heartbeat := time.NewTicker(15 * time.Second)

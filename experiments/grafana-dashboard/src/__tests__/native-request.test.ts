@@ -42,6 +42,7 @@ import { HostDashboard } from "../host-dashboard";
 import { getPanelQueryRunner } from "../adapters/serialization";
 import { ROLE } from "@/lib/roles";
 import { useAuthStore } from "@/stores/auth-store";
+import { formatTimestamp } from "@/lib/format";
 
 vi.mock("../adapters/plugin-loader", () => ({
   initializeNativePanelPlugins: vi.fn(async () => {}),
@@ -857,6 +858,8 @@ describe("retained Grafana runRequest", () => {
   it.each([
     ["prometheus_sampled", "info"],
     ["monitoring_peak_envelope", "info"],
+    ["monitoring_history_preparing", "info"],
+    ["monitoring_history_snapshot", "info"],
     ["reported_request_token_usage", "info"],
     ["observed_since_collection_started", "info"],
     ["channel_key_aggregation_pending", "info"],
@@ -904,6 +907,160 @@ describe("retained Grafana runRequest", () => {
     },
   );
 
+  it("shows the real historical snapshot window and completion time alongside partial coverage", async () => {
+    const coverage = {
+      refId: "A",
+      metric: "monitor_latency_p95_ms" as const,
+      source: "prometheus" as const,
+      status: "partial" as const,
+      reason: "monitoring_partial_range",
+      unit: "ms",
+      effective_interval_ms: 60_000,
+      snapshot_from: 1_000,
+      snapshot_to: 3_000,
+      snapshot_computed_at: 5_000,
+    };
+    const transport = vi.spyOn(SharedMetrics.prototype, "observe").mockReturnValue(
+      of({
+        streaming: true,
+        batch: {
+          from: 2_000,
+          to: 4_000,
+          coverage: [coverage],
+          series: [
+            {
+              refId: "A",
+              metric: "monitor_latency_p95_ms",
+              labels: {},
+              points: [{ ts: 2_000, value: 12 }],
+            },
+          ],
+        },
+      }),
+    );
+    try {
+      const result = await firstValueFrom(
+        new NewApiDataSource().query({
+          ...request(),
+          targets: [{ refId: "A", metric: "monitor_latency_p95_ms" }],
+        }),
+      );
+      expect(result.data[0].meta?.notices).toEqual([
+        {
+          severity: "warning",
+          text: i18n.t("Monitoring covers only part of the selected time range."),
+        },
+        {
+          severity: "info",
+          text: i18n.t("Snapshot: {{from}} – {{to}}; computed at {{computed}}.", {
+            from: formatTimestamp(1),
+            to: formatTimestamp(3),
+            computed: formatTimestamp(5),
+          }),
+        },
+      ]);
+      expect(result.data[0].meta?.custom?.coverage).toEqual(coverage);
+      expect(result.data[0].fields.find((field: Field) => field.type === "number")?.values).toEqual(
+        [12],
+      );
+    } finally {
+      transport.mockRestore();
+    }
+  });
+
+  it.each([
+    ["monitor_container_cpu_cores", "cores"],
+    ["monitor_container_memory_working_set_bytes", "bytes"],
+  ] as const)(
+    "renders %s totals and distinct node/container identities without making missing samples zero",
+    async (metric, unit) => {
+      const previous = useAuthStore.getState().auth.user;
+      const batch: MetricBatch = {
+        from: 0,
+        to: 60_000,
+        series: [
+          { refId: "A", metric, labels: {}, points: [{ ts: 0, value: 3 }] },
+          { refId: "B", metric, labels: { node: "home" }, points: [{ ts: 0, value: 1 }] },
+          {
+            refId: "C",
+            metric,
+            labels: { container: "gateway", node: "home" },
+            points: [{ ts: 0, value: 0 }],
+          },
+          {
+            refId: "C",
+            metric,
+            labels: { container: "gateway", node: "us" },
+            points: [{ ts: 0, value: 2 }],
+          },
+          {
+            refId: "C",
+            metric,
+            labels: { container: "redis", node: "us" },
+            points: [{ ts: 0, value: null }],
+          },
+        ],
+        coverage: ["A", "B", "C"].map((refId) => ({
+          refId,
+          metric,
+          source: "prometheus" as const,
+          status: "ok" as const,
+          reason: "prometheus_sampled",
+          unit,
+          effective_interval_ms: 10_000,
+        })),
+      };
+      const transport = vi
+        .spyOn(SharedMetrics.prototype, "observe")
+        .mockReturnValue(of({ streaming: false, batch }));
+      try {
+        useAuthStore
+          .getState()
+          .auth.setUser({ id: 1, username: "root", email: "", role: ROLE.SUPER_ADMIN });
+        const input = keyPanelRequest(metric, "timeseries", false, ["2"]);
+        input.targets = [
+          { refId: "A", metric },
+          { refId: "B", metric, groupBy: "node" },
+          { refId: "C", metric, groupBy: "container" },
+        ];
+        const response = await firstValueFrom(new NewApiDataSource().query(input));
+        expect(
+          transport.mock.calls[0][0].queries.map(({ groupBy, filters }) => ({ groupBy, filters })),
+        ).toEqual([
+          { groupBy: undefined, filters: {} },
+          { groupBy: "node", filters: {} },
+          { groupBy: "container", filters: {} },
+        ]);
+        const values = response.data
+          .slice(0, 4)
+          .map((frame) => frame.fields.find((field: Field) => field.type === "number")!);
+        expect(values.map((field: Field) => field.config.unit)).toEqual([unit, unit, unit, unit]);
+        expect(values[0].config.displayNameFromDS).toContain(i18n.t("Total"));
+        expect(values[2].config.displayNameFromDS).toContain("home · gateway");
+        expect(values[3].config.displayNameFromDS).toContain("us · gateway");
+        expect(values[2].values).toEqual([0]);
+        expect(response.data[4].fields).toEqual([]);
+        useAuthStore
+          .getState()
+          .auth.setUser({ id: 2, username: "admin", email: "", role: ROLE.ADMIN });
+        const denied = await firstValueFrom(
+          new NewApiDataSource().query({ ...input, targets: [input.targets[2]] }),
+        );
+        expect(denied.state).toBe(LoadingState.Error);
+        expect(transport).toHaveBeenCalledTimes(1);
+        transport.mockReturnValue(of({ streaming: false }));
+        const total = await firstValueFrom(
+          new NewApiDataSource().query({ ...input, targets: [input.targets[0]] }),
+        );
+        expect(total.error).toBeUndefined();
+        expect(transport).toHaveBeenCalledTimes(2);
+      } finally {
+        transport.mockRestore();
+        useAuthStore.getState().auth.setUser(previous);
+      }
+    },
+  );
+
   it("uses node-wide scope without silently removing user filters and forwards summary mode", async () => {
     const scene = new EmbeddedScene({
       body: new SceneFlexLayout({ children: [] }),
@@ -945,6 +1102,8 @@ describe("retained Grafana runRequest", () => {
             { refId: "A", metric: "monitor_active_requests", instant: true },
             { refId: "B", metric: "monitor_network_receive_bytes", instant: true },
             { refId: "C", metric: "monitor_latency_p95_ms", instant: true },
+            { refId: "D", metric: "monitor_container_cpu_cores", instant: true },
+            { refId: "E", metric: "monitor_container_memory_working_set_bytes", instant: true },
           ],
         }),
       );
@@ -968,6 +1127,20 @@ describe("retained Grafana runRequest", () => {
           metric: "monitor_latency_p95_ms",
           instant: true,
           filters: { users: ["alice"], models: ["model-a"], channels: [2] },
+          hide: false,
+        },
+        {
+          refId: "D",
+          metric: "monitor_container_cpu_cores",
+          instant: true,
+          filters: { users: ["alice"] },
+          hide: false,
+        },
+        {
+          refId: "E",
+          metric: "monitor_container_memory_working_set_bytes",
+          instant: true,
+          filters: { users: ["alice"] },
           hide: false,
         },
       ]);

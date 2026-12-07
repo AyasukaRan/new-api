@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "services": [
+    {
+      "service": "gateway",
+      "name_pattern": "new-api-ran-(app|bridge)",
+      "labels": {
+        "com.docker.compose.project": "new-api-ran",
+        "com.docker.compose.service": "new-api"
+      },
+      "max_count": 4
+    },
+    {
+      "service": "postgres",
+      "name_pattern": "new-api-ran-postgres",
+      "labels": {
+        "com.docker.compose.project": "new-api-ran",
+        "com.docker.compose.service": "postgres"
+      }
+    },
+    {
+      "service": "redis",
+      "name_pattern": "new-api-ran-redis",
+      "labels": {
+        "com.docker.compose.project": "new-api-ran",
+        "com.docker.compose.service": "redis"
+      }
+    },
+    {
+      "service": "edge",
+      "name_pattern": "new-api-ran-edge110",
+      "image_id": "sha256:caf4e1e032a20f9c3c5e28fc7f25ffd768ad8677b4975c54193075997b3a97e3"
+    },
+    {
+      "service": "documents",
+      "name_pattern": "new-api-document-pages",
+      "labels": {
+        "com.docker.compose.project": "new-api-document-pages",
+        "com.docker.compose.service": "document-pages"
+      }
+    },
+    {
+      "service": "prometheus",
+      "name_pattern": "new-api-ran-prometheus",
+      "labels": {
+        "com.docker.compose.project": "new-api-observability",
+        "com.docker.compose.service": "prometheus"
+      }
+    },
+    {
+      "service": "grafana",
+      "name_pattern": "new-api-ran-grafana",
+      "labels": {
+        "com.docker.compose.project": "new-api-observability",
+        "com.docker.compose.service": "grafana"
+      }
+    },
+    {
+      "service": "metrics_tunnel",
+      "name_pattern": "new-api-ran-metrics-tunnel",
+      "labels": {
+        "com.docker.compose.project": "new-api-observability",
+        "com.docker.compose.service": "us2-tunnel"
+      }
+    },
+    {
+      "service": "network_tunnel",
+      "name_pattern": "new-api-node-network-tunnel",
+      "labels": {
+        "com.docker.compose.project": "new-api-observability",
+        "com.docker.compose.service": "network-tunnel"
+      }
+    },
+    {
+      "service": "native_tunnel",
+      "name_pattern": "new-api-native-metrics-frp",
+      "image_id": "sha256:ddff16f5347567648e5a2f396c416a78e8da468539cb51914f0456e459121271"
+    },
+    {
+      "service": "network_exporter",
+      "name_pattern": "new-api-node-network",
+      "labels": {
+        "com.docker.compose.project": "new-api-node-network",
+        "com.docker.compose.service": "network-exporter"
+      }
+    }
+  ]
+}

@@ -14,6 +14,7 @@ import { metricCoverageLabels } from "../metrics";
 
 const emptyInstructions = new Set([
   "monitoring_source_unavailable",
+  "monitoring_history_preparing",
   "dashboard_source_unavailable",
   "channel_key_single_channel_required",
   "channel_key_scope_unsupported",

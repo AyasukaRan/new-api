@@ -20,6 +20,7 @@ package perfmetrics
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -165,13 +166,14 @@ type prometheusQueryResponse struct {
 
 var prometheusDashboardQueries = struct {
 	sync.Mutex
-	cache  map[string]*GlobalLiveDashboard
-	group  singleflight.Group
-	slots  chan struct{}
-	client *http.Client
-	now    func() time.Time
+	cache     map[string]*GlobalLiveDashboard
+	group     singleflight.Group
+	slots     chan struct{}
+	httpSlots chan struct{}
+	client    *http.Client
+	now       func() time.Time
 }{
-	cache: make(map[string]*GlobalLiveDashboard), slots: make(chan struct{}, 2),
+	cache: make(map[string]*GlobalLiveDashboard), slots: make(chan struct{}, 2), httpSlots: make(chan struct{}, 2),
 	now:    time.Now,
 	client: &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 }
@@ -292,6 +294,15 @@ func prometheusDashboardExpression(seconds int64, modelFilter string, totalRows,
 }
 
 func queryPrometheus(ctx context.Context, base, expression string, start, end, step int64, matrixPointLimit int) ([]prometheusQuerySeries, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	select {
+	case prometheusDashboardQueries.httpSlots <- struct{}{}:
+		defer func() { <-prometheusDashboardQueries.httpSlots }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	path := "/api/v1/query"
 	form := url.Values{"query": {expression}, "timeout": {"2s"}, "time": {strconv.FormatInt(end, 10)}}
 	if step > 0 {
@@ -341,6 +352,178 @@ func queryPrometheus(ctx context.Context, base, expression string, start, end, s
 		}
 	}
 	return result.Data.Result, nil
+}
+
+type dashboardHistoryRequest struct {
+	base, expression string
+	from, to, step   int64
+	rolling          bool
+}
+
+type dashboardHistoryEntry struct {
+	request       dashboardHistoryRequest
+	series        []prometheusQuerySeries
+	snapshot      [3]int64
+	err           error
+	pending       bool
+	checked, used time.Time
+	bytes         int
+}
+
+var dashboardHistory = struct {
+	sync.Mutex
+	entries map[[32]byte]*dashboardHistoryEntry
+	queue   [][32]byte
+	running bool
+	worker  sync.WaitGroup
+	bytes   int
+	now     func() time.Time
+}{entries: make(map[[32]byte]*dashboardHistoryEntry), now: time.Now}
+
+var errDashboardHistoryPreparing = errors.New("monitoring history is being prepared")
+
+// Historical reads keep their exact whole-window expressions. One on-demand
+// worker warms bounded snapshots while current-value reads retain the other
+// global HTTP slot. There is no historical work in the relay/request path.
+func queryDashboardHistory(ctx context.Context, base, expression string, query model.DashboardQuery, step int64) ([]prometheusQuerySeries, [3]int64, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, [3]int64{}, err
+	}
+	dashboardHistory.Lock()
+	defer dashboardHistory.Unlock()
+	now := dashboardHistory.now()
+	request := dashboardHistoryRequest{base: base, expression: expression, from: query.From, to: query.To, step: step}
+	request.rolling = query.Rolling != nil && *query.Rolling
+	keyFrom, keyTo := query.From, query.To
+	if request.rolling {
+		request.to = min(query.To, now.UnixMilli()) / 60000 * 60000
+		request.from = request.to - (query.To - query.From)
+		keyFrom, keyTo = 0, query.To-query.From
+	}
+	key := sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%d/%d/%d/%t", base, expression, keyFrom, keyTo, step, request.rolling)))
+	entry := dashboardHistory.entries[key]
+	if entry == nil {
+		if len(dashboardHistory.entries) >= 128 {
+			var oldest [32]byte
+			var oldestEntry *dashboardHistoryEntry
+			for candidate, value := range dashboardHistory.entries {
+				if !value.pending && (oldestEntry == nil || value.used.Before(oldestEntry.used)) {
+					oldest, oldestEntry = candidate, value
+				}
+			}
+			if oldestEntry == nil {
+				return nil, [3]int64{}, model.ErrDashboardQueryLimit
+			}
+			dashboardHistory.bytes -= oldestEntry.bytes
+			delete(dashboardHistory.entries, oldest)
+		}
+		entry = &dashboardHistoryEntry{}
+		dashboardHistory.entries[key] = entry
+	}
+	entry.used = now
+	refresh := entry.checked.IsZero()
+	if !refresh && entry.err != nil {
+		refresh = now.Sub(entry.checked) >= 15*time.Second
+	} else if !refresh && request.rolling {
+		// Do not chase each minute immediately after a slow snapshot finishes.
+		refresh = request.to > entry.snapshot[1] && now.Sub(entry.checked) >= 15*time.Second
+	} else if !refresh {
+		refresh = now.Sub(entry.checked) >= 10*time.Minute
+	}
+	if refresh && !entry.pending {
+		entry.request, entry.pending = request, true
+		dashboardHistory.queue = append(dashboardHistory.queue, key)
+		if !dashboardHistory.running {
+			dashboardHistory.running = true
+			dashboardHistory.worker.Go(runDashboardHistory)
+		}
+	}
+	if entry.snapshot[2] > 0 && entry.err == nil && query.To >= entry.snapshot[1] && (!request.rolling || query.To-entry.snapshot[1] <= 120000) {
+		return entry.series, entry.snapshot, nil
+	}
+	if entry.pending || entry.err == nil {
+		return nil, [3]int64{}, errDashboardHistoryPreparing
+	}
+	return nil, [3]int64{}, entry.err
+}
+
+func runDashboardHistory() {
+	for {
+		dashboardHistory.Lock()
+		if len(dashboardHistory.queue) == 0 {
+			dashboardHistory.running = false
+			dashboardHistory.Unlock()
+			return
+		}
+		key := dashboardHistory.queue[0]
+		dashboardHistory.queue = dashboardHistory.queue[1:]
+		entry := dashboardHistory.entries[key]
+		if dashboardHistory.now().Sub(entry.used) > time.Minute {
+			dashboardHistory.bytes -= entry.bytes
+			delete(dashboardHistory.entries, key)
+			dashboardHistory.Unlock()
+			continue
+		}
+		request := entry.request
+		dashboardHistory.Unlock()
+		// This includes bounded admission behind foreground work. The actual
+		// Prometheus timeout remains 2s and HTTP timeout remains 3s.
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		start := int64(0)
+		if request.step > 0 {
+			start = request.from / (request.step * 1000) * request.step
+		}
+		series, err := queryPrometheus(ctx, request.base, request.expression, start, (request.to-1)/1000, request.step, 0)
+		cancel()
+		retained := 0
+		if err == nil {
+			for _, row := range series {
+				// Conservatively include slice/map/allocator overhead, not only
+				// wire bytes. Ordinary decoding owns its strings and raw values.
+				retained += 256 + (len(row.Values)+1)*256
+				for name, value := range row.Metric {
+					retained += 128 + len(name) + len(value)
+				}
+				for _, raw := range row.Value {
+					retained += len(raw)
+				}
+				for _, point := range row.Values {
+					for _, raw := range point {
+						retained += len(raw)
+					}
+				}
+			}
+			if retained > 4<<20 || len(series) > 2048 {
+				err = model.ErrDashboardQueryLimit
+			}
+		}
+		dashboardHistory.Lock()
+		dashboardHistory.bytes -= entry.bytes
+		entry.bytes = 0
+		for err == nil && dashboardHistory.bytes+retained > 16<<20 {
+			var oldest [32]byte
+			var oldestEntry *dashboardHistoryEntry
+			for candidate, value := range dashboardHistory.entries {
+				if value != entry && !value.pending && (oldestEntry == nil || value.used.Before(oldestEntry.used)) {
+					oldest, oldestEntry = candidate, value
+				}
+			}
+			if oldestEntry == nil {
+				err = model.ErrDashboardQueryLimit
+				break
+			}
+			dashboardHistory.bytes -= oldestEntry.bytes
+			delete(dashboardHistory.entries, oldest)
+		}
+		entry.checked, entry.pending, entry.err = dashboardHistory.now(), false, err
+		entry.series, entry.snapshot = nil, [3]int64{}
+		if err == nil {
+			entry.series, entry.bytes = series, retained
+			entry.snapshot = [3]int64{request.from, request.to, entry.checked.UnixMilli()}
+			dashboardHistory.bytes += retained
+		}
+		dashboardHistory.Unlock()
+	}
 }
 
 func prometheusSample(pair []common.RawMessage, signed bool) (int64, float64, bool) {

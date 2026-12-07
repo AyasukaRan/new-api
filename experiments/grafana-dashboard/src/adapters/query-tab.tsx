@@ -22,6 +22,7 @@ import {
 } from "app/features/dashboard-scene/panel-edit/PanelDataPane/types";
 import {
   isChannelKeyMetric,
+  isContainerMetric,
   isConsumedMetric,
   isMonitoringMetric,
   isNodeWideMetric,
@@ -39,6 +40,7 @@ const groupLabels = {
   channel: "Channel",
   node: "Node",
   source: "Call source",
+  container: "Container",
 };
 
 // The native data pane hosts a new-api query editor; visualization editing stays entirely upstream.
@@ -125,7 +127,13 @@ function QueryTabRenderer(props: SceneComponentProps<PanelDataQueriesTab>) {
                         next.topN = undefined;
                         if (next.groupBy === "source") next.groupBy = undefined;
                       }
-                      if (isNodeWideMetric(next.metric) && next.groupBy !== "node")
+                      if (next.groupBy === "container" && !isContainerMetric(next.metric))
+                        next.groupBy = undefined;
+                      if (
+                        isNodeWideMetric(next.metric) &&
+                        next.groupBy !== "node" &&
+                        !(isContainerMetric(next.metric) && next.groupBy === "container")
+                      )
                         next.groupBy = undefined;
                       if (
                         !isMonitoringMetric(next.metric) &&
@@ -178,6 +186,12 @@ function QueryTabRenderer(props: SceneComponentProps<PanelDataQueriesTab>) {
                 {Object.entries(groupLabels)
                   .filter(
                     ([value]) =>
+                      value !== "container" ||
+                      isContainerMetric(query.metric) ||
+                      query.groupBy === value,
+                  )
+                  .filter(
+                    ([value]) =>
                       value !== "source" ||
                       isConsumedMetric(query.metric) ||
                       query.groupBy === value,
@@ -188,11 +202,17 @@ function QueryTabRenderer(props: SceneComponentProps<PanelDataQueriesTab>) {
                       ["user", "model", "source"].includes(value) ||
                       query.groupBy === value,
                   )
-                  .filter(([value]) => value !== "node" || canReadNodes || query.groupBy === "node")
+                  .filter(
+                    ([value]) =>
+                      !["node", "container"].includes(value) ||
+                      canReadNodes ||
+                      query.groupBy === value,
+                  )
                   .filter(
                     ([value]) =>
                       !isNodeWideMetric(query.metric) ||
                       value === "node" ||
+                      (value === "container" && isContainerMetric(query.metric)) ||
                       query.groupBy === value,
                   )
                   .filter(
@@ -201,6 +221,7 @@ function QueryTabRenderer(props: SceneComponentProps<PanelDataQueriesTab>) {
                       value === "model" ||
                       value === "channel" ||
                       value === "node" ||
+                      (value === "container" && isContainerMetric(query.metric)) ||
                       query.groupBy === value,
                   )
                   .map(([value, label]) => (
@@ -208,8 +229,11 @@ function QueryTabRenderer(props: SceneComponentProps<PanelDataQueriesTab>) {
                       key={value}
                       value={value}
                       disabled={
-                        (value === "node" && !canReadNodes) ||
-                        (isNodeWideMetric(query.metric) && value !== "node") ||
+                        (["node", "container"].includes(value) && !canReadNodes) ||
+                        (value === "container" && !isContainerMetric(query.metric)) ||
+                        (isNodeWideMetric(query.metric) &&
+                          value !== "node" &&
+                          !(value === "container" && isContainerMetric(query.metric))) ||
                         (isMonitoringMetric(query.metric) &&
                           (value === "user" || value === "group" || value === "source")) ||
                         (isConsumedMetric(query.metric) &&

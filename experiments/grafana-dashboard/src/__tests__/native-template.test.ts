@@ -22,6 +22,7 @@ import { getPanelQueryRunner } from "../adapters/serialization";
 import {
   channelKeyMetricNames,
   monitoringMetricNames,
+  metricNames,
   createAnalyticsPanels,
   createDashboard,
   createPanel,
@@ -484,7 +485,18 @@ describe("native editor template adapter", () => {
     const requested = document.panels.flatMap((panel) =>
       panel.targets.map((target) => target.metric),
     );
-    expect(requested).toEqual(expect.arrayContaining([...monitoringMetricNames]));
+    expect(requested).toEqual(
+      expect.arrayContaining(
+        monitoringMetricNames.filter((metric) => !metric.startsWith("monitor_process_")),
+      ),
+    );
+    expect(metricNames).toEqual(
+      expect.arrayContaining([
+        "monitor_process_cpu_cores",
+        "monitor_process_resident_memory_bytes",
+        "monitor_process_heap_bytes",
+      ]),
+    );
     expect(document.panels.filter((panel) => panel.type === "table")).toHaveLength(6);
     expect(document.panels).toHaveLength(42);
     const throughputPanels = [
@@ -512,7 +524,26 @@ describe("native editor template adapter", () => {
       });
       expect(panel.fieldConfig.defaults.custom).toMatchObject({ spanNulls: false });
     }
-    expect(document.panels.flatMap((panel) => panel.targets)).toHaveLength(70);
+    for (const [id, metric] of [
+      [20, "monitor_container_cpu_cores"],
+      [21, "monitor_container_memory_working_set_bytes"],
+    ] as const) {
+      const panel = document.panels.find((item) => item.id === id)!;
+      expect(panel.type).toBe("timeseries");
+      expect(panel.gridPos).toEqual({ x: id === 20 ? 0 : 12, y: 48, w: 12, h: 8 });
+      expect(panel.targets).toEqual([
+        { refId: "A", metric },
+        { refId: "B", metric, groupBy: "node" },
+      ]);
+      expect(panel.options).toMatchObject({
+        legend: { displayMode: "table", calcs: ["lastNotNull"] },
+      });
+      expect(panel.fieldConfig.defaults.custom).toMatchObject({ spanNulls: false });
+      expect(createDashboard("Dashboard").panels.find((item) => item.id === id)?.targets).toEqual([
+        { refId: "A", metric },
+      ]);
+    }
+    expect(document.panels.flatMap((panel) => panel.targets)).toHaveLength(71);
     expect(
       document.panels.find((panel) => panel.targets[0].metric === "monitor_billing_cny_per_minute")
         ?.fieldConfig.defaults.min,
@@ -652,6 +683,77 @@ describe("native editor template adapter", () => {
       expect(panel.fieldConfig.defaults.noValue).toBe("—");
       expect(panel.options).toMatchObject({ cellHeight: "sm", showHeader: true });
       expect(panel.options.legend).toBeUndefined();
+    }
+  });
+
+  it("edits container grouping only for resource metrics and preserves the existing node permission boundary", async () => {
+    const translations = i18n.createInstance();
+    await translations.init({ lng: "en", resources: { en: { translation: {} } } });
+    const previous = useAuthStore.getState().auth.user;
+    const user = { id: 1, username: "root", email: "", role: ROLE.SUPER_ADMIN };
+    useAuthStore.getState().auth.setUser(user);
+    const config = createDashboard("Dashboard", true, true);
+    config.panels = [config.panels.find((panel) => panel.id === 20)!];
+    const host = new HostDashboard(
+      { revision: 1, dashboard: config },
+      { save: vi.fn(), load: vi.fn() },
+    );
+    const panel = (host.state.body.state.children[0] as SceneGridItem).state.body as VizPanel;
+    const runner = getPanelQueryRunner(panel);
+    const refresh = vi.spyOn(runner, "runQueries").mockImplementation(() => {});
+    const model = new PanelDataQueriesTab({ panelRef: panel.getRef() });
+    const element = document.createElement("div");
+    document.body.append(element);
+    const root = createRoot(element);
+    try {
+      await act(async () =>
+        root.render(
+          createElement(
+            I18nextProvider,
+            { i18n: translations },
+            createElement(PanelDataQueriesTab.Component, { model }),
+          ),
+        ),
+      );
+      const group = element.querySelector<HTMLSelectElement>('select[aria-label="A Group by"]')!;
+      expect([...group.options].map((option) => option.value)).toEqual(["", "node", "container"]);
+      await act(async () => {
+        group.value = "container";
+        group.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      const saved = host.serialize();
+      expect(saved.panels[0].targets[0]).toMatchObject({
+        metric: "monitor_container_cpu_cores",
+        groupBy: "container",
+      });
+      const restored = new HostDashboard(
+        { revision: 2, dashboard: saved },
+        { save: vi.fn(), load: vi.fn() },
+      );
+      expect(restored.serialize().panels[0].targets).toEqual(saved.panels[0].targets);
+      await act(async () => useAuthStore.getState().auth.setUser({ ...user, role: ROLE.ADMIN }));
+      expect(group.querySelector<HTMLOptionElement>('option[value="container"]')?.disabled).toBe(
+        true,
+      );
+      expect(group.querySelector('option[value="node"]')).toBeNull();
+      await act(async () => useAuthStore.getState().auth.setUser(user));
+      const metric = element.querySelector<HTMLSelectElement>('select[aria-label="A Metric"]')!;
+      await act(async () => {
+        metric.value = "monitor_container_memory_working_set_bytes";
+        metric.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(runner.state.queries[0].groupBy).toBe("container");
+      await act(async () => {
+        metric.value = "monitor_process_cpu_cores";
+        metric.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(runner.state.queries[0].groupBy).toBeUndefined();
+      expect(group.querySelector('option[value="container"]')).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+      refresh.mockRestore();
+      useAuthStore.getState().auth.setUser(previous);
     }
   });
 

@@ -205,6 +205,7 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 			return newApiErr
 		}
 		if bufferDeepSeekChat && upstreamStream {
+			info.UpstreamStreamBuffered = true
 			httpResp, bufferedError = deepseek.BufferChatResponse(c, info, httpResp)
 			if httpResp == nil {
 				return bufferedError

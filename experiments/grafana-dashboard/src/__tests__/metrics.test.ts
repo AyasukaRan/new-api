@@ -256,6 +256,59 @@ describe("metric data protocol", () => {
     expect(parseMetricBatch(initial).coverage[0].observed_from).toBeUndefined();
   });
 
+  it("keeps a completed historical snapshot window distinct from the moving query range", () => {
+    const coverage = {
+      ...initial.coverage[0],
+      source: "prometheus",
+      reason: "monitoring_history_snapshot",
+      snapshot_from: 1,
+      snapshot_to: 3000,
+      snapshot_computed_at: 5000,
+    };
+    expect(parseMetricBatch({ ...initial, coverage: [coverage] }).coverage[0]).toEqual(coverage);
+    expect(parseMetricBatch(initial).coverage[0].snapshot_from).toBeUndefined();
+    expect(
+      parseMetricBatch({
+        ...initial,
+        coverage: [{ ...coverage, reason: "monitoring_partial_range" }],
+      }).coverage[0].reason,
+    ).toBe("monitoring_partial_range");
+    // The API accepts up to 60s of clock skew in an absolute end time.
+    // Preserve that exact window and the genuine earlier computation time.
+    const computed = Date.parse("2026-12-07T02:00:00Z");
+    const futureWindow = {
+      ...coverage,
+      snapshot_from: computed - 7 * 86400_000,
+      snapshot_to: computed + 20000,
+      snapshot_computed_at: computed,
+    };
+    expect(
+      parseMetricBatch({
+        from: futureWindow.snapshot_from,
+        to: futureWindow.snapshot_to,
+        series: [],
+        coverage: [futureWindow],
+      }).coverage[0],
+    ).toEqual(futureWindow);
+  });
+
+  it.each([
+    { snapshot_from: 1 },
+    { snapshot_computed_at: 5000 },
+    { snapshot_from: 0, snapshot_to: 3000, snapshot_computed_at: 5000 },
+    { snapshot_from: 1000.5, snapshot_to: 3000, snapshot_computed_at: 5000 },
+    { snapshot_from: 3000, snapshot_to: 1000, snapshot_computed_at: 5000 },
+    { snapshot_from: 1000, snapshot_to: 1000, snapshot_computed_at: 5000 },
+    { snapshot_from: 1000, snapshot_to: 3000, snapshot_computed_at: 999 },
+    { snapshot_from: 1000, snapshot_to: 3000, snapshot_computed_at: "5000" },
+    { snapshot_from: 1, snapshot_to: 31 * 86400_000 + 2, snapshot_computed_at: 31 * 86400_000 + 3 },
+    { snapshot_from: 1000, snapshot_to: 3000, snapshot_computed_at: 8640000000000001 },
+  ])("rejects malformed or incomplete historical snapshots %j", (snapshot) => {
+    expect(() =>
+      parseMetricBatch({ ...initial, coverage: [{ ...initial.coverage[0], ...snapshot }] }),
+    ).toThrow("Invalid metric snapshot window");
+  });
+
   it.each([
     { observed_from: -1, observed_until: 3000 },
     { observed_from: 2000.5, observed_until: 3000 },

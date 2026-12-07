@@ -448,6 +448,10 @@ func TestDashboardNodeConfigurationAccess(t *testing.T) {
 			d.Panels[0].Targets[0].GroupBy = "node"
 			d.Panels[0].Targets[0].Hide = true
 		}},
+		{"container grouping", func(d *model.DashboardDocument) {
+			d.Panels[0].Targets[0].Metric = "monitor_container_cpu_cores"
+			d.Panels[0].Targets[0].GroupBy = "container"
+		}},
 		{"selected nodes", func(d *model.DashboardDocument) {
 			variable := all
 			variable.Current = model.DashboardVariableValue{Value: []any{"private-us2"}, Text: []any{"Private US2"}}
@@ -2067,16 +2071,18 @@ func TestDashboardQueryRouteAndStream(t *testing.T) {
 		engine.ServeHTTP(recorder, request)
 		assert.Equal(t, http.StatusForbidden, recorder.Code)
 	})
-	query.Queries[0].GroupBy = "node"
-	for _, path := range []string{"/api/dashboard/query", "/api/dashboard/stream"} {
-		payload, err := common.Marshal(query)
-		require.NoError(t, err)
-		request := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(payload))
-		request.Header.Set("Content-Type", "application/json")
-		request.Header.Set("Authorization", "Bearer "+sessions[common.RoleAdminUser])
-		recorder := httptest.NewRecorder()
-		engine.ServeHTTP(recorder, request)
-		assert.Equal(t, http.StatusForbidden, recorder.Code)
+	for _, target := range []model.DashboardTarget{{RefID: "nodes", Metric: "requests", GroupBy: "node"}, {RefID: "containers", Metric: "monitor_container_cpu_cores", GroupBy: "container"}} {
+		query.Queries = []model.DashboardTarget{target}
+		for _, path := range []string{"/api/dashboard/query", "/api/dashboard/stream"} {
+			payload, err := common.Marshal(query)
+			require.NoError(t, err)
+			request := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(payload))
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("Authorization", "Bearer "+sessions[common.RoleAdminUser])
+			recorder := httptest.NewRecorder()
+			engine.ServeHTTP(recorder, request)
+			assert.Equal(t, http.StatusForbidden, recorder.Code)
+		}
 	}
 	request := httptest.NewRequest(http.MethodGet, "/api/dashboard/variables?dimension=users", nil)
 	request.Header.Set("Authorization", "Bearer "+sessions[common.RoleAdminUser])
@@ -2163,6 +2169,54 @@ func TestDashboardQueryRouteAndStream(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, expected, last.From)
 		assert.Greater(t, last.To, first.To)
+	})
+	t.Run("explicit fixed and rolling stream bounds", func(t *testing.T) {
+		server := httptest.NewServer(engine)
+		defer server.Close()
+		fixed, rolling := false, true
+		for _, test := range []struct {
+			name        string
+			rolling     *bool
+			wantRolling bool
+		}{
+			{"fixed near now", &fixed, false},
+			{"explicit rolling", &rolling, true},
+			{"legacy stream", nil, true},
+		} {
+			t.Run(test.name, func(t *testing.T) {
+				end := time.Now().Add(-20 * time.Second).UnixMilli()
+				query := model.DashboardQuery{From: end - 900000, To: end, IntervalMS: 60000, Rolling: test.rolling, Queries: []model.DashboardTarget{{RefID: "bounds", Metric: "requests"}}}
+				payload, err := common.Marshal(query)
+				require.NoError(t, err)
+				ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+				defer cancel()
+				request, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/api/dashboard/stream", bytes.NewReader(payload))
+				require.NoError(t, err)
+				request.Header.Set("Content-Type", "application/json")
+				request.Header.Set("Authorization", "Bearer "+sessions[common.RoleRootUser])
+				response, err := server.Client().Do(request)
+				require.NoError(t, err)
+				defer response.Body.Close()
+				require.Equal(t, http.StatusOK, response.StatusCode)
+				reader := bufio.NewReader(response.Body)
+				var first, next model.DashboardQueryResult
+				event, data := readDashboardSSEFrame(t, reader)
+				require.Equal(t, "snapshot", event)
+				require.NoError(t, common.Unmarshal([]byte(data), &first))
+				assert.Equal(t, query.From, first.From)
+				assert.Equal(t, query.To, first.To)
+				event, data = readDashboardSSEFrame(t, reader)
+				require.Equal(t, "update", event)
+				require.NoError(t, common.Unmarshal([]byte(data), &next))
+				if test.wantRolling {
+					assert.Greater(t, next.To, first.To)
+					assert.Equal(t, first.To-first.From, next.To-next.From)
+				} else {
+					assert.Equal(t, first.From, next.From)
+					assert.Equal(t, first.To, next.To)
+				}
+			})
+		}
 	})
 	// Exercise the actual shared stream, changed-point upserts and revocation.
 	// The test waits for protocol events; it does not sleep or assert wall time.
