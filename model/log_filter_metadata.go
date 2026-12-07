@@ -138,6 +138,7 @@ END; $$`
 			}
 		}
 		indexes := []struct{ name, expression string }{
+			{"idx_logs_result_canceled_time_v1", "new_api_log_result_v1(other, type), COALESCE(new_api_log_canceled_v1(other), 0)"},
 			{"idx_logs_reasoning_effort_time_v1", "left(new_api_log_text_v1(other, 'reasoning_effort'), 128)"},
 			{"idx_logs_client_tool_time_v1", "left(new_api_log_text_v1(other, 'client_tool'), 128)"},
 			{"idx_logs_transport_time_v1", "new_api_log_transport_v1(other, type, is_stream)"},
