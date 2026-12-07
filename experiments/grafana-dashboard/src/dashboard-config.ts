@@ -486,14 +486,14 @@ export function createDashboard(
       metrics: ["monitor_container_cpu_cores"],
       resource: true,
       description:
-        "Aggregate and per-node CPU usage of monitored containers. Model and channel filters do not apply. Legend values show the last available sample in the selected range.",
+        "Per-node totals and individual container CPU usage. Model and channel filters do not apply. Legend values show the last available sample in the selected range.",
     },
     {
       title: "Memory usage",
       metrics: ["monitor_container_memory_working_set_bytes"],
       resource: true,
       description:
-        "Aggregate and per-node memory working set of monitored containers, excluding inactive file cache. Model and channel filters do not apply. Legend values show the last available sample in the selected range.",
+        "Per-node totals and individual container memory working sets, excluding inactive file cache. Model and channel filters do not apply. Legend values show the last available sample in the selected range.",
     },
     {
       title: "Cache throughput",
@@ -518,14 +518,24 @@ export function createDashboard(
       ...(panel.metrics.some(isNodeWideMetric)
         ? { description: i18n.t("Node-wide metrics; model and channel filters do not apply.") }
         : {}),
-      ...(panel.description ? { description: i18n.t(panel.description) } : {}),
+      ...(panel.description
+        ? {
+            description: i18n.t(
+              panel.resource && !canReadNodes
+                ? "Node-wide metrics; model and channel filters do not apply."
+                : panel.description,
+            ),
+          }
+        : {}),
       gridPos: { x: (index % 2) * 12, y: 8 + Math.floor(index / 2) * 8, w: 12, h: 8 },
       targets: panel.metrics.flatMap((metric, targetIndex): MetricTarget[] => {
         if (panel.resource) {
-          return [
-            { refId: "A", metric },
-            ...(canReadNodes ? [{ refId: "B", metric, groupBy: "node" as const }] : []),
-          ];
+          return canReadNodes
+            ? [
+                { refId: "A", metric, groupBy: "node" },
+                { refId: "B", metric, groupBy: "container" },
+              ]
+            : [{ refId: "A", metric }];
         }
         if (panel.throughput) {
           return [

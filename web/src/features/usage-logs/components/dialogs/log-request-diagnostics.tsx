@@ -22,7 +22,7 @@ import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
 import { EmptyState } from '@/components/empty-state'
-import { StatusBadge } from '@/components/status-badge'
+import { StatusBadge, type StatusBadgeProps } from '@/components/status-badge'
 import { PolicyDecisionRecord } from '@/features/system-settings/request-policies/decision-record'
 
 import type { UsageLog } from '../../data/schema'
@@ -33,14 +33,19 @@ import {
   parseAuditLine,
   renderLogContent,
 } from '../../lib/format'
+import { getRequestFailureCategory } from '../../lib/request-failure-summary'
 import { isResponseModelMismatch } from '../../lib/response-model'
+import { getLogTypeConfig } from '../../lib/utils'
 import type { LogOtherData } from '../../types'
 import { LogInputAnalysis } from '../log-input-analysis'
 import { RequestInfoCard } from '../log-request-info-cards'
 import { ResponseModelDetails } from '../model-badge'
 import { PluginAuthorLink } from '../plugin-author-link'
-import { RequestPluginAdminSteps, RequestPluginRecord } from '../request-plugin-record'
 import { RequestFailureSummary } from '../request-failure-summary'
+import {
+  RequestPluginAdminSteps,
+  RequestPluginRecord,
+} from '../request-plugin-record'
 import { CapturedRequestBody } from './captured-request-body'
 import { DetailRow, LogOverviewCard } from './log-detail-layout'
 
@@ -58,9 +63,15 @@ export function LogRequestDiagnostics(props: {
   const root = props.isRoot && props.isAdmin ? other?.root_info : undefined
   const details = props.content ?? renderLogContent(other, t) ?? log.content
   const panels: ReactNode[] = []
+  const failureCategory = getRequestFailureCategory(other)
+  const typeConfig = getLogTypeConfig(log.type, 'usage', other)
+  let failureVariant: StatusBadgeProps['variant'] = 'red'
+  if (failureCategory === 'canceled') failureVariant = 'neutral'
+  if (failureCategory === 'parameter') failureVariant = 'warning'
 
   if (
     log.type === 5 ||
+    failureCategory ||
     isFailedStreamResponse(other?.stream_status) ||
     getRetryDecisionReason(other?.retry_decision, t)
   ) {
@@ -68,7 +79,7 @@ export function LogRequestDiagnostics(props: {
       <div key='failure' className='basis-full'>
         <RequestFailureSummary
           metadata={other}
-          error={log.type === 5 ? details || '' : undefined}
+          error={log.type === 5 || failureCategory ? details || '' : undefined}
         />
       </div>
     )
@@ -159,14 +170,25 @@ export function LogRequestDiagnostics(props: {
   }
   if (other?.request_plugins?.length) {
     panels.push(
-      <LogOverviewCard key='request-plugins' title={t('Request processing')} className='basis-full'>
-        <RequestPluginRecord items={other.request_plugins} loadIcons={props.isRoot} />
+      <LogOverviewCard
+        key='request-plugins'
+        title={t('Request processing')}
+        className='basis-full'
+      >
+        <RequestPluginRecord
+          items={other.request_plugins}
+          loadIcons={props.isRoot}
+        />
       </LogOverviewCard>
     )
   }
   if (admin?.request_plugins?.length) {
     panels.push(
-      <LogOverviewCard key='request-plugin-steps' title={t('Request processing steps')} className='basis-full'>
+      <LogOverviewCard
+        key='request-plugin-steps'
+        title={t('Request processing steps')}
+        className='basis-full'
+      >
         <RequestPluginAdminSteps steps={admin.request_plugins} />
       </LogOverviewCard>
     )
@@ -256,8 +278,13 @@ export function LogRequestDiagnostics(props: {
             label={t('Status')}
             value={
               <StatusBadge
-                label={other.stream_status.status || t('Error')}
-                variant='red'
+                label={
+                  failureCategory === 'canceled' ||
+                  failureCategory === 'parameter'
+                    ? t(typeConfig.label)
+                    : other.stream_status.status || t('Error')
+                }
+                variant={failureVariant}
                 size='sm'
                 copyable={false}
               />

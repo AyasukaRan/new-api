@@ -32,6 +32,8 @@ import { cn } from '@/lib/utils'
 
 import { LOG_TYPE_ENUM } from '../constants'
 import type { UsageLog } from '../data/schema'
+import { getLogMetadata } from '../lib/format'
+import { getRequestFailureCategory } from '../lib/request-failure-summary'
 import { TASK_MOBILE_SUMMARY_FIELDS } from '../lib/task-mobile-layout'
 import type { LogCategory } from '../types'
 import { CommonLogMobileCard } from './common-log-mobile-card'
@@ -288,7 +290,15 @@ export function UsageLogsMobileList<TData>({
         const logType = (row.original as Record<string, unknown>).type as
           | number
           | undefined
-        const tintClass = logType != null ? (logTypeRowTint[logType] ?? '') : ''
+        let tintClass = logType != null ? (logTypeRowTint[logType] ?? '') : ''
+        if (logCategory === 'common') {
+          const category = getRequestFailureCategory(
+            getLogMetadata(row.original as UsageLog)
+          )
+          if (category === 'canceled' || category === 'parameter') {
+            tintClass = ''
+          }
+        }
 
         return (
           <div

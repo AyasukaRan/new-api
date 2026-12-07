@@ -173,7 +173,10 @@ export function LogRequestInfoCards(props: {
             value: log.token_name && logTokenName(log, t),
           },
           { label: t('Status Code'), value: recordedStatus, mono: true },
-          { label: t('Log Type'), value: t(getLogTypeConfig(log.type).label) },
+          {
+            label: t('Log Type'),
+            value: t(getLogTypeConfig(log.type, 'usage', other).label),
+          },
           {
             label: t('Reject Reason'),
             value: props.showFailure !== false && admin?.reject_reason && (

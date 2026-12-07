@@ -121,6 +121,22 @@ END; $$`
 				return err
 			}
 		}
+		if err := db.Raw("SELECT to_regprocedure('new_api_log_canceled_v1(text)') IS NOT NULL").Scan(&installed).Error; err != nil {
+			return err
+		}
+		if !installed {
+			query := `CREATE FUNCTION new_api_log_canceled_v1(metadata text)
+RETURNS integer LANGUAGE plpgsql IMMUTABLE STRICT AS $$
+DECLARE facts jsonb;
+BEGIN
+	facts := NULLIF(metadata, '')::jsonb;
+	RETURN ` + logCanceledCaseSQL() + `;
+EXCEPTION WHEN data_exception OR program_limit_exceeded THEN RETURN 0;
+END; $$`
+			if err := db.Exec(query).Error; err != nil {
+				return err
+			}
+		}
 		indexes := []struct{ name, expression string }{
 			{"idx_logs_reasoning_effort_time_v1", "left(new_api_log_text_v1(other, 'reasoning_effort'), 128)"},
 			{"idx_logs_client_tool_time_v1", "left(new_api_log_text_v1(other, 'client_tool'), 128)"},

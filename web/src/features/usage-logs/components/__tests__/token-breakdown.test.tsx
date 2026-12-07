@@ -159,3 +159,43 @@ test('request detail keeps an unclassified remainder neutral and does not invent
   expect(chart.querySelectorAll('circle > title')).toHaveLength(0)
   expect(screen.getAllByText('0').length).toBeGreaterThan(0)
 })
+
+test('received-output estimates keep input and cache unknown in token details', () => {
+  render(
+    <LogTokenBreakdown
+      variant='detail'
+      log={{ prompt_tokens: 0, completion_tokens: 37 }}
+      other={{
+        usage_estimate_scope: 'received_output',
+        cache_tokens: 0,
+        cache_write_tokens: 0,
+      }}
+    />
+  )
+  for (const label of [
+    'Uncached input',
+    'Cache read tokens',
+    'Cache write tokens',
+    'Total input tokens',
+    'Input cache hit rate',
+  ]) {
+    expect(
+      screen.getByText(label).closest('dt')?.nextElementSibling
+    ).toHaveTextContent('—')
+  }
+  expect(
+    screen.getByText('Output Tokens · Estimated usage').closest('dt')
+      ?.nextElementSibling
+  ).toHaveTextContent('≈37')
+  expect(
+    screen.getByText(
+      'Only received output, reasoning and tool arguments are estimated. Input and cache usage are unknown.'
+    )
+  ).toBeVisible()
+  expect(
+    screen
+      .getByRole('img', { name: 'Token distribution' })
+      .querySelectorAll('circle > title')
+  ).toHaveLength(0)
+  expect(screen.queryByText('100%')).not.toBeInTheDocument()
+})

@@ -532,8 +532,8 @@ describe("native editor template adapter", () => {
       expect(panel.type).toBe("timeseries");
       expect(panel.gridPos).toEqual({ x: id === 20 ? 0 : 12, y: 48, w: 12, h: 8 });
       expect(panel.targets).toEqual([
-        { refId: "A", metric },
-        { refId: "B", metric, groupBy: "node" },
+        { refId: "A", metric, groupBy: "node" },
+        { refId: "B", metric, groupBy: "container" },
       ]);
       expect(panel.options).toMatchObject({
         legend: { displayMode: "table", calcs: ["lastNotNull"] },

@@ -25,6 +25,34 @@ export interface RequestFailureSummary {
   requestedTokens?: number
 }
 
+export function getRequestFailureCategory(
+  metadata?: LogOtherData | null
+): 'canceled' | 'parameter' | 'service' | undefined {
+  const category = metadata?.error_summary?.category
+  if (
+    category === 'canceled' ||
+    category === 'parameter' ||
+    category === 'service'
+  ) {
+    return category
+  }
+  const status = metadata?.status_code ?? metadata?.error_summary?.status_code
+  if (status === 499) return 'canceled'
+  if (
+    (status !== undefined && (status >= 500 || status === 408)) ||
+    metadata?.stream_status?.response_status === 'failed'
+  ) {
+    return 'service'
+  }
+  if (
+    metadata?.error_code === 'client_canceled' ||
+    metadata?.stream_status?.response_status === 'cancelled'
+  ) {
+    return 'canceled'
+  }
+  return undefined
+}
+
 // Source keys keep historical errors classifiable after the UI translates them.
 export function summarizeRequestFailure(
   error?: string,

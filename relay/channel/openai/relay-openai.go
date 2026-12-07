@@ -1,6 +1,8 @@
 package openai
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -127,7 +129,9 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
 		if lastStreamData != "" {
-			if err := HandleStreamFormat(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent); err != nil {
+			err := HandleStreamFormat(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent)
+			canceledWrite := errors.Is(err, context.Canceled) && c.Request.Context().Err() == context.Canceled
+			if err != nil && !canceledWrite {
 				common.SysLog(common.LogText("error handling stream format: %s", err.Error()))
 				sr.Error(err)
 			}
@@ -213,9 +217,25 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 		}
 	}
 
+	stream := info.StreamStatus.OutcomeSnapshot()
+	canceled := stream.Response == relaycommon.ResponseOutcomeCancelled || stream.Response == relaycommon.ResponseOutcomeUnknown && !stream.HasErrors && errors.Is(info.StreamStatus.EndError, context.Canceled)
+	if info.ChannelType == constant.ChannelTypeDeepSeek && canceled {
+		info.StreamStatus.MarkCancelled()
+	}
 	if !containStreamUsage {
 		usage = service.ResponseText2Usage(c, responseTextBuilder.String(), info.UpstreamModelName, info.GetEstimatePromptTokens())
-		usage.CompletionTokens += toolCount * 7
+		if info.ChannelType == constant.ChannelTypeDeepSeek && canceled {
+			// Without a terminal bill, charge only output already received;
+			// neither cache eligibility nor input processing can be confirmed.
+			usage.PromptTokens = 0
+			if count, err := tokenkit.CountDeepSeek(responseTextBuilder.String()); err == nil {
+				usage.CompletionTokens = count
+			}
+			usage.TotalTokens = usage.CompletionTokens
+			c.Set("usage_estimate_scope", "received_output")
+		} else {
+			usage.CompletionTokens += toolCount * 7
+		}
 	}
 
 	applyUsagePostProcessing(info, usage, common.StringToByteSlice(usageFrame))

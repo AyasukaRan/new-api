@@ -94,7 +94,12 @@ export function CacheHitRate(props: {
 }) {
   const { t } = useTranslation()
   const { percent } = getLogCacheUsage(props.promptTokens, props.other)
-  if (percent == null) return null
+  if (
+    percent == null ||
+    props.other?.usage_estimate_scope === 'received_output'
+  ) {
+    return null
+  }
   return (
     <div className='text-muted-foreground inline-flex items-center gap-2 text-xs'>
       {t('Cache hit rate')}

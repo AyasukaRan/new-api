@@ -217,7 +217,7 @@ func appendRequestPluginRecord(relayInfo *relaycommon.RelayInfo, other *model.Lo
 }
 
 func appendStreamStatus(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, other *model.LogOther) {
-	if relayInfo == nil || other == nil || !relayInfo.IsStream || relayInfo.StreamStatus == nil {
+	if relayInfo == nil || other == nil || (!relayInfo.IsStream && !relayInfo.UpstreamStreamBuffered) || relayInfo.StreamStatus == nil {
 		return
 	}
 	ss := relayInfo.StreamStatus

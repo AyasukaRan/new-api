@@ -40,10 +40,12 @@ import type {
   FetchLogsConfig,
   LiveLogSnapshot,
   LogSource,
+  LogOtherData,
   GetMidjourneyLogsParams,
   GetTaskLogsParams,
 } from '../types'
 import { getLogFilterValues, normalizeLogFilterValue } from './filter'
+import { getRequestFailureCategory } from './request-failure-summary'
 import { getRelativeLogTimeRange } from './time-range'
 
 export { buildQueryParams } from './query-params'
@@ -72,7 +74,20 @@ export function isTimingLogType(type: number): boolean {
 /**
  * Get log type configuration by type number
  */
-export function getLogTypeConfig(type: number, source: LogSource = 'usage') {
+export function getLogTypeConfig(
+  type: number,
+  source: LogSource = 'usage',
+  metadata?: LogOtherData | null
+) {
+  if (isTimingLogType(type)) {
+    const category = getRequestFailureCategory(metadata)
+    if (category === 'canceled') {
+      return { value: type, label: 'Request canceled', color: 'neutral' }
+    }
+    if (category === 'parameter') {
+      return { value: type, label: 'Parameter error', color: 'warning' }
+    }
+  }
   const displayType =
     source === 'test' && isConsumeLogType(type)
       ? LOG_TYPE_ENUM.TEST_CONSUME

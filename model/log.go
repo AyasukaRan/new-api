@@ -829,6 +829,9 @@ func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
 	}
 	if f.Result != "" {
 		tx = tx.Where(logResultFilterSQL()+" = ?", f.Result)
+		if f.Result == "failure" {
+			tx = tx.Where(logCanceledFilterSQL() + " = 0")
+		}
 	}
 	if f.Type != LogTypeUnknown {
 		if f.Source == LogSourceTest && (f.Type == LogTypeConsume || f.Type == LogTypeTestConsume) {

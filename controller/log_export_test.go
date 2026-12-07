@@ -153,6 +153,7 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 				require.NoError(t, model.LOG_DB.Exec("DROP INDEX idx_logs_client_tool_time_v1, idx_logs_reasoning_effort_time_v1, idx_logs_transport_time_v1, idx_logs_request_path_time_v1").Error)
 				require.NoError(t, model.LOG_DB.Exec("DROP FUNCTION new_api_log_text_v1(text,text)").Error)
 				require.NoError(t, model.LOG_DB.Exec("DROP FUNCTION new_api_log_transport_v1(text,bigint,boolean)").Error)
+				require.NoError(t, model.LOG_DB.Exec("DROP FUNCTION new_api_log_canceled_v1(text)").Error)
 			}
 			seedExportLogs(t, mainDB, model.LOG_DB, now)
 			query := fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", now-2*24*3600, now+3600)
@@ -255,7 +256,14 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 					{"normal-transport-incomplete", "failure", `{"stream_status":{"status":"ok","response_status":"incomplete"}}`, model.LogTypeConsume},
 					{"normal-transport-failed", "failure", `{"stream_status":{"status":"ok","response_status":"failed"}}`, model.LogTypeConsume},
 					{"timeout", "failure", `{"stream_status":{"end_reason":"timeout"}}`, model.LogTypeConsume},
-					{"cancelled", "failure", `{"stream_status":{"response_status":"cancelled"}}`, model.LogTypeConsume},
+					{"cancelled", "canceled", `{"stream_status":{"response_status":"cancelled"}}`, model.LogTypeConsume},
+					{"client-499", "canceled", `{"status_code":499,"error_code":"read_response_body_failed"}`, model.LogTypeError},
+					{"failure-before-cancel", "failure", `{"status_code":500,"stream_status":{"response_status":"failed","end_reason":"client_gone"},"retry_decision":{"reason":"client_canceled"}}`, model.LogTypeError},
+					{"deadline-before-close", "failure", `{"stream_status":{"end_reason":"client_gone","end_error":"context deadline exceeded"}}`, model.LogTypeConsume},
+					{"nested-cancel-is-not-status", "failure", `{"admin_info":{"status_code":499},"stream_status":{"response_status":"failed"}}`, model.LogTypeError},
+					{"legacy-string-status", "canceled", `{"status_code":"499"}`, model.LogTypeError},
+					{"legacy-string-server-error", "failure", `{"status_code":"500","stream_status":{"response_status":"cancelled"}}`, model.LogTypeError},
+					{"request-timeout", "failure", `{"status_code":408,"stream_status":{"response_status":"cancelled"}}`, model.LogTypeError},
 					{"topup", "", `{"content_parts":[{"key":"Credit {{value}}","params":{"value":9007199254740993}}],"root_info":{"secret":"private-root"},"admin_info":{"admin_username":"private-admin"}}`, model.LogTypeTopup},
 					{"system", "", `{}`, model.LogTypeSystem},
 					{"refund", "", `{}`, model.LogTypeRefund},
@@ -267,7 +275,7 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 				}
 				var refs []model.LiveLogRef
 				var malformedLog model.Log
-				wantIDs := map[string][]any{"": {}, "success": {}, "failure": {}}
+				wantIDs := map[string][]any{"": {}, "success": {}, "failure": {}, "canceled": {}}
 				quota := map[string]int{}
 				for i, fixture := range fixtures {
 					row := model.Log{Id: 973100 + i, UserId: userID, Username: "model-audit-owner", Type: fixture.typ, CreatedAt: now - int64(i), ModelName: "model-audit-fixture", RequestId: "model-audit-" + fixture.id, Other: fixture.other, Quota: 7, Content: "account event " + fixture.id}
@@ -299,7 +307,11 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 						for _, value := range page["items"].([]any) {
 							entry := value.(map[string]any)
 							failed := slices.Contains(wantIDs["failure"], entry["request_id"])
-							assert.Equal(t, failed, strings.Contains(entry["other"].(string), `"error_summary"`), entry["request_id"])
+							canceled := slices.Contains(wantIDs["canceled"], entry["request_id"])
+							assert.Equal(t, failed || canceled, strings.Contains(entry["other"].(string), `"error_summary"`), entry["request_id"])
+							if canceled {
+								assert.Contains(t, entry["other"].(string), `"category":"canceled"`)
+							}
 						}
 					}
 					for _, endpoint := range []gin.HandlerFunc{ExportAllLogs, ExportUserLogs} {
@@ -323,6 +335,32 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 							ids = append(ids, entry.RequestId)
 						}
 						assert.ElementsMatch(t, wantIDs[result], ids, result)
+					}
+				}
+				var pagedFailures []any
+				for page := range len(wantIDs["failure"]) {
+					response := callLogHandler(t, GetAllLogs, userID, common.RoleAdminUser, query+fmt.Sprintf("&category=model&model_name=model-audit-fixture&result=failure&page_size=1&p=%d", page+1))[0]
+					require.Equal(t, true, response["success"])
+					data := response["data"].(map[string]any)
+					assert.EqualValues(t, len(wantIDs["failure"]), data["total"])
+					items := data["items"].([]any)
+					require.Len(t, items, 1)
+					pagedFailures = append(pagedFailures, items[0].(map[string]any)["request_id"])
+				}
+				assert.ElementsMatch(t, wantIDs["failure"], pagedFailures)
+				for _, fixture := range fixtures {
+					if fixture.result != "canceled" {
+						continue
+					}
+					var retained model.Log
+					require.NoError(t, model.LOG_DB.Where("request_id = ?", "model-audit-"+fixture.id).Take(&retained).Error)
+					assert.Equal(t, fixture.typ, retained.Type)
+					assert.Equal(t, fixture.other, retained.Other)
+					assert.Equal(t, 7, retained.Quota, "cancel presentation never changes an existing charge")
+					if tc.kind == "postgres" {
+						var originalResult string
+						require.NoError(t, model.LOG_DB.Raw("SELECT new_api_log_result_v1(?, ?)", retained.Other, retained.Type).Scan(&originalResult).Error)
+						assert.Equal(t, "failure", originalResult, "trace retention still uses the original result contract")
 					}
 				}
 				previousRules := operation_setting.ErrorRecognitionRulesJSONString()
@@ -419,6 +457,52 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 				require.NoError(t, err)
 				assert.Zero(t, total)
 			})
+			if tc.kind != "clickhouse" {
+				t.Run("separate log database", func(t *testing.T) {
+					separateMain, _ := newAuditTestDatabase(t, tc.kind, dsn)
+					logDB := model.LOG_DB
+					useLogExportDatabases(t, separateMain, logDB, tc.typ, tc.typ)
+					require.NoError(t, separateMain.AutoMigrate(&model.Channel{}, &model.User{}))
+					require.False(t, separateMain.Migrator().HasTable(&model.Log{}))
+					if tc.kind == "postgres" {
+						require.NoError(t, logDB.Exec("DROP FUNCTION IF EXISTS new_api_log_canceled_v1(text)").Error)
+					}
+					for range 2 {
+						require.NoError(t, model.MigrateLogFilterIndexes())
+					}
+					if tc.kind == "postgres" {
+						var installed bool
+						require.NoError(t, separateMain.Raw("SELECT to_regprocedure('new_api_log_canceled_v1(text)') IS NOT NULL").Scan(&installed).Error)
+						assert.False(t, installed, "log migration must not install functions in the primary database")
+					}
+					const owner = 732
+					require.NoError(t, separateMain.Create(&model.User{Id: owner, Username: "split-log-owner", AffCode: "split732"}).Error)
+					rows := []model.Log{
+						{UserId: owner, Username: "split-log-owner", Type: model.LogTypeError, CreatedAt: now, ModelName: "split-cancel", RequestId: "split-cancel-error", Other: `{"status_code":499}`},
+						{UserId: owner, Username: "split-log-owner", Type: model.LogTypeConsume, CreatedAt: now - 1, ModelName: "split-cancel", RequestId: "split-cancel-paid", Quota: 7, Other: `{"stream_status":{"response_status":"cancelled"}}`},
+						{UserId: owner, Username: "split-log-owner", Type: model.LogTypeError, CreatedAt: now - 2, ModelName: "split-cancel", RequestId: "split-failure", Other: `{"status_code":500,"stream_status":{"end_reason":"client_gone"}}`},
+					}
+					require.NoError(t, logDB.Create(&rows).Error)
+					for _, endpoint := range []gin.HandlerFunc{GetAllLogs, GetUserLogs} {
+						response := callLogHandler(t, endpoint, owner, common.RoleAdminUser, "category=model&model_name=split-cancel&result=failure&page_size=1")[0]
+						require.Equal(t, true, response["success"], response)
+						data := response["data"].(map[string]any)
+						assert.EqualValues(t, 1, data["total"])
+						items := data["items"].([]any)
+						require.Len(t, items, 1)
+						assert.Equal(t, "split-failure", items[0].(map[string]any)["request_id"])
+					}
+					exported := callLogHandler(t, ExportAllLogs, owner, common.RoleAdminUser, "category=model&model_name=split-cancel&result=failure")
+					assert.Equal(t, []any{"split-failure"}, exportedRequestIds(exported))
+					var retained []model.Log
+					require.NoError(t, logDB.Where("model_name = ?", "split-cancel").Order("id").Find(&retained).Error)
+					require.Len(t, retained, len(rows))
+					for i := range rows {
+						assert.Equal(t, rows[i].Other, retained[i].Other)
+						assert.Equal(t, rows[i].Quota, retained[i].Quota)
+					}
+				})
+			}
 			t.Run("nickname privacy", func(t *testing.T) {
 				const username = "nick-fixture"
 				const nickname = "Private alias"

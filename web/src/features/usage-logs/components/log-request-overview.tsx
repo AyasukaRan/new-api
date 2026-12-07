@@ -22,6 +22,7 @@ import { LOG_TYPE_ENUM } from '../constants'
 import type { UsageLog } from '../data/schema'
 import { getLogTokenTotals } from '../lib/cache-usage'
 import { canShowLogCost, renderLogContent } from '../lib/format'
+import { getRequestFailureCategory } from '../lib/request-failure-summary'
 import { isConsumeLogType } from '../lib/utils'
 import type { LogOtherData } from '../types'
 import { LogOverviewCard } from './dialogs/log-detail-layout'
@@ -53,7 +54,7 @@ export function LogRequestOverview(props: {
         <RequestFailureSummary
           metadata={other}
           error={
-            log.type === LOG_TYPE_ENUM.ERROR
+            log.type === LOG_TYPE_ENUM.ERROR || getRequestFailureCategory(other)
               ? (renderLogContent(other, t) ?? log.content)
               : undefined
           }

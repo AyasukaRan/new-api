@@ -67,6 +67,24 @@ func logResultFilterSQL() string {
 	return logResultCaseSQL("logs.type")
 }
 
+// Cancellation is a separate management-list outcome. Keep the existing
+// result predicate unchanged for trace retention, ACK and cleanup decisions.
+func logCanceledFilterSQL() string {
+	if common.UsingLogDatabase(common.DatabaseTypePostgreSQL) {
+		return "COALESCE(new_api_log_canceled_v1(logs.other), 0)"
+	}
+	return logCanceledCaseSQL()
+}
+
+func logCanceledCaseSQL() string {
+	status := logTransportFact("number", "status_code")
+	statusText := logTransportFact("string", "status_code")
+	response := logTransportFact("string", "stream_status", "response_status")
+	return "CASE WHEN " + status + " = 499 OR " + statusText + " = '499' THEN 1" +
+		" WHEN " + status + " = 408 OR " + statusText + " = '408' OR " + status + " >= 500 OR " + statusText + " BETWEEN '500' AND '599' OR " + response + " IN ('failed', 'completed') THEN 0" +
+		" WHEN " + response + " = 'cancelled' THEN 1 ELSE 0 END"
+}
+
 // Match isFailedStreamResponse: a completed response can contain recoverable
 // diagnostics. Error counters or a generic stream status alone do not fail it.
 func logResultCaseSQL(logType string) string {

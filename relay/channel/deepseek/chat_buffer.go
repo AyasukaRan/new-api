@@ -2,6 +2,7 @@ package deepseek
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -10,10 +11,13 @@ import (
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/tokenkit"
 	"github.com/gin-gonic/gin"
 )
 
@@ -437,6 +441,50 @@ func BufferChatResponse(c *gin.Context, info *relaycommon.RelayInfo, resp *http.
 		failure := map[string]any{"error": types.OpenAIError{Type: "upstream_error", Message: apiErr.Error(), Code: string(types.ErrorCodeReadResponseBodyFailed)}}
 		if len(buffer.confirmedUsage) > 0 {
 			failure["usage"] = buffer.confirmedUsage
+		} else if errors.Is(err, context.Canceled) && c.Request.Context().Err() == context.Canceled {
+			// A disconnected client does not erase work already received. Input
+			// and cache quantities remain unknown without the provider's bill.
+			var output, reasoning int
+			for _, choice := range buffer.choices {
+				reasoningKey := "reasoning_content"
+				if choice.text[reasoningKey] == nil || choice.text[reasoningKey].Len() == 0 {
+					reasoningKey = "reasoning"
+				}
+				for _, key := range []string{"content", reasoningKey} {
+					text := choice.text[key]
+					if text == nil {
+						continue
+					}
+					count, countErr := tokenkit.CountDeepSeek(text.String())
+					if countErr != nil {
+						count = tokenkit.Estimate(info.UpstreamModelName, text.String())
+					}
+					output += count
+					if key != "content" {
+						reasoning += count
+					}
+				}
+				for _, tool := range choice.tools {
+					var name string
+					if raw, ok := tool.function["name"].(common.RawMessage); ok {
+						_ = common.Unmarshal(raw, &name)
+					}
+					text := name + tool.arguments.String()
+					count, countErr := tokenkit.CountDeepSeek(text)
+					if countErr != nil {
+						count = tokenkit.Estimate(info.UpstreamModelName, text)
+					}
+					output += count
+				}
+			}
+			if output > 0 {
+				usage := &dto.Usage{CompletionTokens: output, TotalTokens: output}
+				usage.CompletionTokenDetails.ReasoningTokens = reasoning
+				failure["usage"] = usage
+				common.SetContextKey(c, constant.ContextKeyLocalCountTokens, true)
+				service.MarkKeyRoutingTokensEstimated(c)
+				c.Set("usage_estimate_scope", "received_output")
+			}
 		}
 		result, err = common.Marshal(failure)
 		if err != nil {
