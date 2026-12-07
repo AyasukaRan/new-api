@@ -559,9 +559,11 @@ func (body *headerDeadlineBody) Close() error {
 func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http.Response, error) {
 	recognitionUpload := info.RelayMode == constant.RelayModeToolsOCR || info.RelayMode == constant.RelayModeToolsASR || info.RelayMode == constant.RelayModeToolsTTS
 	keyFailover := !recognitionUpload && !info.IsChannelTest && info.ChannelMeta != nil && info.ChannelIsMultiKey && service.HasChannelKeyFailover(c)
-	if (info.IsChannelTest || keyFailover) && c.Request != nil {
+	bufferDeepSeekChat := info.ChannelMeta != nil && info.ChannelType == appconstant.ChannelTypeDeepSeek &&
+		info.RelayMode == constant.RelayModeChatCompletions && info.RelayFormat == types.RelayFormatOpenAI && !info.IsStream
+	if (info.IsChannelTest || keyFailover || bufferDeepSeekChat) && c.Request != nil {
 		// Adaptors may build a background-context request. Health checks must
-		// carry their deadline, and failover must stop when its client disconnects.
+		// carry their deadline; failover and buffered generation stop with the client.
 		req = req.WithContext(c.Request.Context())
 	}
 	policy := service.NormalizeHTTPTransportPolicy(info.ChannelSetting)
