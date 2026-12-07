@@ -353,6 +353,250 @@ func TestNativeDashboardMonitoringScopesAndMissingData(t *testing.T) {
 	})
 }
 
+func useDashboardHistoryFixture(t *testing.T, now time.Time) func(time.Duration) {
+	t.Helper()
+	dashboardHistory.worker.Wait()
+	dashboardHistory.Lock()
+	oldEntries, oldQueue, oldBytes, oldClock := dashboardHistory.entries, dashboardHistory.queue, dashboardHistory.bytes, dashboardHistory.now
+	dashboardHistory.entries, dashboardHistory.queue, dashboardHistory.bytes = make(map[[32]byte]*dashboardHistoryEntry), nil, 0
+	dashboardHistory.now = func() time.Time { return now }
+	dashboardHistory.Unlock()
+	t.Cleanup(func() {
+		dashboardHistory.worker.Wait()
+		dashboardHistory.Lock()
+		dashboardHistory.entries, dashboardHistory.queue, dashboardHistory.bytes, dashboardHistory.now = oldEntries, oldQueue, oldBytes, oldClock
+		dashboardHistory.Unlock()
+	})
+	return func(delta time.Duration) {
+		dashboardHistory.Lock()
+		now = now.Add(delta)
+		dashboardHistory.Unlock()
+	}
+}
+
+func TestNativeDashboardHistorySnapshots(t *testing.T) {
+	t.Run("progressive snapshots preserve their time and leave current queries available", func(t *testing.T) {
+		now := time.Now().Add(-2 * time.Minute).Truncate(time.Minute).Add(20 * time.Second)
+		advance := useDashboardHistoryFixture(t, now)
+		initial, refresh := make(chan struct{}), make(chan struct{})
+		var releaseInitial, releaseRefresh sync.Once
+		defer releaseInitial.Do(func() { close(initial) })
+		defer releaseRefresh.Do(func() { close(refresh) })
+		started := make(chan struct{}, 4)
+		var historicalCalls atomic.Int32
+		usePrometheusQueryFixture(t, func(w http.ResponseWriter, r *http.Request) {
+			if !assert.NoError(t, r.ParseForm()) {
+				return
+			}
+			expression := r.Form.Get("query")
+			isHistory := r.URL.Path == "/api/v1/query_range" || strings.Contains(expression, "histogram_quantile")
+			if isHistory {
+				call := historicalCalls.Add(1)
+				started <- struct{}{}
+				gate := initial
+				if call > 2 {
+					gate = refresh
+				}
+				select {
+				case <-gate:
+				case <-r.Context().Done():
+					return
+				}
+			}
+			kind := "vector"
+			row := map[string]any{"metric": map[string]string{"dashboard_ref": "q0"}, "value": []any{now.Unix(), "3"}}
+			if strings.Contains(expression, "histogram_quantile") {
+				assert.Contains(t, expression, "[604800s]", "whole-window percentile is not an average of shorter percentiles")
+				assert.Equal(t, 1, strings.Count(expression, `"dashboard_ref",`))
+				row = map[string]any{"metric": map[string]string{"dashboard_ref": "q1"}, "value": []any{now.Unix(), "9.5"}}
+			} else if r.URL.Path == "/api/v1/query_range" {
+				kind = "matrix"
+				end, err := strconv.ParseInt(r.Form.Get("end"), 10, 64)
+				require.NoError(t, err)
+				step, err := strconv.ParseInt(r.Form.Get("step"), 10, 64)
+				require.NoError(t, err)
+				row = map[string]any{"metric": map[string]string{"dashboard_ref": "q2"}, "values": [][]any{{end / step * step, "12"}}}
+			}
+			body, err := common.Marshal(map[string]any{"status": "success", "data": map[string]any{"resultType": kind, "result": []any{row}}})
+			if assert.NoError(t, err) {
+				_, _ = w.Write(body)
+			}
+		})
+		rolling := true
+		query := model.DashboardQuery{From: now.Add(-7 * 24 * time.Hour).UnixMilli(), To: now.UnixMilli(), Rolling: &rolling, IntervalMS: 5000, Queries: []model.DashboardTarget{
+			{RefID: "current", Metric: "monitor_active_requests", Instant: true},
+			{RefID: "p95", Metric: "monitor_latency_p95_ms", Instant: true},
+			{RefID: "throughput", Metric: "monitor_output_tps"},
+		}}
+		first, err := QueryDashboardCompleteData(t.Context(), query)
+		require.NoError(t, err)
+		for _, coverage := range first.Coverage {
+			if coverage.RefID != "current" {
+				assert.Equal(t, "monitoring_history_preparing", coverage.Reason)
+			}
+		}
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			t.Fatal("history read did not start")
+		}
+		again, err := QueryDashboardCompleteData(t.Context(), query)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, historicalCalls.Load(), "identical pending queries do not enqueue duplicate reads")
+		for _, series := range again.Series {
+			if series.RefID == "current" {
+				require.NotNil(t, series.Points[0].Value)
+				assert.Equal(t, 3.0, *series.Points[0].Value)
+			}
+		}
+		releaseInitial.Do(func() { close(initial) })
+		dashboardHistory.worker.Wait()
+		ready, err := QueryDashboardCompleteData(t.Context(), query)
+		require.NoError(t, err)
+		snapshotTo := now.Truncate(time.Minute).UnixMilli()
+		for _, coverage := range ready.Coverage {
+			if coverage.RefID == "current" {
+				assert.Zero(t, coverage.SnapshotTo)
+				continue
+			}
+			assert.Equal(t, snapshotTo, coverage.SnapshotTo)
+			assert.Equal(t, snapshotTo-7*24*3600*1000, coverage.SnapshotFrom)
+			assert.Equal(t, now.UnixMilli(), coverage.SnapshotComputedAt)
+		}
+		advance(61 * time.Second)
+		query.From, query.To = query.From+61000, query.To+61000
+		old, err := QueryDashboardCompleteData(t.Context(), query)
+		require.NoError(t, err)
+		for _, series := range old.Series {
+			if series.RefID == "p95" {
+				require.NotNil(t, series.Points[0].Value)
+				assert.Equal(t, snapshotTo-1, series.Points[0].Ts)
+			}
+		}
+		advance(61 * time.Second)
+		query.From, query.To = query.From+61000, query.To+61000
+		stale, err := QueryDashboardCompleteData(t.Context(), query)
+		require.NoError(t, err)
+		for _, series := range stale.Series {
+			if series.RefID == "p95" {
+				assert.Nil(t, series.Points[0].Value, "over-age snapshots are not shown as current")
+			}
+		}
+		releaseRefresh.Do(func() { close(refresh) })
+		dashboardHistory.worker.Wait()
+		_, err = QueryDashboardCompleteData(t.Context(), query)
+		require.NoError(t, err)
+		assert.EqualValues(t, 4, historicalCalls.Load(), "completion has a cooldown instead of immediately chasing another minute")
+	})
+	t.Run("fixed windows retries cancellation and byte-pressure eviction", func(t *testing.T) {
+		now := time.Now().Truncate(time.Second)
+		advance := useDashboardHistoryFixture(t, now)
+		var calls atomic.Int32
+		server := usePrometheusQueryFixture(t, func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			if !assert.NoError(t, r.ParseForm()) {
+				return
+			}
+			if r.Form.Get("query") == "failure" {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			_, _ = io.WriteString(w, `{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1,"0"]}]}}`)
+		})
+		query := model.DashboardQuery{From: now.Add(-7*24*time.Hour - 20*time.Second).UnixMilli(), To: now.Add(-20 * time.Second).UnixMilli()}
+		_, _, err := queryDashboardHistory(t.Context(), server.URL, "success", query, 0)
+		require.ErrorIs(t, err, errDashboardHistoryPreparing)
+		dashboardHistory.worker.Wait()
+		series, snapshot, err := queryDashboardHistory(t.Context(), server.URL, "success", query, 0)
+		require.NoError(t, err)
+		require.Len(t, series, 1)
+		assert.Equal(t, [3]int64{query.From, query.To, now.UnixMilli()}, snapshot)
+		assert.EqualValues(t, 1, calls.Load())
+		advance(time.Minute)
+		_, laterSnapshot, err := queryDashboardHistory(t.Context(), server.URL, "success", query, 0)
+		require.NoError(t, err)
+		assert.Equal(t, snapshot, laterSnapshot, "an absolute end close to now stays exact across minute boundaries")
+		assert.EqualValues(t, 1, calls.Load())
+		canceled, cancel := context.WithCancel(t.Context())
+		cancel()
+		_, _, err = queryDashboardHistory(canceled, server.URL, "never_started", query, 0)
+		require.ErrorIs(t, err, context.Canceled)
+		_, _, err = queryDashboardHistory(t.Context(), server.URL, "failure", query, 0)
+		require.ErrorIs(t, err, errDashboardHistoryPreparing)
+		dashboardHistory.worker.Wait()
+		_, _, err = queryDashboardHistory(t.Context(), server.URL, "failure", query, 0)
+		require.ErrorIs(t, err, ErrGlobalMonitoringUnavailable)
+		assert.EqualValues(t, 2, calls.Load(), "failure cooldown prevents repeated network work")
+		advance(16 * time.Second)
+		_, _, _ = queryDashboardHistory(t.Context(), server.URL, "failure", query, 0)
+		dashboardHistory.worker.Wait()
+		assert.EqualValues(t, 3, calls.Load())
+		// Model a full retained cache without allocating megabytes of fixtures.
+		dashboardHistory.Lock()
+		for _, entry := range dashboardHistory.entries {
+			if entry.err == nil {
+				entry.bytes = 16 << 20
+				dashboardHistory.bytes = entry.bytes
+			}
+		}
+		dashboardHistory.Unlock()
+		_, _, _ = queryDashboardHistory(t.Context(), server.URL, "new_scope", query, 0)
+		dashboardHistory.worker.Wait()
+		_, _, err = queryDashboardHistory(t.Context(), server.URL, "new_scope", query, 0)
+		require.NoError(t, err, "byte pressure evicts old ready entries before the item-count cap")
+	})
+}
+
+func TestNativeDashboardContainerResources(t *testing.T) {
+	t.Setenv("DASHBOARD_BUSINESS_SOURCE", `{"id":"resource-source","nodes":["home","us2"],"log_local_node":"home"}`)
+	t.Setenv("DASHBOARD_METRIC_NODES", "")
+	oldNode := common.NodeName
+	common.NodeName = "home"
+	t.Cleanup(func() { common.NodeName = oldNode })
+	end := time.Now().Add(-time.Minute).UnixMilli()
+	usePrometheusQueryFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if !assert.NoError(t, r.ParseForm()) {
+			return
+		}
+		expression := r.Form.Get("query")
+		assert.Contains(t, expression, `job="new_api_node_network"`)
+		assert.Contains(t, expression, `node=~"home|us2"`)
+		assert.Contains(t, expression, "new_api_container_cpu_ready")
+		assert.Contains(t, expression, "new_api_container_collection_timestamp_seconds")
+		assert.Contains(t, expression, " == 2)", "All uses configured node count even if a collector disappears")
+		assert.NotContains(t, expression, "rate(", "CPU gauge already represents real cgroup sample deltas")
+		assert.NotContains(t, expression, "process_resident_memory_bytes")
+		assert.NotContains(t, expression, "heap_alloc")
+		rows := []any{
+			map[string]any{"metric": map[string]string{"dashboard_ref": "q0"}, "value": []any{end / 1000, "0"}},
+			map[string]any{"metric": map[string]string{"dashboard_ref": "q1", "node": "home", "container": "postgres", "container_id": "private-id"}, "value": []any{end / 1000, "2048"}},
+			map[string]any{"metric": map[string]string{"dashboard_ref": "q1", "node": "us2", "container": "postgres", "container_id": "other-id"}, "value": []any{end / 1000, "1024"}},
+		}
+		body, err := common.Marshal(map[string]any{"status": "success", "data": map[string]any{"resultType": "vector", "result": rows}})
+		if assert.NoError(t, err) {
+			_, _ = w.Write(body)
+		}
+	})
+	query := model.DashboardQuery{From: end - 900000, To: end, IntervalMS: 5000, Queries: []model.DashboardTarget{
+		{RefID: "total", Metric: "monitor_container_cpu_cores", Instant: true},
+		{RefID: "containers", Metric: "monitor_container_memory_working_set_bytes", GroupBy: "container", Instant: true},
+	}}
+	result, err := QueryDashboardCompleteData(t.Context(), query)
+	require.NoError(t, err)
+	require.Len(t, result.Series, 3)
+	assert.Zero(t, *result.Series[0].Points[0].Value)
+	assert.Equal(t, map[string]string{"node": "home", "container": "postgres"}, result.Series[1].Labels)
+	assert.Equal(t, map[string]string{"node": "us2", "container": "postgres"}, result.Series[2].Labels)
+	for _, target := range []model.DashboardTarget{{RefID: "bad", Metric: "monitor_requests_rate", GroupBy: "container"}, {RefID: "bad", Metric: "monitor_container_cpu_cores", GroupBy: "model"}} {
+		query.Queries = []model.DashboardTarget{target}
+		require.ErrorIs(t, model.ValidateDashboardQuery(&query), model.ErrDashboardInvalid)
+	}
+	for _, filters := range []model.DashboardFilters{{Users: []string{"alice"}}, {Groups: []string{"team"}}, {Models: []string{"model"}}, {Channels: []int{2}}} {
+		expression, _ := dashboardMonitoringExpression(model.DashboardTarget{Metric: "monitor_container_cpu_cores", Filters: filters}, 60, 20)
+		assert.Empty(t, expression, "unsupported scope cannot silently produce a global total")
+	}
+}
+
 func TestNativeDashboardMonitoringDenseModelBudget(t *testing.T) {
 	end := time.Now().Add(-time.Minute).Unix() / 5 * 5
 	start := end - 900

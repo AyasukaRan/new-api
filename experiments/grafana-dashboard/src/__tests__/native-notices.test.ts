@@ -79,6 +79,7 @@ vi.mock("../../vendor/grafana/packages/grafana-ui/src/components/Toggletip/Toggl
 
 it.each([
   ["monitoring_source_unavailable", "Monitoring data is temporarily unavailable."],
+  ["monitoring_history_preparing", "Historical monitoring is being prepared."],
   ["dashboard_source_unavailable", "Monitoring data is temporarily unavailable."],
   ["channel_key_single_channel_required", "Select exactly one channel to view key consumption."],
   ["channel_key_scope_unsupported", "Key consumption supports only the channel filter."],

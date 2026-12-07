@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { CircleAlert } from 'lucide-react'
+import { CircleAlert, Merge } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -228,6 +228,15 @@ export function StreamModeCell({
   } else {
     label = t('Non-streamed response')
   }
+  const bufferedUpstream =
+    !isStream &&
+    !metadata?.is_task &&
+    metadata?.upstream_stream_buffered === true
+  if (bufferedUpstream) {
+    explanation = t(
+      'Client mode: complete JSON. Upstream mode: SSE buffered by the gateway.'
+    )
+  }
   let filterTransport: string | undefined = transport
   if (metadata?.is_task) {
     filterTransport = metadata.task_sync ? 'sync' : 'async'
@@ -244,6 +253,7 @@ export function StreamModeCell({
     >
       <StatusBadge
         label={label}
+        icon={bufferedUpstream ? Merge : undefined}
         copyable={false}
         className={cn(
           'h-5 justify-center rounded-md px-1.5 font-mono text-[11px] font-semibold',
@@ -255,6 +265,8 @@ export function StreamModeCell({
             'bg-sky-100 text-sky-800 dark:bg-sky-400/15 dark:text-sky-200',
           (metadata?.is_task || !transport || transport === 'http') &&
             'bg-muted text-muted-foreground',
+          bufferedUpstream &&
+            'bg-cyan-100 text-cyan-800 dark:bg-cyan-400/15 dark:text-cyan-200',
           preparedSse &&
             'border-muted-foreground/55 border border-dashed bg-transparent'
         )}
@@ -269,6 +281,11 @@ export function StreamModeCell({
             render={
               <span
                 tabIndex={0}
+                aria-label={
+                  bufferedUpstream
+                    ? t('Upstream stream aggregation')
+                    : undefined
+                }
                 aria-description={explanation}
                 className='focus-visible:ring-ring inline-flex min-w-0 cursor-help rounded-md focus-visible:ring-2 focus-visible:outline-none'
               />

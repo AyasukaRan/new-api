@@ -27,6 +27,9 @@ export interface MetricCoverage {
   unit: string;
   observed_from?: number;
   observed_until?: number;
+  snapshot_from?: number;
+  snapshot_to?: number;
+  snapshot_computed_at?: number;
   channel_id?: number;
   channel?: string;
 }
@@ -43,6 +46,8 @@ export const metricCoverageLabels: Record<string, string> = {
   consumed_report_cost_unrecorded: "Not recorded",
   dashboard_source_unavailable: "Monitoring data is temporarily unavailable.",
   monitoring_source_unavailable: "Monitoring data is temporarily unavailable.",
+  monitoring_history_preparing: "Historical monitoring is being prepared.",
+  monitoring_history_snapshot: "Historical monitoring uses a background snapshot.",
   monitoring_dimensions_unavailable: "Monitoring does not support the selected filters.",
   monitoring_no_samples: "No monitoring samples are available.",
   monitoring_partial_range: "Monitoring covers only part of the selected time range.",
@@ -104,6 +109,7 @@ export interface MetricQueryRequest {
   interval_ms: number;
   queries: MetricTarget[];
   calendar_day_timezone?: string;
+  rolling?: boolean;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -186,6 +192,23 @@ export function parseMetricBatch(value: unknown): MetricBatch {
         Number(entry.observed_from) >= Number(entry.observed_until)
       )
         throw new Error("Invalid metric observation window");
+    }
+    if (
+      entry.snapshot_from !== undefined ||
+      entry.snapshot_to !== undefined ||
+      entry.snapshot_computed_at !== undefined
+    ) {
+      if (
+        !Number.isSafeInteger(entry.snapshot_from) ||
+        !Number.isSafeInteger(entry.snapshot_to) ||
+        !Number.isSafeInteger(entry.snapshot_computed_at) ||
+        Number(entry.snapshot_from) <= 0 ||
+        Number(entry.snapshot_from) >= Number(entry.snapshot_to) ||
+        Number(entry.snapshot_to) - Number(entry.snapshot_from) > 31 * 86400_000 ||
+        Number(entry.snapshot_computed_at) < Number(entry.snapshot_from) ||
+        Number(entry.snapshot_computed_at) > 8640000000000000
+      )
+        throw new Error("Invalid metric snapshot window");
     }
     return entry as unknown as MetricCoverage;
   });

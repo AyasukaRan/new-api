@@ -152,6 +152,7 @@ describe("shared dashboard metric transport", () => {
     const input = vi.mocked(streamMetrics).mock.calls[0][0];
     expect(input.queries).toHaveLength(panels.flatMap((panel) => panel.targets).length);
     expect(input.queries.filter((query) => query.instant)).toHaveLength(30);
+    expect(input.rolling).toBe(true);
     expect(queryMetrics).not.toHaveBeenCalled();
   });
   it("keeps report Top N targets distinct on the same live connection", async () => {
@@ -315,6 +316,93 @@ describe("shared dashboard metric transport", () => {
     expect(complete).toHaveBeenCalledTimes(4);
     expect(queryMetrics).toHaveBeenCalledTimes(1);
     expect(streamMetrics).not.toHaveBeenCalled();
+  });
+
+  it.each(["ready", "unavailable"] as const)(
+    "finishes a fixed history subscription when preparation becomes %s",
+    async (state) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      const to = Date.now() - 20000;
+      const fixed = { ...request, from: to - 7 * 86400000, to };
+      const pending = (input: MetricQueryRequest) => {
+        const batch = snapshot(input);
+        batch.coverage[0].reason = "monitoring_history_preparing";
+        batch.coverage[0].status = "unavailable";
+        batch.series[0].points[0].value = null;
+        return batch;
+      };
+      vi.mocked(queryMetrics).mockImplementation(async (input) => pending(input));
+      let update: Parameters<typeof streamMetrics>[2] | undefined;
+      vi.mocked(streamMetrics).mockImplementation(async (input, signal, onEvent) => {
+        update = onEvent;
+        onEvent({ event: "snapshot", id: "1", data: JSON.stringify(pending(input)) });
+        await new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+      });
+      const values: MetricUpdate[] = [];
+      const complete = vi.fn();
+      subscriptions.push(
+        new SharedMetrics()
+          .observe(fixed, false)
+          .subscribe({ next: (value) => values.push(value), complete }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(streamMetrics).toHaveBeenCalledTimes(1);
+      expect(complete).not.toHaveBeenCalled();
+      const [input, signal] = vi.mocked(streamMetrics).mock.calls[0];
+      expect(input).toMatchObject({ from: fixed.from, to: fixed.to, rolling: false });
+      await vi.advanceTimersByTimeAsync(5000);
+      const result = snapshot(input);
+      result.coverage[0].reason =
+        state === "ready" ? "monitoring_history_snapshot" : "monitoring_source_unavailable";
+      result.coverage[0].status = state === "ready" ? "ok" : "unavailable";
+      result.series[0].points[0].value = state === "ready" ? 7 : null;
+      update!({ event: "update", id: "2", data: JSON.stringify(result) });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(values.at(-1)?.batch?.series[0].points[0].value).toBe(state === "ready" ? 7 : null);
+      expect(
+        values.every(
+          (value) =>
+            !value.streaming && value.batch?.from === fixed.from && value.batch?.to === fixed.to,
+        ),
+      ).toBe(true);
+      expect(complete).toHaveBeenCalledTimes(1);
+      expect(signal.aborted).toBe(true);
+      await vi.advanceTimersByTimeAsync(300000);
+      expect(queryMetrics).toHaveBeenCalledTimes(1);
+      expect(streamMetrics).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(["unmount", "timeout"] as const)("stops pending fixed history on %s", async (stop) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    vi.mocked(queryMetrics).mockImplementation(async (input) => {
+      const batch = snapshot(input);
+      batch.coverage[0].reason = "monitoring_history_preparing";
+      batch.coverage[0].status = "unavailable";
+      batch.series[0].points[0].value = null;
+      return batch;
+    });
+    vi.mocked(streamMetrics).mockImplementation(async (_input, signal) => {
+      await new Promise<void>((resolve) =>
+        signal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+    });
+    const error = vi.fn();
+    const subscription = new SharedMetrics()
+      .observe({ ...request, to: 7 * 86400000 }, false)
+      .subscribe({ error });
+    subscriptions.push(subscription);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(streamMetrics).toHaveBeenCalledTimes(1);
+    if (stop === "unmount") subscription.unsubscribe();
+    await vi.advanceTimersByTimeAsync(120001);
+    expect(vi.mocked(streamMetrics).mock.calls[0][1].aborted).toBe(true);
+    expect(error).toHaveBeenCalledTimes(stop === "timeout" ? 1 : 0);
+    await vi.advanceTimersByTimeAsync(300000);
+    expect(queryMetrics).toHaveBeenCalledTimes(1);
+    expect(streamMetrics).toHaveBeenCalledTimes(1);
   });
 
   it("keeps a panel subscribed when a superseded historical request resolves after cancellation", async () => {

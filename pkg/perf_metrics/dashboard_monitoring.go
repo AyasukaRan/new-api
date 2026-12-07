@@ -121,11 +121,37 @@ func dashboardMonitoringSelector(filters model.DashboardFilters, host bool) stri
 func dashboardMonitoringExpression(target model.DashboardTarget, window, rateWindow int64) (string, string) {
 	metric := strings.TrimPrefix(target.Metric, "monitor_")
 	group := target.GroupBy
-	hostOnly := metric == "active_requests" || metric == "collector_up" || strings.HasPrefix(metric, "process_") || strings.HasPrefix(metric, "network_")
-	if len(target.Filters.Users) > 0 || len(target.Filters.Groups) > 0 || group == "user" || group == "group" || (hostOnly && (len(target.Filters.Models) > 0 || len(target.Filters.Channels) > 0 || (group != "" && group != "node"))) {
+	containerMetric := metric == "container_cpu_cores" || metric == "container_memory_working_set_bytes"
+	hostOnly := containerMetric || metric == "active_requests" || metric == "collector_up" || strings.HasPrefix(metric, "process_") || strings.HasPrefix(metric, "network_")
+	if len(target.Filters.Users) > 0 || len(target.Filters.Groups) > 0 || group == "user" || group == "group" || (hostOnly && (len(target.Filters.Models) > 0 || len(target.Filters.Channels) > 0 || (group != "" && group != "node" && !(containerMetric && group == "container")))) {
 		return "", ""
 	}
-	selector := dashboardMonitoringSelector(target.Filters, strings.HasPrefix(metric, "network_"))
+	filters := target.Filters
+	if containerMetric && len(filters.Nodes) == 0 {
+		nodes, err := DashboardBusinessNodes()
+		if err != nil {
+			return "", ""
+		}
+		peers, err := dashboardObservationPeers()
+		if err != nil {
+			return "", ""
+		}
+		if common.NodeName != "" {
+			nodes = append(nodes, common.NodeName)
+		}
+		for _, peer := range peers {
+			nodes = append(nodes, peer.Node)
+		}
+		slices.Sort(nodes)
+		filters.Nodes = slices.Compact(nodes)
+		if len(filters.Nodes) == 0 {
+			return "", ""
+		}
+	}
+	selector := dashboardMonitoringSelector(filters, containerMetric || strings.HasPrefix(metric, "network_"))
+	if containerMetric && group == "container" {
+		group = "node,container"
+	}
 	if metric == "upstream_attempts_rate" || metric == "tasks_rate" {
 		group = strings.Trim(group+",outcome", ",")
 	}
@@ -138,6 +164,31 @@ func dashboardMonitoringExpression(target model.DashboardTarget, window, rateWin
 	sum := "sum"
 	if group != "" {
 		sum += " by (" + group + ")"
+	}
+	if containerMetric {
+		// CPU is measured from two real cgroup samples by the host collector.
+		// Re-scraping its textfile must not manufacture an initial zero rate.
+		values := "(new_api_" + metric + "{" + selector + "} >= 0) and on(node,container_id) (new_api_container_present{" + selector + "} == 1)"
+		expected := "max by (node)(new_api_container_expected_count{" + selector + "})"
+		complete := "(max by (node)(up{" + selector + "}) == 1) and (max by (node)(new_api_container_collection_success{" + selector + "}) == 1)"
+		age := "(time()-max by (node)(new_api_container_collection_timestamp_seconds{" + selector + "}))"
+		complete += " and (" + age + " >= 0) and (" + age + " <= 30) and (" + expected + " > 0)"
+		complete += " and (max by (node)(new_api_container_observed_count{" + selector + "}) == " + expected + ")"
+		complete += " and (count by (node)(new_api_container_present{" + selector + "} == 1) == " + expected + ")"
+		complete += " and (count by (node)(" + values + ") == " + expected + ")"
+		unit := "bytes"
+		if metric == "container_cpu_cores" {
+			unit = "cores"
+			complete += " and (count by (node)((new_api_container_cpu_ready{" + selector + "} == 1) and on(node,container_id) (new_api_container_present{" + selector + "} == 1)) == " + expected + ")"
+		}
+		expression := sum + "((" + values + ") and on(node) (" + complete + "))"
+		if group == "" {
+			// All includes down scrape targets. Explicit selections must also
+			// account for a node that has no matching collector series at all.
+			nodes := strconv.Itoa(len(filters.Nodes))
+			expression += " and on() (count(" + complete + ") == " + nodes + ")"
+		}
+		return expression, unit
 	}
 	if metric == "active_requests" {
 		return sum + "(new_api_requests_active{" + selector + "})", "short"
@@ -268,6 +319,8 @@ func queryDashboardMonitoring(ctx context.Context, query model.DashboardQuery) *
 	type readResult struct {
 		instant     bool
 		fine        bool
+		history     bool
+		snapshot    [3]int64
 		expressions []string
 		series      []prometheusQuerySeries
 		err         error
@@ -276,6 +329,7 @@ func queryDashboardMonitoring(ctx context.Context, query model.DashboardQuery) *
 	reads := []readResult{{instant: true}}
 	rangeBatch := 0
 	fineBatches := 0
+	historical := seconds > 24*3600 && query.CalendarDayTimezone == ""
 	for i, target := range query.Queries {
 		if target.Hide {
 			continue
@@ -287,6 +341,8 @@ func queryDashboardMonitoring(ctx context.Context, query model.DashboardQuery) *
 		expression, unit := dashboardMonitoringExpression(target, window, max(int64(20), step))
 		coverage := model.DashboardCoverage{RefID: target.RefID, Metric: target.Metric, Source: "prometheus", Status: "ok", Reason: "prometheus_sampled", EffectiveIntervalMS: step * 1000, Unit: unit}
 		fine := !target.Instant && target.Metric == "monitor_active_requests"
+		currentValue := target.Metric == "monitor_active_requests" || target.Metric == "monitor_requests_rate" || target.Metric == "monitor_upstream_attempts_rate" || target.Metric == "monitor_tasks_rate" || target.Metric == "monitor_collector_up" || strings.HasPrefix(target.Metric, "monitor_process_") || strings.HasPrefix(target.Metric, "monitor_container_") || strings.HasSuffix(target.Metric, "_per_second")
+		history := historical && !fine && (!target.Instant || !currentValue)
 		if fine {
 			coverage.Reason = "monitoring_peak_envelope"
 		}
@@ -308,10 +364,20 @@ func queryDashboardMonitoring(ctx context.Context, query model.DashboardQuery) *
 			batch = len(reads)
 			reads = append(reads, readResult{fine: true})
 			fineBatches++
+		} else if history && target.Instant {
+			batch = len(reads)
+			reads = append(reads, readResult{instant: true, history: true})
+		} else if history && strings.Contains(expression, "histogram_quantile(") {
+			batch = len(reads)
+			reads = append(reads, readResult{history: true})
 		} else if !target.Instant {
-			if rangeBatch == 0 || len(reads[rangeBatch].expressions) >= 8 {
+			batchSize := 8
+			if history {
+				batchSize = 2
+			}
+			if rangeBatch == 0 || len(reads[rangeBatch].expressions) >= batchSize {
 				rangeBatch = len(reads)
-				reads = append(reads, readResult{})
+				reads = append(reads, readResult{history: history})
 			}
 			batch = rangeBatch
 		}
@@ -347,7 +413,12 @@ func queryDashboardMonitoring(ctx context.Context, query model.DashboardQuery) *
 				if reads[batch].fine {
 					pointLimit = 1_100_000 / fineBatches
 				}
-				reads[batch].series, reads[batch].err = queryPrometheus(ctx, base, strings.Join(reads[batch].expressions, " or "), start, (query.To-1)/1000, interval, pointLimit)
+				expression := strings.Join(reads[batch].expressions, " or ")
+				if reads[batch].history {
+					reads[batch].series, reads[batch].snapshot, reads[batch].err = queryDashboardHistory(ctx, base, expression, query, interval)
+				} else {
+					reads[batch].series, reads[batch].err = queryPrometheus(ctx, base, expression, start, (query.To-1)/1000, interval, pointLimit)
+				}
 				if !reads[batch].fine || reads[batch].err != nil {
 					continue
 				}
@@ -449,6 +520,11 @@ func queryDashboardMonitoring(ctx context.Context, query model.DashboardQuery) *
 					series.Labels[label] = value
 				}
 			}
+			if item.target.GroupBy == "container" {
+				if node := row.Metric["node"]; node != "" && len(node) <= 128 {
+					series.Labels["node"] = node
+				}
+			}
 			if read.fine {
 				series.Points = row.Points
 				for _, point := range series.Points {
@@ -486,6 +562,9 @@ func queryDashboardMonitoring(ctx context.Context, query model.DashboardQuery) *
 				at := ts * 1000
 				if read.instant {
 					at = query.To - 1
+					if read.snapshot[1] > 0 {
+						at = read.snapshot[1] - 1
+					}
 				}
 				if at < query.From || at >= query.To {
 					continue
@@ -538,6 +617,11 @@ func queryDashboardMonitoring(ctx context.Context, query model.DashboardQuery) *
 	for _, key := range keys {
 		item := pending[key]
 		coverage := item.coverage
+		read := reads[item.batch]
+		if read.snapshot[2] > 0 {
+			coverage.SnapshotFrom, coverage.SnapshotTo, coverage.SnapshotComputedAt = read.snapshot[0], read.snapshot[1], read.snapshot[2]
+			coverage.Reason = "monitoring_history_snapshot"
+		}
 		bounds := observed[key]
 		if !item.target.Instant && bounds[1] > bounds[0] {
 			coverage.ObservedFrom, coverage.ObservedUntil = bounds[0], bounds[1]
@@ -551,6 +635,9 @@ func queryDashboardMonitoring(ctx context.Context, query model.DashboardQuery) *
 			coverage.Status, coverage.Reason = "partial", "monitoring_no_samples"
 			if reads[item.batch].err != nil || limited[key] {
 				coverage.Status, coverage.Reason = "unavailable", "monitoring_source_unavailable"
+				if errors.Is(read.err, errDashboardHistoryPreparing) {
+					coverage.Reason = "monitoring_history_preparing"
+				}
 			}
 			result.Series = append(result.Series, model.DashboardSeries{RefID: item.target.RefID, Metric: item.target.Metric, Labels: map[string]string{}, Points: []model.DashboardPoint{{Ts: query.To - 1}}})
 		} else if !item.target.Instant && (bounds[0] > query.From+coverage.EffectiveIntervalMS*2 || bounds[1] < query.To-coverage.EffectiveIntervalMS*2) {

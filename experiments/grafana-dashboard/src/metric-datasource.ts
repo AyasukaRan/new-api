@@ -19,6 +19,7 @@ import { formatTimestamp } from "@/lib/format";
 import { getMetricVariables } from "./dashboard-api";
 import {
   isChannelKeyMetric,
+  isContainerMetric,
   isConsumedMetric,
   isNodeWideMetric,
   metricLabels,
@@ -45,6 +46,8 @@ const informationalCoverage = new Set([
   "no_records",
   "prometheus_sampled",
   "monitoring_peak_envelope",
+  "monitoring_history_preparing",
+  "monitoring_history_snapshot",
   "consumed_report_hourly",
   "consumed_report_pending",
 ]);
@@ -319,7 +322,11 @@ export class NewApiDataSource extends RuntimeDataSource {
     if (
       (useAuthStore.getState().auth.user?.role ?? 0) < ROLE.SUPER_ADMIN &&
       request.targets.some(
-        (target) => !target.hide && (target.groupBy === "node" || target.filters?.nodes?.length),
+        (target) =>
+          !target.hide &&
+          (target.groupBy === "node" ||
+            target.groupBy === "container" ||
+            target.filters?.nodes?.length),
       )
     ) {
       return of({
@@ -451,6 +458,20 @@ export class NewApiDataSource extends RuntimeDataSource {
                 }),
               });
             }
+            if (
+              coverage?.snapshot_from !== undefined &&
+              coverage.snapshot_to !== undefined &&
+              coverage.snapshot_computed_at !== undefined
+            ) {
+              notices.push({
+                severity: "info" as const,
+                text: i18n.t("Snapshot: {{from}} – {{to}}; computed at {{computed}}.", {
+                  from: formatTimestamp(coverage.snapshot_from / 1000),
+                  to: formatTimestamp(coverage.snapshot_to / 1000),
+                  computed: formatTimestamp(coverage.snapshot_computed_at / 1000),
+                }),
+              });
+            }
             if (error) notices.push({ severity: "warning" as const, text: error.message });
             let displayLabels = Object.entries(series.labels).map(([label, value]) => {
               if (label !== "outcome") return value;
@@ -459,6 +480,10 @@ export class NewApiDataSource extends RuntimeDataSource {
               if (value === "ignored") return i18n.t("Ignored");
               return value;
             });
+            if (isContainerMetric(series.metric)) {
+              displayLabels = [series.labels.node, series.labels.container].filter(Boolean);
+              if (!displayLabels.length) displayLabels = [i18n.t("Total")];
+            }
             if (isChannelKeyMetric(series.metric)) {
               displayLabels = [series.labels.key || series.labels.account].filter(Boolean);
               if (series.labels.key_identity === "unknown" || series.labels.key === "Unknown key")

@@ -1,0 +1,26 @@
+[Unit]
+Description=Project container CPU and memory textfile sample
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/new-api-observability/container_resources.py --config /etc/new-api-observability/container-resources.json --state /var/lib/new-api-container-resources/state.json --output /var/lib/new-api-node-network/textfile/container-resources.prom
+User=root
+UMask=0077
+Nice=19
+CPUWeight=1
+CPUQuota=50%
+IOWeight=1
+IOSchedulingClass=idle
+MemoryMax=64M
+TasksMax=32
+TimeoutStartSec=8s
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=/var/lib/new-api-container-resources /var/lib/new-api-node-network/textfile
+

@@ -140,11 +140,23 @@ export class SharedMetrics {
         job.result = await queryMetrics(request, signal);
         if (signal.aborted) return;
         this.deliver(job, listeners, false);
-        for (const listener of listeners) listener.observer.complete();
+        if (!job.result.coverage.some((item) => item.reason === "monitoring_history_preparing")) {
+          for (const listener of listeners) listener.observer.complete();
+          return;
+        }
       } catch (error) {
         if (!signal.aborted) for (const listener of listeners) listener.observer.error(error);
+        return;
       }
-      return;
+      // A cold historical snapshot completes in the background. Follow only
+      // that preparation, without moving the selected range or polling forever.
+      const deadline = setTimeout(() => {
+        if (!signal.aborted)
+          for (const listener of listeners)
+            listener.observer.error(new Error("Data is incomplete."));
+        job.controller.abort();
+      }, 120000);
+      signal.addEventListener("abort", () => clearTimeout(deadline), { once: true });
     }
     let retryDelay = 1000;
     const window = request.to - request.from;
@@ -152,18 +164,20 @@ export class SharedMetrics {
       let cursor = 0;
       let hasSnapshot = false;
       try {
-        let to = Date.now();
-        const from = request.calendar_day_timezone
-          ? dateMath
-              .toDateTime("now/d", {
-                now: to,
-                timezone: request.calendar_day_timezone,
-                roundUp: false,
-              })!
-              .valueOf()
-          : to - window;
+        let to = live ? Date.now() : request.to;
+        const from = !live
+          ? request.from
+          : request.calendar_day_timezone
+            ? dateMath
+                .toDateTime("now/d", {
+                  now: to,
+                  timezone: request.calendar_day_timezone,
+                  roundUp: false,
+                })!
+                .valueOf()
+            : to - window;
         if (request.calendar_day_timezone) to = Math.max(to, from + 1);
-        await streamMetrics({ ...request, from, to }, signal, (event) => {
+        await streamMetrics({ ...request, from, to, rolling: live }, signal, (event) => {
           if (signal.aborted) return;
           if (!event.event || !["snapshot", "update", "heartbeat", "error"].includes(event.event))
             return;
@@ -182,11 +196,23 @@ export class SharedMetrics {
           job.result = mergeMetricBatch(job.result, batch, snapshot);
           hasSnapshot = true;
           retryDelay = 1000;
-          this.deliver(job, listeners, true);
+          this.deliver(job, listeners, live);
+          if (
+            !live &&
+            !job.result.coverage.some((item) => item.reason === "monitoring_history_preparing")
+          ) {
+            for (const listener of listeners) listener.observer.complete();
+            job.controller.abort();
+          }
         });
         if (!signal.aborted) throw new Error("Metric stream disconnected");
       } catch (error) {
         if (signal.aborted) return;
+        if (!live) {
+          for (const listener of listeners) listener.observer.error(error);
+          job.controller.abort();
+          return;
+        }
         if ([400, 401, 403].includes(getServerErrorStatus(error) ?? 0)) {
           for (const listener of listeners) listener.observer.error(error);
           return;

@@ -273,14 +273,21 @@ func testRelayDeepSeekBufferedChat(t *testing.T, kind, dsn string) {
 				assert.Equal(t, 100, logs[0].PromptTokens)
 				assert.Equal(t, 7, logs[0].CompletionTokens)
 				assert.Equal(t, fixture.downstreamStream, logs[0].IsStream)
+				buffered := ojson.Get(logs[0].Other, "upstream_stream_buffered")
+				wantBuffered := !fixture.downstreamStream && !fixture.jsonResponse && ch.Type == constant.ChannelTypeDeepSeek
+				assert.Equal(t, wantBuffered, buffered.Exists())
+				assert.Equal(t, wantBuffered, buffered.Bool())
 				if ch.Type == constant.ChannelTypeDeepSeek {
 					assert.EqualValues(t, 80, ojson.Get(logs[0].Other, "cache_tokens").Int())
 				}
 			}
-			if fixture.cancel {
-				var failures []model.Log
+			var failures []model.Log
+			if fixture.status != http.StatusOK {
 				require.NoError(t, db.Where("request_id = ? AND type = ?", "buffer-"+fixture.name, model.LogTypeError).Find(&failures).Error)
 				require.Len(t, failures, 1)
+				assert.True(t, ojson.Get(failures[0].Other, "upstream_stream_buffered").Bool(), "failed aggregation still records its observed upstream transport")
+			}
+			if fixture.cancel {
 				assert.EqualValues(t, 499, ojson.Get(failures[0].Other, "status_code").Int())
 				assert.Contains(t, failures[0].Content, "client connection closed")
 				assert.NotContains(t, logs[0].Other, `"error_status":500`)

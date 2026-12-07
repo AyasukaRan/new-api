@@ -634,6 +634,9 @@ func AppendRequestMetadata(c *gin.Context, info *relaycommon.RelayInfo, other *m
 	if c.Request != nil {
 		other.WithRequestIngressHost(c.Request.Host)
 	}
+	if info != nil && info.UpstreamStreamBuffered {
+		other.SetPublic("upstream_stream_buffered", true)
+	}
 	// The first response and the log observation share the request clock,
 	// including earlier channel attempts.
 	var started time.Time

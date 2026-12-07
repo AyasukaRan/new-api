@@ -30,6 +30,8 @@ export const monitoringMetricNames = [
   "monitor_process_resident_memory_bytes",
   "monitor_process_heap_bytes",
   "monitor_process_cpu_cores",
+  "monitor_container_cpu_cores",
+  "monitor_container_memory_working_set_bytes",
   "monitor_cache_read_tps",
   "monitor_cache_write_tps",
   "monitor_cache_hit_percent",
@@ -44,10 +46,18 @@ export function isMonitoringMetric(metric: string): boolean {
   return monitoringMetricNames.some((value) => value === metric);
 }
 
+export function isContainerMetric(metric: string): boolean {
+  return (
+    metric === "monitor_container_cpu_cores" ||
+    metric === "monitor_container_memory_working_set_bytes"
+  );
+}
+
 export function isNodeWideMetric(metric: string): boolean {
   return (
     metric === "monitor_active_requests" ||
     metric === "monitor_collector_up" ||
+    isContainerMetric(metric) ||
     metric.startsWith("monitor_process_") ||
     metric.startsWith("monitor_network_")
   );
@@ -148,6 +158,8 @@ export const metricLabels: Record<MetricName, string> = {
   monitor_process_resident_memory_bytes: "Resident memory",
   monitor_process_heap_bytes: "Heap memory",
   monitor_process_cpu_cores: "CPU cores used",
+  monitor_container_cpu_cores: "Container CPU cores used",
+  monitor_container_memory_working_set_bytes: "Container memory working set",
   monitor_cache_read_tps: "Cache read throughput",
   monitor_cache_write_tps: "Cache write throughput",
   monitor_cache_hit_percent: "Cache hit rate",
@@ -200,7 +212,7 @@ export interface MetricTarget extends DataQuery {
   refId: string;
   metric: MetricName;
   filters?: MetricFilters;
-  groupBy?: "user" | "model" | "group" | "channel" | "node" | "source";
+  groupBy?: "user" | "model" | "group" | "channel" | "node" | "source" | "container";
   topN?: 5 | 10 | 20 | 50;
   hide?: boolean;
   instant?: boolean;
@@ -444,6 +456,7 @@ export function createDashboard(
     metrics: MetricName[];
     model?: boolean;
     throughput?: boolean;
+    resource?: boolean;
     description?: string;
   }> = [
     { title: "Concurrency", metrics: ["monitor_active_requests"] },
@@ -468,10 +481,19 @@ export function createDashboard(
     },
     { title: "Billing per minute", metrics: ["monitor_billing_cny_per_minute"] },
     { title: "Collector status", metrics: ["monitor_collector_up"] },
-    { title: "CPU cores used", metrics: ["monitor_process_cpu_cores"] },
+    {
+      title: "CPU cores used",
+      metrics: ["monitor_container_cpu_cores"],
+      resource: true,
+      description:
+        "Aggregate and per-node CPU usage of monitored containers. Model and channel filters do not apply. Legend values show the last available sample in the selected range.",
+    },
     {
       title: "Memory usage",
-      metrics: ["monitor_process_resident_memory_bytes", "monitor_process_heap_bytes"],
+      metrics: ["monitor_container_memory_working_set_bytes"],
+      resource: true,
+      description:
+        "Aggregate and per-node memory working set of monitored containers, excluding inactive file cache. Model and channel filters do not apply. Legend values show the last available sample in the selected range.",
     },
     {
       title: "Cache throughput",
@@ -499,6 +521,12 @@ export function createDashboard(
       ...(panel.description ? { description: i18n.t(panel.description) } : {}),
       gridPos: { x: (index % 2) * 12, y: 8 + Math.floor(index / 2) * 8, w: 12, h: 8 },
       targets: panel.metrics.flatMap((metric, targetIndex): MetricTarget[] => {
+        if (panel.resource) {
+          return [
+            { refId: "A", metric },
+            ...(canReadNodes ? [{ refId: "B", metric, groupBy: "node" as const }] : []),
+          ];
+        }
         if (panel.throughput) {
           return [
             { refId: String.fromCharCode(65 + targetIndex * 2), metric },
@@ -512,7 +540,7 @@ export function createDashboard(
           { refId: String.fromCharCode(65 + targetIndex), metric, ...(groupBy ? { groupBy } : {}) },
         ];
       }),
-      ...(panel.throughput
+      ...(panel.throughput || panel.resource
         ? {
             options: {
               legend: { displayMode: "table", placement: "bottom", calcs: ["lastNotNull"] },

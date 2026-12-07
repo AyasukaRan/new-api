@@ -147,6 +147,7 @@ var dashboardMetrics = []string{
 	"monitor_output_tps", "monitor_input_tps", "monitor_input_tokens", "monitor_output_tokens",
 	"monitor_billed_cny", "monitor_billing_cny_per_minute", "monitor_upstream_attempts_rate",
 	"monitor_collector_up", "monitor_process_resident_memory_bytes", "monitor_process_heap_bytes", "monitor_process_cpu_cores",
+	"monitor_container_cpu_cores", "monitor_container_memory_working_set_bytes",
 	"monitor_cache_read_tps", "monitor_cache_write_tps", "monitor_cache_hit_percent", "monitor_tasks_rate",
 	"monitor_network_receive_bytes_per_second", "monitor_network_transmit_bytes_per_second",
 	"monitor_network_receive_bytes", "monitor_network_transmit_bytes",
@@ -158,6 +159,9 @@ var dashboardMetrics = []string{
 }
 
 func validDashboardTargetGrouping(target DashboardTarget) bool {
+	if target.Metric == "monitor_container_cpu_cores" || target.Metric == "monitor_container_memory_working_set_bytes" {
+		return target.TopN == 0 && slices.Contains([]string{"", "node", "container"}, target.GroupBy)
+	}
 	if IsDashboardConsumedMetric(target.Metric) && !slices.Contains([]string{"", "user", "model", "source"}, target.GroupBy) {
 		return false
 	}
@@ -175,7 +179,7 @@ func DashboardRequiresRoot(document *DashboardDocument) bool {
 	}
 	for _, panel := range document.Panels {
 		for _, target := range panel.Targets {
-			if target.GroupBy == "node" || len(target.Filters.Nodes) > 0 {
+			if target.GroupBy == "node" || target.GroupBy == "container" || len(target.Filters.Nodes) > 0 {
 				return true
 			}
 		}

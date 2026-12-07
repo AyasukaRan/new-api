@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "services": [
+    {
+      "service": "gateway",
+      "name_pattern": "new-api-us2-(blue|green)-[a-f0-9]{9}-[a-f0-9]{8}",
+      "rollout_label": "io.new-api.satellite-rollout",
+      "rollout_root": "/data/new-api-us2/rollout",
+      "max_count": 4
+    },
+    {
+      "service": "postgres",
+      "name_pattern": "new-api-us2-postgres",
+      "labels": {
+        "com.docker.compose.project": "new-api-us2",
+        "com.docker.compose.service": "postgres"
+      }
+    },
+    {
+      "service": "redis",
+      "name_pattern": "new-api-us2-redis",
+      "labels": {
+        "com.docker.compose.project": "new-api-us2",
+        "com.docker.compose.service": "redis"
+      }
+    },
+    {
+      "service": "edge",
+      "name_pattern": "new-api-us2-caddy",
+      "labels": {
+        "com.docker.compose.project": "new-api-us2",
+        "com.docker.compose.service": "caddy"
+      }
+    },
+    {
+      "service": "documents",
+      "name_pattern": "new-api-us2-document-pages",
+      "labels": {
+        "com.docker.compose.project": "new-api-us2",
+        "com.docker.compose.service": "document-pages"
+      }
+    },
+    {
+      "service": "network_exporter",
+      "name_pattern": "new-api-node-network",
+      "labels": {
+        "com.docker.compose.project": "new-api-node-network",
+        "com.docker.compose.service": "network-exporter"
+      }
+    }
+  ]
+}
