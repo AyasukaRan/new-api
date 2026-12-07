@@ -198,6 +198,9 @@ func (b *bufferedChat) add(data []byte, info *relaycommon.RelayInfo) (bool, erro
 			return false, errors.New("upstream chat choice continued after its terminal")
 		}
 		for key, raw := range delta {
+			if key == "role" && (string(raw) == "null" || string(raw) == `""`) {
+				continue
+			}
 			switch key {
 			case "content", "reasoning_content", "reasoning":
 				if string(raw) == "null" {
@@ -243,6 +246,9 @@ func (b *bufferedChat) add(data []byte, info *relaycommon.RelayInfo) (bool, erro
 						if name == "index" {
 							continue
 						}
+						if (name == "id" || name == "type") && (string(value) == "null" || string(value) == `""`) {
+							continue
+						}
 						if name != "function" {
 							if err := b.set(tool.fields, name, value); err != nil {
 								return false, err
@@ -254,6 +260,9 @@ func (b *bufferedChat) add(data []byte, info *relaycommon.RelayInfo) (bool, erro
 							return false, errors.New("invalid upstream chat function")
 						}
 						for field, fragment := range function {
+							if field == "name" && (string(fragment) == "null" || string(fragment) == `""`) {
+								continue
+							}
 							if field == "arguments" {
 								before := tool.arguments.Len()
 								if err := b.appendText(&tool.arguments, fragment); err != nil {

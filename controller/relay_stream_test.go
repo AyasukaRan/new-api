@@ -109,8 +109,9 @@ func testRelayDeepSeekBufferedChat(t *testing.T, kind, dsn string) {
 	t.Cleanup(func() { client.Transport = oldTransport })
 	const usage = `{"prompt_tokens":100,"completion_tokens":7,"total_tokens":107,"prompt_cache_hit_tokens":80,"prompt_cache_miss_tokens":20,"completion_tokens_details":{"reasoning_tokens":3},"server_tool_use":{"tool_search":0},"future_usage":{"integer":9007199254740993}}`
 	const first = ": heartbeat\r\n\r\ndata: {\"id\":\"upstream-private-id\",\"object\":\"chat.completion.chunk\",\"model\":\"deepseek-chat\",\"choices\":[{\"index\":1,\"delta\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"arguments\":\"{\\\"x\\\":\"}}]},\"finish_reason\":null},{\"index\":0,\"delta\":{\"role\":\"assistant\",\"reasoning_content\":\"think \"},\"logprobs\":{\"reasoning_content\":[{\"token\":\"think\",\"logprob\":-0.1}]},\"finish_reason\":null}]}\r\n\r\n"
-	const second = `data: {"id":"upstream-private-id","object":"chat.completion.chunk","model":"deepseek-chat","choices":[{"index":0,"delta":{"reasoning_content":"then answer","content":"hel"},"logprobs":{"content":[{"token":"hel","logprob":-0.2}]},"finish_reason":null},{"index":1,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"1}"}}]},"finish_reason":"tool_calls"}]}` + "\n\n"
-	last := `data: {"id":"upstream-private-id","object":"chat.completion.chunk","model":"deepseek-chat","future_top":{"integer":9007199254740993},"choices":[{"index":0,"delta":{"content":"lo","title":"Fixture","refusal":null,"annotations":[{"type":"fixture"}],"server_tool_calls":[{"calls":[{"id":"opaque-tool","signature":"sig=="}]}],"future_message":{"ok":true}},"logprobs":{"content":[{"token":"lo","logprob":-0.3}],"reasoning_content":[{"token":"answer","logprob":-0.4}]},"finish_reason":"stop"}],"usage":` + usage + "}\n\n"
+	const second = `data: {"choices":[{"index":0,"delta":{"role":null},"finish_reason":null},{"index":1,"delta":{"role":null,"tool_calls":[{"index":0,"id":null,"type":null,"function":{"name":null}}]},"finish_reason":null}]}` + "\n\n" +
+		`data: {"id":"upstream-private-id","object":"chat.completion.chunk","model":"deepseek-chat","choices":[{"index":0,"delta":{"role":"","reasoning_content":"then answer","content":"hel"},"logprobs":{"content":[{"token":"hel","logprob":-0.2}]},"finish_reason":null},{"index":1,"delta":{"role":"","tool_calls":[{"index":0,"id":"","type":"","function":{"name":"","arguments":"1}"}}]},"finish_reason":"tool_calls"}]}` + "\n\n"
+	last := `data: {"id":"upstream-private-id","object":"chat.completion.chunk","model":"deepseek-chat","future_top":{"integer":9007199254740993},"choices":[{"index":0,"delta":{"content":"lo","title":"Fixture","refusal":null,"annotations":[{"type":"fixture"}],"server_tool_calls":[{"calls":[{"id":"opaque-tool","signature":"sig=="}]}],"future_message":{"ok":true},"future_null":null},"logprobs":{"content":[{"token":"lo","logprob":-0.3}],"reasoning_content":[{"token":"answer","logprob":-0.4}]},"finish_reason":"stop"}],"usage":` + usage + "}\n\n"
 	complete := first + second + last + "data: [DONE]\n\n"
 	fixtures := []struct {
 		name, body                                          string
@@ -236,10 +237,14 @@ func testRelayDeepSeekBufferedChat(t *testing.T, kind, dsn string) {
 				if !fixture.jsonResponse {
 					value := ojson.ParseBytes(recorder.Body.Bytes())
 					assert.Equal(t, "chat.completion", value.Get("object").String())
+					assert.Equal(t, "assistant", value.Get("choices.0.message.role").String())
+					assert.Equal(t, "assistant", value.Get("choices.1.message.role").String())
 					assert.Equal(t, "hello", value.Get("choices.0.message.content").String())
 					assert.Equal(t, "think then answer", value.Get("choices.0.message.reasoning_content").String())
 					assert.Equal(t, "null", value.Get("choices.1.message.content").Raw)
 					assert.Equal(t, `{"x":1}`, value.Get("choices.1.message.tool_calls.0.function.arguments").String())
+					assert.Equal(t, "call_1", value.Get("choices.1.message.tool_calls.0.id").String())
+					assert.Equal(t, "function", value.Get("choices.1.message.tool_calls.0.type").String())
 					assert.Equal(t, "lookup", value.Get("choices.1.message.tool_calls.0.function.name").String())
 					assert.Equal(t, "tool_calls", value.Get("choices.1.finish_reason").String())
 					if fixture.name == "provider finish reason retained" {
@@ -249,6 +254,8 @@ func testRelayDeepSeekBufferedChat(t *testing.T, kind, dsn string) {
 					assert.Len(t, value.Get("choices.0.logprobs.reasoning_content").Array(), 2)
 					assert.Equal(t, "sig==", value.Get("choices.0.message.server_tool_calls.0.calls.0.signature").String())
 					assert.True(t, value.Get("choices.0.message.future_message.ok").Bool())
+					assert.Equal(t, "null", value.Get("choices.0.message.future_null").Raw)
+					assert.Equal(t, "null", value.Get("choices.0.message.refusal").Raw)
 					assert.Equal(t, "9007199254740993", value.Get("future_top.integer").Raw)
 					assert.JSONEq(t, usage, value.Get("usage").Raw)
 					assert.True(t, c.GetBool("upstream_usage_verified"))
