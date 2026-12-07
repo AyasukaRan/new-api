@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting/system_setting"
@@ -62,6 +63,62 @@ func mustParseURL(t *testing.T, rawURL string) *url.URL {
 	parsedURL, err := url.Parse(rawURL)
 	require.NoError(t, err)
 	return parsedURL
+}
+
+func TestProtectedFetchValidationCancelsDNS(t *testing.T) {
+	configureSSRFTestFetchSetting(t)
+	originalResolver := net.DefaultResolver
+	t.Cleanup(func() { net.DefaultResolver = originalResolver })
+	for _, stage := range []string{"validation", "round trip", "dial", "redirect", "protected redirect"} {
+		t.Run(stage, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			entered := make(chan struct{}, 1)
+			net.DefaultResolver = &net.Resolver{
+				PreferGo: true,
+				Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					select {
+					case entered <- struct{}{}:
+					default:
+					}
+					<-ctx.Done()
+					return nil, ctx.Err()
+				},
+			}
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://cancel-ssrf.invalid./image.jpg", nil)
+			require.NoError(t, err)
+			finished := make(chan error, 1)
+			go func() {
+				var err error
+				switch stage {
+				case "validation":
+					err = ValidateSSRFProtectedFetchURLWithContext(ctx, req.URL.String())
+				case "round trip":
+					_, err = (&ssrfProtectedRoundTripper{}).RoundTrip(req)
+				case "dial":
+					dialer := &protectedFetchDialer{resolver: net.DefaultResolver, getProtection: currentFetchProtection}
+					_, err = dialer.DialContext(ctx, "tcp", "cancel-ssrf.invalid.:443")
+				case "redirect":
+					err = checkRedirect(req, nil)
+				case "protected redirect":
+					err = checkProtectedFetchRedirect(req, nil)
+				}
+				finished <- err
+			}()
+			select {
+			case <-entered:
+				cancel()
+			case <-ctx.Done():
+				t.Fatal("validation did not reach the controlled DNS lookup")
+			}
+			select {
+			case err := <-finished:
+				require.ErrorIs(t, err, context.Canceled)
+			case <-time.After(5 * time.Second):
+				t.Fatal("client cancellation did not stop DNS validation")
+			}
+		})
+	}
 }
 
 func TestProtectedFetchDialerRejectsPrivateReboundAddress(t *testing.T) {
