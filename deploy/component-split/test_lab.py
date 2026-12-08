@@ -91,6 +91,10 @@ class WebPublicationTests(unittest.TestCase):
             (source / 'old.hash.js').unlink()
             (source / 'new.hash.js').write_text('new chunk')
             publish(web, source, 'new')
+            metadata = json.loads((web / 'current/__web/version.json').read_text())['data']
+            self.assertEqual(metadata['version'], 'new')
+            self.assertEqual(metadata['previous_version'], 'old')
+            self.assertGreater(metadata['published_at'], 0)
             self.assertEqual((web / 'current/index.html').read_text(), 'new index')
             self.assertEqual((web / 'retained/old.hash.js').read_text(), 'old chunk')
             with self.assertRaises(ValueError):
@@ -101,6 +105,10 @@ class WebPublicationTests(unittest.TestCase):
                 publish(web, None, 'missing')
             self.assertEqual((web / 'current/index.html').read_text(), 'new index')
             publish(web, None, 'old')
+            rollback = json.loads((web / 'current/__web/version.json').read_text())['data']
+            self.assertEqual(rollback['version'], 'old')
+            self.assertEqual(rollback['previous_version'], 'new')
+            self.assertGreaterEqual(rollback['published_at'], metadata['published_at'])
             self.assertEqual((web / 'current/index.html').read_text(), 'old index')
             self.assertEqual((web / 'retained/new.hash.js').read_text(), 'new chunk')
             (source / 'link.js').symlink_to('/etc/passwd')

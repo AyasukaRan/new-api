@@ -47,6 +47,10 @@ func (instance *SystemInstance) BeforeCreate(_ *gorm.DB) error {
 }
 
 func UpsertSystemInstance(nodeName string, info any, startedAt int64, lastSeenAt int64) error {
+	return UpsertSystemInstanceContext(context.Background(), nodeName, info, startedAt, lastSeenAt)
+}
+
+func UpsertSystemInstanceContext(ctx context.Context, nodeName string, info any, startedAt int64, lastSeenAt int64) error {
 	infoText, err := marshalSystemInstanceInfo(info)
 	if err != nil {
 		return err
@@ -61,7 +65,7 @@ func UpsertSystemInstance(nodeName string, info any, startedAt int64, lastSeenAt
 		LastSeenAt: lastSeenAt,
 		UpdatedAt:  lastSeenAt,
 	}
-	return DB.Clauses(clause.OnConflict{
+	return DB.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "node_name"}},
 		DoUpdates: clause.AssignmentColumns([]string{
 			"info",

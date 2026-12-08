@@ -9,6 +9,7 @@ import re
 import shutil
 import socket
 import tempfile
+import time
 
 
 def publish(root, source, version):
@@ -59,10 +60,23 @@ def publish(root, source, version):
                     if not destination.exists():
                         os.link(path, destination)
         next_link = root / '.current-next'
+        metadata = {'version': version, 'published_at': int(time.time()),
+                    'previous_version': previous.name if previous else None}
+        # Release assets remain immutable; activation metadata changes on rollback too.
+        metadata_dir = target / '__web'
+        metadata_dir.mkdir(mode=0o755, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode='w', dir=metadata_dir, delete=False) as output:
+            metadata_path = Path(output.name)
+            json.dump({'success': True, 'data': metadata}, output)
+            output.write('\n')
+            output.flush()
+            os.fsync(output.fileno())
+        metadata_path.chmod(0o644)
+        metadata_path.replace(metadata_dir / 'version.json')
         next_link.unlink(missing_ok=True)
         next_link.symlink_to(target.relative_to(root))
         next_link.replace(current)
-        for directory in (releases, root):
+        for directory in (metadata_dir, releases, root):
             fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
             try:
                 os.fsync(fd)

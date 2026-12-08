@@ -133,9 +133,10 @@ func main() {
 	if common.ComponentEnabled(common.ComponentManagement) || common.AppComponent == common.ComponentGateway {
 		go common.DefaultGeoIPResolver().Status()
 	}
+	var originDone chan struct{}
 	if (common.IsMasterNode || common.IsSatellite()) && (common.ComponentEnabled(common.ComponentGateway) || common.AppComponent == common.ComponentManagement) {
 		originCtx, stopOrigins := context.WithCancel(workerCtx)
-		originDone := make(chan struct{})
+		originDone = make(chan struct{})
 		go func() {
 			defer close(originDone)
 			model.WarmRequestOriginIngressHosts(originCtx)
@@ -212,9 +213,10 @@ func main() {
 			model.UpdateQuotaDataContext(workerCtx)
 		}()
 	}
+	var financeDone chan struct{}
 	if common.ComponentEnabled(common.ComponentJobs) && common.IsMasterNode && model.DashboardFinanceRollupEnabled() {
 		financeCtx, stopFinance := context.WithCancel(workerCtx)
-		financeDone := make(chan struct{})
+		financeDone = make(chan struct{})
 		go func() {
 			defer close(financeDone)
 			model.WarmDashboardFinanceHours(financeCtx)
@@ -248,18 +250,21 @@ func main() {
 
 	// Report this process as a system instance so the System Info page can show
 	// all currently alive nodes in multi-instance deployments.
-	service.StartSystemInstanceReporterContext(workerCtx)
+	reporterCtx, stopReporter := context.WithCancel(context.Background())
+	reporterDone := service.StartSystemInstanceReporterContext(reporterCtx)
+	defer func() { stopReporter(); <-reporterDone }()
+	var traceBackfillDone chan struct{}
 	if common.ComponentEnabled(common.ComponentTrace) {
 		service.StartRequestTraceCleanupContext(workerCtx)
 		if common.IsMasterNode {
-			traceDone := make(chan struct{})
+			traceBackfillDone = make(chan struct{})
 			go func() {
-				defer close(traceDone)
+				defer close(traceBackfillDone)
 				if err := service.BackfillTraceConversationFilters(workerCtx); err != nil {
 					common.SysError("failed to index historical conversation filters: " + err.Error())
 				}
 			}()
-			defer func() { stopWorkers(); <-traceDone }()
+			defer func() { stopWorkers(); <-traceBackfillDone }()
 		}
 	}
 
@@ -337,37 +342,53 @@ func main() {
 
 	srv := &http.Server{
 		Addr:    net.JoinHostPort(host, port),
-		Handler: server,
+		Handler: service.TrackSystemComponentRequests(server),
 	}
 	srv.RegisterOnShutdown(controller.StopLiveLogStreams)
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	// Numeric Linux signals keep Windows builds compatible. Register before
+	// opening health so the advertised control capability is safe to invoke.
+	dashboardDrainSignal, componentReadySignal := syscall.Signal(12), syscall.Signal(10)
+	if runtime.GOOS == "linux" {
+		signal.Notify(quit, dashboardDrainSignal)
+		if common.AppComponent != common.ComponentAll {
+			signal.Notify(quit, componentReadySignal)
+		}
+	}
+	defer signal.Stop(quit)
+	listener, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		common.FatalLog(common.LogText("failed to start HTTP server: %s", err.Error()))
+		return
+	}
+	service.SetSystemComponentState(service.SystemComponentReady)
 
 	go func() {
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := srv.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			common.FatalLog(common.LogText("failed to start HTTP server: %s", err.Error()))
 		}
 	}()
 
-	time.Sleep(100 * time.Millisecond)
-
 	common.LogStartupSuccess(startTime, host, port)
 
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	// Linux SIGUSR2 is 12. Using the value keeps Windows builds compatible;
-	// only the Linux home/satellite images advertise this deployment protocol.
-	dashboardDrainSignal := syscall.Signal(12)
-	if runtime.GOOS == "linux" {
-		signal.Notify(quit, dashboardDrainSignal)
-	}
-	defer signal.Stop(quit)
 	sig := <-quit
-	for runtime.GOOS == "linux" && sig == dashboardDrainSignal {
-		// Retire dashboard subscriptions after an ingress switch without
-		// interrupting model requests or preventing a later routing rollback.
-		controller.DrainLiveLogStreams()
+	for runtime.GOOS == "linux" {
+		if sig == dashboardDrainSignal {
+			if common.AppComponent != common.ComponentAll {
+				service.SetSystemComponentState(service.SystemComponentDraining)
+			}
+			// Retire dashboard subscriptions without closing model admission.
+			controller.DrainLiveLogStreams()
+		} else if sig == componentReadySignal && common.AppComponent != common.ComponentAll {
+			service.SetSystemComponentState(service.SystemComponentReady)
+		} else {
+			break
+		}
 		sig = <-quit
 	}
 	common.SysLog(common.LogText("received signal: %v, shutting down...", sig))
+	service.SetSystemComponentState(service.SystemComponentDraining)
 
 	// The all-in-one shutdown keeps its existing deadline. Split components
 	// must finish accepted work before their private volumes or DBs are closed.
@@ -391,7 +412,20 @@ func main() {
 	if common.AppComponent != common.ComponentAll {
 		waitCtx = context.Background()
 	}
+	if err := service.WaitSystemComponentRequests(waitCtx); err != nil {
+		common.SysError("active HTTP handlers did not finish before shutdown: " + err.Error())
+	}
 	stopWorkers()
+	for _, done := range []<-chan struct{}{originDone, financeDone, traceBackfillDone} {
+		if done == nil {
+			continue
+		}
+		select {
+		case <-done:
+		case <-waitCtx.Done():
+			common.SysError("component initialization workers did not finish before shutdown")
+		}
+	}
 	if quotaDataDone != nil {
 		select {
 		case <-quotaDataDone:
@@ -427,6 +461,14 @@ func main() {
 	}
 	stopLiveLogs()
 	<-liveLogDone
+	stopReporter()
+	<-reporterDone
+	if common.AppComponent != common.ComponentAll {
+		service.SetSystemComponentState(service.SystemComponentStopped)
+		if err := service.ReportCurrentSystemInstance(); err != nil {
+			common.SysError("final component state could not be persisted: " + err.Error())
+		}
+	}
 	common.SysLog(common.LogText("server exited"))
 }
 

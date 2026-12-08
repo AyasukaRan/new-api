@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -128,14 +129,59 @@ func TestComponentRoutesPreserveAuthentication(t *testing.T) {
 					expected = http.StatusNotFound
 				}
 				assert.Equal(t, expected, response.Code)
+				if expected == http.StatusOK && runtime.GOOS == "linux" && component != common.ComponentAll {
+					assert.Equal(t, "1", response.Header().Get("X-New-Api-Component-Control"))
+				} else {
+					assert.Empty(t, response.Header().Get("X-New-Api-Component-Control"))
+				}
 			}
 		})
 	}
 }
 
+func TestComponentNodeOptionsUseLogicalIdentity(t *testing.T) {
+	setupDashboardTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.SystemInstance{}))
+	previousNode := common.NodeName
+	common.NodeName = "home"
+	t.Cleanup(func() { common.NodeName = previousNode })
+	t.Setenv("SATELLITE_SYNC_NODES", `{"remote":"synthetic-node-secret"}`)
+	now := common.GetTimestamp()
+	for _, instance := range []struct{ key, info string }{
+		{"home/gateway//first", `{"node":{"name":"home"}}`},
+		{"home/management//second", `{"node":{"name":"home"}}`},
+		{"other/sync/logs/third", `{"node":{"name":"other"}}`},
+		{"legacy", `{}`},
+	} {
+		require.NoError(t, model.DB.Create(&model.SystemInstance{NodeName: instance.key, Info: instance.info, StartedAt: now, LastSeenAt: now}).Error)
+	}
+	root := model.User{Username: "component-root", AffCode: "croot", Role: common.RoleRootUser, Group: "default", Status: common.UserStatusEnabled, AuthVersion: 1}
+	require.NoError(t, model.DB.Create(&root).Error)
+	session, err := service.CreateLoginSession(root.Id, "password", "127.0.0.1", "component-test")
+	require.NoError(t, err)
+	engine := componentTestRouter(t, common.ComponentManagement)
+	request := httptest.NewRequest(http.MethodGet, "/api/system-info/node-options", nil)
+	response := httptest.NewRecorder()
+	engine.ServeHTTP(response, request)
+	assert.Equal(t, http.StatusUnauthorized, response.Code)
+	request = httptest.NewRequest(http.MethodGet, "/api/system-info/node-options", nil)
+	request.Header.Set("Authorization", "Bearer "+session.AccessToken)
+	response = httptest.NewRecorder()
+	engine.ServeHTTP(response, request)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	var body struct {
+		Success bool     `json:"success"`
+		Data    []string `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &body))
+	assert.True(t, body.Success)
+	assert.Equal(t, []string{"home", "legacy", "other", "remote"}, body.Data)
+	assert.NotContains(t, response.Body.String(), "synthetic-node-secret")
+}
+
 func TestComponentSatelliteReceiverModeFence(t *testing.T) {
 	setupDashboardTestDB(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.SatelliteSyncNonce{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.SatelliteSyncNonce{}, &model.SystemInstance{}))
 	secret := strings.Repeat("component-secret-", 3)
 	peers, err := common.Marshal(map[string]string{"component-us": secret})
 	require.NoError(t, err)
@@ -155,12 +201,28 @@ func TestComponentSatelliteReceiverModeFence(t *testing.T) {
 		{"trace", "config", "", http.StatusBadRequest},
 		{"all", "logs", "", http.StatusOK},
 		{"all", "traces", "", http.StatusOK},
+		{"sync", "heartbeat", "heartbeat", http.StatusOK},
 	} {
 		t.Run(test.component+"/"+test.mode+"/"+test.lane, func(t *testing.T) {
 			t.Setenv("SYNC_LANE", test.lane)
 			engine := componentTestRouter(t, test.component)
-			body, err := common.Marshal(service.SatelliteSyncRequest{Version: 1, Mode: test.mode})
+			payload := service.SatelliteSyncRequest{Version: 1, Mode: test.mode}
+			if test.mode == "heartbeat" {
+				now := common.GetTimestamp()
+				payload.Instance = &service.SystemInstanceInfo{SchemaVersion: 1, Node: common.NodeIdentity{Name: "component-us"}, Role: service.SystemInstanceRoleInfo{IsSatellite: true}, Runtime: service.SystemInstanceRuntimeInfo{Version: "synthetic", StartedAt: now - 60}}
+				for index := range 64 {
+					payload.Instance.Components = append(payload.Instance.Components, service.SystemComponentSnapshot{
+						Component: service.SystemComponentIdentity{Name: common.ComponentGateway, Instance: fmt.Sprintf("synthetic-%03d", index), State: service.SystemComponentReady, StateChangedAt: now - 10, ActiveRequests: common.GetPointer(int64(0))},
+						Runtime:   service.SystemInstanceRuntimeInfo{Version: strings.Repeat("v", 128), GOOS: "linux", GOARCH: "amd64", StartedAt: now - 60},
+						Host:      service.SystemInstanceHostInfo{Hostname: "synthetic-private-component-host"}, LastSeenAt: now - 3,
+					})
+				}
+			}
+			body, err := common.Marshal(payload)
 			require.NoError(t, err)
+			if test.mode == "heartbeat" {
+				require.Greater(t, len(body), 20<<10)
+			}
 			stamp, nonce := fmt.Sprint(time.Now().Unix()), fmt.Sprintf("%048x", index+1)
 			request := httptest.NewRequest(http.MethodPost, service.SatelliteSyncPath, strings.NewReader(string(body)))
 			request.Header.Set("X-Satellite-Node", "component-us")
@@ -182,6 +244,30 @@ func TestComponentSatelliteReceiverModeFence(t *testing.T) {
 			engine.ServeHTTP(response, request)
 			assert.Equal(t, test.expected, response.Code, response.Body.String())
 			assert.NotContains(t, response.Body.String(), secret)
+			if test.mode == "heartbeat" {
+				var stored model.SystemInstance
+				require.NoError(t, model.DB.First(&stored, "node_name = ?", "component-us").Error)
+				var received service.SystemInstanceInfo
+				require.NoError(t, common.UnmarshalJsonStr(stored.Info, &received))
+				assert.Equal(t, payload.Instance.Components, received.Components)
+				before := stored.Info
+				payload.Instance.Extra = map[string]any{"synthetic-padding": strings.Repeat("x", 80<<10)}
+				oversized, err := common.Marshal(payload)
+				require.NoError(t, err)
+				require.Greater(t, len(oversized), 80<<10)
+				nonce = fmt.Sprintf("%048x", 1000+index)
+				request = httptest.NewRequest(http.MethodPost, service.SatelliteSyncPath, strings.NewReader(string(oversized)))
+				request.Header.Set("X-Satellite-Node", "component-us")
+				request.Header.Set("X-Satellite-Time", stamp)
+				request.Header.Set("X-Satellite-Nonce", nonce)
+				request.Header.Set("X-Satellite-Authorization", service.SatelliteSyncSignature(secret, "admission", "component-us", stamp, nonce, nil))
+				request.Header.Set("X-Satellite-Signature", service.SatelliteSyncSignature(secret, "request", "component-us", stamp, nonce, oversized))
+				response = httptest.NewRecorder()
+				engine.ServeHTTP(response, request)
+				assert.Equal(t, http.StatusBadRequest, response.Code)
+				require.NoError(t, model.DB.First(&stored, "node_name = ?", "component-us").Error)
+				assert.Equal(t, before, stored.Info, "oversized heartbeat does not replace the valid stored summary")
+			}
 		})
 	}
 }

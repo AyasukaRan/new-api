@@ -126,7 +126,7 @@ func SatelliteSync(c *gin.Context) {
 			return
 		}
 	case service.SatelliteSyncModeHeartbeat:
-		if request.Instance == nil || len(body) > 20<<10 || len(request.Events) != 0 || len(request.Accounting) != 0 || request.ConfigDigest != "" {
+		if request.Instance == nil || len(body) > 80<<10 || len(request.Events) != 0 || len(request.Accounting) != 0 || request.ConfigDigest != "" {
 			c.Status(http.StatusBadRequest)
 			return
 		}
