@@ -9,8 +9,8 @@ import socket
 import stat
 
 CONTAINER = 'new-api-ran-web'
-WEB_ROOT = Path('/data/new-api-ran-web')
-SOCKET_DIR = Path('/data/new-api-ran-operations/run')
+WEB_ROOT = Path('/var/lib/new-api-ran-web')
+SOCKET_DIR = Path('/var/lib/new-api-ran-operations/run')
 SOCKET = SOCKET_DIR / 'operations.sock'
 CONTAINER_SOCKET_DIR = '/run/new-api-operations'
 BIND = str(SOCKET_DIR) + ':' + CONTAINER_SOCKET_DIR + ':ro'
