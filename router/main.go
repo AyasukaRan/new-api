@@ -58,16 +58,12 @@ func SetRouter(router *gin.Engine, assets WebAssets) {
 		SetTaskRouter(router)
 		pluginDispatcher = SetPluginRouter(router)
 	}
+	webRedirect := common.ComponentEnabled(common.ComponentGateway) && os.Getenv("WEB_ACCEL_REDIRECT") == "true"
 	if common.AppComponent != common.ComponentAll {
 		if pluginDispatcher != nil {
-			webRedirect := common.AppComponent == common.ComponentGateway && os.Getenv("WEB_ACCEL_REDIRECT") == "true"
 			router.NoRoute(pluginDispatcher, func(c *gin.Context) {
-				path := c.Request.URL.Path
-				if webRedirect && (c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead) &&
-					!strings.HasPrefix(path, "/api") && !strings.HasPrefix(path, "/v1") && !strings.HasPrefix(path, "/internal") {
-					// Only a real plugin miss reaches this private nginx handoff.
-					c.Header("X-Accel-Redirect", "/__component_web"+c.Request.URL.RequestURI())
-					c.Status(http.StatusOK)
+				if webRedirect {
+					serveAcceleratedWeb(c)
 					return
 				}
 				controller.RelayNotFound(c)
@@ -82,7 +78,7 @@ func SetRouter(router *gin.Engine, assets WebAssets) {
 		frontendBaseUrl = ""
 		common.SysLog(common.LogText("FRONTEND_BASE_URL is ignored on master node"))
 	}
-	if frontendBaseUrl == "" {
+	if frontendBaseUrl == "" || webRedirect {
 		SetWebRouter(router, assets, pluginDispatcher)
 	} else {
 		frontendBaseUrl = strings.TrimSuffix(frontendBaseUrl, "/")

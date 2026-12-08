@@ -343,6 +343,13 @@ func SetApiRouter(router *gin.Engine) {
 			systemTaskRoute.GET("/:task_id", controller.GetSystemTask)
 		}
 		systemInfoRoute := apiRouter.Group("/system-info")
+		operationsRoute := apiRouter.Group("/operations", middleware.RootAuth(), middleware.DisableCache())
+		operationsRoute.GET("/targets", controller.Operations)
+		operationsRoute.GET("/releases", controller.Operations)
+		operationsRoute.GET("/runs", controller.Operations)
+		operationsRoute.GET("/runs/:id", controller.Operations)
+		operationsRoute.POST("/runs", middleware.UserCriticalRateLimit("operations"), controller.Operations)
+		operationsRoute.POST("/runs/:id/actions", middleware.UserCriticalRateLimit("operations"), controller.Operations)
 		systemInfoRoute.Use(middleware.RootAuth())
 		{
 			systemInfoRoute.GET("/instances", controller.ListSystemInstances)
