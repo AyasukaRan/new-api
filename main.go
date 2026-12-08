@@ -206,7 +206,7 @@ func main() {
 	// 数据看板
 	// These deltas belong to the process producing requests or importing logs.
 	var quotaDataDone chan struct{}
-	if common.ComponentEnabled(common.ComponentGateway) || common.AppComponent == common.ComponentManagement || common.AppComponent == common.ComponentJobs || common.AppComponent == common.ComponentSync {
+	if !common.SatelliteReceiverOnly && (common.ComponentEnabled(common.ComponentGateway) || common.AppComponent == common.ComponentManagement || common.AppComponent == common.ComponentJobs || common.AppComponent == common.ComponentSync) {
 		quotaDataDone = make(chan struct{})
 		go func() {
 			defer close(quotaDataDone)
@@ -254,7 +254,7 @@ func main() {
 	reporterDone := service.StartSystemInstanceReporterContext(reporterCtx)
 	defer func() { stopReporter(); <-reporterDone }()
 	var traceBackfillDone chan struct{}
-	if common.ComponentEnabled(common.ComponentTrace) {
+	if !common.SatelliteReceiverOnly && common.ComponentEnabled(common.ComponentTrace) {
 		service.StartRequestTraceCleanupContext(workerCtx)
 		if common.IsMasterNode {
 			traceBackfillDone = make(chan struct{})

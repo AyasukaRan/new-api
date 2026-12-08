@@ -28,7 +28,7 @@ func ValidateComponentWorkers() error {
 }
 
 func componentSyncLaneEnabled(lane string) bool {
-	if !common.ComponentEnabled(common.ComponentSync) {
+	if common.SatelliteReceiverOnly || !common.ComponentEnabled(common.ComponentSync) {
 		return false
 	}
 	configured := os.Getenv("SYNC_LANE")

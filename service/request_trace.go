@@ -988,7 +988,7 @@ func StartRequestTraceCleanup() {
 }
 
 func StartRequestTraceCleanupContext(ctx context.Context) {
-	if !common.ComponentEnabled(common.ComponentTrace) {
+	if common.SatelliteReceiverOnly || !common.ComponentEnabled(common.ComponentTrace) {
 		return
 	}
 	if common.IsSatellite() {
