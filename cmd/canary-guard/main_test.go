@@ -1,0 +1,382 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"io"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const plainChat = `{"model":"deepseek-chat","messages":[{"role":"user","content":"hi"}],"stream":true}`
+
+func testGuard(t *testing.T, home, local http.Handler) (*guard, *httptest.Server) {
+	t.Helper()
+	homeServer, localServer := httptest.NewServer(home), httptest.NewServer(local)
+	t.Cleanup(homeServer.Close)
+	t.Cleanup(localServer.Close)
+	homeURL, err := privateOrigin(homeServer.URL)
+	require.NoError(t, err)
+	localURL, err := privateOrigin(localServer.URL)
+	require.NoError(t, err)
+	health := *localURL
+	health.Path = "/internal/health"
+	g := newGuard(configuration{home: homeURL, local: localURL, health: &health,
+		edges: map[netip.Addr]bool{netip.MustParseAddr("127.0.0.1"): true}, models: map[string]bool{"deepseek-chat": true}})
+	g.readyUntil.Store(time.Now().Add(time.Hour).UnixNano())
+	server := httptest.NewServer(g)
+	t.Cleanup(server.Close)
+	return g, server
+}
+
+func chatRequest(t *testing.T, target string, body io.Reader) *http.Request {
+	t.Helper()
+	r, err := http.NewRequest(http.MethodPost, target+"/v1/chat/completions?source=sample", body)
+	require.NoError(t, err)
+	r.Host = "original.example:8443"
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("X-Forwarded-For", "203.0.113.9")
+	r.Header.Set("X-Forwarded-Proto", "https")
+	r.Header.Set("Authorization", "Bearer synthetic-only")
+	return r
+}
+
+func TestStatelessChatEligibility(t *testing.T) {
+	cases := []struct {
+		name, body string
+		want       bool
+	}{
+		{"plain", plainChat, true},
+		{"text blocks", `{"model":"deepseek-chat","messages":[{"role":"user","content":[{"type":"text","text":"hello"}]}]}`, true},
+		{"function history", `{"model":"deepseek-chat","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"fn","arguments":"{}"}}]},{"role":"tool","tool_call_id":"c1","content":"ok"}],"tools":[{"type":"function","function":{"name":"fn","parameters":{"type":"object"}}}]}`, true},
+		{"words are not references", `{"model":"deepseek-chat","messages":[{"role":"user","content":"explain file_id and previous_response_id"}]}`, true},
+		{"duplicate", `{"model":"deepseek-chat","messages":[],"messages":[{"role":"user","content":"hi"}]}`, false},
+		{"escaped duplicate", `{"model":"deepseek-chat","messages":[{"role":"user","content":"hi","c\u006fntent":"bye"}]}`, false},
+		{"file", `{"model":"deepseek-chat","messages":[{"role":"user","content":[{"type":"file","file":{"file_id":"f1"}}]}]}`, false},
+		{"image", `{"model":"deepseek-chat","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://example.com/x"}}]}]}`, false},
+		{"previous", `{"model":"deepseek-chat","messages":[{"role":"user","content":"hi"}],"previous_response_id":"r1"}`, false},
+		{"store false stays home", `{"model":"deepseek-chat","messages":[{"role":"user","content":"hi"}],"store":false}`, false},
+		{"unknown model", strings.Replace(plainChat, "deepseek-chat", "custom-plugin", 1), false},
+		{"unknown field", `{"model":"deepseek-chat","messages":[{"role":"user","content":"hi"}],"extra_body":{}}`, false},
+		{"builtin tool", `{"model":"deepseek-chat","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"file_search"}]}`, false},
+		{"missing history", `{"model":"deepseek-chat","messages":[{"role":"tool","content":"ok"}]}`, false},
+		{"trailing document", plainChat + `{}`, false},
+		{"invalid utf8", strings.Replace(plainChat, "hi", string([]byte{255}), 1), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, statelessChat([]byte(tc.body), map[string]bool{"deepseek-chat": true}))
+		})
+	}
+}
+
+func TestGuardRoutesOriginalBytesAndMetadataExactlyOnce(t *testing.T) {
+	type observation struct{ target, body, host, uri, ip, proto, auth, hop string }
+	observed := make(chan observation, 16)
+	backend := func(target string) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				w.WriteHeader(400)
+				return
+			}
+			observed <- observation{target, string(body), r.Host, r.RequestURI, r.Header.Get("X-Forwarded-For"), r.Header.Get("X-Forwarded-Proto"), r.Header.Get("Authorization"), r.Header.Get(hopHeader)}
+			w.WriteHeader(http.StatusCreated)
+		})
+	}
+	g, server := testGuard(t, backend("home"), backend("local"))
+	cases := []struct {
+		name, body, encoding string
+		chunked, notReady    bool
+		want                 string
+	}{
+		{"eligible", plainChat, "", false, false, "local"},
+		{"nonstream", strings.Replace(plainChat, `"stream":true`, `"stream":false`, 1), "", false, false, "local"},
+		{"reference", strings.TrimSuffix(plainChat, "}") + `,"previous_response_id":"r1"}`, "", false, false, "home"},
+		{"duplicate", strings.TrimSuffix(plainChat, "}") + `,"messages":[]}`, "", false, false, "home"},
+		{"compressed untouched", string([]byte{31, 139, 8, 0, 255, 0}), "gzip", false, false, "home"},
+		{"known oversized", strings.Repeat("x", inspectionLimit+17), "", false, false, "home"},
+		{"chunked oversized", strings.Repeat("y", inspectionLimit+17), "", true, false, "home"},
+		{"chunked valid", plainChat, "", true, false, "local"},
+		{"not ready", plainChat, "", false, true, "home"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.notReady {
+				g.readyUntil.Store(0)
+			} else {
+				g.readyUntil.Store(time.Now().Add(time.Hour).UnixNano())
+			}
+			var body io.Reader = strings.NewReader(tc.body)
+			if tc.chunked {
+				body = io.NopCloser(body)
+			}
+			r := chatRequest(t, server.URL, body)
+			if tc.encoding != "" {
+				r.Header.Set("Content-Encoding", tc.encoding)
+			}
+			res, err := server.Client().Do(r)
+			require.NoError(t, err)
+			res.Body.Close()
+			require.Equal(t, http.StatusCreated, res.StatusCode)
+			got := <-observed
+			assert.Equal(t, observation{tc.want, tc.body, "original.example:8443", "/v1/chat/completions?source=sample", "203.0.113.9", "https", "Bearer synthetic-only", tc.want}, got)
+			assert.Empty(t, observed)
+		})
+	}
+	assert.EqualValues(t, 3, g.sentLocal.Load())
+	assert.EqualValues(t, 6, g.sentHome.Load())
+}
+
+func TestGuardTrustBoundaryAndLoop(t *testing.T) {
+	var calls atomic.Int64
+	backend := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1); w.WriteHeader(204) })
+	g, server := testGuard(t, backend, backend)
+	for _, tc := range []struct {
+		name   string
+		change func(*http.Request)
+		want   int
+	}{
+		{"loop", func(r *http.Request) { r.Header.Set(hopHeader, "home") }, 508},
+		{"empty loop header", func(r *http.Request) { r.Header.Set(hopHeader, "") }, 508},
+		{"forged chain", func(r *http.Request) { r.Header.Set("X-Forwarded-For", "192.0.2.1, 203.0.113.9") }, 400},
+		{"duplicate proto", func(r *http.Request) { r.Header.Add("X-Forwarded-Proto", "http") }, 400},
+		{"invalid proto", func(r *http.Request) { r.Header.Set("X-Forwarded-Proto", "file") }, 400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := chatRequest(t, server.URL, strings.NewReader(plainChat))
+			tc.change(r)
+			res, err := server.Client().Do(r)
+			require.NoError(t, err)
+			res.Body.Close()
+			assert.Equal(t, tc.want, res.StatusCode)
+		})
+	}
+	r := chatRequest(t, server.URL, strings.NewReader(plainChat))
+	r.RemoteAddr = "198.51.100.7:1234"
+	w := httptest.NewRecorder()
+	g.ServeHTTP(w, r)
+	assert.Equal(t, 403, w.Code)
+	assert.Zero(t, calls.Load())
+}
+
+func TestGuardNeverReplaysFailedPostOrFollowsRedirect(t *testing.T) {
+	var homeCalls, localCalls atomic.Int64
+	home := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { homeCalls.Add(1); w.WriteHeader(204) })
+	local := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		localCalls.Add(1)
+		_, _ = io.Copy(io.Discard, r.Body)
+		connection, _, err := w.(http.Hijacker).Hijack()
+		if err == nil {
+			connection.Close()
+		}
+	})
+	g, server := testGuard(t, home, local)
+	request := chatRequest(t, server.URL, strings.NewReader(plainChat))
+	request.Header.Set("Idempotency-Key", "synthetic")
+	res, err := server.Client().Do(request)
+	require.NoError(t, err)
+	res.Body.Close()
+	assert.Equal(t, 502, res.StatusCode)
+	assert.EqualValues(t, 1, localCalls.Load())
+	assert.Zero(t, homeCalls.Load())
+	assert.False(t, g.localReady())
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "http://198.51.100.1/leak")
+		w.WriteHeader(307)
+	}))
+	defer redirect.Close()
+	u, err := url.Parse(redirect.URL)
+	require.NoError(t, err)
+	g2 := newGuard(configuration{home: u, local: g.config.local, edges: g.config.edges, models: g.config.models})
+	r := chatRequest(t, "http://guard", strings.NewReader(plainChat))
+	r.RemoteAddr = "127.0.0.1:1"
+	w := httptest.NewRecorder()
+	g2.ServeHTTP(w, r)
+	assert.Equal(t, 307, w.Code)
+	assert.Equal(t, "http://198.51.100.1/leak", w.Header().Get("Location"))
+}
+
+func TestGuardStreamsBeforeCompletionAndPropagatesCancel(t *testing.T) {
+	cancelled := make(chan struct{})
+	local := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: first\n\n"))
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+		close(cancelled)
+	})
+	_, server := testGuard(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) }), local)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	r := chatRequest(t, server.URL, strings.NewReader(plainChat)).WithContext(ctx)
+	res, err := server.Client().Do(r)
+	require.NoError(t, err)
+	first := make([]byte, len("data: first\n\n"))
+	_, err = io.ReadFull(res.Body, first)
+	require.NoError(t, err)
+	assert.Equal(t, "data: first\n\n", string(first))
+	cancel()
+	res.Body.Close()
+	select {
+	case <-cancelled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("upstream did not observe cancellation")
+	}
+}
+
+func TestGuardLeavesWebSocketOnHome(t *testing.T) {
+	var localCalls atomic.Int64
+	closed := make(chan struct{})
+	home := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upgrader := websocket.Upgrader{}
+		connection, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer connection.Close()
+		defer close(closed)
+		for {
+			kind, payload, err := connection.ReadMessage()
+			if err != nil {
+				return
+			}
+			if connection.WriteMessage(kind, payload) != nil {
+				return
+			}
+		}
+	})
+	local := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { localCalls.Add(1); w.WriteHeader(500) })
+	g, server := testGuard(t, home, local)
+	headers := http.Header{"X-Forwarded-For": []string{"203.0.113.9"}, "X-Forwarded-Proto": []string{"https"}}
+	connection, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/v1/responses", headers)
+	require.NoError(t, err)
+	require.NoError(t, connection.SetReadDeadline(time.Now().Add(5*time.Second)))
+	require.NoError(t, connection.WriteMessage(websocket.TextMessage, []byte("synthetic hold")))
+	_, payload, err := connection.ReadMessage()
+	require.NoError(t, err)
+	assert.Equal(t, "synthetic hold", string(payload))
+	assert.EqualValues(t, 1, g.active.Load())
+	assert.Zero(t, localCalls.Load())
+	connection.Close()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("home WebSocket did not close")
+	}
+}
+
+func TestGuardHealthIsPrivateExpiresAndDoesNotFollowRedirect(t *testing.T) {
+	var redirected atomic.Int64
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { redirected.Add(1); w.WriteHeader(200) }))
+	defer target.Close()
+	local := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", target.URL)
+		w.WriteHeader(302)
+	})
+	g, server := testGuard(t, local, local)
+	client := &http.Client{Transport: transport(nil), Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	assert.False(t, g.probeLocal(context.Background(), client))
+	assert.Zero(t, redirected.Load())
+	health, err := url.Parse(target.URL)
+	require.NoError(t, err)
+	g.config.health = health
+	assert.True(t, g.probeLocal(context.Background(), client))
+	g.config.readyFile = filepath.Join(t.TempDir(), "ready")
+	assert.False(t, g.probeLocal(context.Background(), client))
+	require.NoError(t, os.WriteFile(g.config.readyFile, []byte("ready"), 0600))
+	assert.True(t, g.probeLocal(context.Background(), client))
+	require.NoError(t, os.Remove(g.config.readyFile))
+	assert.False(t, g.probeLocal(context.Background(), client))
+	g.readyUntil.Store(time.Now().Add(-time.Second).UnixNano())
+	assert.False(t, g.localReady())
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); g.healthLoop(ctx) }()
+	cancel()
+	<-done
+	assert.False(t, g.localReady())
+	r, err := http.NewRequest("GET", server.URL+"/internal/health", nil)
+	require.NoError(t, err)
+	r.RemoteAddr = "198.51.100.7:9"
+	w := httptest.NewRecorder()
+	g.ServeHTTP(w, r)
+	assert.Equal(t, 403, w.Code)
+	r.RemoteAddr = "127.0.0.1:9"
+	w = httptest.NewRecorder()
+	g.ServeHTTP(w, r)
+	assert.Equal(t, 200, w.Code)
+	assert.Contains(t, w.Body.String(), `"local_ready":false`)
+}
+
+func TestGuardConfigurationAndMutualTLS(t *testing.T) {
+	for _, raw := range []string{"http://example.com", "http://198.51.100.1", "http://169.254.169.254", "http://127.0.0.1@198.51.100.1", "http://127.0.0.1/private", "http://127.0.0.1?target=x", "http://0.0.0.0", "http://[::]", "http://127.0.0.1:0"} {
+		_, err := privateOrigin(raw)
+		assert.Error(t, err, raw)
+	}
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "isolated fixture"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	require.NoError(t, err)
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+	pair, err := tls.X509KeyPair(certPEM, keyPEM)
+	require.NoError(t, err)
+	roots := x509.NewCertPool()
+	require.True(t, roots.AppendCertsFromPEM(certPEM))
+	var calls atomic.Int64
+	home := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1); w.WriteHeader(204) }))
+	home.TLS = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots}
+	home.StartTLS()
+	defer home.Close()
+	directory := t.TempDir()
+	certPath, keyPath := filepath.Join(directory, "cert.pem"), filepath.Join(directory, "key.pem")
+	require.NoError(t, os.WriteFile(certPath, certPEM, 0600))
+	require.NoError(t, os.WriteFile(keyPath, keyPEM, 0600))
+	for key, value := range map[string]string{"CANARY_LISTEN": "127.0.0.1:18080", "CANARY_HOME_URL": home.URL, "CANARY_LOCAL_URL": "http://127.0.0.1:3000", "CANARY_TRUSTED_EDGE_IPS": "127.0.0.1", "CANARY_MODELS": "deepseek-chat", "CANARY_HOME_CA_FILE": certPath, "CANARY_HOME_CERT_FILE": certPath, "CANARY_HOME_KEY_FILE": keyPath, "CANARY_LOCAL_HEALTH_URL": "", "CANARY_READY_FILE": ""} {
+		t.Setenv(key, value)
+	}
+	config, err := readConfiguration()
+	require.NoError(t, err)
+	g := newGuard(config)
+	r := chatRequest(t, "http://guard", bytes.NewBufferString(plainChat))
+	r.RemoteAddr = "127.0.0.1:1"
+	w := httptest.NewRecorder()
+	g.ServeHTTP(w, r)
+	assert.Equal(t, 204, w.Code)
+	assert.EqualValues(t, 1, calls.Load())
+	config.homeTLS = config.homeTLS.Clone()
+	config.homeTLS.Certificates = nil
+	g = newGuard(config)
+	w = httptest.NewRecorder()
+	r = chatRequest(t, "http://guard", strings.NewReader(plainChat))
+	r.RemoteAddr = "127.0.0.1:1"
+	g.ServeHTTP(w, r)
+	assert.Equal(t, 502, w.Code)
+	assert.EqualValues(t, 1, calls.Load())
+	t.Setenv("CANARY_TRUSTED_EDGE_IPS", "127.0.0.0/8")
+	_, err = readConfiguration()
+	assert.Error(t, err)
+}

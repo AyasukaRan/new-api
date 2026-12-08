@@ -1,6 +1,7 @@
 package router
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -43,8 +44,11 @@ func componentTestRouter(t *testing.T, component string) *gin.Engine {
 }
 
 func TestAppComponentSelection(t *testing.T) {
-	previous, previousMaster := common.AppComponent, common.IsMasterNode
-	t.Cleanup(func() { common.AppComponent, common.IsMasterNode = previous, previousMaster })
+	previous, previousMaster, previousReceiver := common.AppComponent, common.IsMasterNode, common.SatelliteReceiverOnly
+	t.Cleanup(func() {
+		common.AppComponent, common.IsMasterNode, common.SatelliteReceiverOnly = previous, previousMaster, previousReceiver
+	})
+	t.Setenv("SATELLITE_RECEIVER_ONLY", "")
 	t.Setenv("SATELLITE_ROLE", "satellite")
 	common.IsMasterNode = false
 	for _, value := range []string{"", "all", "gateway", "management", "sync", "trace", "jobs", "migrate"} {
@@ -62,6 +66,105 @@ func TestAppComponentSelection(t *testing.T) {
 	t.Setenv("APP_COMPONENT", "gateawy")
 	require.ErrorContains(t, common.InitAppComponent(), "unsupported APP_COMPONENT")
 	assert.Equal(t, common.ComponentMigrate, common.AppComponent)
+}
+
+func TestSatelliteReceiverOnlyComponents(t *testing.T) {
+	setupDashboardTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.SatelliteSyncNonce{}, &model.SystemInstance{}, &model.SatelliteLogReceipt{}, &model.Log{}, &model.QuotaData{}))
+	previousComponent, previousReceiver, previousMaster := common.AppComponent, common.SatelliteReceiverOnly, common.IsMasterNode
+	previousNode, previousExport := common.NodeName, common.DataExportEnabled
+	t.Cleanup(func() {
+		common.AppComponent, common.SatelliteReceiverOnly, common.IsMasterNode = previousComponent, previousReceiver, previousMaster
+		common.NodeName, common.DataExportEnabled = previousNode, previousExport
+	})
+	common.NodeName, common.DataExportEnabled, common.IsMasterNode = "receiver-primary", true, false
+	t.Setenv("SYNC_LANE", "")
+	t.Setenv("TRACE_HANDOFF_DIR", "")
+	for _, tc := range []struct {
+		component, topology, flag string
+		valid                     bool
+	}{
+		{common.ComponentSync, "primary", "true", true},
+		{common.ComponentTrace, "primary", "true", true},
+		{common.ComponentSync, "satellite", "true", false},
+		{common.ComponentTrace, "satellite", "true", false},
+		{common.ComponentAll, "primary", "true", false},
+		{common.ComponentGateway, "primary", "true", false},
+		{common.ComponentManagement, "primary", "true", false},
+		{common.ComponentJobs, "primary", "true", false},
+		{common.ComponentMigrate, "primary", "true", false},
+		{common.ComponentSync, "primary", "tru", false},
+		{common.ComponentAll, "primary", "false", true},
+	} {
+		t.Run(tc.component+"/"+tc.topology+"/"+tc.flag, func(t *testing.T) {
+			t.Setenv("APP_COMPONENT", tc.component)
+			t.Setenv("SATELLITE_ROLE", tc.topology)
+			t.Setenv("SATELLITE_RECEIVER_ONLY", tc.flag)
+			if tc.valid {
+				require.NoError(t, common.InitAppComponent())
+				assert.Equal(t, tc.flag == "true", common.SatelliteReceiverOnly)
+			} else {
+				require.Error(t, common.InitAppComponent())
+			}
+		})
+	}
+	secret := strings.Repeat("receiver-test-secret-", 3)
+	peers, err := common.Marshal(map[string]string{"receiver-source": secret})
+	require.NoError(t, err)
+	t.Setenv("SATELLITE_SYNC_NODES", string(peers))
+	t.Setenv("SATELLITE_ROLE", "primary")
+	t.Setenv("SATELLITE_RECEIVER_ONLY", "true")
+	for index, component := range []string{common.ComponentSync, common.ComponentTrace} {
+		t.Run(component+"/ingress-without-workers", func(t *testing.T) {
+			t.Setenv("APP_COMPONENT", component)
+			require.NoError(t, common.InitAppComponent())
+			require.NoError(t, service.ValidateComponentWorkers())
+			require.NoError(t, service.InitTraceHandoff(), "a receiver does not require or open a handoff volume")
+			workerCtx, stopWorkers := context.WithCancel(context.Background())
+			defer func() { stopWorkers(); assert.NoError(t, service.WaitComponentWorkers(context.Background())) }()
+			service.StartDailyQuotaAccounting(workerCtx)
+			service.StartKeyUsageArchive(workerCtx)
+			service.StartTraceHandoff(workerCtx)
+			service.StartRequestTraceCleanupContext(workerCtx)
+			service.StartSatelliteSync(workerCtx)
+			waitCtx, cancelWait := context.WithTimeout(context.Background(), time.Second)
+			defer cancelWait()
+			require.NoError(t, service.WaitComponentWorkers(waitCtx), "receiver ingress must not start delivery, history or cleanup loops")
+			require.NoError(t, service.ReportCurrentSystemInstance())
+			engine := componentTestRouter(t, component)
+			payload := service.SatelliteSyncRequest{Version: 1, Mode: "traces"}
+			if component == common.ComponentSync {
+				payload.Mode = "logs"
+				logBody, err := common.Marshal(model.Log{Id: 1, UserId: 1, Type: model.LogTypeConsume, CreatedAt: time.Now().Unix(), RequestId: "receiver-consume", ModelName: "receiver-model", Quota: 7, PromptTokens: 3, CompletionTokens: 4, Other: `{}`})
+				require.NoError(t, err)
+				payload.Events = []model.SatelliteLogEvent{{ID: 1, Kind: "log", SourceID: "1", Payload: logBody}}
+			}
+			body, err := common.Marshal(payload)
+			require.NoError(t, err)
+			for attempt := range 2 {
+				stamp, nonce := fmt.Sprint(time.Now().Unix()), fmt.Sprintf("%048x", 5000+index*10+attempt)
+				request := httptest.NewRequest(http.MethodPost, service.SatelliteSyncPath, strings.NewReader(string(body)))
+				request.Header.Set("X-Satellite-Node", "receiver-source")
+				request.Header.Set("X-Satellite-Time", stamp)
+				request.Header.Set("X-Satellite-Nonce", nonce)
+				request.Header.Set("X-Satellite-Authorization", service.SatelliteSyncSignature(secret, "admission", "receiver-source", stamp, nonce, nil))
+				request.Header.Set("X-Satellite-Signature", service.SatelliteSyncSignature(secret, "request", "receiver-source", stamp, nonce, body))
+				response := httptest.NewRecorder()
+				engine.ServeHTTP(response, request)
+				require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+				assert.Equal(t, service.SatelliteSyncSignature(secret, "response", "receiver-source", stamp, nonce, response.Body.Bytes()), response.Header().Get("X-Satellite-Signature"))
+			}
+		})
+	}
+	var totals []model.QuotaData
+	require.NoError(t, model.DB.Find(&totals).Error)
+	require.Len(t, totals, 1, "receiver imports persist quota_data without a periodic cache flush")
+	assert.Equal(t, 1, totals[0].Count)
+	assert.Equal(t, 7, totals[0].Quota)
+	assert.Equal(t, 7, totals[0].TokenUsed)
+	var count int64
+	require.NoError(t, model.DB.Model(&model.Log{}).Count(&count).Error)
+	assert.EqualValues(t, 1, count, "replayed delivery retains one source log")
 }
 
 func TestComponentRoutesPreserveAuthentication(t *testing.T) {

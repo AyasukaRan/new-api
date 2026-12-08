@@ -20,14 +20,14 @@ var traceHandoffEncoder sync.Mutex
 var putTraceHandoffObject = PutObject
 
 func InitTraceHandoff() error {
-	if common.AppComponent != common.ComponentGateway && common.AppComponent != common.ComponentTrace {
+	if common.SatelliteReceiverOnly || common.AppComponent != common.ComponentGateway && common.AppComponent != common.ComponentTrace {
 		return nil
 	}
 	return model.ValidateTraceHandoff()
 }
 
 func StartTraceHandoff(ctx context.Context) {
-	if common.AppComponent != common.ComponentTrace {
+	if common.SatelliteReceiverOnly || common.AppComponent != common.ComponentTrace {
 		return
 	}
 	startComponentWorker(func() {

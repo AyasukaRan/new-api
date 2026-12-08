@@ -44,6 +44,9 @@ func InitContext(ctx context.Context) func() {
 	if secret := os.Getenv("METRICS_TOKEN"); len(secret) >= 32 {
 		exportedMetrics = newPrometheusMetrics(secret)
 	}
+	if common.SatelliteReceiverOnly {
+		return func() {}
+	}
 	if common.ComponentEnabled(common.ComponentGateway) {
 		gatewayLoad.start()
 		liveMetrics.start()
