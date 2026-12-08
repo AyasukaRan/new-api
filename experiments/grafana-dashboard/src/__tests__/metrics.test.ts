@@ -158,6 +158,52 @@ describe("metric data protocol", () => {
     },
   );
 
+  it("preserves confirmed subtotals and unconfirmed counts through parsing and stream updates", () => {
+    const points = [
+      { ts: 1000, value: null, partial_value: 0, unconfirmed_count: 2 },
+      { ts: 2000, value: null, unconfirmed_count: 3 },
+    ];
+    const parsed = parseMetricBatch({
+      ...initial,
+      series: [{ ...initial.series[0], metric: "channel_key_official_cost", points }],
+    });
+    expect(parsed.series[0].points).toEqual(points);
+    const incoming = parseMetricBatch({
+      ...parsed,
+      series: [{ ...parsed.series[0], points: [{ ...points[0], partial_value: 2.5 }] }],
+    });
+    const merged = mergeMetricBatch(parsed, incoming, false);
+    expect(merged.series[0].points).toEqual([{ ...points[0], partial_value: 2.5 }, points[1]]);
+    const corrected = parseMetricBatch({
+      ...parsed,
+      series: [{ ...parsed.series[0], points: [{ ts: 1000, value: 4 }] }],
+    });
+    expect(mergeMetricBatch(merged, corrected, false).series[0].points).toEqual([
+      { ts: 1000, value: 4 },
+      points[1],
+    ]);
+  });
+
+  it.each([
+    { value: null, partial_value: -1, unconfirmed_count: 1 },
+    { value: null, partial_value: Infinity, unconfirmed_count: 1 },
+    { value: null, partial_value: "1", unconfirmed_count: 1 },
+    { value: null, partial_value: 0 },
+    { value: 2, partial_value: 1, unconfirmed_count: 1 },
+    { value: null, unconfirmed_count: 0 },
+    { value: null, unconfirmed_count: -1 },
+    { value: null, unconfirmed_count: 1.5 },
+    { value: null, unconfirmed_count: "1" },
+    { value: null, unconfirmed_count: Number.MAX_SAFE_INTEGER + 1 },
+  ])("rejects invalid confirmed-amount metadata %j", (point) => {
+    expect(() =>
+      parseMetricBatch({
+        ...initial,
+        series: [{ ...initial.series[0], points: [{ ts: 1000, ...point }] }],
+      }),
+    ).toThrow("Invalid metric point");
+  });
+
   it("preserves separate channel coverage for one key query", () => {
     const coverage = [
       { ...initial.coverage[0], channel_id: 2, channel: "DeepSeek", status: "partial" },

@@ -336,6 +336,17 @@ describe("retained Grafana runRequest", () => {
           i18n.t("Other users"),
         ]);
         expect(frame.fields.find((field: Field) => field.name === "Share")?.values).toEqual(shares);
+        const notes = frame.fields.find((field: Field) => field.name === "Note");
+        if (reason === "consumed_report_cost_partial") {
+          expect(notes?.values).toEqual(
+            values.map(() => i18n.t("Cost and profit include only requests with recorded costs.")),
+          );
+        } else if (values.some((value) => value === null)) {
+          expect(notes?.values).toEqual(["", i18n.t("Data is incomplete."), ""]);
+        } else {
+          expect(notes).toBeUndefined();
+        }
+        expect(frame.fields.some((field: Field) => field.name === "Status")).toBe(false);
         expect(frame.meta?.custom?.identities).toEqual(batch.series.map((series) => series.labels));
         if (metric.endsWith("_cny")) {
           const field = frame.fields.find((field: Field) => field.name === "Usage");
@@ -466,22 +477,24 @@ describe("retained Grafana runRequest", () => {
       const batch: MetricBatch = {
         from: 0,
         to: 60_000,
-        coverage: [2, 17, 18, 19, 20].map((channel_id) => ({
-          refId: "A",
-          metric,
-          source: "channel_history",
-          channel_id,
-          channel: `Channel ${channel_id}`,
-          status: channel_id === 20 ? "unavailable" : "partial",
-          reason:
-            channel_id === 19
-              ? "channel_key_aggregation_pending"
-              : channel_id === 20
-                ? "channel_key_official_price_unavailable"
-                : "channel_key_recorded_usage",
-          effective_interval_ms: 60_000,
-          unit: metric === "channel_key_tokens" ? "short" : "currency:financial:¥",
-        })),
+        coverage: [2, 17, 18, 19, 20].map((channel_id) => {
+          let reason = "channel_key_recorded_usage";
+          if (channel_id === 19) reason = "channel_key_aggregation_pending";
+          if (channel_id === 20 || (channel_id === 18 && metric === "channel_key_official_cost")) {
+            reason = "channel_key_official_price_unavailable";
+          }
+          return {
+            refId: "A",
+            metric,
+            source: "channel_history",
+            channel_id,
+            channel: `Channel ${channel_id}`,
+            status: channel_id === 20 ? "unavailable" : "partial",
+            reason,
+            effective_interval_ms: 60_000,
+            unit: metric === "channel_key_tokens" ? "short" : "currency:financial:¥",
+          };
+        }),
         series: amounts.map(([channel, key, value], index) => ({
           refId: "A",
           metric,
@@ -506,7 +519,7 @@ describe("retained Grafana runRequest", () => {
           "Key",
           "Usage",
           "Share",
-          "Status",
+          "Note",
         ]);
         const column = (name: string) => table.fields.find((field: Field) => field.name === name)!;
         expect(column("Channel").values).toEqual([
@@ -560,8 +573,17 @@ describe("retained Grafana runRequest", () => {
           "Channel 18",
         ]);
         expect(members).toHaveLength(amounts.length);
-        expect(column("Status").values[9]).toBe(i18n.t("Key consumption is being prepared."));
-        expect(column("Status").values[10]).toBe(
+        expect(column("Note").config.displayNameFromDS).toBe(i18n.t("Note"));
+        expect(column("Note").values[7]).toBe("");
+        expect(column("Note").values[8]).toBe(
+          i18n.t(
+            metric === "channel_key_official_cost"
+              ? "Official-price consumption is unavailable for this channel or usage."
+              : "Data is incomplete.",
+          ),
+        );
+        expect(column("Note").values[9]).toBe(i18n.t("Key consumption is being prepared."));
+        expect(column("Note").values[10]).toBe(
           i18n.t("Official-price consumption is unavailable for this channel or usage."),
         );
         const usageField = column("Usage");
@@ -601,6 +623,126 @@ describe("retained Grafana runRequest", () => {
       }
     },
   );
+
+  it.each([
+    "channel_key_tokens",
+    "channel_key_official_cost",
+    "channel_account_balance_decrease",
+  ] as const)(
+    "omits empty notes from complete %s key summaries, including zero usage",
+    async (metric) => {
+      const batch: MetricBatch = {
+        from: 0,
+        to: 60_000,
+        coverage: [
+          {
+            refId: "A",
+            metric,
+            source: "channel_history",
+            status: "partial",
+            channel_id: 2,
+            channel: "Channel 2",
+            reason: "channel_key_recorded_usage",
+            effective_interval_ms: 60_000,
+            unit: "short",
+          },
+        ],
+        series: [0, 3].map((value, index) => ({
+          refId: "A",
+          metric,
+          labels: { channel_id: "2", channel: "Channel 2", key: `Key #${index + 1}` },
+          points: [{ ts: 0, value }],
+        })),
+      };
+      const transport = vi
+        .spyOn(SharedMetrics.prototype, "observe")
+        .mockReturnValue(of({ streaming: false, batch }));
+      try {
+        const response = await firstValueFrom(
+          new NewApiDataSource().query(keyPanelRequest(metric)),
+        );
+        const fields = response.data[0].fields;
+        expect(fields.map((field: Field) => field.name)).toEqual([
+          "Channel",
+          "Key",
+          "Usage",
+          "Share",
+        ]);
+        expect(fields.find((field: Field) => field.name === "Usage")?.values).toEqual([3, 0, 3]);
+        expect(fields.find((field: Field) => field.name === "Share")?.values).toEqual([
+          100, 0, 100,
+        ]);
+      } finally {
+        transport.mockRestore();
+      }
+    },
+  );
+
+  it("keeps confirmed key amounts and channel subtotals without inventing missing amounts or shares", async () => {
+    const metric = "channel_key_official_cost";
+    const points = [
+      { ts: 0, value: 4.5 },
+      { ts: 0, value: null, partial_value: 2.5, unconfirmed_count: 2 },
+      { ts: 0, value: null, partial_value: 0, unconfirmed_count: 1 },
+      { ts: 0, value: null, unconfirmed_count: 3 },
+      { ts: 0, value: null, unconfirmed_count: 6 },
+    ];
+    const batch: MetricBatch = {
+      from: 0,
+      to: 60_000,
+      coverage: [2, 17].map((channel_id) => ({
+        refId: "A",
+        metric,
+        channel_id,
+        channel: `Channel ${channel_id}`,
+        source: "channel_history",
+        status: "partial",
+        reason: "channel_key_official_price_unavailable",
+        effective_interval_ms: 60_000,
+        unit: "currency:financial:¥",
+      })),
+      series: points.map((point, index) => ({
+        refId: "A",
+        metric,
+        labels: { channel_id: index === 4 ? "17" : "2", key: `Key #${index + 1}` },
+        points: [point],
+      })),
+    };
+    const transport = vi
+      .spyOn(SharedMetrics.prototype, "observe")
+      .mockReturnValue(of({ streaming: false, batch }));
+    try {
+      const response = await firstValueFrom(new NewApiDataSource().query(keyPanelRequest(metric)));
+      const fields = response.data[0].fields;
+      const usage = fields.find((field: Field) => field.name === "Usage")!;
+      expect(usage.config.displayNameFromDS).toBe(i18n.t("Confirmed amount"));
+      expect(usage.values).toEqual([7, 4.5, 2.5, 0, null, null, null]);
+      expect(fields.find((field: Field) => field.name === "Share")?.values).toEqual([
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+      ]);
+      expect(fields.find((field: Field) => field.name === "Note")?.values).toEqual([
+        i18n.t("Confirmed amount; unconfirmed records: {{count}}", { count: 6 }),
+        "",
+        i18n.t("Confirmed amount; unconfirmed records: {{count}}", { count: 2 }),
+        i18n.t("Confirmed amount; unconfirmed records: {{count}}", { count: 1 }),
+        i18n.t("Unconfirmed usage records: {{count}}", { count: 3 }),
+        i18n.t("Unconfirmed usage records: {{count}}", { count: 6 }),
+        i18n.t("Unconfirmed usage records: {{count}}", { count: 6 }),
+      ]);
+      expect(batch.series[1].points[0].value).toBeNull();
+      const display = getDisplayProcessor({ field: usage, theme: createTheme() });
+      expect(display(usage.values[3])).toMatchObject({ prefix: "¥", text: "0.00000000" });
+      expect(display(usage.values[4]).text).toBe("—");
+    } finally {
+      transport.mockRestore();
+    }
+  });
 
   it.each([
     { selection: ["$__all"], expected: undefined },

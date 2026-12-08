@@ -394,16 +394,20 @@ func dashboardDataDelta(previous, next *model.DashboardQueryResult) dashboardDat
 			update.Series = append(update.Series, series)
 			continue
 		}
-		points := map[int64]*float64{}
+		points := map[int64]model.DashboardPoint{}
 		for _, point := range old.Points {
-			points[point.Ts] = point.Value
+			points[point.Ts] = point
 		}
 		changed := series
 		changed.Points = []model.DashboardPoint{}
 		for _, point := range series.Points {
-			value, found := points[point.Ts]
+			before, found := points[point.Ts]
 			delete(points, point.Ts)
-			if !found || (value == nil) != (point.Value == nil) || (value != nil && point.Value != nil && *value != *point.Value) {
+			if !found || before.UnconfirmedCount != point.UnconfirmedCount ||
+				(before.Value == nil) != (point.Value == nil) ||
+				(before.Value != nil && point.Value != nil && *before.Value != *point.Value) ||
+				(before.PartialValue == nil) != (point.PartialValue == nil) ||
+				(before.PartialValue != nil && point.PartialValue != nil && *before.PartialValue != *point.PartialValue) {
 				changed.Points = append(changed.Points, point)
 			}
 		}

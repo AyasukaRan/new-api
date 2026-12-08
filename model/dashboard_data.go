@@ -33,8 +33,10 @@ type DashboardQuery struct {
 }
 
 type DashboardPoint struct {
-	Ts    int64    `json:"ts"`
-	Value *float64 `json:"value"`
+	Ts               int64    `json:"ts"`
+	Value            *float64 `json:"value"`
+	PartialValue     *float64 `json:"partial_value,omitempty"`
+	UnconfirmedCount int64    `json:"unconfirmed_count,omitempty"`
 }
 
 type DashboardSeries struct {
