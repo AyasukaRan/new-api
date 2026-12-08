@@ -101,7 +101,7 @@ func (t *ssrfProtectedRoundTripper) RoundTrip(req *http.Request) (*http.Response
 	if req == nil || req.URL == nil {
 		return nil, fmt.Errorf("invalid request")
 	}
-	if err := ValidateSSRFProtectedFetchURL(req.URL.String()); err != nil {
+	if err := ValidateSSRFProtectedFetchURLWithContext(req.Context(), req.URL.String()); err != nil {
 		return nil, err
 	}
 
@@ -197,7 +197,7 @@ func (d *protectedFetchDialer) DialContext(ctx context.Context, network, addr st
 
 	resolved, err := d.resolver.LookupIPAddr(ctx, host)
 	if err != nil {
-		return nil, fmt.Errorf("DNS resolution failed for %s: %v", host, err)
+		return nil, fmt.Errorf("DNS resolution failed for %s: %w", host, err)
 	}
 
 	var candidateIPs []net.IP

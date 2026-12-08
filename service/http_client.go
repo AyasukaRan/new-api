@@ -43,8 +43,8 @@ type proxyURLConfig struct {
 
 func checkRedirect(req *http.Request, via []*http.Request) error {
 	urlStr := req.URL.String()
-	if err := validateURLWithCurrentFetchSetting(urlStr, true); err != nil {
-		return fmt.Errorf("redirect to %s blocked: %v", urlStr, err)
+	if err := ValidateSSRFProtectedFetchURLWithContext(req.Context(), urlStr); err != nil {
+		return fmt.Errorf("redirect to %s blocked: %w", urlStr, err)
 	}
 	if len(via) >= 10 {
 		return fmt.Errorf("stopped after 10 redirects")
@@ -54,8 +54,8 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 
 func checkProtectedFetchRedirect(req *http.Request, via []*http.Request) error {
 	urlStr := req.URL.String()
-	if err := ValidateSSRFProtectedFetchURL(urlStr); err != nil {
-		return fmt.Errorf("redirect to %s blocked: %v", urlStr, err)
+	if err := ValidateSSRFProtectedFetchURLWithContext(req.Context(), urlStr); err != nil {
+		return fmt.Errorf("redirect to %s blocked: %w", urlStr, err)
 	}
 	if len(via) >= 10 {
 		return fmt.Errorf("stopped after 10 redirects")
@@ -63,13 +63,14 @@ func checkProtectedFetchRedirect(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
-func validateURLWithCurrentFetchSetting(urlStr string, applyDomainIPFilter bool) error {
-	fetchSetting := system_setting.GetFetchSetting()
-	return common.ValidateURLWithFetchSetting(urlStr, fetchSetting.EnableSSRFProtection, fetchSetting.AllowPrivateIp, fetchSetting.DomainFilterMode, fetchSetting.IpFilterMode, fetchSetting.DomainList, fetchSetting.IpList, fetchSetting.AllowedPorts, applyDomainIPFilter && fetchSetting.ApplyIPFilterForDomain)
+func ValidateSSRFProtectedFetchURL(urlStr string) error {
+	return ValidateSSRFProtectedFetchURLWithContext(context.Background(), urlStr)
 }
 
-func ValidateSSRFProtectedFetchURL(urlStr string) error {
-	return validateURLWithCurrentFetchSetting(urlStr, true)
+// ValidateSSRFProtectedFetchURLWithContext includes DNS validation in the request deadline.
+func ValidateSSRFProtectedFetchURLWithContext(ctx context.Context, urlStr string) error {
+	fetchSetting := system_setting.GetFetchSetting()
+	return common.ValidateURLWithFetchSettingContext(ctx, urlStr, fetchSetting.EnableSSRFProtection, fetchSetting.AllowPrivateIp, fetchSetting.DomainFilterMode, fetchSetting.IpFilterMode, fetchSetting.DomainList, fetchSetting.IpList, fetchSetting.AllowedPorts, fetchSetting.ApplyIPFilterForDomain)
 }
 
 // maxTimeoutSeconds is the largest number of seconds that still converts to a

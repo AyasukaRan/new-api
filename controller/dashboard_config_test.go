@@ -24,6 +24,41 @@ func dashboardFixture() *dto.DashboardConfig {
 	return &dto.DashboardConfig{Version: 1, Active: "board-one", Boards: []dto.PersonalDashboard{{ID: "board-one", Name: "My board", Time: dto.DashboardTime{Range: "24h", Granularity: "minute", Refresh: 5}, Panels: []dto.DashboardPanel{panel}}}}
 }
 
+func TestDashboardDataDeltaUnconfirmedAmounts(t *testing.T) {
+	zero, one, sameOne, two := 0.0, 1.0, 1.0, 2.0
+	for _, test := range []struct {
+		name          string
+		before, after model.DashboardPoint
+		changed       bool
+	}{
+		{"confirmed subtotal increases", model.DashboardPoint{PartialValue: &one, UnconfirmedCount: 1}, model.DashboardPoint{PartialValue: &two, UnconfirmedCount: 1}, true},
+		{"unconfirmed count increases", model.DashboardPoint{PartialValue: &one, UnconfirmedCount: 1}, model.DashboardPoint{PartialValue: &one, UnconfirmedCount: 2}, true},
+		{"known zero arrives", model.DashboardPoint{UnconfirmedCount: 1}, model.DashboardPoint{PartialValue: &zero, UnconfirmedCount: 1}, true},
+		{"usage becomes fully confirmed", model.DashboardPoint{PartialValue: &one, UnconfirmedCount: 1}, model.DashboardPoint{Value: &two}, true},
+		{"confirmed evidence removed", model.DashboardPoint{PartialValue: &one, UnconfirmedCount: 1}, model.DashboardPoint{UnconfirmedCount: 1}, true},
+		{"unchanged values do not resend", model.DashboardPoint{PartialValue: &one, UnconfirmedCount: 1}, model.DashboardPoint{PartialValue: &sameOne, UnconfirmedCount: 1}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			test.before.Ts, test.after.Ts = 1000, 1000
+			before := &model.DashboardQueryResult{From: 1000, To: 2000, Series: []model.DashboardSeries{{RefID: "cost", Metric: "channel_key_official_cost", Points: []model.DashboardPoint{test.before}}}}
+			after := &model.DashboardQueryResult{From: 1000, To: 2000, Series: []model.DashboardSeries{{RefID: "cost", Metric: "channel_key_official_cost", Points: []model.DashboardPoint{test.after}}}}
+			update := dashboardDataDelta(before, after)
+			assert.Empty(t, update.RemovedSeries)
+			if !test.changed {
+				assert.Empty(t, update.Series)
+				return
+			}
+			require.Len(t, update.Series, 1)
+			assert.Equal(t, []model.DashboardPoint{test.after}, update.Series[0].Points)
+			raw, err := common.Marshal(update)
+			require.NoError(t, err)
+			var decoded model.DashboardQueryResult
+			require.NoError(t, common.Unmarshal(raw, &decoded))
+			assert.Equal(t, after.Series, decoded.Series)
+		})
+	}
+}
+
 func TestPersonalDashboardDatabaseMatrix(t *testing.T) {
 	for _, dialect := range []struct{ name, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
 		t.Run(dialect.name, func(t *testing.T) {

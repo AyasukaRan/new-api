@@ -1,6 +1,7 @@
 package deepseek
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/relay/channel/openai"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/relay/requestplugin"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/relayconvert"
 	kitreasoning "github.com/QuantumNous/new-api/relaykit/relayconvert/reasoning"
@@ -435,6 +437,25 @@ func deepSeekRunEffort(thinkingType string, effort string) string {
 
 func (a *Adaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, requestBody io.Reader) (any, error) {
 	response, err := channel.DoApiRequest(a, c, info, requestBody)
+	if err == nil && response != nil && response.StatusCode == http.StatusBadRequest &&
+		info.RelayMode == constant.RelayModeChatCompletions && info.GetFinalRequestRelayFormat() == types.RelayFormatOpenAI &&
+		!c.GetBool("deepseek_image_base64_retried") {
+		if body := retryUnsupportedImageBody(c, response); body != nil {
+			_ = response.Body.Close()
+			if apiErr := requestplugin.Egress(c, info, body); apiErr != nil {
+				return nil, apiErr
+			}
+			c.Set("deepseek_image_base64_retried", true)
+			// Stay inside this attempt: same key, both exchanges traced, one settlement.
+			response, err = channel.DoApiRequest(a, c, info, bytes.NewReader(body), c.Request.Context())
+		}
+		if err == nil && c.Request.Context().Err() != nil {
+			if response != nil && response.Body != nil {
+				_ = response.Body.Close()
+			}
+			return nil, c.Request.Context().Err()
+		}
+	}
 	if response != nil {
 		c.Set("deepseek_upstream_http_status", response.StatusCode)
 	}

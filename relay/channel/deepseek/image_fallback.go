@@ -1,0 +1,142 @@
+package deepseek
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/pkg/requestpatch"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
+)
+
+// An upstream URL fetch can report an unsupported image even when its bytes
+// are valid. Inspect only that rejection; successful requests keep their body.
+func retryUnsupportedImageBody(c *gin.Context, response *http.Response) []byte {
+	if response == nil || response.StatusCode != http.StatusBadRequest || response.Body == nil ||
+		response.Request == nil || response.Request.GetBody == nil || c.Request.Context().Err() != nil {
+		return nil
+	}
+	const maxErrorBytes = 16 << 10
+	source := response.Body
+	stopClose := context.AfterFunc(c.Request.Context(), func() { _ = source.Close() })
+	errorBody, err := io.ReadAll(io.LimitReader(source, maxErrorBytes+1))
+	stopClose()
+	response.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(errorBody), source), source}
+	if err != nil || len(errorBody) > maxErrorBytes {
+		return nil
+	}
+	_ = source.Close()
+	response.Body = io.NopCloser(bytes.NewReader(errorBody))
+	var rejection struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if common.Unmarshal(errorBody, &rejection) != nil ||
+		!strings.Contains(strings.ToLower(rejection.Error.Message), "you have uploaded an unsupported image") {
+		return nil
+	}
+
+	reader, err := response.Request.GetBody()
+	if err != nil {
+		return nil
+	}
+	defer reader.Close()
+	// DeepSeek's inline-image HTTP body limit also includes Base64 expansion.
+	maxBodyBytes := min(int64(48<<20), requestpatch.MaxBodyBytes())
+	body, err := io.ReadAll(io.LimitReader(reader, maxBodyBytes+1))
+	if err != nil || int64(len(body)) > maxBodyBytes || !gjson.ValidBytes(body) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+	defer cancel()
+	maxImageBytes := 32 << 20
+	if constant.MaxFileDownloadMB > 0 && constant.MaxFileDownloadMB < 32 {
+		maxImageBytes = constant.MaxFileDownloadMB << 20
+	}
+	const maxTotalImageBytes = 64 << 20
+	converted := make(map[string]string)
+	total := 0
+	for messageIndex, message := range gjson.GetBytes(body, "messages").Array() {
+		for contentIndex, part := range message.Get("content").Array() {
+			if part.Get("type").String() != "image_url" {
+				continue
+			}
+			imageURL := part.Get("image_url.url").String()
+			if strings.HasPrefix(imageURL, "data:") {
+				if _, encoded, ok := strings.Cut(imageURL, ";base64,"); ok {
+					size := base64.RawStdEncoding.DecodedLen(len(strings.TrimRight(encoded, "=")))
+					total += size
+					if size > maxImageBytes || total > maxTotalImageBytes {
+						return nil
+					}
+				}
+				continue
+			}
+			parsed, err := url.Parse(imageURL)
+			if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+				continue
+			}
+			dataURL, exists := converted[imageURL]
+			if !exists {
+				if service.ValidateSSRFProtectedFetchURLWithContext(ctx, imageURL) != nil || ctx.Err() != nil {
+					return nil
+				}
+				request, err := http.NewRequestWithContext(ctx, http.MethodGet, imageURL, nil)
+				if err != nil {
+					return nil
+				}
+				imageResponse, err := service.GetSSRFProtectedHTTPClient().Do(request)
+				if err != nil {
+					return nil
+				}
+				if imageResponse.StatusCode != http.StatusOK || imageResponse.ContentLength > int64(maxImageBytes) {
+					_ = imageResponse.Body.Close()
+					return nil
+				}
+				image, err := io.ReadAll(io.LimitReader(imageResponse.Body, int64(min(maxImageBytes, maxTotalImageBytes-total))+1))
+				_ = imageResponse.Body.Close()
+				if err != nil || len(image) > maxImageBytes || len(image) > maxTotalImageBytes-total {
+					return nil
+				}
+				mime := http.DetectContentType(image)
+				switch mime {
+				case "image/jpeg", "image/png", "image/gif", "image/webp":
+				default:
+					return nil
+				}
+				dataURL = "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(image)
+				converted[imageURL] = dataURL
+			}
+			_, encoded, _ := strings.Cut(dataURL, ",")
+			total += base64.RawStdEncoding.DecodedLen(len(strings.TrimRight(encoded, "=")))
+			if total > maxTotalImageBytes || ctx.Err() != nil {
+				return nil
+			}
+			// Patch the final outbound JSON, preserving tools, explicit zeroes,
+			// large numeric values and channel parameter overrides verbatim.
+			body, err = sjson.SetBytes(body, fmt.Sprintf("messages.%d.content.%d.image_url.url", messageIndex, contentIndex), dataURL)
+			if err != nil || int64(len(body)) > maxBodyBytes {
+				return nil
+			}
+		}
+	}
+	if len(converted) == 0 || ctx.Err() != nil {
+		return nil
+	}
+	return body
+}

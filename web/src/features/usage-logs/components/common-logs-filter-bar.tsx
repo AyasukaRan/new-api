@@ -29,7 +29,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { useMediaQuery } from '@/hooks'
+import { useIsMobile } from '@/hooks/use-mobile'
 
 import { useLiveLogRange } from '../hooks/use-live-log-range'
 import {
@@ -112,7 +112,7 @@ export function CommonLogsFilterBar<TData>(
   props: CommonLogsFilterBarProps<TData>
 ) {
   const { t } = useTranslation()
-  const isMobile = useMediaQuery('(max-width: 640px)')
+  const isMobile = useIsMobile()
   const navigate = route.useNavigate()
   const queryClient = useQueryClient()
   const searchParams = route.useSearch()
@@ -545,6 +545,9 @@ export function CommonLogsFilterBar<TData>(
   return (
     <LogsFilterToolbar
       table={props.table}
+      className={
+        isMobile && !isTest ? 'rounded-t-none border-t-0 pt-0' : undefined
+      }
       compactMobile
       commonUsage={!isTest}
       stats={statsBar}

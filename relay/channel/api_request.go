@@ -377,7 +377,7 @@ func signUpstreamRequest(adaptor any, c *gin.Context, info *common.RelayInfo, me
 	return nil
 }
 
-func DoApiRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody io.Reader) (*http.Response, error) {
+func DoApiRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody io.Reader, requestContext ...context.Context) (*http.Response, error) {
 	service.BeginSub2APIBillingAttempt(c, info)
 	fullRequestURL, err := a.GetRequestURL(info)
 	if err != nil {
@@ -387,6 +387,9 @@ func DoApiRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 	req, err := http.NewRequest(c.Request.Method, fullRequestURL, requestBody)
 	if err != nil {
 		return nil, fmt.Errorf("new request failed: %w", err)
+	}
+	if len(requestContext) > 0 {
+		req = req.WithContext(requestContext[0])
 	}
 	ApplyUpstreamBodyMetadata(req, requestBody)
 	headers := req.Header
