@@ -66,6 +66,7 @@ export function DataTablePagination<TData>({
   if (compact) {
     return (
       <nav
+        data-slot='compact-pagination'
         aria-label={t('Page')}
         className='flex w-full min-w-0 flex-wrap items-center justify-between gap-2 text-sm'
       >
@@ -76,7 +77,7 @@ export function DataTablePagination<TData>({
           <Button
             variant='outline'
             size='icon'
-            className='size-11'
+            className='h-8 w-11'
             aria-label={t('Go to previous page')}
             onClick={() => table.previousPage()}
             disabled={!table.getCanPreviousPage()}
@@ -89,7 +90,7 @@ export function DataTablePagination<TData>({
           <Button
             variant='outline'
             size='icon'
-            className='size-11'
+            className='h-8 w-11'
             aria-label={t('Go to next page')}
             onClick={() => table.nextPage()}
             disabled={!table.getCanNextPage()}

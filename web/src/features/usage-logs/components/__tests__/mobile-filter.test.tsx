@@ -70,11 +70,14 @@ function Fixture() {
     </UsageLogsProvider>
   )
 }
-async function renderMobileFilter() {
+async function renderMobileFilter(width = 390) {
   const original = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...original(query),
-    matches: query === '(max-width: 640px)',
+    matches: query.split(',').some((part) => {
+      const maximum = part.match(/max-width:\s*(\d+)px/)
+      return maximum != null && width <= Number(maximum[1])
+    }),
   }))
   vi.spyOn(api, 'get').mockImplementation(async (url) => ({
     data: {
@@ -124,26 +127,44 @@ afterEach(async () => {
   await i18next.changeLanguage('en')
 })
 
-it('applies the selected mobile date range directly and resets pagination while retaining filters', async () => {
-  const router = await renderMobileFilter()
-  const user = userEvent.setup()
-  await user.click(screen.getByRole('button', { name: /^\d{4}-\d{2}/ }))
-  fireEvent.change(screen.getByLabelText('Start Time'), {
-    target: { value: '2026-09-07T09:30' },
-  })
-  fireEvent.change(screen.getByLabelText('End Time'), {
-    target: { value: '2026-09-08T17:45' },
-  })
-  await user.click(screen.getByRole('button', { name: 'Confirm' }))
-  await waitFor(() =>
-    expect(router.state.location.search).toMatchObject({
-      page: 1,
-      group: 'default',
-      result: 'success',
-      startTime: new Date('2026-09-07T09:30').getTime(),
-      endTime: new Date('2026-09-08T17:45').getTime(),
+it.each([390, 932])(
+  'applies the date range directly on a %ipx touch screen while retaining filters',
+  async (width) => {
+    const router = await renderMobileFilter(width)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /^\d{4}-\d{2}/ }))
+    fireEvent.change(screen.getByLabelText('Start Time'), {
+      target: { value: '2026-09-07T09:30' },
     })
-  )
+    fireEvent.change(screen.getByLabelText('End Time'), {
+      target: { value: '2026-09-08T17:45' },
+    })
+    await user.click(screen.getByRole('button', { name: 'Confirm' }))
+    await waitFor(() =>
+      expect(router.state.location.search).toMatchObject({
+        page: 1,
+        group: 'default',
+        result: 'success',
+        startTime: new Date('2026-09-07T09:30').getTime(),
+        endTime: new Date('2026-09-08T17:45').getTime(),
+      })
+    )
+  }
+)
+
+it('keeps landscape touch filters in the drawer instead of filling the log viewport', async () => {
+  await renderMobileFilter(932)
+  expect(
+    screen.queryByRole('combobox', { name: 'Model Name' })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'Expand' })
+  ).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Filter' }))
+  const drawer = await screen.findByRole('dialog', { name: 'Filter' })
+  expect(
+    within(drawer).getByRole('combobox', { name: 'Model Name' })
+  ).toBeVisible()
 })
 
 it('applies mobile drawer filters only when Search is pressed', async () => {
@@ -231,7 +252,7 @@ it('keeps Search visible while loading and prevents repeated searches', async ()
   const original = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...original(query),
-    matches: query === '(max-width: 640px)',
+    matches: query.includes('max-width:'),
   }))
   const onSearch = vi.fn()
   const user = userEvent.setup()

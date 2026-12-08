@@ -1,6 +1,9 @@
 package deepseek_test
 
 import (
+	"bytes"
+	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -8,24 +11,267 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay"
 	"github.com/QuantumNous/new-api/relay/channel/deepseek"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/relay/requestplugin"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/model_setting"
+	"github.com/QuantumNous/new-api/setting/request_plugin_setting"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestDeepSeekUnsupportedImageFallback(t *testing.T) {
+	const imageError = `{"error":{"message":".messages[0].content[0]: You have uploaded an unsupported image. Please make sure your image is valid and in a supported image format.","type":"invalid_request_error"}}`
+	const retryError = `{"error":{"message":"You have uploaded an unsupported image: retry also rejected","type":"invalid_request_error"}}`
+	const pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j7n8AAAAASUVORK5CYII="
+	image, err := base64.StdEncoding.DecodeString(pngBase64)
+	require.NoError(t, err)
+	service.InitHttpClient()
+	for _, test := range []struct {
+		name                                             string
+		status                                           int
+		rejection                                        string
+		stream, inline, denied, missing, oversized, html bool
+		secondFailure                                    bool
+		outerRetry, redirect, chunked, providerBodyLimit bool
+		downloadLimit, bodyLimit                         int
+		wantRequests, wantDownloads                      int32
+	}{
+		{name: "JSON same key recovery", status: 400, rejection: imageError, wantRequests: 2, wantDownloads: 1},
+		{name: "SSE same key recovery", status: 400, rejection: imageError, stream: true, wantRequests: 2, wantDownloads: 1},
+		{name: "second rejection is final", status: 400, rejection: imageError, secondFailure: true, wantRequests: 2, wantDownloads: 1},
+		{name: "outer retry cannot repeat fallback", status: 400, rejection: imageError, secondFailure: true, outerRetry: true, wantRequests: 3, wantDownloads: 1},
+		{name: "success never downloads", status: 200, wantRequests: 1},
+		{name: "unrelated parameter error", status: 400, rejection: `{"error":{"message":"unknown variant reasoning"}}`, wantRequests: 1},
+		{name: "server failure not eligible", status: 500, rejection: imageError, wantRequests: 1},
+		{name: "already inline", status: 400, rejection: imageError, inline: true, wantRequests: 1},
+		{name: "private image blocked", status: 400, rejection: imageError, denied: true, wantRequests: 1},
+		{name: "missing image preserves rejection", status: 400, rejection: imageError, missing: true, wantRequests: 1, wantDownloads: 1},
+		{name: "oversized image preserves rejection", status: 400, rejection: imageError, oversized: true, wantRequests: 1, wantDownloads: 1},
+		{name: "HTML is not an image", status: 400, rejection: imageError, html: true, wantRequests: 1, wantDownloads: 1},
+		{name: "redirect target blocked", status: 400, rejection: imageError, redirect: true, wantRequests: 1, wantDownloads: 1},
+		{name: "chunked download exceeds configured limit", status: 400, rejection: imageError, chunked: true, downloadLimit: 1, wantRequests: 1, wantDownloads: 1},
+		{name: "Base64 expansion exceeds body limit", status: 400, rejection: imageError, bodyLimit: 1, wantRequests: 1, wantDownloads: 1},
+		{name: "Base64 expansion exceeds provider limit", status: 400, rejection: imageError, providerBodyLimit: true, wantRequests: 1, wantDownloads: 1},
+		{name: "large error is preserved", status: 400, rejection: `{"error":{"message":"You have uploaded an unsupported image ` + strings.Repeat("x", 17<<10) + `"}}`, wantRequests: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var downloads, requests atomic.Int32
+			previousDownloadLimit, previousBodyLimit := constant.MaxFileDownloadMB, constant.MaxRequestBodyMB
+			constant.MaxFileDownloadMB, constant.MaxRequestBodyMB = test.downloadLimit, test.bodyLimit
+			t.Cleanup(func() {
+				constant.MaxFileDownloadMB, constant.MaxRequestBodyMB = previousDownloadLimit, previousBodyLimit
+			})
+			imageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				downloads.Add(1)
+				assert.Empty(t, r.Header.Get("Authorization"), "never forward the provider key to the image host")
+				assert.Empty(t, r.Header.Get("Cookie"))
+				switch {
+				case test.redirect:
+					http.Redirect(w, r, "http://localhost/private", http.StatusFound)
+				case test.chunked:
+					w.(http.Flusher).Flush()
+					_, _ = w.Write(bytes.Repeat([]byte{0}, (1<<20)+1))
+				case test.bodyLimit > 0:
+					_, _ = w.Write(image)
+					_, _ = w.Write(bytes.Repeat([]byte{0}, 600000))
+				case test.providerBodyLimit:
+					_, _ = w.Write(image)
+					_, _ = w.Write(bytes.Repeat([]byte{0}, 20<<20))
+				case test.missing:
+					w.WriteHeader(404)
+				case test.oversized:
+					w.Header().Set("Content-Length", "33554433")
+				case test.html:
+					_, _ = io.WriteString(w, "<html>Access denied</html>")
+				default:
+					// Trust the bytes rather than a misconfigured image-host MIME.
+					w.Header().Set("Content-Type", "application/octet-stream")
+					_, _ = w.Write(image)
+				}
+			}))
+			defer imageServer.Close()
+			fetch := system_setting.GetFetchSetting()
+			previous := *fetch
+			*fetch = system_setting.FetchSetting{EnableSSRFProtection: true, AllowPrivateIp: !test.denied, AllowedPorts: []string{"1-65535"}}
+			if test.redirect {
+				fetch.DomainList = []string{"localhost"}
+			}
+			t.Cleanup(func() { *fetch = previous })
+			imageURL := imageServer.URL + "/image.png"
+			inline := "data:image/png;base64," + pngBase64
+			if test.inline {
+				imageURL = inline
+			}
+			payload := fmt.Sprintf(`{"model":"deepseek-flash","stream":%t,"temperature":0,"max_tokens":32,"metadata":{"large":9007199254740993,"enabled":false},"tools":[{"type":"function","function":{"name":"example","parameters":{"type":"object"}}}],"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":%q,"detail":"original"}},{"type":"image_url","image_url":{"url":%q}},{"type":"image_url","image_url":{"url":%q}},{"type":"text","text":"OK only"}]}]}`, test.stream, imageURL, imageURL, inline)
+			received := make(chan []byte, 3)
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				attempt := requests.Add(1)
+				assert.Equal(t, "Bearer synthetic-key", r.Header.Get("Authorization"))
+				body, readErr := io.ReadAll(r.Body)
+				assert.NoError(t, readErr)
+				received <- body
+				w.Header().Set("Content-Type", "application/json")
+				if (attempt == 1 && test.status != 200) || test.secondFailure {
+					w.WriteHeader(test.status)
+					if attempt > 1 {
+						_, _ = io.WriteString(w, retryError)
+					} else {
+						_, _ = io.WriteString(w, test.rejection)
+					}
+					return
+				}
+				if test.stream {
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"OK\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":1,\"total_tokens\":13}}\n\ndata: [DONE]\n\n")
+				} else {
+					_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":1,"total_tokens":13}}`)
+				}
+			}))
+			defer upstream.Close()
+			writer := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(writer)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			c.Request.Header.Set("Content-Type", "application/json")
+			info := &relaycommon.RelayInfo{RelayMode: relayconstant.RelayModeChatCompletions, RelayFormat: types.RelayFormatOpenAI, IsStream: test.stream, DisablePing: true, ChannelMeta: &relaycommon.ChannelMeta{ChannelType: constant.ChannelTypeDeepSeek, ChannelBaseUrl: upstream.URL, ApiKey: "synthetic-key"}}
+			storage, err := common.CreateBodyStorage([]byte(payload))
+			require.NoError(t, err)
+			defer storage.Close()
+			result, err := (&deepseek.Adaptor{}).DoRequest(c, info, common.NewReplayableBodyReader(storage))
+			require.NoError(t, err)
+			response, ok := result.(*http.Response)
+			require.True(t, ok)
+			defer response.Body.Close()
+			body, err := io.ReadAll(response.Body)
+			require.NoError(t, err)
+			if test.outerRetry {
+				require.NoError(t, response.Body.Close())
+				result, err = (&deepseek.Adaptor{}).DoRequest(c, info, common.NewReplayableBodyReader(storage))
+				require.NoError(t, err)
+				response = result.(*http.Response)
+				defer response.Body.Close()
+				body, err = io.ReadAll(response.Body)
+				require.NoError(t, err)
+			}
+			assert.Equal(t, test.wantRequests, requests.Load())
+			assert.Equal(t, test.wantDownloads, downloads.Load())
+			assert.Equal(t, payload, string(<-received), "first request is unchanged")
+			assert.Empty(t, writer.Body.String(), "the first error must not be sent to the client")
+			if test.wantRequests >= 2 {
+				assert.Equal(t, strings.ReplaceAll(payload, imageURL, inline), string(<-received), "change only URL strings, retaining exact numeric values and settings")
+			}
+			if test.outerRetry {
+				assert.Equal(t, payload, string(<-received))
+			}
+			if test.status == 200 || (test.wantRequests == 2 && !test.secondFailure) {
+				assert.Equal(t, http.StatusOK, response.StatusCode)
+				assert.Contains(t, string(body), "OK")
+				assert.Contains(t, string(body), `"prompt_tokens":12`)
+				assert.Equal(t, 1, strings.Count(string(body), `"usage"`))
+			} else {
+				assert.Equal(t, test.status, response.StatusCode)
+				if test.secondFailure {
+					assert.JSONEq(t, retryError, string(body), "return the final upstream error after retry")
+				} else {
+					assert.JSONEq(t, test.rejection, string(body), "an ineligible fallback retains the original upstream error")
+				}
+			}
+			assert.Equal(t, response.StatusCode, c.GetInt("deepseek_upstream_http_status"))
+		})
+	}
+}
+
+func TestDeepSeekImageFallbackStopsOnClientCancellation(t *testing.T) {
+	service.InitHttpClient()
+	for _, stage := range []string{"error body", "image headers", "image body", "retry"} {
+		t.Run(stage, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			entered := make(chan struct{})
+			var requests atomic.Int32
+			imageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if stage == "image headers" || stage == "image body" {
+					if stage == "image body" {
+						_, _ = io.WriteString(w, "GIF89a")
+						w.(http.Flusher).Flush()
+					}
+					close(entered)
+					<-r.Context().Done()
+					return
+				}
+				_, _ = w.Write([]byte("GIF89a"))
+			}))
+			defer imageServer.Close()
+			fetch := system_setting.GetFetchSetting()
+			previous := *fetch
+			*fetch = system_setting.FetchSetting{EnableSSRFProtection: true, AllowPrivateIp: true, AllowedPorts: []string{"1-65535"}}
+			t.Cleanup(func() { *fetch = previous })
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				if requests.Add(1) == 1 {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(400)
+					if stage == "error body" {
+						_, _ = io.WriteString(w, `{"error":`)
+						w.(http.Flusher).Flush()
+						close(entered)
+						<-r.Context().Done()
+						return
+					}
+					_, _ = io.WriteString(w, `{"error":{"message":"You have uploaded an unsupported image"}}`)
+					return
+				}
+				close(entered)
+				<-r.Context().Done()
+			}))
+			defer upstream.Close()
+			payload := fmt.Sprintf(`{"model":"deepseek-flash","stream":true,"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":%q}}]}]}`, imageServer.URL)
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil).WithContext(ctx)
+			c.Request.Header.Set("Content-Type", "application/json")
+			info := &relaycommon.RelayInfo{RelayMode: relayconstant.RelayModeChatCompletions, RelayFormat: types.RelayFormatOpenAI, IsStream: true, DisablePing: true, ChannelMeta: &relaycommon.ChannelMeta{ChannelType: constant.ChannelTypeDeepSeek, ChannelBaseUrl: upstream.URL, ApiKey: "synthetic-key"}}
+			finished := make(chan error, 1)
+			go func() {
+				_, err := (&deepseek.Adaptor{}).DoRequest(c, info, bytes.NewReader([]byte(payload)))
+				finished <- err
+			}()
+			select {
+			case <-entered:
+				cancel()
+			case <-ctx.Done():
+				t.Fatal("fallback did not reach the controlled cancellation point")
+			}
+			select {
+			case err := <-finished:
+				assert.ErrorIs(t, err, context.Canceled)
+			case <-time.After(5 * time.Second):
+				t.Fatal("client cancellation did not stop fallback")
+			}
+			if stage == "retry" {
+				assert.Equal(t, int32(2), requests.Load())
+			} else {
+				assert.Equal(t, int32(1), requests.Load())
+			}
+		})
+	}
+}
 
 func TestDeepSeekClaudeNativeRequestAndHeaders(t *testing.T) {
 	const fields = `,"thinking":{"type":"adaptive","budget_tokens":0},"output_config":{"effort":"low"},"temperature":0,"top_p":0,"metadata":{"user_id":"synthetic-user"},"title":{"enabled":false},"safety_check":{"level":"high"},"tools":[{"name":"lookup","input_schema":{"type":"object"}},{"type":"deepseek_read_url","name":"deepseek_read_url"}],"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"prior reasoning","signature":"opaque-thinking"},{"type":"tool_use","id":"call_1","name":"lookup","input":{}},{"type":"web_fetch_tool_result","tool_use_id":"opaque-read-link","content":{"type":"web_fetch_result","url":"https://example.com","content":{"type":"document","source":{"type":"text","data":""}}},"kind":"read_link","signature":"opaque+/page=="}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_1","content":[{"type":"image","source":{"type":"file","file_id":"file-ds-synthetic"}}]},{"type":"text","text":"Continue"}]}]`
@@ -1298,4 +1544,84 @@ func TestDeepSeekChatSafetyMetadataSurvivesFormatting(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestDeepSeekImageFallbackHonorsEgressRejection(t *testing.T) {
+	const source = `export const meta = {apiVersion: 1, key: "ds-image-egress-test", name: "Image egress check", version: "1.0.0", author: {name: "Test"}};
+export function egress(ctx, req) {
+  if (req.body.messages[0].content[0].image_url.url === "[media:0]" && req.media[0].mimeType === "image/png") {
+    return {action: "reject", code: "blocked.inline", message: "Inline images blocked"};
+  }
+  return {action: "continue"};
+}`
+	plugin, err := jsplugin.DefaultRegistry.Register(source, jsplugin.Options{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, jsplugin.DefaultRegistry.Unregister(plugin.Meta.Key)) })
+	previousInstances, err := common.Marshal(request_plugin_setting.GetInstances())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{request_plugin_setting.InstancesOption: string(previousInstances)}))
+	})
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		request_plugin_setting.InstancesOption: `[{"id":"image-egress","name":"Image egress","plugin":"ds-image-egress-test","enabled":true,"global":true}]`,
+	}))
+
+	image, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j7n8AAAAASUVORK5CYII=")
+	require.NoError(t, err)
+	var requests, downloads atomic.Int32
+	imageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		downloads.Add(1)
+		_, _ = w.Write(image)
+	}))
+	defer imageServer.Close()
+	fetch := system_setting.GetFetchSetting()
+	previousFetch := *fetch
+	*fetch = system_setting.FetchSetting{EnableSSRFProtection: true, AllowPrivateIp: true, AllowedPorts: []string{"1-65535"}}
+	t.Cleanup(func() { *fetch = previousFetch })
+	service.InitHttpClient()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"error":{"message":"You have uploaded an unsupported image"}}`)
+	}))
+	defer upstream.Close()
+	payload := fmt.Sprintf(`{"model":"deepseek-flash","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":%q}}]}]}`, imageServer.URL)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(payload))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set("group", "default")
+	info := &relaycommon.RelayInfo{
+		RelayMode: relayconstant.RelayModeChatCompletions, RelayFormat: types.RelayFormatOpenAI,
+		OriginModelName: "deepseek-flash", DisablePing: true,
+		ChannelMeta: &relaycommon.ChannelMeta{ChannelType: constant.ChannelTypeDeepSeek, ChannelBaseUrl: upstream.URL, ApiKey: "synthetic-key", UpstreamModelName: "deepseek-flash"},
+	}
+	steps, record, ingressErr := requestplugin.Ingress(c, types.RelayFormatOpenAI)
+	require.Nil(t, ingressErr)
+	info.SetRequestPluginIngress(steps, record)
+	require.Nil(t, requestplugin.Egress(c, info, []byte(payload)), "the original URL request passes egress")
+
+	result, err := (&deepseek.Adaptor{}).DoRequest(c, info, strings.NewReader(payload))
+	require.Error(t, err)
+	assert.Nil(t, result)
+	var apiErr *types.NewAPIError
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, types.ErrorCodeRequestRejected, apiErr.GetErrorCode())
+	assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
+	assert.True(t, types.IsSkipRetryError(apiErr))
+	assert.EqualError(t, err, "Inline images blocked (code: blocked.inline)")
+	assert.Equal(t, int32(1), requests.Load(), "egress rejection prevents the fallback HTTP request")
+	assert.Equal(t, int32(1), downloads.Load(), "the plugin checks the converted image body")
+	require.Len(t, info.RequestPluginSteps, 2)
+	for index, action := range []string{"continue", "reject"} {
+		assert.Equal(t, "image-egress", info.RequestPluginSteps[index].Instance)
+		assert.Equal(t, plugin.Meta.Key, info.RequestPluginSteps[index].Plugin)
+		assert.Equal(t, requestplugin.StageEgress, info.RequestPluginSteps[index].Stage)
+		assert.Equal(t, action, info.RequestPluginSteps[index].Action)
+	}
+	require.Len(t, info.RequestPluginRecord, 1)
+	assert.Equal(t, plugin.Meta.Key, info.RequestPluginRecord[0].Plugin)
+	assert.Equal(t, requestplugin.StageEgress, info.RequestPluginRecord[0].Stage)
+	assert.Equal(t, &relaycommon.RequestPluginRejected{Code: "blocked.inline"}, info.RequestPluginRecord[0].Rejected)
 }

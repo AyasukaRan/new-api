@@ -38,7 +38,7 @@ import {
 } from '@/components/ui/drawer'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { useMediaQuery } from '@/hooks'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { cn } from '@/lib/utils'
 
 interface LogsFilterToolbarProps<TData> {
@@ -111,7 +111,7 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
   const { t } = useTranslation()
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false)
-  const isMobile = useMediaQuery('(max-width: 640px)')
+  const isMobile = useIsMobile()
 
   const hasAdvancedFilters = props.advancedFilters != null
   const activeAdvancedCount =
@@ -159,68 +159,74 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
   if (isMobile && props.mobilePinnedFilters != null) {
     return (
       <Drawer open={mobileFiltersOpen} onOpenChange={setMobileFiltersOpen}>
-        <DataTableMobileFilterPanel
-          compact={props.compactMobile}
-          className={props.className}
-          actions={
-            <>
-              {props.actionStart}
-              <DrawerTrigger asChild>
+        <div className='@container/logs-toolbar'>
+          <DataTableMobileFilterPanel
+            compact={props.compactMobile}
+            className={cn(
+              props.compactMobile &&
+                'gap-1.5 p-2 @min-[40rem]/logs-toolbar:flex-row @min-[40rem]/logs-toolbar:items-end @min-[40rem]/logs-toolbar:gap-3 @min-[40rem]/logs-toolbar:[&>div:first-child]:min-w-0 @min-[40rem]/logs-toolbar:[&>div:first-child]:flex-1 @min-[40rem]/logs-toolbar:[&>div:last-child]:shrink-0',
+              props.className
+            )}
+            actions={
+              <>
+                {props.actionStart}
+                <DrawerTrigger asChild>
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    aria-label={t('Filter')}
+                    className={cn(
+                      'text-muted-foreground hover:text-foreground gap-1 px-2',
+                      props.compactMobile && 'min-h-9 gap-1.5',
+                      activeMobileFilterCount > 0 &&
+                        'text-primary hover:text-primary'
+                    )}
+                  >
+                    {t('Filter')}
+                    {activeMobileFilterCount > 0 && (
+                      <Badge
+                        className={cn(
+                          !props.compactMobile &&
+                            'ml-0.5 size-5 justify-center p-0 text-[10px]'
+                        )}
+                      >
+                        {activeMobileFilterCount}
+                      </Badge>
+                    )}
+                  </Button>
+                </DrawerTrigger>
                 <Button
                   type='button'
-                  variant='ghost'
-                  aria-label={t('Filter')}
-                  className={cn(
-                    'text-muted-foreground hover:text-foreground gap-1 px-2',
-                    props.compactMobile && 'min-h-9 gap-1.5',
-                    activeMobileFilterCount > 0 &&
-                      'text-primary hover:text-primary'
-                  )}
+                  onClick={props.onSearch}
+                  disabled={props.searchLoading || props.searchDisabled}
+                  aria-busy={props.searchLoading}
                 >
-                  {t('Filter')}
-                  {activeMobileFilterCount > 0 && (
-                    <Badge
-                      className={cn(
-                        !props.compactMobile &&
-                          'ml-0.5 size-5 justify-center p-0 text-[10px]'
-                      )}
-                    >
-                      {activeMobileFilterCount}
-                    </Badge>
-                  )}
+                  {props.searchLoading && <Loader2 className='animate-spin' />}
+                  {t('Search')}
                 </Button>
-              </DrawerTrigger>
-              <Button
-                type='button'
-                onClick={props.onSearch}
-                disabled={props.searchLoading || props.searchDisabled}
-                aria-busy={props.searchLoading}
-              >
-                {props.searchLoading && <Loader2 className='animate-spin' />}
-                {t('Search')}
-              </Button>
-              {props.actionEnd}
-              <DataTableViewOptions
-                table={props.table}
-                columnSwitches={props.commonUsage}
-              />
-            </>
-          }
-        >
-          {props.compactMobile ? (
-            <div className='flex min-w-0 flex-col gap-2.5'>
-              {props.stats}
-              <div className='w-full min-w-0 [&_button]:min-h-9'>
-                {props.mobilePinnedFilters}
+                {props.actionEnd}
+                <DataTableViewOptions
+                  table={props.table}
+                  columnSwitches={props.commonUsage}
+                />
+              </>
+            }
+          >
+            {props.compactMobile ? (
+              <div className='flex min-w-0 flex-col gap-1.5'>
+                {props.stats}
+                <div className='w-full min-w-0 [&_button]:min-h-9'>
+                  {props.mobilePinnedFilters}
+                </div>
               </div>
-            </div>
-          ) : (
-            <div className='grid gap-2'>
-              <div className='grid gap-2'>{props.mobilePinnedFilters}</div>
-              {props.stats}
-            </div>
-          )}
-        </DataTableMobileFilterPanel>
+            ) : (
+              <div className='grid gap-2'>
+                <div className='grid gap-2'>{props.mobilePinnedFilters}</div>
+                {props.stats}
+              </div>
+            )}
+          </DataTableMobileFilterPanel>
+        </div>
 
         <DrawerContent className='max-h-[85dvh] p-0'>
           <div className='mx-auto flex w-full max-w-md flex-1 flex-col overflow-hidden'>

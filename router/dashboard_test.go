@@ -1010,6 +1010,98 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 				encoded, err := common.Marshal(result)
 				require.NoError(t, err)
 				assert.NotContains(t, string(encoded), "never-expose-key")
+				t.Run("official cost keeps confirmed subtotal separate from incomplete total", func(t *testing.T) {
+					for _, tc := range []struct {
+						name           string
+						known, unknown int
+						zero           bool
+					}{
+						{name: "complete", known: 2},
+						{name: "mixed", known: 2, unknown: 2},
+						{name: "all unknown", unknown: 2},
+						{name: "confirmed zero", known: 1, zero: true},
+						{name: "confirmed zero with unknown", known: 1, unknown: 1, zero: true},
+					} {
+						t.Run(tc.name, func(t *testing.T) {
+							current := model.Channel{Id: 7020, Type: constant.ChannelTypeDeepSeek, Key: "sk-subtotal-test-only"}
+							require.NoError(t, db.Create(&current).Error)
+							t.Cleanup(func() {
+								assert.NoError(t, db.Where("channel_id = ?", current.Id).Delete(&model.Log{}).Error)
+								assert.NoError(t, db.Delete(&current).Error)
+							})
+							identity := current.KeyIdentity(current.Key)
+							confirmed := logs[0]
+							confirmed.Id, confirmed.ChannelId, confirmed.CreatedAt = 0, current.Id, hour+20
+							confirmed.Other = strings.ReplaceAll(metadata, views[0].KeyIdentity, identity)
+							if tc.zero {
+								confirmed.Type, confirmed.PromptTokens, confirmed.CompletionTokens = model.LogTypeError, 0, 0
+								confirmed.Other = fmt.Sprintf(`{"request_path":"/v1/chat/completions","admin_info":{"official_usage_key_identity":%q,"deepseek_upstream_http_status":400}}`, identity)
+							}
+							rows := make([]model.Log, 0, tc.known+tc.unknown)
+							for range tc.known {
+								rows = append(rows, confirmed)
+							}
+							for i := range tc.unknown {
+								unconfirmed := confirmed
+								unconfirmed.Type, unconfirmed.PromptTokens, unconfirmed.CompletionTokens = model.LogTypeConsume, 100, 10
+								unconfirmed.IsStream = true
+								unconfirmed.Other = fmt.Sprintf(`{"cache_tokens":0,"stream_status":{"status":"cancelled"},"admin_info":{"official_usage_key_identity":%q,"usage_billing_path":"upstream","local_count_tokens":true,"deepseek_upstream_http_status":200}}`, identity)
+								if i > 0 {
+									unconfirmed.Type, unconfirmed.PromptTokens, unconfirmed.CompletionTokens = model.LogTypeError, 0, 0
+								}
+								rows = append(rows, unconfirmed)
+							}
+							require.NoError(t, db.Create(&rows).Error)
+							complete, err := service.RefreshChannelKeyDashboardHour(ctx, current.Id, hour, true)
+							require.NoError(t, err)
+							require.True(t, complete)
+							want := float64(tc.known) * cost.InexactFloat64()
+							if tc.zero {
+								want = 0
+							}
+							for _, clipped := range []bool{false, true} {
+								summary := model.DashboardQuery{From: hour * 1000, To: (hour + 3600) * 1000, IntervalMS: 60000, Queries: []model.DashboardTarget{
+									{RefID: "official", Metric: "channel_key_official_cost", Instant: true, Filters: model.DashboardFilters{Channels: []int{current.Id}}},
+									{RefID: "tokens", Metric: "channel_key_tokens", Instant: true, Filters: model.DashboardFilters{Channels: []int{current.Id}}},
+								}}
+								if clipped {
+									summary.From, summary.To = (hour+15)*1000, (hour+30)*1000
+								}
+								projection := service.QueryChannelKeyDashboard(ctx, summary)
+								require.Len(t, projection.Series, 2)
+								for _, item := range projection.Series {
+									require.Len(t, item.Points, 1)
+									point := item.Points[0]
+									if item.Metric == "channel_key_official_cost" && tc.unknown > 0 {
+										assert.Nil(t, point.Value, "incomplete totals remain unknown")
+										assert.Equal(t, int64(tc.unknown), point.UnconfirmedCount)
+										if tc.known > 0 {
+											require.NotNil(t, point.PartialValue)
+											assert.InDelta(t, want, *point.PartialValue, 1e-12)
+										} else {
+											assert.Nil(t, point.PartialValue, "no confirmed records must not become a zero subtotal")
+										}
+									} else {
+										require.NotNil(t, point.Value)
+										assert.Nil(t, point.PartialValue)
+										assert.Zero(t, point.UnconfirmedCount)
+										if item.Metric == "channel_key_official_cost" {
+											assert.InDelta(t, want, *point.Value, 1e-12)
+										}
+									}
+									encoded, err := common.Marshal(point)
+									require.NoError(t, err)
+									var fields map[string]any
+									require.NoError(t, common.Unmarshal(encoded, &fields))
+									_, hasPartial := fields["partial_value"]
+									_, hasUnconfirmed := fields["unconfirmed_count"]
+									assert.Equal(t, point.PartialValue != nil, hasPartial)
+									assert.Equal(t, point.UnconfirmedCount > 0, hasUnconfirmed)
+								}
+							}
+						})
+					}
+				})
 				t.Run("multi-channel interval summaries preserve unknown values", func(t *testing.T) {
 					other := model.Channel{Id: 7003, Name: "Disabled historical channel", Status: 2, Type: constant.ChannelTypeOpenAI, Key: "sk-summary-never-expose"}
 					require.NoError(t, db.Create(&other).Error)

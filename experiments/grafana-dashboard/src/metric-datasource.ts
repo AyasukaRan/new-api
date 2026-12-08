@@ -84,41 +84,65 @@ function channelKeySummaryFrame(
   }
   if (!channels.size) return undefined;
 
+  const officialCost = target.metric === "channel_key_official_cost";
+  let hasUnconfirmedAmount = false;
   const rows: Array<{
     channel: string;
     key: string;
     usage: number | null;
     share: number | null;
-    status: string;
+    note: string;
   }> = [];
   const identities: Array<Record<string, string>> = [];
   for (const [id, channel] of [...channels].sort(([a], [b]) => Number(a) - Number(b))) {
-    const amounts = channel.members.map((member) =>
+    const points = channel.members.map((member) =>
       channel.coverage?.status !== "unavailable" && member.points.length === 1
-        ? member.points[0].value
+        ? member.points[0]
         : null,
     );
+    const amounts = points.map(
+      (point) => point?.value ?? (officialCost ? (point?.partial_value ?? null) : null),
+    );
+    const unconfirmedCount = officialCost
+      ? points.reduce((total, point) => total + (point?.unconfirmed_count ?? 0), 0)
+      : 0;
+    hasUnconfirmedAmount ||= unconfirmedCount > 0;
+    const complete = points.length > 0 && points.every((point) => point?.value != null);
+    const partialTotal =
+      unconfirmedCount > 0 &&
+      points.every((point) => point?.value != null || point?.unconfirmed_count !== undefined) &&
+      amounts.some((amount) => amount !== null);
     const sum =
-      amounts.length && amounts.every((amount) => amount !== null)
-        ? amounts.reduce<number>((total, amount) => total + amount!, 0)
+      complete || partialTotal
+        ? amounts.reduce<number>((total, amount) => total + (amount ?? 0), 0)
         : null;
     const total = sum !== null && Number.isFinite(sum) ? sum : null;
     const reason = channel.coverage?.reason;
-    const status =
+    let note = "";
+    if (
       reason &&
       (!informationalCoverage.has(reason) ||
         reason === "channel_key_aggregation_pending" ||
         reason === "no_records")
-        ? i18n.t(metricCoverageLabels[reason] ?? "Data is incomplete.")
-        : total === null
-          ? i18n.t("Data is incomplete.")
-          : "";
+    ) {
+      note = i18n.t(metricCoverageLabels[reason] ?? "Data is incomplete.");
+    } else if (total === null) {
+      note = i18n.t("Data is incomplete.");
+    }
+    if (unconfirmedCount > 0) {
+      note = i18n.t(
+        total === null
+          ? "Unconfirmed usage records: {{count}}"
+          : "Confirmed amount; unconfirmed records: {{count}}",
+        { count: unconfirmedCount },
+      );
+    }
     rows.push({
       channel: channel.name,
       key: i18n.t("Total"),
       usage: total,
-      share: total !== null && total > 0 ? 100 : null,
-      status,
+      share: complete && total !== null && total > 0 ? 100 : null,
+      note,
     });
     identities.push({ channel_id: id });
     channel.members.forEach((member, index) => {
@@ -127,12 +151,23 @@ function channelKeySummaryFrame(
           ? i18n.t("Unknown key")
           : member.labels.key || member.labels.account;
       const usage = amounts[index];
+      const unknown = officialCost ? (points[index]?.unconfirmed_count ?? 0) : 0;
+      let memberNote = usage === null ? note || i18n.t("Data is incomplete.") : "";
+      if (unknown > 0) {
+        memberNote = i18n.t(
+          usage === null
+            ? "Unconfirmed usage records: {{count}}"
+            : "Confirmed amount; unconfirmed records: {{count}}",
+          { count: unknown },
+        );
+      }
       rows.push({
         channel: channel.name,
         key,
         usage,
-        share: total !== null && total > 0 && usage !== null ? (usage / total) * 100 : null,
-        status: usage === null ? i18n.t("Unavailable") : "",
+        share:
+          complete && total !== null && total > 0 && usage !== null ? (usage / total) * 100 : null,
+        note: memberNote,
       });
       identities.push(member.labels);
     });
@@ -163,11 +198,11 @@ function channelKeySummaryFrame(
         name: "Usage",
         type: FieldType.number,
         config: {
-          displayNameFromDS: i18n.t("Usage"),
+          displayNameFromDS: i18n.t(hasUnconfirmedAmount ? "Confirmed amount" : "Usage"),
           unit: target.metric === "channel_key_tokens" ? "sishort" : "currency:financial:¥",
           decimals: target.metric === "channel_key_tokens" ? undefined : 8,
           noValue: "—",
-          custom: { width: 120 },
+          custom: target.metric === "channel_key_tokens" ? { width: 120 } : { minWidth: 150 },
         },
         values: rows.map((row) => row.usage),
       },
@@ -190,12 +225,12 @@ function channelKeySummaryFrame(
         values: rows.map((row) => row.share),
       },
       {
-        name: "Status",
+        name: "Note",
         type: FieldType.string,
-        config: { displayNameFromDS: i18n.t("Status"), custom: { minWidth: 140 } },
-        values: rows.map((row) => row.status),
+        config: { displayNameFromDS: i18n.t("Note"), custom: { minWidth: 140 } },
+        values: rows.map((row) => row.note),
       },
-    ],
+    ].filter((field) => field.name !== "Note" || rows.some((row) => row.note)),
     meta: { notices, custom: { coverage, identities } },
   };
 }
@@ -231,6 +266,10 @@ function consumedSummaryFrame(
       ? values.reduce<number>((total, value) => total + value!, 0)
       : null;
   const total = sum !== null && Number.isFinite(sum) ? sum : null;
+  const reason = coverage.find(
+    (entry) => entry.reason && !informationalCoverage.has(entry.reason),
+  )?.reason;
+  const note = reason ? i18n.t(metricCoverageLabels[reason] ?? "Data is incomplete.") : "";
   const rows = members.map((entry, index) => {
     let name =
       entry.labels[dimension] || i18n.t(dimension === "source" ? "Unidentified source" : "Unknown");
@@ -242,7 +281,7 @@ function consumedSummaryFrame(
         total !== null && total > 0 && values[index] !== null
           ? (values[index]! / total) * 100
           : null,
-      status: values[index] === null ? i18n.t("Unavailable") : "",
+      note: note || (values[index] === null ? i18n.t("Data is incomplete.") : ""),
     };
   });
   return {
@@ -287,12 +326,12 @@ function consumedSummaryFrame(
         values: rows.map((row) => row.share),
       },
       {
-        name: "Status",
+        name: "Note",
         type: FieldType.string,
-        config: { displayNameFromDS: i18n.t("Status"), custom: { minWidth: 140 } },
-        values: rows.map((row) => row.status),
+        config: { displayNameFromDS: i18n.t("Note"), custom: { minWidth: 140 } },
+        values: rows.map((row) => row.note),
       },
-    ],
+    ].filter((field) => field.name !== "Note" || rows.some((row) => row.note)),
     meta: { notices, custom: { coverage, identities: members.map((entry) => entry.labels) } },
   };
 }

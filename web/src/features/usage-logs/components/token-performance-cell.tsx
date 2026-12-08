@@ -160,19 +160,31 @@ export function TokenPerformanceCell(props: {
     }
   }
   const tokenDetails = <LogTokenBreakdown log={log} other={other} />
-  const tokenTriggerClass =
-    'decoration-muted-foreground/65 h-auto border-0 p-0 font-mono text-xs font-semibold text-inherit underline decoration-dotted underline-offset-4 after:absolute after:inset-0'
+  const tokenTriggerClass = cn(
+    'decoration-muted-foreground/65 h-auto border-0 p-0 font-mono text-xs font-semibold text-inherit underline decoration-dotted underline-offset-4',
+    props.compact
+      ? 'min-h-6 min-w-6 max-w-full [overflow-wrap:anywhere] whitespace-normal'
+      : 'after:absolute after:inset-0'
+  )
+  const compactGroup =
+    props.compact &&
+    'contents [&>dd]:min-w-0 [&>dd]:max-w-full [&>dd]:[overflow-wrap:anywhere] [&>dd]:whitespace-normal'
   return (
     <div
       className={cn(
         'grid items-stretch gap-x-1.5 whitespace-nowrap text-[11px] leading-tight tabular-nums',
         props.compact
-          ? 'w-full gap-y-1.5 [grid-template-columns:repeat(auto-fit,minmax(min(100%,6.25rem),1fr))]'
+          ? 'w-full grid-cols-[repeat(4,0.875rem_minmax(0,1fr))] gap-y-1 @max-[20rem]/log-card:grid-cols-[repeat(3,0.875rem_minmax(0,1fr))]'
           : 'mx-auto w-max max-w-full grid-cols-[minmax(5.5rem,max-content)_minmax(6.25rem,max-content)_minmax(5.5rem,max-content)]'
       )}
     >
       {metered ? (
-        <div className='flex flex-col justify-center'>
+        <div
+          className={cn(
+            'flex flex-col justify-center',
+            props.compact && 'col-span-full'
+          )}
+        >
           <span className='font-mono text-xs font-semibold'>
             {formatCount(metered.count)} {t(metered.unit)}
           </span>
@@ -184,7 +196,7 @@ export function TokenPerformanceCell(props: {
         </div>
       ) : (
         !tokenlessTask && (
-          <dl className={cn(metricGroup, 'relative')}>
+          <dl className={cn(metricGroup, 'relative', compactGroup)}>
             {renderLogMetricTerm('Total input tokens', t)}
             <dd className='inline-flex items-center gap-0.5 text-emerald-700 dark:text-emerald-300'>
               {log.in_progress && <span title={inputTitle}>{liveInput}</span>}
@@ -246,7 +258,9 @@ export function TokenPerformanceCell(props: {
         )
       )}
       {!metered && !tokenlessTask && (
-        <dl className={cn(metricGroup, 'relative border-s ps-2.5')}>
+        <dl
+          className={cn(metricGroup, 'relative border-s ps-2.5', compactGroup)}
+        >
           {renderLogMetricTerm('Cache read tokens', t)}
           <dd>
             {hasTokens ? (
@@ -283,7 +297,8 @@ export function TokenPerformanceCell(props: {
             metricGroup,
             'border-s ps-2.5',
             (metered || tokenlessTask) && !props.compact && 'col-start-3',
-            tokenlessTask && !metered && 'border-0 ps-0'
+            tokenlessTask && !metered && 'border-0 ps-0',
+            compactGroup
           )}
         >
           {(!tokenlessTask || first != null) && (

@@ -3,6 +3,8 @@ import { metricNames, type MetricName, type MetricTarget } from "./dashboard-con
 export interface MetricPoint {
   ts: number;
   value: number | null;
+  partial_value?: number;
+  unconfirmed_count?: number;
 }
 export interface MetricSeries {
   refId: string;
@@ -137,7 +139,29 @@ function parseSeries(value: unknown, removed = false): MetricSeries {
       (point.value !== null && (typeof point.value !== "number" || !Number.isFinite(point.value)))
     )
       throw new Error("Invalid metric point");
-    unique.set(Number(point.ts), { ts: Number(point.ts), value: point.value as number | null });
+    if (
+      (point.unconfirmed_count !== undefined &&
+        (point.value !== null ||
+          !Number.isSafeInteger(point.unconfirmed_count) ||
+          Number(point.unconfirmed_count) <= 0)) ||
+      (point.partial_value !== undefined &&
+        (point.value !== null ||
+          point.unconfirmed_count === undefined ||
+          typeof point.partial_value !== "number" ||
+          !Number.isFinite(point.partial_value) ||
+          point.partial_value < 0))
+    )
+      throw new Error("Invalid metric point");
+    unique.set(Number(point.ts), {
+      ts: Number(point.ts),
+      value: point.value as number | null,
+      ...(point.partial_value !== undefined
+        ? { partial_value: point.partial_value as number }
+        : {}),
+      ...(point.unconfirmed_count !== undefined
+        ? { unconfirmed_count: point.unconfirmed_count as number }
+        : {}),
+    });
   }
   return {
     refId: value.refId,
