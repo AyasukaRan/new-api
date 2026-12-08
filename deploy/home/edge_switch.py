@@ -79,6 +79,28 @@ def wait_for(probe, timeout):
         time.sleep(.1)
 
 
+def report_component_state(identity, state):
+    # Old binaries may terminate on USR1. Only signal an explicitly capable process.
+    try:
+        info = inspect(identity)
+        probe = subprocess.run(['docker', 'exec', '-e', 'http_proxy=', '-e', 'HTTP_PROXY=',
+                                '-e', 'https_proxy=', '-e', 'HTTPS_PROXY=', '-e', 'all_proxy=', '-e', 'ALL_PROXY=',
+                                '-e', 'no_proxy=127.0.0.1', '-e', 'NO_PROXY=127.0.0.1',
+                                info['Id'], 'wget', '-S', '-O', '/dev/null',
+                                'http://127.0.0.1:3000/internal/health'],
+                               capture_output=True, text=True, timeout=5)
+        headers = probe.stderr.splitlines()
+        responses = [line.strip() for line in headers if line.strip().startswith('HTTP/')]
+        if probe.returncode or len(responses) != 1 or not re.fullmatch(r'HTTP/1\.[01] 200(?: .*)?', responses[0]) or not any(
+                line.strip().lower() == 'x-new-api-component-control: 1' for line in headers):
+            return 'unsupported'
+        command('docker', 'kill', '--signal', 'USR1' if state == 'ready' else 'USR2', info['Id'])
+        return 'notified'
+    except (OSError, ValueError, RuntimeError, KeyError, subprocess.TimeoutExpired, http.client.HTTPException):
+        # Status reporting must never undo a healthy routing change.
+        return 'unavailable'
+
+
 def workers(edge):
     lines = command('docker', 'top', edge, '-eo', 'pid,args').splitlines()
     return {int(line.split()[0]) for line in lines if 'nginx: worker process' in line}
@@ -203,9 +225,17 @@ def switch(args):
         wait_for(lambda: workers(args.edge) - rollback_workers, args.timeout)
         wait_for(lambda: status(args.host, args.port, current_version, **probe), args.timeout)
         state['phase'] = 'rolled_back'
+        state['component_notifications'] = {
+            'current': report_component_state(old['Id'], 'ready'),
+            'candidate': report_component_state(candidate['Id'], 'draining'),
+        }
         persist_json(args.receipt / 'state.json', state)
         raise
     state['phase'] = 'switched'
+    state['component_notifications'] = {
+        'candidate': report_component_state(candidate['Id'], 'ready'),
+        'current': report_component_state(old['Id'], 'draining'),
+    }
     persist_json(args.receipt / 'state.json', state)
     return {'phase': 'switched', 'old_application_retained': True,
             'old_worker_count': len(old_workers), 'new_worker_count': len(state['new_workers'])}
@@ -224,6 +254,11 @@ def follow_up(args):
         if inspect(state['current'])['Id'] != state['current_id']:
             raise RuntimeError('rollback_container_changed')
         status(state['host'], state['port'], state['current_version'], **probe)
+        state['component_notifications'] = {
+            'current': report_component_state(state['current_id'], 'ready'),
+            'candidate': report_component_state(state['candidate_id'], 'draining'),
+        }
+        persist_json(args.receipt / 'state.json', state)
         return {'phase': 'rolled_back', 'both_applications_retained': True}
     known_hashes = {state['after_sha256']}
     if args.action == 'rollback' and state['phase'] in ('prepared', 'switching'):
@@ -258,6 +293,10 @@ def follow_up(args):
     wait_for(lambda: workers(state['edge']) - rollback_workers, args.timeout)
     wait_for(lambda: status(state['host'], state['port'], state['current_version'], **probe), args.timeout)
     state['phase'] = 'rolled_back'
+    state['component_notifications'] = {
+        'current': report_component_state(state['current_id'], 'ready'),
+        'candidate': report_component_state(state['candidate_id'], 'draining'),
+    }
     persist_json(args.receipt / 'state.json', state)
     return {'phase': 'rolled_back', 'both_applications_retained': True}
 

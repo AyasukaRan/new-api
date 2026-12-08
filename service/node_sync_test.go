@@ -21,6 +21,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/request_plugin_setting"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/go-redis/redis/v8"
+	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -108,6 +109,8 @@ func TestComponentHeartbeatUsesGatewayAndIndependentLaneReports(t *testing.T) {
 		{"trace", "split-us", common.ComponentTrace, "", now - 20, now, SatelliteSyncProgress{Traces: SatelliteSyncLaneProgress{LastAckCount: 7}}},
 		{"foreign", "other-node", common.ComponentSync, "logs", now - 1, now, SatelliteSyncProgress{Logs: SatelliteSyncLaneProgress{AcknowledgedCount: 888}}},
 		{"stale", "split-us", common.ComponentSync, "daily_quota", now - 200, now - 100, SatelliteSyncProgress{DailyQuota: &model.DailyQuotaInitializationProgress{TotalCount: 100}}},
+		{"jobs-stopped", "split-us", common.ComponentJobs, "", now - 50, now - 10, SatelliteSyncProgress{}},
+		{"jobs-retired", "split-us", common.ComponentJobs, "", now - 200, now - 20, SatelliteSyncProgress{}},
 	} {
 		info := SystemInstanceInfo{
 			SchemaVersion: 1,
@@ -115,6 +118,14 @@ func TestComponentHeartbeatUsesGatewayAndIndependentLaneReports(t *testing.T) {
 			Component:     &SystemComponentIdentity{Name: tc.component, Lane: tc.lane, Instance: tc.key},
 			Runtime:       SystemInstanceRuntimeInfo{StartedAt: tc.started, Version: tc.key},
 			SatelliteSync: &tc.progress,
+		}
+		if strings.HasPrefix(tc.key, "jobs-") {
+			info.Component.State, info.Component.StateChangedAt = SystemComponentStopped, tc.seen
+			info.Component.ActiveRequests = common.GetPointer(int64(0))
+		}
+		if tc.key == "gateway-old" {
+			info.Component.State, info.Component.StateChangedAt = SystemComponentDraining, now-1
+			info.Component.ActiveRequests = common.GetPointer(int64(3))
 		}
 		require.NoError(t, model.UpsertSystemInstance(tc.key, info, tc.started, tc.seen))
 	}
@@ -127,9 +138,135 @@ func TestComponentHeartbeatUsesGatewayAndIndependentLaneReports(t *testing.T) {
 	assert.EqualValues(t, 42, info.SatelliteSync.Logs.AcknowledgedCount)
 	assert.Equal(t, 7, info.SatelliteSync.Traces.LastAckCount)
 	assert.Nil(t, info.SatelliteSync.DailyQuota)
+	components := map[string]SystemComponentSnapshot{}
+	for _, snapshot := range info.Components {
+		components[snapshot.Component.Instance] = snapshot
+	}
+	assert.Len(t, components, 8)
+	assert.Equal(t, SystemComponentDraining, components["gateway-old"].Component.State)
+	assert.EqualValues(t, 3, *components["gateway-old"].Component.ActiveRequests)
+	assert.Equal(t, now-100, components["stale"].LastSeenAt, "a fresh node report does not refresh a stale component")
+	assert.Equal(t, SystemComponentStopped, components["jobs-stopped"].Component.State)
+	assert.NotContains(t, components, "jobs-retired")
+	assert.NotContains(t, components, "foreign")
 	require.NoError(t, db.Where("node_name IN ?", []string{"gateway-new", "gateway-old"}).Delete(&model.SystemInstance{}).Error)
 	_, err = currentSatelliteNodeInfo(context.Background())
 	require.Error(t, err, "a healthy background worker cannot keep a missing gateway online")
+}
+
+func TestSystemComponentLifecycleTracksHTTPAndWebSocket(t *testing.T) {
+	database := useNodeSync(t)
+	previousComponent := common.AppComponent
+	systemComponentLifecycle.Lock()
+	previousState, previousChanged := systemComponentLifecycle.state, systemComponentLifecycle.changedAt
+	systemComponentLifecycle.state, systemComponentLifecycle.changedAt = SystemComponentStarting, common.GetTimestamp()
+	systemComponentLifecycle.Unlock()
+	common.AppComponent, common.NodeName = common.ComponentGateway, "component-lifecycle"
+	t.Setenv("SATELLITE_ROLE", "")
+	t.Setenv("SYNC_LANE", "")
+	t.Cleanup(func() {
+		common.AppComponent = previousComponent
+		systemComponentLifecycle.Lock()
+		systemComponentLifecycle.state, systemComponentLifecycle.changedAt = previousState, previousChanged
+		systemComponentLifecycle.Unlock()
+	})
+	readReport := func() SystemInstanceInfo {
+		t.Helper()
+		var rows []model.SystemInstance
+		require.NoError(t, database.Find(&rows).Error)
+		require.Len(t, rows, 1)
+		var info SystemInstanceInfo
+		require.NoError(t, common.UnmarshalJsonStr(rows[0].Info, &info))
+		require.NotNil(t, info.Component)
+		return info
+	}
+	require.NoError(t, ReportCurrentSystemInstance())
+	initial := readReport()
+	assert.Equal(t, SystemComponentStarting, initial.Component.State)
+	assert.EqualValues(t, 0, *initial.Component.ActiveRequests)
+
+	entered, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce atomic.Bool
+	releaseHTTP := func() {
+		if releaseOnce.CompareAndSwap(false, true) {
+			close(release)
+		}
+	}
+	defer releaseHTTP()
+	server := httptest.NewServer(TrackSystemComponentRequests(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/held":
+			close(entered)
+			<-release
+			_, _ = io.WriteString(w, "complete")
+		case "/ws":
+			conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+			if !assert.NoError(t, err) {
+				return
+			}
+			defer conn.Close()
+			_, _, _ = conn.ReadMessage()
+		default:
+			_, _ = fmt.Fprint(w, systemComponentRequests.Load())
+		}
+	})))
+	defer func() { releaseHTTP(); server.Close() }()
+	SetSystemComponentState(SystemComponentReady)
+	require.NoError(t, ReportCurrentSystemInstance())
+	ready := readReport()
+	assert.Equal(t, SystemComponentReady, ready.Component.State)
+	assert.Equal(t, initial.Component.Instance, ready.Component.Instance)
+	assert.Equal(t, common.Version, ready.Runtime.Version)
+	SetSystemComponentState(SystemComponentReady)
+	require.NoError(t, ReportCurrentSystemInstance())
+	assert.Equal(t, ready.Component.StateChangedAt, readReport().Component.StateChangedAt)
+
+	httpDone := make(chan error, 1)
+	go func() {
+		response, err := server.Client().Get(server.URL + "/held")
+		if err == nil {
+			_, err = io.Copy(io.Discard, response.Body)
+			_ = response.Body.Close()
+		}
+		httpDone <- err
+	}()
+	<-entered
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/ws", nil)
+	require.NoError(t, err)
+	defer conn.Close()
+	for _, path := range []string{"/internal/health", "/internal/metrics"} {
+		response, err := server.Client().Get(server.URL + path)
+		require.NoError(t, err)
+		body, err := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		require.NoError(t, err)
+		assert.Equal(t, "2", string(body), "health/metrics are excluded from active requests")
+	}
+	SetSystemComponentState(SystemComponentDraining)
+	require.NoError(t, ReportCurrentSystemInstance())
+	draining := readReport()
+	assert.Equal(t, SystemComponentDraining, draining.Component.State)
+	assert.EqualValues(t, 2, *draining.Component.ActiveRequests)
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	require.ErrorIs(t, WaitSystemComponentRequests(canceled), context.Canceled)
+	releaseHTTP()
+	require.NoError(t, <-httpDone)
+	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	require.NoError(t, server.Config.Shutdown(ctx))
+	assert.EqualValues(t, 1, systemComponentRequests.Load(), "HTTP shutdown does not join a held WebSocket handler")
+	require.ErrorIs(t, WaitSystemComponentRequests(canceled), context.Canceled)
+	require.NoError(t, conn.Close())
+	require.NoError(t, WaitSystemComponentRequests(ctx))
+	SetSystemComponentState(SystemComponentStopped)
+	require.NoError(t, ReportCurrentSystemInstance())
+	stopped := readReport()
+	assert.Equal(t, SystemComponentStopped, stopped.Component.State)
+	assert.EqualValues(t, 0, *stopped.Component.ActiveRequests)
+	assert.Equal(t, initial.Component.Instance, stopped.Component.Instance)
+	require.ErrorIs(t, ReportCurrentSystemInstanceContext(canceled), context.Canceled)
+	assert.Equal(t, SystemComponentStopped, readReport().Component.State, "a failed heartbeat is not a new persisted status")
 }
 
 // storedSyncTopics is the id of the newest sync task of each topic.
@@ -544,6 +681,11 @@ func TestSatelliteInstanceHeartbeatPreservesIdentityAndNewestProcess(t *testing.
 	newer := *info
 	newer.Runtime.StartedAt, newer.Runtime.Version = now-50, "new"
 	newer.Resources.CPU.UsagePercent = 3
+	newer.Components = []SystemComponentSnapshot{
+		{Component: SystemComponentIdentity{Name: common.ComponentGateway, Instance: "gateway-new", State: SystemComponentReady, StateChangedAt: now - 50, ActiveRequests: common.GetPointer(int64(0))}, Runtime: newer.Runtime, Host: info.Host, LastSeenAt: now},
+		{Component: SystemComponentIdentity{Name: common.ComponentGateway, Instance: "gateway-old", State: SystemComponentDraining, StateChangedAt: now - 1, ActiveRequests: common.GetPointer(int64(3))}, Runtime: info.Runtime, Host: info.Host, LastSeenAt: now},
+		{Component: SystemComponentIdentity{Name: common.ComponentTrace, Instance: "trace-stale"}, Runtime: SystemInstanceRuntimeInfo{Version: "trace-old", StartedAt: now - 300}, Host: info.Host, LastSeenAt: now - 100},
+	}
 	require.NoError(t, RecordSatelliteSystemInstance(ctx, "test-us2", &newer, now+10))
 	require.NoError(t, RecordSatelliteSystemInstance(ctx, "test-us2", info, now+20))
 	stale := newer
@@ -556,6 +698,8 @@ func TestSatelliteInstanceHeartbeatPreservesIdentityAndNewestProcess(t *testing.
 	require.NoError(t, common.UnmarshalJsonStr(stored.Info, &received))
 	assert.Equal(t, "new", received.Runtime.Version)
 	assert.Equal(t, 3.0, received.Resources.CPU.UsagePercent)
+	assert.Equal(t, newer.Components, received.Components)
+	assert.Equal(t, now-100, received.Components[2].LastSeenAt, "receipt time never refreshes an individual component")
 	newer.SatelliteSync = &SatelliteSyncProgress{
 		UpdatedAt:  now,
 		Logs:       SatelliteSyncLaneProgress{AcknowledgedCount: 120, RatePerSecond: 2, BytesPerSecond: 4096, RateWindowSeconds: 60},
@@ -568,6 +712,38 @@ func TestSatelliteInstanceHeartbeatPreservesIdentityAndNewestProcess(t *testing.
 	require.NoError(t, common.UnmarshalJsonStr(stored.Info, &received))
 	assert.Equal(t, newer.SatelliteSync, received.SatelliteSync, "independent transfer and local-initialization progress survive heartbeat storage")
 	assert.Equal(t, newer.ConsumeLogging, received.ConsumeLogging, "local continuous collection evidence survives heartbeat storage and process restarts")
+
+	for _, tc := range []struct {
+		name   string
+		change func(*SystemComponentSnapshot)
+	}{
+		{"unknown component", func(s *SystemComponentSnapshot) { s.Component.Name = "unknown" }},
+		{"invalid lane", func(s *SystemComponentSnapshot) { s.Component.Lane = "logs" }},
+		{"unknown state", func(s *SystemComponentSnapshot) { s.Component.State = "updated" }},
+		{"invalid instance", func(s *SystemComponentSnapshot) { s.Component.Instance = "../credential" }},
+		{"negative active", func(s *SystemComponentSnapshot) { s.Component.ActiveRequests = common.GetPointer(int64(-1)) }},
+		{"stopped active", func(s *SystemComponentSnapshot) {
+			s.Component.State = SystemComponentStopped
+			s.Component.ActiveRequests = common.GetPointer(int64(1))
+		}},
+		{"future heartbeat", func(s *SystemComponentSnapshot) { s.LastSeenAt = now + 91 }},
+		{"invalid change time", func(s *SystemComponentSnapshot) { s.Component.StateChangedAt = s.Runtime.StartedAt - 1 }},
+		{"oversized version", func(s *SystemComponentSnapshot) { s.Runtime.Version = strings.Repeat("x", 257) }},
+		{"invalid host", func(s *SystemComponentSnapshot) { s.Host.Hostname = "host\nprivate" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			invalid := newer
+			invalid.Components = []SystemComponentSnapshot{newer.Components[0]}
+			tc.change(&invalid.Components[0])
+			require.ErrorIs(t, RecordSatelliteSystemInstance(ctx, "test-us2", &invalid, now), ErrInvalidSatelliteInstance)
+		})
+	}
+	duplicate := newer
+	duplicate.Components = []SystemComponentSnapshot{newer.Components[0], newer.Components[0]}
+	require.ErrorIs(t, RecordSatelliteSystemInstance(ctx, "test-us2", &duplicate, now), ErrInvalidSatelliteInstance)
+	oversized := newer
+	oversized.Components = make([]SystemComponentSnapshot, 65)
+	require.ErrorIs(t, RecordSatelliteSystemInstance(ctx, "test-us2", &oversized, now), ErrInvalidSatelliteInstance)
 
 	for _, invalid := range []SystemInstanceInfo{
 		{SchemaVersion: 1, Node: common.NodeIdentity{Name: "home"}, Role: info.Role, Runtime: info.Runtime},

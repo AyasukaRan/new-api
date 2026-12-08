@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"runtime"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -24,6 +25,9 @@ func SetRouter(router *gin.Engine, assets WebAssets) {
 		if err != nil || !net.ParseIP(host).IsLoopback() {
 			c.Status(http.StatusForbidden)
 			return
+		}
+		if runtime.GOOS == "linux" && common.AppComponent != common.ComponentAll {
+			c.Header("X-New-Api-Component-Control", "1")
 		}
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "component": common.AppComponent})
 	})

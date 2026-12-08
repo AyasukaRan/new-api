@@ -26,7 +26,7 @@ def cmd(*args):
     return subprocess.check_output(args, text=True, stderr=subprocess.PIPE).strip()
 
 
-def backend(name, version, unhealthy=False, alias=None, fixture=None):
+def backend(name, version, unhealthy=False, alias=None, fixture=None, component_control=False, health_redirect=None):
     args = ['docker', 'run', '-d', '--name', name, '--label', LABEL + '=' + PREFIX,
             '--network', NETWORK, '--cpus', '.5', '--memory', '128m', '--pids-limit', '64',
             '--log-opt', 'max-size=2m', '--log-opt', 'max-file=2',
@@ -35,6 +35,10 @@ def backend(name, version, unhealthy=False, alias=None, fixture=None):
         args += ['--network-alias', alias]
     if unhealthy:
         args += ['-e', 'UNHEALTHY=1']
+    if component_control:
+        args += ['-e', 'COMPONENT_CONTROL=1']
+    if health_redirect:
+        args += ['-e', 'HEALTH_REDIRECT=' + health_redirect, '-e', 'UNEXPECTED_CONTROL_FAIL=1']
     cmd(*args, 'node:22-alpine', 'node', '/fixture.mjs')
     containers.append(name)
     return json.loads(cmd('docker', 'inspect', name))[0]['NetworkSettings']['Networks'][NETWORK]['IPAddress']
@@ -75,11 +79,17 @@ with tempfile.TemporaryDirectory(prefix=PREFIX + '-') as temporary:
     try:
         cmd('docker', 'network', 'create', '--internal', '--label', LABEL + '=' + PREFIX, NETWORK)
         old_ip = backend(old, 'old', alias='new-api')
-        bridge_ip = backend(bridge, 'new')
+        bridge_ip = backend(bridge, 'new', component_control=True)
         bad_ip = backend(bad, 'bad', unhealthy=True)
         # This candidate acquires the standard alias only after old is disconnected below.
         for ip, version in [(old_ip, 'old'), (bridge_ip, 'new')]:
             edge.wait_for(lambda ip=ip, version=version: edge.status(ip, 3000, version), 10)
+        redirected = PREFIX + '-redirected'
+        redirect_ip = backend(redirected, 'legacy', health_redirect='http://' + bridge_ip + ':3000/internal/health')
+        edge.wait_for(lambda: edge.status(redirect_ip, 3000, 'legacy'), 10)
+        assert edge.report_component_state(redirected, 'ready') == 'unsupported'
+        assert edge.status(redirect_ip, 3000, 'legacy') == 'legacy'
+        results.append({'check':'redirected_health_cannot_authorize_component_signals','passed':True})
         original = f'''worker_processes 2;
 pid /tmp/nginx.pid;
 error_log /dev/stderr warn;
@@ -126,6 +136,8 @@ http {{
         finally:
             stop.set(); watcher.join()
         assert samples and set(samples) == {200}, samples
+        notifications = json.loads((receipt1 / 'state.json').read_text())['component_notifications']
+        assert notifications == {'candidate': 'notified', 'current': 'unsupported'}
         pending = run('drain', receipt1, timeout=.3)
         assert pending['phase'] == 'draining' and pending['remaining_old_workers'] >= 1
         assert json.loads(cmd('docker','inspect',old))[0]['State']['Running']
@@ -158,6 +170,7 @@ http {{
         assert run('rollback',receipt1)['phase'] == 'rolled_back'
         assert b'error_log /dev/null crit;' in config.read_bytes()
         assert edge.status(proxy_host,port,'old') == 'old'
+        edge.wait_for(lambda: json.loads(request(bridge_ip, 3000, '/component-status')[1])['state'] == 'draining', 3)
         request(bridge_ip,3000,'/release')
         assert 'data: new:end' in second_r.read().decode(); second_c.close()
         results.append({'check':'rollback_restores_old_without_cutting_candidate_SSE','passed':True})
@@ -192,7 +205,7 @@ http {{
         cmd('docker','stop','-t','5',old)
         assert run('drain',receipt2)['phase'] == 'drained'
         cmd('docker','network','disconnect',NETWORK,old)
-        master_ip = backend(master,'new',alias='new-api')
+        master_ip = backend(master,'new',alias='new-api',component_control=True)
         edge.wait_for(lambda:edge.status(master_ip,3000,'new'),10)
         third_c, third_r, third = stream(proxy_host,port)
         assert third == 'data: new:start'
@@ -200,12 +213,17 @@ http {{
         switched2 = run('switch',receipt3,'--current',bridge,'--candidate',master,'--version','new')
         pending2 = run('drain',receipt3,timeout=.3)
         assert pending2['phase'] == 'draining'
+        edge.wait_for(lambda: json.loads(request(bridge_ip, 3000, '/component-status')[1])['state'] == 'draining', 3)
+        assert json.loads(request(master_ip, 3000, '/component-status')[1])['state'] == 'ready'
         request(bridge_ip,3000,'/release')
         assert 'data: new:end' in third_r.read().decode(); third_c.close()
         assert run('drain',receipt3)['phase'] == 'drained'
         assert edge.status(proxy_host,port,'new') == 'new'
         current_workers = edge.workers(proxy)
         assert run('rollback',receipt3)['phase'] == 'rolled_back'
+        edge.wait_for(lambda: json.loads(request(bridge_ip, 3000, '/component-status')[1])['state'] == 'ready', 3)
+        edge.wait_for(lambda: json.loads(request(master_ip, 3000, '/component-status')[1])['state'] == 'draining', 3)
+        results.append({'check':'component_state_tracks_switch_and_rollback_without_signaling_legacy','passed':True})
         assert edge.workers(proxy) - current_workers
         results.append({'check':'second_switch_and_same_version_rollback_confirm_fresh_workers','passed':True,
                         'old_workers':switched2['old_worker_count'],'new_workers':switched2['new_worker_count'],
