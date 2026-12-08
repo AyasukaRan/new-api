@@ -514,6 +514,79 @@ it('retains the user avatar and model badge in the mobile summary', () => {
   expect(modelButton.querySelector('[data-slot="status-badge"]')).not.toBeNull()
 })
 
+it('presents the timestamp before the model so compact cards can be scanned chronologically', () => {
+  renderLogs()
+  const timestamp = screen.getByText(/\d{2}:\d{2}:\d{2}/)
+  const model = screen.getByRole('button', { name: `Model: ${longName}` })
+  expect(
+    timestamp.compareDocumentPosition(model) & Node.DOCUMENT_POSITION_FOLLOWING
+  ).not.toBe(0)
+})
+
+it('retains source, location, transport, node, fees and performance in a compact full-field card', async () => {
+  await import('../log-ip-location')
+  renderLogs({
+    logs: [
+      {
+        ...log,
+        ip: '192.0.2.12',
+        is_stream: true,
+        other: JSON.stringify({
+          cache_tokens: 300,
+          cache_creation_tokens_5m: 200,
+          client_tool: 'Codex',
+          response_transport: 'sse',
+          request_path: '/v1/responses',
+          ip_location: {
+            country_code: 'US',
+            country: 'United States',
+            region: 'California',
+            city: 'San Francisco',
+            latitude: 37.77,
+            longitude: -122.42,
+          },
+          admin_info: {
+            user_agent: 'Codex/1.0',
+            node_name: 'qa-node',
+            node_display_name: 'QA node',
+            ingress_host: 'qa.invalid',
+            ingress_name: 'QA ingress',
+          },
+        }),
+      },
+    ],
+  })
+  for (const value of [
+    'Codex',
+    'Codex/1.0',
+    '192.0.2.12',
+    'SSE',
+    '/v1/responses',
+    'QA node',
+    'QA ingress',
+  ]) {
+    expect(screen.getByText(value)).toBeVisible()
+  }
+  expect(
+    await screen.findByRole('note', { name: 'IP location' })
+  ).toHaveTextContent('San Francisco')
+  for (const label of [
+    'Upstream cost',
+    'Gross profit',
+    'Total input tokens',
+    'Output Tokens',
+    'Cache read tokens',
+    'Cache write tokens',
+    'Time to first token',
+    'Total time',
+    'Output speed',
+  ]) {
+    expect(screen.getByRole('term', { name: label })).toBeVisible()
+  }
+  expect(screen.getByRole('button', { name: /^Billing Details/ })).toBeVisible()
+  expect(screen.getByRole('button', { name: /Details.*#1/ })).toBeVisible()
+})
+
 it.each([true, false])(
   'shows received-output estimates without invented input or cache for admin=%s',
   async (admin) => {
