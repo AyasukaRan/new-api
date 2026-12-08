@@ -545,6 +545,9 @@ export function CommonLogsFilterBar<TData>(
   return (
     <LogsFilterToolbar
       table={props.table}
+      className={
+        isMobile && !isTest ? 'rounded-t-none border-t-0 pt-0' : undefined
+      }
       compactMobile
       commonUsage={!isTest}
       stats={statsBar}
