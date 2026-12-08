@@ -17,6 +17,7 @@ def publish(root, source, version, expected_current=None, verify_release=None):
         raise ValueError('invalid release version')
     releases = root / 'releases'
     releases.mkdir(mode=0o755, exist_ok=True)
+    releases.chmod(0o755)
     with (root / '.publish.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if expected_current is not None and (root / 'current').resolve() != Path(expected_current):
@@ -54,6 +55,7 @@ def publish(root, source, version, expected_current=None, verify_release=None):
                 raise ValueError('current release escapes the lab')
             retained = root / 'retained'
             retained.mkdir(mode=0o755, exist_ok=True)
+            retained.chmod(0o755)
             for path in previous.rglob('*'):
                 relative = path.relative_to(previous)
                 if path.is_symlink():
@@ -61,6 +63,10 @@ def publish(root, source, version, expected_current=None, verify_release=None):
                 if path.is_file() and relative != Path('index.html') and relative.parts[0] != '__web':
                     destination = retained / relative
                     destination.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+                    directory = destination.parent
+                    while directory != retained:
+                        directory.chmod(0o755)
+                        directory = directory.parent
                     if not destination.exists():
                         os.link(path, destination)
         next_link = root / '.current-next'
@@ -69,6 +75,7 @@ def publish(root, source, version, expected_current=None, verify_release=None):
         # Release assets remain immutable; activation metadata changes on rollback too.
         metadata_dir = target / '__web'
         metadata_dir.mkdir(mode=0o755, exist_ok=True)
+        metadata_dir.chmod(0o755)
         with tempfile.NamedTemporaryFile(mode='w', dir=metadata_dir, delete=False) as output:
             metadata_path = Path(output.name)
             json.dump({'success': True, 'data': metadata}, output)

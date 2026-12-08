@@ -80,6 +80,28 @@ class OperationsTest(unittest.TestCase):
         self.assertEqual((self.web / 'current').resolve().name, 'old')
         self.assertEqual((self.web / 'retained' / 'new.js').read_text(), 'new')
 
+    def test_private_daemon_umask_keeps_release_and_retained_directories_readable(self):
+        web = self.root / 'restricted-web'
+        web.mkdir(mode=0o755)
+        for source, version in ((self.old, 'old'), (self.new, 'new')):
+            chunks = source / 'assets' / 'nested'
+            chunks.mkdir(parents=True)
+            (chunks / (version + '.js')).write_text(version)
+        previous_umask = os.umask(0o077)
+        try:
+            server.publisher.publish(web, self.old, 'old')
+            server.publisher.publish(web, self.new, 'new')
+            server.publisher.publish(web, None, 'old')
+        finally:
+            os.umask(previous_umask)
+        for path in web.rglob('*'):
+            if path.is_dir() and not path.is_symlink():
+                self.assertEqual(path.stat().st_mode & 0o777, 0o755, str(path.relative_to(web)))
+        for version in ('old', 'new'):
+            retained = web / 'retained' / 'assets' / 'nested' / (version + '.js')
+            self.assertEqual(retained.read_text(), version)
+            self.assertEqual(retained.stat().st_mode & 0o777, 0o644)
+
     def test_idempotency_revision_and_single_active_target(self):
         target = self.operations.request('GET', '/targets')[0]
         body = {'target_id': 'lab-web', 'release_id': 'new', 'expected_instance': target['active_instance'],

@@ -1648,7 +1648,7 @@ class HomeFrontendOperationsTests(unittest.TestCase):
             config.write_bytes(b'tested web config')
             attachment = {'container_name': frontend.CONTAINER, 'image_id': 'sha256:' + 'a' * 64,
                           'web_version': 'ran-web-ccccccccc',
-                          'web_root': str(frontend.WEB_ROOT), 'socket_dir': str(frontend.SOCKET_DIR),
+                          'web_root': '/var/lib/new-api-ran-web', 'socket_dir': '/var/lib/new-api-ran-operations/run',
                           'web_config_sha256': release.digest(config), 'artifact_digest': 'b' * 64}
             receipt = {'version': 'next', 'frontend_operations': attachment}
             web = {'Image': attachment['image_id'], 'State': {'Running': True},
@@ -1666,7 +1666,8 @@ class HomeFrontendOperationsTests(unittest.TestCase):
                 mount = frontend.validate(receipt, lambda _: web)
                 self.assertFalse(mount['RW'])
                 self.assertEqual(mount['Destination'], '/run/new-api-operations')
-                for field, value in [('web_root', '/arbitrary'), ('socket_dir', '/var/run'), ('container_name', 'another')]:
+                for field, value in [('web_root', '/arbitrary'), ('socket_dir', '/var/run'), ('container_name', 'another'),
+                                     ('web_root', '/data/new-api-ran-web'), ('socket_dir', '/data/new-api-ran-operations/run')]:
                     with self.subTest(field=field), self.assertRaisesRegex(RuntimeError, 'invalid_frontend_operations_receipt'):
                         frontend.validate({'version': 'next', 'frontend_operations': attachment | {field: value}}, lambda _: web)
                 web['Mounts'].append({'Type': 'bind', 'Source': '/var/run/docker.sock', 'Destination': '/docker.sock', 'RW': False})
