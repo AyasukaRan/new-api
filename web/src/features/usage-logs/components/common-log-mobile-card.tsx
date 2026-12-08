@@ -144,186 +144,196 @@ export function CommonLogMobileCard<TData>(props: {
   const transportCell = props.cells.get('is_stream')
 
   return (
-    <div className='min-w-0 space-y-2.5 text-sm leading-5'>
-      <div className='grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 has-[[data-log-event]]:[&>div]:col-span-full'>
-        <div className='flex min-w-0 flex-wrap items-start gap-x-3 gap-y-2'>
-          {fields.model.visible && (
-            <div className='flex min-w-0 flex-[1_1_10rem] flex-col items-start gap-1'>
-              <ModelBadge
-                modelName={model.name}
-                filterValue={log.model_name}
-                actualModel={model.actualModel}
-                responseModel={model.responseModel}
-                wrapText
-                onInspect={() => setSelectedField('model')}
-              />
+    <div className='grid min-w-0 items-start gap-1 text-sm leading-5 @min-[40rem]/log-card:grid-cols-2 @min-[40rem]/log-card:gap-x-4'>
+      <div className='min-w-0 space-y-1'>
+        <div className='grid min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] items-start gap-x-2'>
+          {timeCell && (
+            <div
+              className='col-start-1 row-start-1 min-w-0 [&>div]:flex [&>div]:flex-wrap [&>div]:items-center [&>div]:gap-x-2'
+              data-slot='log-time-and-timing'
+            >
+              {flexRender(
+                timeCell.column.columnDef.cell,
+                timeCell.getContext()
+              )}
             </div>
           )}
+          <div className='col-start-1 row-start-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1'>
+            {fields.model.visible && (
+              <div className='max-w-full min-w-0'>
+                <ModelBadge
+                  modelName={model.name}
+                  filterValue={log.model_name}
+                  actualModel={model.actualModel}
+                  responseModel={model.responseModel}
+                  wrapText
+                  onInspect={() => setSelectedField('model')}
+                />
+              </div>
+            )}
+            {displayable &&
+              (['reasoning_effort', 'invoked_tools'] as const).map(
+                (field) =>
+                  props.cells.has(field) && (
+                    <RequestMetadataTags
+                      key={field}
+                      field={field}
+                      isAdmin={isAdminView}
+                      metadata={other}
+                    />
+                  )
+              )}
+          </div>
           {fields.cost.visible && costCell && (
-            <div className='ml-auto max-w-full min-w-0 self-center'>
+            <div className='col-start-2 row-span-2 row-start-1 max-w-full min-w-0'>
               {flexRender(
                 costCell.column.columnDef.cell,
                 costCell.getContext()
               )}
             </div>
           )}
-        </div>
-        {props.detailsCell && (
-          <div className='[&_[data-log-event]]:mr-auto [&_[data-log-event]]:max-w-[min(100%,20rem)] [&_[data-log-event]]:items-start [&_[data-log-event]]:justify-center [&_[data-request-detail-caption]]:block [&_button]:min-h-11 [&_button]:min-w-11 [&_button]:flex-col [&_button]:gap-1'>
-            {flexRender(
-              props.detailsCell.column.columnDef.cell,
-              props.detailsCell.getContext()
-            )}
-          </div>
-        )}
-      </div>
-      {displayable && (
-        <div className='flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 empty:hidden'>
-          {(['reasoning_effort', 'invoked_tools'] as const).map(
-            (field) =>
-              props.cells.has(field) && (
-                <RequestMetadataTags
-                  key={field}
-                  field={field}
-                  isAdmin={isAdminView}
-                  metadata={other}
-                />
-              )
+          {props.detailsCell && (
+            <div className='col-start-3 row-span-2 row-start-1 min-w-0 has-[[data-log-event]]:col-span-full has-[[data-log-event]]:col-start-1 has-[[data-log-event]]:row-start-3 [&_[data-log-event]]:mr-auto [&_[data-log-event]]:max-w-[min(100%,20rem)] [&_[data-request-detail-caption]]:block [&_button]:min-h-8 [&_button]:min-w-8 [&_button]:gap-1 [&_button:not([data-log-event])]:flex-col'>
+              {flexRender(
+                props.detailsCell.column.columnDef.cell,
+                props.detailsCell.getContext()
+              )}
+            </div>
           )}
-          {sourceCell &&
-            flexRender(
-              sourceCell.column.columnDef.cell,
-              sourceCell.getContext()
-            )}
         </div>
-      )}
-      <div
-        className='grid min-w-0 grid-cols-2 items-stretch gap-x-3'
-        data-slot='log-time-and-timing'
-      >
-        {timeCell && (
-          <div className='min-w-0'>
-            {flexRender(timeCell.column.columnDef.cell, timeCell.getContext())}
-          </div>
-        )}
-        {timing && transportCell && (
-          <div className='flex items-center justify-end'>
-            {flexRender(
-              transportCell.column.columnDef.cell,
-              transportCell.getContext()
-            )}
-          </div>
-        )}
-      </div>
-      {visibleMetadata.length > 0 && (
-        <div className='grid min-w-0 grid-cols-2 gap-x-4 gap-y-0.5'>
-          {visibleMetadata.map((id) => {
-            const field = fields[id]
-            const filter = fieldFilters[id]
-            let fieldContent = (
-              <span
-                className='truncate'
-                title={
-                  id === 'user' && context.sensitiveVisible
-                    ? log.username
-                    : undefined
-                }
-              >
-                {id === 'user' && isAdminView && context.sensitiveVisible
-                  ? log.user_admin_nickname?.trim() || log.username
-                  : field.value}
-              </span>
-            )
-            if (id === 'group') {
-              fieldContent = (
-                <LogGroupLabel
-                  group={field.value}
-                  other={other}
-                  visible={context.sensitiveVisible}
-                />
-              )
-            } else if (id === 'token') {
-              fieldContent = (
-                <StatusBadge
-                  label={field.value}
-                  copyable={false}
-                  icon={KeyRound}
-                  className='border-border/60 bg-muted/30 text-foreground max-w-full rounded-md border px-1.5 py-0.5 text-sm'
-                />
-              )
-            }
-            return (
-              <div key={id} className='flex min-w-0 items-center gap-2'>
-                <span className='text-muted-foreground max-w-[40%] shrink-0 text-xs [overflow-wrap:anywhere]'>
-                  {id === 'user' ? (
-                    <Avatar className='ring-border/60 size-6 shrink-0 ring-1'>
-                      <AvatarFallback
-                        className='text-[11px] font-semibold'
-                        style={
-                          context.sensitiveVisible
-                            ? getUserAvatarStyle(log.username)
-                            : undefined
-                        }
-                      >
-                        {context.sensitiveVisible
-                          ? getUserAvatarFallback(log.username)
-                          : '•'}
-                      </AvatarFallback>
-                    </Avatar>
-                  ) : (
-                    field.label
-                  )}
+        {visibleMetadata.length > 0 && (
+          <div className='grid min-w-0 grid-cols-2 gap-x-3'>
+            {visibleMetadata.map((id) => {
+              const field = fields[id]
+              const filter = fieldFilters[id]
+              let fieldContent = (
+                <span
+                  className='truncate'
+                  title={
+                    id === 'user' && context.sensitiveVisible
+                      ? log.username
+                      : undefined
+                  }
+                >
+                  {id === 'user' && isAdminView && context.sensitiveVisible
+                    ? log.user_admin_nickname?.trim() || log.username
+                    : field.value}
                 </span>
-                {context.sensitiveVisible ? (
-                  <>
-                    <Button
-                      variant='ghost'
-                      aria-label={
-                        filter?.['aria-label'] ??
-                        `${field.label}: ${field.value}`
-                      }
-                      aria-pressed={filter?.['aria-pressed']}
-                      aria-haspopup={filter ? undefined : 'dialog'}
-                      title={filter?.title}
-                      onClick={filter?.onClick ?? (() => setSelectedField(id))}
-                      className={cn(
-                        'text-foreground h-auto min-h-8 min-w-0 flex-1 shrink justify-start px-0 py-1 text-left text-sm font-normal',
-                        filter?.active && 'bg-primary/10 ring-primary/25 ring-1'
-                      )}
-                    >
-                      {fieldContent}
-                    </Button>
-                    {filter && (
+              )
+              if (id === 'group') {
+                fieldContent = (
+                  <LogGroupLabel
+                    group={field.value}
+                    other={other}
+                    visible={context.sensitiveVisible}
+                  />
+                )
+              } else if (id === 'token') {
+                fieldContent = (
+                  <StatusBadge
+                    label={field.value}
+                    copyable={false}
+                    icon={KeyRound}
+                    className='border-border/60 bg-muted/30 text-foreground max-w-full rounded-md border px-1.5 py-0.5 text-sm'
+                  />
+                )
+              }
+              return (
+                <div key={id} className='flex min-w-0 items-center gap-2'>
+                  <span className='text-muted-foreground max-w-[40%] shrink-0 text-xs [overflow-wrap:anywhere]'>
+                    {id === 'user' ? (
+                      <Avatar className='ring-border/60 size-6 shrink-0 ring-1'>
+                        <AvatarFallback
+                          className='text-[11px] font-semibold'
+                          style={
+                            context.sensitiveVisible
+                              ? getUserAvatarStyle(log.username)
+                              : undefined
+                          }
+                        >
+                          {context.sensitiveVisible
+                            ? getUserAvatarFallback(log.username)
+                            : '•'}
+                        </AvatarFallback>
+                      </Avatar>
+                    ) : (
+                      field.label
+                    )}
+                  </span>
+                  {context.sensitiveVisible ? (
+                    <>
                       <Button
                         variant='ghost'
-                        size='icon'
-                        className='size-8 shrink-0'
-                        aria-label={`${t('Details')}: ${field.label}`}
-                        aria-haspopup='dialog'
-                        onClick={() => setSelectedField(id)}
+                        aria-label={
+                          filter?.['aria-label'] ??
+                          `${field.label}: ${field.value}`
+                        }
+                        aria-pressed={filter?.['aria-pressed']}
+                        aria-haspopup={filter ? undefined : 'dialog'}
+                        title={filter?.title}
+                        onClick={
+                          filter?.onClick ?? (() => setSelectedField(id))
+                        }
+                        className={cn(
+                          'text-foreground h-auto min-h-6 min-w-0 flex-1 shrink justify-start px-0 py-0 text-left text-sm font-normal',
+                          filter?.active &&
+                            'bg-primary/10 ring-primary/25 ring-1'
+                        )}
                       >
-                        <ChevronRight aria-hidden className='size-3.5' />
+                        {fieldContent}
                       </Button>
-                    )}
-                  </>
-                ) : (
-                  <span className='min-w-0 py-1.5'>••••</span>
-                )}
-              </div>
-            )
-          })}
+                      {filter && (
+                        <Button
+                          variant='ghost'
+                          size='icon'
+                          className='size-6 shrink-0'
+                          aria-label={`${t('Details')}: ${field.label}`}
+                          aria-haspopup='dialog'
+                          onClick={() => setSelectedField(id)}
+                        >
+                          <ChevronRight aria-hidden className='size-3.5' />
+                        </Button>
+                      )}
+                    </>
+                  ) : (
+                    <span className='min-w-0 py-0.5'>••••</span>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+      <div className='min-w-0 space-y-1'>
+        <div className='grid min-w-0 grid-cols-2 items-start gap-x-3'>
+          {displayable && sourceCell && (
+            <div className='min-w-0 [&>div]:flex-row [&>div]:flex-wrap [&>div]:justify-start [&>div]:gap-x-2'>
+              {flexRender(
+                sourceCell.column.columnDef.cell,
+                sourceCell.getContext()
+              )}
+            </div>
+          )}
+          {timing && transportCell && (
+            <div className='min-w-0 [&>div]:flex-row [&>div]:flex-wrap [&>div]:justify-start [&>div]:gap-x-2'>
+              {flexRender(
+                transportCell.column.columnDef.cell,
+                transportCell.getContext()
+              )}
+            </div>
+          )}
         </div>
-      )}
-      {props.cells.has('prompt_tokens') && (
-        <TokenPerformanceCell
-          log={log}
-          other={other}
-          isAdmin={isAdminView}
-          compact
-        />
-      )}
+        {props.cells.has('prompt_tokens') && (
+          <TokenPerformanceCell
+            log={log}
+            other={other}
+            isAdmin={isAdminView}
+            compact
+          />
+        )}
+      </div>
       {contentCell && (
-        <div className='relative min-w-0 border-t pt-2 [&_button]:min-h-8 [&_button]:w-full [&_button]:max-w-full [&_button]:pr-5 [&_button]:text-sm [&_button>span]:line-clamp-2 [&_button>span]:[overflow-wrap:anywhere] [&_button>span]:whitespace-normal'>
+        <div className='relative col-span-full min-w-0 border-t pt-1 [&_button]:min-h-8 [&_button]:w-full [&_button]:max-w-full [&_button]:pr-5 [&_button]:text-sm [&_button>span]:line-clamp-2 [&_button>span]:[overflow-wrap:anywhere] [&_button>span]:whitespace-normal'>
           {flexRender(
             contentCell.column.columnDef.cell,
             contentCell.getContext()
