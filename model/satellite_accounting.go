@@ -214,7 +214,7 @@ func satelliteAccountingEntity(tx *gorm.DB, entity string, id int, locked bool) 
 		return anchor, "", err
 	case "token":
 		var row Token
-		err := query.Unscoped().Select("id", commonKeyCol, "remain_quota", "used_quota").First(&row, id).Error
+		err := query.Unscoped().Select("id", "key", "remain_quota", "used_quota").First(&row, id).Error
 		anchor.Quota, anchor.UsedQuota = int64(row.RemainQuota), int64(row.UsedQuota)
 		return anchor, row.Key, err
 	case "channel":

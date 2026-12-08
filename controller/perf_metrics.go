@@ -185,6 +185,10 @@ func GetLiveDashboardMetrics(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"success": true, "data": result})
 		return
 	}
+	if common.AppComponent == common.ComponentManagement {
+		common.ApiErrorStatus(c, http.StatusServiceUnavailable, common.NewMessage("Global monitoring is temporarily unavailable"))
+		return
+	}
 	result, accepted := perfmetrics.TryQueryLive(seconds, step, modelName)
 	if !accepted {
 		c.Header("Retry-After", "1")

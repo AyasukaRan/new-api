@@ -33,8 +33,62 @@ import (
 	promdto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
+
+func TestComponentObserversPersistBeforeStopping(t *testing.T) {
+	var dialect gorm.Dialector = sqlite.Open(filepath.Join(t.TempDir(), "component.db"))
+	switch os.Getenv("TEST_TASK_DB_DIALECT") {
+	case "mysql":
+		require.NotEmpty(t, os.Getenv("TEST_MYSQL_DSN"))
+		dialect = mysql.Open(os.Getenv("TEST_MYSQL_DSN"))
+	case "postgres":
+		require.NotEmpty(t, os.Getenv("TEST_POSTGRES_DSN"))
+		dialect = postgres.Open(os.Getenv("TEST_POSTGRES_DSN"))
+	}
+	db, err := gorm.Open(dialect, &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	oldDB, oldNode, oldComponent := model.DB, common.NodeName, common.AppComponent
+	model.DB, common.NodeName = db, "component-fixture"
+	t.Cleanup(func() {
+		model.DB, common.NodeName, common.AppComponent = oldDB, oldNode, oldComponent
+		require.NoError(t, sqlDB.Close())
+	})
+	t.Setenv("DASHBOARD_OBSERVATIONS_ENABLED", "true")
+	t.Setenv("DASHBOARD_BUSINESS_SOURCE", "")
+	t.Setenv("DASHBOARD_METRIC_NODES", "")
+	t.Setenv("METRICS_TOKEN", "")
+	require.NoError(t, db.AutoMigrate(&model.DashboardObservation{}))
+	t.Cleanup(func() { require.NoError(t, db.Migrator().DropTable(&model.DashboardObservation{})) })
+	for _, component := range []string{common.ComponentManagement, common.ComponentSync, common.ComponentJobs, common.ComponentTrace, common.ComponentGateway} {
+		t.Run(component, func(t *testing.T) {
+			common.AppComponent = component
+			require.Nil(t, dashboardObserver.Load())
+			stop := InitContext(t.Context())
+			t.Cleanup(stop)
+			observer := dashboardObserver.Load()
+			if component == common.ComponentGateway {
+				require.NotNil(t, observer)
+				observer.Record("fixture-user", Sample{Model: "fixture-model", Success: true, LatencyMs: 42}, time.Now())
+			} else {
+				assert.Nil(t, observer, "workers must not publish fabricated zero-request samples")
+			}
+			stop()
+			require.Nil(t, dashboardObserver.Load(), "stop joins the writer before database close")
+			if observer != nil {
+				var rows []model.DashboardObservation
+				require.NoError(t, db.Where("username = ?", "fixture-user").Find(&rows).Error)
+				require.Len(t, rows, 1)
+				assert.EqualValues(t, 1, rows[0].Requests)
+				assert.EqualValues(t, 42, rows[0].LatencySumMS)
+			}
+		})
+	}
+}
 
 func usePrometheusQueryFixture(t *testing.T, handler http.HandlerFunc) *httptest.Server {
 	t.Helper()

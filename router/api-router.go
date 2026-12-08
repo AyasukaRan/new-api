@@ -15,9 +15,15 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func SetApiRouter(router *gin.Engine) {
+func SetDashboardTelemetryRouter(router *gin.Engine) {
 	router.GET("/internal/dashboard/observations", gzip.Gzip(gzip.BestSpeed), controller.ExportDashboardObservations)
 	router.POST("/internal/dashboard/business", gzip.Gzip(gzip.BestSpeed), controller.ExportDashboardBusiness)
+}
+
+func SetApiRouter(router *gin.Engine) {
+	if common.AppComponent == common.ComponentAll {
+		SetDashboardTelemetryRouter(router)
+	}
 	apiRouter := router.Group("/api")
 	if common.IsSatellite() {
 		apiRouter.GET("/status", controller.GetStatus)

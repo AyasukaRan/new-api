@@ -40,6 +40,98 @@ func useNodeSync(t *testing.T) *gorm.DB {
 	return database
 }
 
+func TestComponentAccountingAndWorkerShutdown(t *testing.T) {
+	previousComponent, previousAccounting := common.AppComponent, dailyQuotaAccounting.Load()
+	t.Cleanup(func() {
+		common.AppComponent = previousComponent
+		dailyQuotaAccounting.Store(previousAccounting)
+	})
+	t.Setenv("SYNC_LANE", "")
+	common.AppComponent = common.ComponentGateway
+	dailyQuotaAccounting.Store(false)
+	// Enabling request accounting must not depend on the independent worker.
+	StartDailyQuotaAccounting(context.Background())
+	assert.True(t, dailyQuotaAccounting.Load())
+	require.NoError(t, WaitComponentWorkers(context.Background()))
+
+	started, release := make(chan struct{}), make(chan struct{})
+	startComponentWorker(func() { close(started); <-release })
+	<-started
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	require.ErrorIs(t, WaitComponentWorkers(ctx), context.Canceled)
+	close(release)
+	require.NoError(t, WaitComponentWorkers(context.Background()))
+
+	for _, tc := range []struct {
+		component, lane string
+		valid           bool
+	}{
+		{common.ComponentAll, "", true},
+		{common.ComponentSync, "config", true},
+		{common.ComponentSync, "daily_quota", true},
+		{common.ComponentSync, "archive", true},
+		{common.ComponentSync, "observations", true},
+		{common.ComponentSync, "traces", false},
+		{common.ComponentGateway, "config", false},
+		{common.ComponentAll, "logs", false},
+	} {
+		t.Run(tc.component+"/"+tc.lane, func(t *testing.T) {
+			common.AppComponent = tc.component
+			t.Setenv("SYNC_LANE", tc.lane)
+			if tc.valid {
+				require.NoError(t, ValidateComponentWorkers())
+			} else {
+				require.Error(t, ValidateComponentWorkers())
+			}
+		})
+	}
+}
+
+func TestComponentHeartbeatUsesGatewayAndIndependentLaneReports(t *testing.T) {
+	db := useNodeSync(t)
+	previousComponent := common.AppComponent
+	common.AppComponent = common.ComponentSync
+	t.Cleanup(func() { common.AppComponent = previousComponent })
+	t.Setenv("SATELLITE_NODE_ID", "split-us")
+	now := common.GetTimestamp()
+	for _, tc := range []struct {
+		key, node, component, lane string
+		started, seen              int64
+		progress                   SatelliteSyncProgress
+	}{
+		{"gateway-new", "split-us", common.ComponentGateway, "", now - 10, now, SatelliteSyncProgress{}},
+		{"gateway-old", "split-us", common.ComponentGateway, "", now - 100, now, SatelliteSyncProgress{}},
+		{"config", "split-us", common.ComponentSync, "config", now - 20, now, SatelliteSyncProgress{Config: SatelliteSyncLaneProgress{Digest: strings.Repeat("a", 64)}}},
+		{"logs-new", "split-us", common.ComponentSync, "logs", now - 10, now, SatelliteSyncProgress{Logs: SatelliteSyncLaneProgress{AcknowledgedCount: 42}}},
+		{"logs-old", "split-us", common.ComponentSync, "logs", now - 100, now, SatelliteSyncProgress{Logs: SatelliteSyncLaneProgress{AcknowledgedCount: 999}}},
+		{"trace", "split-us", common.ComponentTrace, "", now - 20, now, SatelliteSyncProgress{Traces: SatelliteSyncLaneProgress{LastAckCount: 7}}},
+		{"foreign", "other-node", common.ComponentSync, "logs", now - 1, now, SatelliteSyncProgress{Logs: SatelliteSyncLaneProgress{AcknowledgedCount: 888}}},
+		{"stale", "split-us", common.ComponentSync, "daily_quota", now - 200, now - 100, SatelliteSyncProgress{DailyQuota: &model.DailyQuotaInitializationProgress{TotalCount: 100}}},
+	} {
+		info := SystemInstanceInfo{
+			SchemaVersion: 1,
+			Node:          common.NodeIdentity{Name: tc.node},
+			Component:     &SystemComponentIdentity{Name: tc.component, Lane: tc.lane, Instance: tc.key},
+			Runtime:       SystemInstanceRuntimeInfo{StartedAt: tc.started, Version: tc.key},
+			SatelliteSync: &tc.progress,
+		}
+		require.NoError(t, model.UpsertSystemInstance(tc.key, info, tc.started, tc.seen))
+	}
+	info, err := currentSatelliteNodeInfo(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, "gateway-new", info.Runtime.Version)
+	assert.Equal(t, "split-us", info.Node.Name)
+	assert.Nil(t, info.Component, "the peer receives the stable logical node identity")
+	assert.Equal(t, strings.Repeat("a", 64), info.SatelliteSync.Config.Digest)
+	assert.EqualValues(t, 42, info.SatelliteSync.Logs.AcknowledgedCount)
+	assert.Equal(t, 7, info.SatelliteSync.Traces.LastAckCount)
+	assert.Nil(t, info.SatelliteSync.DailyQuota)
+	require.NoError(t, db.Where("node_name IN ?", []string{"gateway-new", "gateway-old"}).Delete(&model.SystemInstance{}).Error)
+	_, err = currentSatelliteNodeInfo(context.Background())
+	require.Error(t, err, "a healthy background worker cannot keep a missing gateway online")
+}
+
 // storedSyncTopics is the id of the newest sync task of each topic.
 func storedSyncTopics(t *testing.T) map[string]int64 {
 	t.Helper()

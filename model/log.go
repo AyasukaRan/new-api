@@ -652,6 +652,35 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 		}
 		return
 	}
+	log := NewTaskBillingLog(params)
+	username, createdAt := log.Username, log.CreatedAt
+
+	err := createLog(log)
+	if err != nil {
+		common.SysLog(common.LogText("failed to record task billing log: %s", err.Error()))
+	}
+	if params.LogType == LogTypeConsume && common.DataExportEnabled {
+		nodeName := params.NodeName
+		if nodeName == "" {
+			nodeName = common.NodeName
+		}
+		LogQuotaData(QuotaDataLogParams{
+			UserID:     params.UserId,
+			Username:   username,
+			ModelName:  params.ModelName,
+			Quota:      params.Quota,
+			CreatedAt:  createdAt,
+			UseGroup:   params.Group,
+			TokenID:    params.TokenId,
+			ChannelID:  params.ChannelId,
+			NodeName:   nodeName,
+			ClientTool: params.Other.ClientTool(),
+		})
+	}
+}
+
+// NewTaskBillingLog builds the immutable log carried by a settlement outbox.
+func NewTaskBillingLog(params RecordTaskBillingLogParams) *Log {
 	username, _ := GetUsernameById(params.UserId, false)
 	tokenName := ""
 	if params.TokenId > 0 {
@@ -681,28 +710,12 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 		log.DailyQuotaOperationID, log.DailyQuotaStartedAt, log.DailyQuotaAction = op.RequestID, op.StartedAt, op.Action
 	}
 
-	err := createLog(log)
-	if err != nil {
-		common.SysLog(common.LogText("failed to record task billing log: %s", err.Error()))
+	nodeName := params.NodeName
+	if nodeName == "" {
+		nodeName = common.NodeName
 	}
-	if params.LogType == LogTypeConsume && common.DataExportEnabled {
-		nodeName := params.NodeName
-		if nodeName == "" {
-			nodeName = common.NodeName
-		}
-		LogQuotaData(QuotaDataLogParams{
-			UserID:     params.UserId,
-			Username:   username,
-			ModelName:  params.ModelName,
-			Quota:      params.Quota,
-			CreatedAt:  createdAt,
-			UseGroup:   params.Group,
-			TokenID:    params.TokenId,
-			ChannelID:  params.ChannelId,
-			NodeName:   nodeName,
-			ClientTool: params.Other.ClientTool(),
-		})
-	}
+	ensureLogNodeName(log, nodeName)
+	return log
 }
 
 // LogFilter is the usage-log search shared by the log list and the log export.
