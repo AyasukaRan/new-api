@@ -128,6 +128,7 @@ type RequestOriginRow struct {
 	CreatedAt   int64
 	RequestId   string
 	IngressHost string
+	NodeName    string
 }
 
 func GetRequestOriginRows(ctx context.Context, filter LogFilter, userID int, refs []LiveLogRef, includeIngress bool) ([]RequestOriginRow, bool, error) {
@@ -147,7 +148,7 @@ func GetRequestOriginRows(ctx context.Context, filter LogFilter, userID int, ref
 	}
 	columns := "logs.id, logs.user_id, logs.ip, logs.created_at, logs.request_id"
 	if includeIngress {
-		columns += ", " + logIngressHostSQL() + " AS ingress_host"
+		columns += ", " + logIngressHostSQL() + " AS ingress_host, " + logRequestOriginNodeSQL() + " AS node_name"
 	}
 	tx = tx.Select(columns)
 	order := "logs.created_at desc, logs.id desc"
@@ -196,6 +197,29 @@ func GetRequestOriginRows(ctx context.Context, filter LogFilter, userID int, ref
 
 func logIngressHostSQL() string {
 	return "CASE WHEN logs.ingress_host IS NOT NULL THEN logs.ingress_host ELSE " + legacyLogIngressHostSQL() + " END"
+}
+
+func logRequestOriginNodeSQL() string {
+	if common.UsingLogDatabase(common.DatabaseTypePostgreSQL) {
+		// The existing safe Host extractor guards casts without reading log bodies
+		// into memory; a row without a recorded ingress cannot identify a map route.
+		const root = "new_api_log_text_v1((logs.other::json -> 'root_info')::text, 'node_name')"
+		const admin = "new_api_log_text_v1((logs.other::json -> 'admin_info')::text, 'node_name')"
+		return "CASE WHEN new_api_log_ingress_host_v1(logs.other) IS NOT NULL THEN COALESCE(NULLIF(" + root + ", ''), " + admin + ", '') ELSE '' END"
+	}
+	root := logTransportFact("string", "root_info", "node_name")
+	admin := logTransportFact("string", "admin_info", "node_name")
+	if common.UsingLogDatabase(common.DatabaseTypeSQLite) {
+		const doc = "(CASE WHEN json_valid(logs.other) THEN logs.other ELSE '{}' END)"
+		root = "CASE WHEN json_type(" + doc + ", '$.root_info.node_name') = 'text' THEN json_extract(" + doc + ", '$.root_info.node_name') ELSE '' END"
+		admin = "CASE WHEN json_type(" + doc + ", '$.admin_info.node_name') = 'text' THEN json_extract(" + doc + ", '$.admin_info.node_name') ELSE '' END"
+	}
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		const doc = "ifNull(logs.other, '')"
+		root = "if(JSONType(" + doc + ", 'root_info', 'node_name') = 'String', " + root + ", '')"
+		admin = "if(JSONType(" + doc + ", 'admin_info', 'node_name') = 'String', " + admin + ", '')"
+	}
+	return "COALESCE(NULLIF(TRIM(" + root + "), ''), TRIM(" + admin + "), '')"
 }
 
 func legacyLogIngressHostSQL() string {

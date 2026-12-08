@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 import rolling_release as release
+import frontend_operations as frontend
 import satellite_release as satellite
 
 
@@ -848,6 +849,7 @@ class RollingReleaseTests(unittest.TestCase):
                     command.assert_not_called()
                     self.assertEqual(flow.state['application_connections_pending'], 1)
         flow = object.__new__(release.Rollout)
+        flow.state = {}
         live['State']['Pid'] = 123
         for failure in (PermissionError(), 'malformed'):
             with patch.object(release, 'inspect', return_value=live), \
@@ -858,31 +860,46 @@ class RollingReleaseTests(unittest.TestCase):
                     flow.stop(release.APP)
                 command.assert_not_called()
 
-    def test_application_stop_requires_stable_empty_application_sockets(self):
+    def test_stop_waits_then_signals_once_and_never_kills(self):
+        item = {'Id': 'candidate-id', 'State': {'Running': True, 'Pid': 123, 'StartedAt': 'start',
+                'ExitCode': 0, 'OOMKilled': False},
+                'HostConfig': {'RestartPolicy': {'Name': 'unless-stopped', 'MaximumRetryCount': 0}}}
         flow = object.__new__(release.Rollout)
-        flow.state = {'started_at': '2026-11-26T00:00:00Z', 'logs_before': {}}
+        flow.old = copy.deepcopy(item)
+        flow.state = {'started_at': 'now', 'logs_before': {'min_id': None}}
         flow.save = lambda **values: flow.state.update(values)
-        live = app('old', 'old')
-        live['State']['Pid'] = 123
-        stopped = app('old', 'old', running=False)
-        sockets = ('sl local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode\n'
-                   '0: 00000000:0BB8 00000000:0000 0A 0 0 0 0 0 1\n'
-                   '1: 00000000:1234 00000000:0BB8 01 0 0 0 0 0 2')
-        with patch.object(release.Path, 'read_text', return_value=sockets), \
-                patch.object(release, 'inspect', side_effect=[live, live, stopped]), \
-                patch.object(release, 'command', return_value='') as command, \
-                patch.object(release, 'log_bounds', return_value={}), \
-                patch.object(release, 'preserve_logs'):
-            self.assertTrue(flow.stop(release.APP))
-        self.assertEqual(command.call_args_list[0].args, ('docker', 'stop', '-t', '150', release.APP))
-        replaced = copy.deepcopy(live)
-        replaced['State']['Pid'] = 456
-        with patch.object(release.Path, 'read_text', return_value=sockets), \
-                patch.object(release, 'inspect', side_effect=[live, replaced]), \
-                patch.object(release, 'command') as command:
-            with self.assertRaisesRegex(RuntimeError, 'application_process_changed'):
-                flow.stop(release.APP)
+        empty = 'sl local_address rem_address st tx_queue rx_queue tr tm_when retrnsmt uid timeout inode\n'
+        readiness = {'active_requests': 1, 'active_task_locks': 0, 'running_tasks': 0}
+        def fake_command(*args, **_):
+            if args[:3] == ('docker', 'update', '--restart=no'):
+                item['HostConfig']['RestartPolicy'] = {'Name': 'no', 'MaximumRetryCount': 0}
+            return ''
+        with patch.object(release, 'inspect', side_effect=lambda *_, **__: copy.deepcopy(item)), \
+                patch.object(Path, 'read_text', return_value=empty), \
+                patch.object(release, 'idle_application', side_effect=lambda _: dict(readiness)), \
+                patch.object(release, 'command', side_effect=fake_command) as command, \
+                patch.object(release, 'log_bounds', return_value={'min_id': None}):
+            self.assertFalse(flow.stop(release.APP))
+            readiness.update(active_requests=0, active_task_locks=1)
+            self.assertFalse(flow.stop(release.APP))
+            readiness.update(active_task_locks=0, running_tasks=1)
+            self.assertFalse(flow.stop(release.APP))
             command.assert_not_called()
+            readiness['running_tasks'] = 0
+            self.assertFalse(flow.stop(release.APP))
+            self.assertEqual(command.call_args_list, [unittest.mock.call('docker', 'update', '--restart=no', 'candidate-id'),
+                unittest.mock.call('docker', 'kill', '--signal=TERM', 'candidate-id')])
+            self.assertFalse(flow.stop(release.APP))
+            self.assertEqual(command.call_count, 2)
+            item['State']['Pid'] = 124
+            with self.assertRaisesRegex(RuntimeError, 'term_target_restarted'):
+                flow.stop(release.APP)
+            item['State'].update(Pid=0, Running=False, ExitCode=137)
+            with self.assertRaisesRegex(RuntimeError, 'application_not_cleanly_stopped'):
+                flow.stop(release.APP)
+            item['State']['ExitCode'] = 0
+            self.assertTrue(flow.stop(release.APP))
+            self.assertFalse(any('stop' in call.args or '--signal=KILL' in call.args for call in command.call_args_list))
 
     def test_pending_application_stop_keeps_release_journal_in_stop_phase(self):
         for phase, route in (('stop_old', release.BRIDGE), ('stop_bridge', release.APP),
@@ -894,6 +911,35 @@ class RollingReleaseTests(unittest.TestCase):
                 self.assertEqual(self.run_fake(flow), 'pending')
             self.assertEqual(flow.state['phase'], phase)
             self.assertTrue(all(v['State']['Running'] for v in flow.containers.values()))
+
+    def test_rollback_restores_policy_before_reusing_stopped_original(self):
+        original_policy = {'Name': 'unless-stopped', 'MaximumRetryCount': 0}
+        old = {'Id': 'old-id', 'Config': {'Env': ['A=old']}, 'HostConfig': {'RestartPolicy': original_policy},
+               'Mounts': [], 'NetworkSettings': {'Networks': {release.NETWORK: {}}}, 'State': {'Running': False}}
+        item = copy.deepcopy(old)
+        item['HostConfig']['RestartPolicy'] = {'Name': 'no', 'MaximumRetryCount': 0}
+        flow = object.__new__(release.Rollout)
+        flow.original = b'{"name":"synthetic"}'
+        flow.private = Path('/private')
+        flow.old = old
+        flow.state = {'old_id': 'old-id', 'old_runtime_sha256': release.runtime_fingerprint(old),
+                      'retired_restart_policies': {'old-id': original_policy}}
+        calls = []
+        def command(*args, **_):
+            calls.append(args)
+            if args[:3] == ('docker', 'update', '--restart=unless-stopped'):
+                item['HostConfig']['RestartPolicy'] = copy.deepcopy(original_policy)
+            return ''
+        with patch.object(Path, 'read_bytes', return_value=flow.original), \
+                patch.object(release, 'inspect', side_effect=lambda *_, **__: copy.deepcopy(item)), \
+                patch.object(release, 'command', side_effect=command):
+            flow.compose_up()
+            self.assertEqual(calls[0], ('docker', 'update', '--restart=unless-stopped', 'old-id'))
+            self.assertEqual(calls[1][:2], ('docker', 'compose'))
+            item['State']['Running'] = True
+            with self.assertRaisesRegex(RuntimeError, 'old_restart_policy_restore_refused'):
+                flow.compose_up()
+
 
     def test_bridge_compose_project_isolated_from_archived_same_service(self):
         flow = object.__new__(release.Rollout)
@@ -1536,6 +1582,101 @@ class SatelliteReleaseTests(unittest.TestCase):
                 flow.rollback()
             self.assertEqual(len(command.call_args_list), 1)
             load.assert_not_called()
+
+
+class HomeFrontendOperationsTests(unittest.TestCase):
+    def test_frontend_handoff_preserves_canary_and_stages_rebound_receipt(self):
+        import canary_switch
+        base = b'http { upstream gateway { server new-api-ran-app:3000 resolve; }\nserver { listen 8079; location / { proxy_pass http://gateway; } }\nserver { listen 18079 ssl; location / { proxy_pass http://gateway; } }\n# newapi-canary bypass begin\nserver { location / { return 404; } }\n# newapi-canary bypass end\n}\n'
+        zero = base.replace(b'http {', b'http {\n# newapi-canary globals begin\nmap x y { default home; }\n# newapi-canary globals end\n')
+        one = zero.replace(b'default home;', b'default sampled;')
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            receipt = root / 'old'
+            receipt.mkdir()
+            config = root / 'active.conf'
+            config.write_bytes(zero)
+            metadata = config.stat()
+            prepared = {'schema': 1, 'origin': canary_switch.ORIGIN, 'config': str(config), 'edge_id': 'edge',
+                        'config_identity': {'device': metadata.st_dev, 'inode': metadata.st_ino},
+                        'zero_sha256': hashlib.sha256(zero).hexdigest(), 'one_sha256': hashlib.sha256(one).hexdigest()}
+            (receipt / 'prepared.json').write_text(json.dumps(prepared))
+            (receipt / 'state.json').write_text(json.dumps({'phase': 'active', 'percent': 0}))
+            (receipt / 'zero.conf').write_bytes(zero)
+            (receipt / 'one.conf').write_bytes(one)
+            destination = root / 'next'
+            frontend.prepare_canary(receipt, destination)
+            self.assertEqual(config.read_bytes(), zero)
+            self.assertEqual((receipt / 'one.conf').read_bytes(), one)
+            loaded = canary_switch.load_prepared(argparse.Namespace(receipt=destination,
+                         prepared_sha256=release.digest(destination / 'prepared.json')))
+            self.assertEqual(loaded['previous_receipt'], str(receipt))
+            rendered = (destination / 'zero.conf').read_bytes()
+            self.assertEqual(rendered.count(b'internal;'), 2)
+            self.assertEqual(rendered.replace(frontend.UPSTREAM.encode(), b'').replace(frontend.LOCATION.encode(), b''), zero)
+            config.write_bytes(rendered)
+            (destination / 'state.json').write_text(json.dumps({'phase': 'active', 'percent': 0}))
+            binding = frontend.canary_binding(destination, config, 'edge')
+            config.write_bytes(rendered.replace(b'new-api-ran-app:3000', b'new-api-ran-bridge:3000'))
+            self.assertEqual(frontend.canary_binding(destination, config, 'edge'), binding)
+            config.write_bytes(rendered + b'# external edit')
+            with self.assertRaisesRegex(RuntimeError, 'canary_zero_policy_changed'):
+                frontend.canary_binding(destination, config, 'edge')
+            config.write_bytes(rendered)
+            (destination / 'state.json').write_text(json.dumps({'phase': 'active', 'percent': 1}))
+            with self.assertRaisesRegex(RuntimeError, 'canary_must_be_paused'):
+                frontend.canary_binding(destination, config, 'edge')
+            with self.assertRaisesRegex(RuntimeError, 'home_frontend_already_configured'):
+                frontend.render_edge(rendered)
+
+    def test_home_frontend_version_is_bound_to_immutable_web_tree(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            work = root / 'release'
+            work.mkdir()
+            receipt = {'commit': 'a' * 40, 'frontend_operations': {'web_version': 'ran-web-bbbbbbbbb'}}
+            (work / 'release.json').write_text(json.dumps(receipt))
+            for tree in (None, 'not-a-tree', 'c' * 40):
+                (root / 'source-manifest.json').write_text(json.dumps({'web_tree': tree}))
+                with self.subTest(tree=tree), self.assertRaisesRegex(RuntimeError, 'frontend_web_tree_mismatch'):
+                    release.verify_release(work / 'release.json')
+
+    def test_frontend_attachment_checks_actual_isolation_registered_version_and_fixed_paths(self):
+        import stat
+        with tempfile.TemporaryDirectory() as temporary:
+            config = Path(temporary) / 'web.conf'
+            config.write_bytes(b'tested web config')
+            attachment = {'container_name': frontend.CONTAINER, 'image_id': 'sha256:' + 'a' * 64,
+                          'web_version': 'ran-web-ccccccccc',
+                          'web_root': str(frontend.WEB_ROOT), 'socket_dir': str(frontend.SOCKET_DIR),
+                          'web_config_sha256': release.digest(config), 'artifact_digest': 'b' * 64}
+            receipt = {'version': 'next', 'frontend_operations': attachment}
+            web = {'Image': attachment['image_id'], 'State': {'Running': True},
+                   'HostConfig': {'PortBindings': {}, 'ReadonlyRootfs': True, 'CapDrop': ['ALL'],
+                                  'SecurityOpt': ['no-new-privileges:true']},
+                   'NetworkSettings': {'Networks': {'new-api-ran': {}}},
+                   'Mounts': [{'Type': 'bind', 'Source': str(frontend.WEB_ROOT), 'Destination': '/srv', 'RW': False},
+                              {'Type': 'bind', 'Source': str(config), 'Destination': '/etc/nginx/nginx.conf', 'RW': False}]}
+            target = {'target_id': 'home-web', 'node_name': 'ran-110', 'component': 'web',
+                      'current_version': 'ran-web-ccccccccc', 'active_instance': 'ran-web-ccccccccc:' + 'b' * 64,
+                      'capabilities': ['publish', 'rollback']}
+            def metadata(path):
+                return argparse.Namespace(st_uid=0, st_mode=(stat.S_IFREG | 0o644) if path == config else (stat.S_IFDIR | 0o755))
+            with patch.object(Path, 'lstat', metadata), patch.object(frontend, 'targets', return_value=[target]):
+                mount = frontend.validate(receipt, lambda _: web)
+                self.assertFalse(mount['RW'])
+                self.assertEqual(mount['Destination'], '/run/new-api-operations')
+                for field, value in [('web_root', '/arbitrary'), ('socket_dir', '/var/run'), ('container_name', 'another')]:
+                    with self.subTest(field=field), self.assertRaisesRegex(RuntimeError, 'invalid_frontend_operations_receipt'):
+                        frontend.validate({'version': 'next', 'frontend_operations': attachment | {field: value}}, lambda _: web)
+                web['Mounts'].append({'Type': 'bind', 'Source': '/var/run/docker.sock', 'Destination': '/docker.sock', 'RW': False})
+                with self.assertRaisesRegex(RuntimeError, 'frontend_operations_mounts_changed'):
+                    frontend.validate(receipt, lambda _: web)
+                web['Mounts'].pop()
+                target['current_version'] = 'previous'
+                with self.assertRaisesRegex(RuntimeError, 'frontend_operations_release_unavailable'):
+                    frontend.validate(receipt, lambda _: web)
+            self.assertIsNone(frontend.validate({}, lambda _: web))
 
 
 if __name__ == '__main__':

@@ -17,6 +17,8 @@ import time
 import urllib.request
 import urllib.parse
 
+import frontend_operations
+
 PROJECT = Path('/data/new-api-ran')
 COMPOSE, ENV = PROJECT / 'compose.yaml', PROJECT / '.env'
 EDGE_CONFIG = Path('/data/new-api-ran-edge/target.current.conf')
@@ -26,6 +28,30 @@ DB, CACHE, EDGE = 'new-api-ran-postgres', 'new-api-ran-redis', 'new-api-ran-edge
 NETWORK = 'new-api-ran'
 EDGE_TOOL = Path(__file__).with_name('edge_switch.py')
 REQUIRED_CHECKS = {'backend', 'standalone', 'typecheck', 'lint', 'frontend-tests', 'frontend-build', 'binary', 'image'}
+
+
+def idle_application(item):
+    env = environment(item['Config']['Env'])
+    address = item['NetworkSettings']['Networks'][NETWORK]['IPAddress']
+    request = urllib.request.Request('http://' + address + ':3000/internal/metrics',
+                                     headers={'Authorization': 'Bearer ' + env['METRICS_TOKEN'],
+                                              'Connection': 'close'})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(request, timeout=4) as response:
+        raw = response.read(4 * 1024 * 1024 + 1)
+    check(len(raw) <= 4 * 1024 * 1024, 'metrics_response_too_large')
+    matches = re.findall(rb'^new_api_requests_active ([0-9.eE+-]+)$', raw, re.M)
+    check(len(matches) == 1, 'active_request_metric_missing')
+    active = float(matches[0])
+    check(active >= 0 and active < float('inf'), 'invalid_active_request_metric')
+    node = env['NODE_NAME']
+    check(re.fullmatch(r'[A-Za-z0-9_-]{1,128}', node), 'invalid_task_owner')
+    sql = "SELECT json_build_object('locks',(SELECT count(*) FROM system_task_locks WHERE locked_until>extract(epoch from now()) AND locked_by LIKE '" + node + "-%'),'tasks',(SELECT count(*) FROM system_tasks WHERE status='running' AND locked_by LIKE '" + node + "-%'));"
+    counts = json.loads(command('docker', 'exec', '-i', '-e',
+                               'PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=3000 -c lock_timeout=500',
+                               DB, 'sh', '-ec', 'exec psql -XqAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
+                               input=sql, timeout=5))
+    return {'active_requests': active, 'active_task_locks': counts['locks'], 'running_tasks': counts['tasks']}
 
 
 def check(condition, reason):
@@ -386,6 +412,10 @@ def verify_release(path):
     manifest_path = root / 'source-manifest.json'
     manifest = read_json(manifest_path)
     commit = receipt['commit']
+    if receipt.get('frontend_operations'):
+        check(isinstance(manifest.get('web_tree'), str) and re.fullmatch(r'[a-f0-9]{40}', manifest['web_tree'])
+              and receipt['frontend_operations'].get('web_version') == 'ran-web-' + manifest['web_tree'][:9],
+              'frontend_web_tree_mismatch')
     check(receipt['result'] == 'passed' and manifest['commit'] == commit and len(commit) == 40, 'invalid_release')
     check(receipt['version'] == 'ran-' + commit[:9] and receipt['image'] == 'new-api:' + receipt['version']
           and receipt['base_path'] == '/', 'release_identity_mismatch')
@@ -422,6 +452,7 @@ def verify_release(path):
 def preflight(release_path, backup_path):
     release = verify_release(release_path)
     document_pages_mount(release)
+    frontend_operations.validate(release, inspect)
     original = COMPOSE.read_bytes()
     compose, app, backup = json.loads(original), inspect(APP), read_json(backup_path)
     check(app['Image'] == release['runtime_base_id'] and app['Config']['Image'] == release['runtime_base'], 'base_image_mismatch')
@@ -478,6 +509,11 @@ class Rollout:
         check(self.state.get('satellite_sync_env') == sync_binding, 'satellite_sync_environment_changed')
         _, observability_binding = observability_environment(getattr(self.args, 'observability_env', None), allow_grafana=True)
         check(self.state.get('observability_env') == observability_binding, 'observability_environment_changed')
+        binding = None
+        if getattr(self.args, 'canary_receipt', None) is not None:
+            binding = frontend_operations.canary_binding(self.args.canary_receipt, EDGE_CONFIG, inspect(EDGE)['Id'])
+        check(binding == self.state.get('canary_receipt'), 'canary_receipt_changed')
+        frontend_operations.validate(self.release, inspect)
         check(digest(self.args.release) == self.state['release_sha256']
               and digest(self.args.backup) == self.state['backup_sha256'], 'receipt_changed')
         check(digest(self.args.release.parent / 'gates.json') == self.state['gates_sha256']
@@ -495,6 +531,19 @@ class Rollout:
         preserve_logs(self.state['logs_before'], log_bounds())
 
     def compose_up(self, bridge=False):
+        if not bridge and self.state.get('retired_restart_policies') and COMPOSE.read_bytes() == self.original:
+            item = inspect(APP, optional=True)
+            if item is not None and item['Id'] == self.state['old_id']:
+                policy = self.state.get('retired_restart_policies', {}).get(item['Id'])
+                if policy is not None:
+                    check(not item['State']['Running'] and policy == self.old['HostConfig']['RestartPolicy']
+                          and policy == {'Name': 'unless-stopped', 'MaximumRetryCount': 0},
+                          'old_restart_policy_restore_refused')
+                    command('docker', 'update', '--restart=unless-stopped', item['Id'])
+                    restored = inspect(APP)
+                    check(restored['Id'] == item['Id'] and not restored['State']['Running']
+                          and runtime_fingerprint(restored) == self.state['old_runtime_sha256'],
+                          'old_restart_policy_restore_failed')
         path = self.private / 'compose.bridge' if bridge else COMPOSE
         service = 'new-api-bridge' if bridge else 'new-api'
         project = json.loads(self.original)['name']
@@ -529,6 +578,11 @@ class Rollout:
                 expected['HostConfig']['Binds'] = list(expected['HostConfig'].get('Binds') or []) + [
                     'new-api-document-pages-socket:/run/document-pages:ro']
                 expected['Mounts'].append(mount)
+            mount = frontend_operations.validate(self.release, inspect)
+            if mount is not None:
+                values.update(frontend_operations.ENVIRONMENT)
+                expected['HostConfig']['Binds'] = list(expected['HostConfig'].get('Binds') or []) + [frontend_operations.BIND]
+                expected['Mounts'].append(mount)
         if name == BRIDGE:
             values.update(NODE_TYPE='slave', NODE_NAME=values['NODE_NAME'] + '-bridge')
             if not old:
@@ -558,9 +612,19 @@ class Rollout:
             check(hashlib.sha256(raw_index).hexdigest() == self.release['index_sha256'], 'index_artifact_changed')
             expected_index = raw_index.replace(b'<!--umami-->\n', b'<!--Umami QuantumNous-->\n').replace(
                 b'<!--Google Analytics-->\n', b'<!--Google Analytics QuantumNous-->\n')
-            check(fetch(item, '/usage-logs') == expected_index, 'served_index_mismatch')
+            frontend = item
+            if self.release.get('frontend_operations'):
+                frontend = inspect(frontend_operations.CONTAINER)
+                expected_index = raw_index
+                address = item['NetworkSettings']['Networks'][NETWORK]['IPAddress']
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                for path in ('/usage-logs', *self.release['entry_assets']):
+                    with opener.open('http://' + address + ':3000' + path, timeout=4) as response:
+                        check(response.status == 200 and response.headers.get('X-Accel-Redirect') == '/__component_web' + path
+                              and response.read(1) == b'', 'frontend_handoff_unavailable')
+            check(fetch(frontend, '/usage-logs') == expected_index, 'served_index_mismatch')
             for path, expected_hash in self.release['entry_assets'].items():
-                check(hashlib.sha256(fetch(item, path)).hexdigest() == expected_hash, 'served_asset_mismatch')
+                check(hashlib.sha256(fetch(frontend, path)).hexdigest() == expected_hash, 'served_asset_mismatch')
 
     def edge(self, action, receipt, **kwargs):
         args = [sys.executable, str(EDGE_TOOL), action, '--receipt', str(receipt), '--timeout', str(self.args.drain_timeout)]
@@ -613,6 +677,11 @@ class Rollout:
         item = inspect(name)
         running = item['State']['Running']
         if running:
+            previous = self.state.get('term_intents', {}).get(item['Id'])
+            if previous is not None:
+                check(item['State']['StartedAt'] == previous['started_at']
+                      and item['State'].get('Pid') == previous['pid'], 'term_target_restarted')
+                return False
             # Edge worker drain does not prove that the application finished its
             # handlers: disconnected streams can remain in CLOSE_WAIT.
             pid = item['State'].get('Pid')
@@ -633,10 +702,38 @@ class Rollout:
             self.save(application_connections_pending=pending)
             if pending:
                 return False
-            command('docker', 'stop', '-t', '150', name, timeout=165)
+            idle = idle_application(item)
+            self.save(stop_readiness=idle)
+            if any(idle.values()):
+                return False
+            current = inspect(name)
+            check(current['Id'] == item['Id'] and current['State']['Pid'] == pid
+                  and current['State']['StartedAt'] == item['State']['StartedAt'], 'term_target_changed')
+            policies = dict(self.state.get('retired_restart_policies', {}))
+            original_policy = policies.get(item['Id'], self.old['HostConfig']['RestartPolicy'])
+            check(current['HostConfig']['RestartPolicy'] in (original_policy,
+                  {'Name': 'no', 'MaximumRetryCount': 0}), 'retired_restart_policy_changed')
+            policies[item['Id']] = original_policy
+            self.save(retired_restart_policies=policies)
+            if current['HostConfig']['RestartPolicy']['Name'] != 'no':
+                command('docker', 'update', '--restart=no', item['Id'])
+            current = inspect(name)
+            check(current['Id'] == item['Id'] and current['State']['Pid'] == pid
+                  and current['State']['StartedAt'] == item['State']['StartedAt']
+                  and current['HostConfig']['RestartPolicy'] == {'Name': 'no', 'MaximumRetryCount': 0},
+                  'retired_restart_policy_not_disabled')
+            intents = dict(self.state.get('term_intents', {}))
+            intents[item['Id']] = {'pid': pid, 'started_at': item['State']['StartedAt'],
+                                   'intent_at': time.time()}
+            self.save(term_intents=intents)
+            # A crash between durable intent and signal needs manual read-only diagnosis;
+            # resume never repeats TERM and never escalates to KILL.
+            command('docker', 'kill', '--signal=TERM', item['Id'])
+            return False
         item = inspect(name)
         # An unserved candidate may have exited during startup. Never accept a killed or OOM process.
-        permitted_exit = item['State']['ExitCode'] == 0 or (unserved and not running and item['State']['ExitCode'] in (1, 2))
+        permitted_exit = item['State']['ExitCode'] == 0 or (unserved and not running
+            and item['Id'] not in self.state.get('term_intents', {}) and item['State']['ExitCode'] in (1, 2))
         check(not item['State']['Running'] and permitted_exit and not item['State']['OOMKilled'], 'application_not_cleanly_stopped')
         logs = command('docker', 'logs', '--since', self.state['started_at'], name, stderr=True).lower()
         check(not any(text in logs for text in ('pending quota updates did not finish', 'request trace writes did not finish',
@@ -649,6 +746,8 @@ class Rollout:
 
     def finish(self, phase):
         self.guard()
+        if getattr(self.args, 'canary_receipt', None) is not None:
+            frontend_operations.canary_binding(self.args.canary_receipt, EDGE_CONFIG, inspect(EDGE)['Id'], bridge='__no_bridge__')
         self.require_route('to-main' if phase == 'complete' else 'restore-route', APP, old=phase == 'rolled_back')
         check(COMPOSE.read_bytes() == (self.final if phase == 'complete' else self.original), 'final_compose_mismatch')
         current = EDGE_CONFIG.read_bytes()
@@ -768,6 +867,9 @@ def initialize(args):
     observability_values, observability_binding = observability_environment(
         getattr(args, 'observability_env', None), allow_grafana=True)
     release, original, app, state = preflight(args.release, args.backup)
+    state['canary_receipt'] = None
+    if getattr(args, 'canary_receipt', None) is not None:
+        state['canary_receipt'] = frontend_operations.canary_binding(args.canary_receipt, EDGE_CONFIG, inspect(EDGE)['Id'], bridge='__no_bridge__')
     state['trusted_https_proxy'] = args.trusted_https_proxy
     state['allow_http_sub2api_management'] = args.allow_http_sub2api_management
     state['satellite_sync_env'] = sync_binding
@@ -797,6 +899,12 @@ def initialize(args):
         service.setdefault('volumes', []).append('new-api-document-pages-socket:/run/document-pages:ro')
         final.setdefault('volumes', {})['new-api-document-pages-socket'] = {
             'name': 'new-api-document-pages-socket', 'external': True}
+    if release.get('frontend_operations'):
+        check(not any(key in values for key in frontend_operations.ENVIRONMENT) and not any(
+              frontend_operations.CONTAINER_SOCKET_DIR in str(volume) for volume in service.get('volumes', [])),
+              'frontend_operations_already_configured')
+        values.update(frontend_operations.ENVIRONMENT)
+        service.setdefault('volumes', []).append(frontend_operations.BIND)
     service.update(image=release['image'], environment=values)
     bridge = copy.deepcopy(final)
     service = bridge['services']['new-api']
@@ -822,6 +930,7 @@ def main(argv=None):
     parser.add_argument('--release', type=Path, required=True)
     parser.add_argument('--backup', type=Path, required=True)
     parser.add_argument('--state', type=Path, required=True)
+    parser.add_argument('--canary-receipt', type=Path, help='Paused, watcher-free canary receipt matching the live edge')
     parser.add_argument('--drain-timeout', type=float, default=20)
     parser.add_argument('--trusted-https-proxy', help='Explicitly trust only the current home edge peer for HTTPS metadata')
     parser.add_argument('--allow-http-sub2api-management', action='store_true',
@@ -834,6 +943,8 @@ def main(argv=None):
     args.release, args.backup, args.state = args.release.resolve(), args.backup.resolve(), args.state.resolve()
     os.umask(0o077)
     try:
+        if args.canary_receipt is None and EDGE_CONFIG.exists():
+            check(b'newapi-canary' not in EDGE_CONFIG.read_bytes(), 'canary_receipt_required')
         check(0 < args.drain_timeout <= 30, 'invalid_drain_timeout')
         satellite_sync_environment(args.satellite_sync_env)
         observability_environment(args.observability_env, allow_grafana=True)
@@ -847,6 +958,8 @@ def main(argv=None):
                 phase = state['phase']
             else:
                 _, _, _, state = preflight(args.release, args.backup)
+                if args.canary_receipt is not None:
+                    frontend_operations.canary_binding(args.canary_receipt, EDGE_CONFIG, inspect(EDGE)['Id'], bridge='__no_bridge__')
                 phase = 'preflight_passed'
             print(json.dumps({'phase': phase, 'deployment_performed': False}))
             return 0

@@ -190,6 +190,8 @@ func TestComponentRoutesPreserveAuthentication(t *testing.T) {
 			}
 			management, gateway := component == "all" || component == "management", component == "all" || component == "gateway"
 			assert.Equal(t, management, routes["GET /api/dashboard"])
+			assert.Equal(t, management, routes["GET /api/operations/targets"])
+			assert.Equal(t, management, routes["POST /api/operations/runs/:id/actions"])
 			assert.Equal(t, management, routes["POST /api/dashboard/query"])
 			assert.Equal(t, management, routes["POST /api/dashboard/stream"])
 			assert.Equal(t, gateway, routes["POST /v1/chat/completions"])
@@ -382,13 +384,14 @@ func TestComponentWebFallbackKeepsPluginOwnership(t *testing.T) {
 		want               bool
 	}{
 		{"gateway", "", false}, {"gateway", "false", false}, {"gateway", "true", true},
+		{"all", "true", true},
 		{"management", "true", false}, {"jobs", "true", false}, {"trace", "true", false},
 	} {
 		t.Run(test.component+"/"+test.enabled, func(t *testing.T) {
 			t.Setenv("WEB_ACCEL_REDIRECT", test.enabled)
 			engine := componentTestRouter(t, test.component)
 			for _, method := range []string{http.MethodGet, http.MethodHead} {
-				for _, target := range []string{"/console", "/login?next=%2Fconsole%3Fa%3D1", "/assets/main.js?v=1"} {
+				for _, target := range []string{"/", "/console", "/console/operations", "/login?next=%2Fconsole%3Fa%3D1", "/assets/main.js?v=1", "/static/js/new-release.js", "/__web/version.json"} {
 					response := performPluginRequest(engine, method, target)
 					if test.want {
 						assert.Equal(t, http.StatusOK, response.Code)
@@ -400,7 +403,7 @@ func TestComponentWebFallbackKeepsPluginOwnership(t *testing.T) {
 					}
 				}
 			}
-			for _, target := range []string{"/api/does-not-exist", "/v1/does-not-exist", "/internal/does-not-exist"} {
+			for _, target := range []string{"/api/does-not-exist", "/v1/does-not-exist", "/internal/does-not-exist", "/%61pi/does-not-exist", "/%69nternal/does-not-exist", "/assets/../api/does-not-exist", "/static/%2e%2e/internal/does-not-exist"} {
 				response := performPluginRequest(engine, http.MethodGet, target)
 				assert.Equal(t, http.StatusNotFound, response.Code)
 				assert.Empty(t, response.Header().Get("X-Accel-Redirect"))
@@ -410,6 +413,11 @@ func TestComponentWebFallbackKeepsPluginOwnership(t *testing.T) {
 			response := performPluginRequest(engine, http.MethodPost, "/console")
 			assert.Equal(t, http.StatusNotFound, response.Code)
 			assert.Empty(t, response.Header().Get("X-Accel-Redirect"))
+			response = performPluginRequest(engine, http.MethodPost, "/v1/chat/completions")
+			assert.Empty(t, response.Header().Get("X-Accel-Redirect"))
+			if test.want {
+				assert.Equal(t, http.StatusUnauthorized, response.Code, "relay routes retain their authentication")
+			}
 			if !test.want {
 				return
 			}
@@ -447,6 +455,90 @@ func TestComponentWebFallbackKeepsPluginOwnership(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestMonolithWebFallbackWithoutAcceleration(t *testing.T) {
+	setupDashboardTestDB(t)
+	for _, enabled := range []string{"", "false"} {
+		t.Run("enabled="+enabled, func(t *testing.T) {
+			t.Setenv("WEB_ACCEL_REDIRECT", enabled)
+			engine := componentTestRouter(t, common.ComponentAll)
+			response := performPluginRequest(engine, http.MethodGet, "/console?tab=operations")
+			assert.Equal(t, http.StatusMovedPermanently, response.Code)
+			assert.Equal(t, "https://console.example.invalid/console?tab=operations", response.Header().Get("Location"))
+			assert.Empty(t, response.Header().Get("X-Accel-Redirect"))
+
+			t.Setenv("FRONTEND_BASE_URL", "")
+			engine = gin.New()
+			SetRouter(engine, WebAssets{IndexPage: []byte("embedded dashboard")})
+			response = performPluginRequest(engine, http.MethodGet, "/console/operations")
+			assert.Equal(t, http.StatusOK, response.Code)
+			assert.Equal(t, "embedded dashboard", response.Body.String())
+			assert.Equal(t, "no-cache", response.Header().Get("Cache-Control"))
+			assert.Empty(t, response.Header().Get("X-Accel-Redirect"))
+			response = performPluginRequest(engine, http.MethodGet, "/assets/missing.js")
+			assert.Equal(t, http.StatusNotFound, response.Code)
+			assert.Empty(t, response.Header().Get("X-Accel-Redirect"))
+		})
+	}
+}
+
+func TestMonolithWebAccelerationPreservesAuditAndRateLimits(t *testing.T) {
+	setupDashboardTestDB(t)
+	t.Setenv("WEB_ACCEL_REDIRECT", "true")
+	previousWebEnable, previousWebNum, previousWebDuration := common.GlobalWebRateLimitEnable, common.GlobalWebRateLimitNum, common.GlobalWebRateLimitDuration
+	previousStaticEnable, previousStaticNum, previousStaticDuration := common.GlobalStaticRateLimitEnable, common.GlobalStaticRateLimitNum, common.GlobalStaticRateLimitDuration
+	t.Cleanup(func() {
+		common.GlobalWebRateLimitEnable, common.GlobalWebRateLimitNum, common.GlobalWebRateLimitDuration = previousWebEnable, previousWebNum, previousWebDuration
+		common.GlobalStaticRateLimitEnable, common.GlobalStaticRateLimitNum, common.GlobalStaticRateLimitDuration = previousStaticEnable, previousStaticNum, previousStaticDuration
+	})
+	common.GlobalWebRateLimitEnable, common.GlobalWebRateLimitNum, common.GlobalWebRateLimitDuration = true, 2, 67
+	common.GlobalStaticRateLimitEnable, common.GlobalStaticRateLimitNum, common.GlobalStaticRateLimitDuration = true, 2, 71
+	user := model.User{Username: "web-accel-audit", AffCode: "webaccel", Role: common.RoleCommonUser, Status: common.UserStatusEnabled}
+	require.NoError(t, model.DB.Create(&user).Error)
+	raw := model.AccessTokenPrefix + strings.Repeat("m", 43)
+	token := model.UserAccessToken{Name: "web-accel-audit", TokenHash: model.AccessTokenFingerprint(raw), TokenHint: model.AccessTokenHint(raw)}
+	require.NoError(t, token.SetScopes([]string{"profile:read"}))
+	require.NoError(t, model.CreateUserAccessToken(user.Id, &token, service.AccessTokenMaxPerUser))
+	engine := componentTestRouter(t, common.ComponentAll)
+	require.NoError(t, engine.SetTrustedProxies(nil))
+	for _, test := range []struct {
+		method, target, retryAfter string
+		status                     int
+	}{
+		{http.MethodGet, "/assets/new-release.js", "", http.StatusOK},
+		{http.MethodHead, "/static/js/new-release.js", "", http.StatusOK},
+		{http.MethodGet, "/assets/another-release.js", "71", http.StatusTooManyRequests},
+		{http.MethodGet, "/assets/not-an-asset", "", http.StatusOK},
+		{http.MethodGet, "/assets/../console", "", http.StatusOK},
+		{http.MethodGet, "/console/operations", "67", http.StatusTooManyRequests},
+	} {
+		request := httptest.NewRequest(test.method, test.target, nil)
+		request.RemoteAddr = "192.0.2.194:12345"
+		request.Header.Set("Authorization", "Bearer "+raw)
+		request.Header.Set("Accept-Encoding", "gzip")
+		response := httptest.NewRecorder()
+		engine.ServeHTTP(response, request)
+		assert.Equal(t, test.status, response.Code, test.target)
+		assert.Equal(t, test.retryAfter, response.Header().Get("Retry-After"), test.target)
+		assert.Empty(t, response.Header().Get("Content-Encoding"), "the static server owns compression")
+		if test.status == http.StatusOK {
+			assert.Equal(t, "/__component_web"+test.target, response.Header().Get("X-Accel-Redirect"))
+			assert.Empty(t, response.Body.String())
+		} else {
+			assert.Empty(t, response.Header().Get("X-Accel-Redirect"))
+		}
+	}
+	var audits []model.AuditLog
+	require.NoError(t, model.LOG_DB.Where("user_id = ? AND category = ?", user.Id, model.AuditCategoryAccessToken).Order("id").Find(&audits).Error)
+	require.Len(t, audits, 6, "successful handoffs and rate-limit rejections retain access-token audit records")
+	for i, audit := range audits {
+		assert.Equal(t, []int{200, 200, 429, 200, 200, 429}[i], audit.Status)
+		assert.Equal(t, model.AccessTokenFingerprint(raw), audit.TokenRef)
+		encoded, err := common.Marshal(audit)
+		require.NoError(t, err)
+		assert.NotContains(t, string(encoded), raw)
 	}
 }
 

@@ -12,13 +12,15 @@ import tempfile
 import time
 
 
-def publish(root, source, version):
+def publish(root, source, version, expected_current=None, verify_release=None):
     if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}', version):
         raise ValueError('invalid release version')
     releases = root / 'releases'
     releases.mkdir(mode=0o755, exist_ok=True)
     with (root / '.publish.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if expected_current is not None and (root / 'current').resolve() != Path(expected_current):
+            raise ValueError('current release changed')
         target = releases / version
         if source is not None:
             if target.exists():
@@ -43,6 +45,8 @@ def publish(root, source, version):
                 staged.rename(target)
         if target.is_symlink() or not (target / 'index.html').is_file():
             raise ValueError('unknown release')
+        if verify_release is not None:
+            verify_release(target)
         current = root / 'current'
         previous = current.resolve() if current.exists() else None
         if previous is not None:
