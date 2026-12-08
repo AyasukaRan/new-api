@@ -29,7 +29,13 @@ import {
 
 import { metricIcons } from './log-metric-icons'
 
-export function LogMetricLegend({ isAdmin }: { isAdmin: boolean }) {
+export function LogMetricLegend({
+  isAdmin,
+  compact = false,
+}: {
+  isAdmin: boolean
+  compact?: boolean
+}) {
   const { t } = useTranslation()
   const title = t('Metric icons')
   return (
@@ -40,12 +46,17 @@ export function LogMetricLegend({ isAdmin }: { isAdmin: boolean }) {
             type='button'
             variant='ghost'
             size='sm'
-            className='text-muted-foreground gap-1.5'
+            aria-label={title}
+            className={
+              compact
+                ? 'text-muted-foreground size-8 p-0'
+                : 'text-muted-foreground gap-1.5'
+            }
           />
         }
       >
         <BookOpen aria-hidden='true' className='size-4' />
-        {title}
+        <span className={compact ? 'sr-only' : undefined}>{title}</span>
       </PopoverTrigger>
       <PopoverContent
         align='end'

@@ -25,6 +25,7 @@ import type { NavGroup } from '@/components/layout/types'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Toggle } from '@/components/ui/toggle'
 import { CacheStatsDialog } from '@/features/system-settings/general/channel-affinity/cache-stats-dialog'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { useSidebarConfig } from '@/hooks/use-sidebar-config'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -61,6 +62,7 @@ const SECTION_META: Record<UsageLogsSectionId, { titleKey: string }> = {
 
 function UsageLogsContent() {
   const { t } = useTranslation()
+  const isMobile = useIsMobile()
   const navigate = route.useNavigate()
   const params = route.useParams()
   const search = route.useSearch()
@@ -130,66 +132,73 @@ function UsageLogsContent() {
   const pageMeta = isTask ? SECTION_META.task : SECTION_META[activeCategory]
   const showTaskSwitcher = isTask && visibleSections.length > 1
 
+  const compactModelLog = isModelLog && isMobile
+  const pageActions = (
+    <>
+      {!isTask && (
+        <LogMetricLegend isAdmin={isAdminView} compact={compactModelLog} />
+      )}
+      {canManageScope && isModelLog && (
+        <Toggle
+          size='sm'
+          pressed={viewScope === 'self'}
+          onPressedChange={(pressed) => setViewScope(pressed ? 'self' : 'all')}
+          aria-label={t('Only Mine')}
+        >
+          {t('Only Mine')}
+        </Toggle>
+      )}
+      {canManageScope && !isModelLog && (
+        <Tabs value={viewScope} onValueChange={handleViewScopeChange}>
+          <TabsList>
+            <TabsTrigger value='all'>{t('All')}</TabsTrigger>
+            <TabsTrigger value='self'>{t('Only Mine')}</TabsTrigger>
+          </TabsList>
+        </Tabs>
+      )}
+      {isModelLog && (
+        <Tabs
+          value={result}
+          onValueChange={(value) => {
+            if (value !== 'all' && value !== 'success' && value !== 'failure') {
+              return
+            }
+            void navigate({
+              to: '/usage-logs/$section',
+              params: { section: 'common' },
+              search: (previous) => ({
+                ...previous,
+                result: value === 'all' ? undefined : value,
+                type: undefined,
+                page: 1,
+              }),
+              resetScroll: false,
+            })
+          }}
+        >
+          <TabsList aria-label={t('Request result')}>
+            <TabsTrigger value='all'>{t('All')}</TabsTrigger>
+            <TabsTrigger value='success'>{t('Success')}</TabsTrigger>
+            <TabsTrigger value='failure'>{t('Failed')}</TabsTrigger>
+          </TabsList>
+        </Tabs>
+      )}
+    </>
+  )
+
   return (
     <>
       <SectionPageLayout fixedContent stackActionsOnMobile>
-        <SectionPageLayout.Title>
-          {t(pageMeta.titleKey)}
-        </SectionPageLayout.Title>
-        <SectionPageLayout.Actions className='max-sm:w-full'>
-          {!isTask && <LogMetricLegend isAdmin={isAdminView} />}
-          {canManageScope && isModelLog && (
-            <Toggle
-              size='sm'
-              pressed={viewScope === 'self'}
-              onPressedChange={(pressed) =>
-                setViewScope(pressed ? 'self' : 'all')
-              }
-              aria-label={t('Only Mine')}
-            >
-              {t('Only Mine')}
-            </Toggle>
-          )}
-          {canManageScope && !isModelLog && (
-            <Tabs value={viewScope} onValueChange={handleViewScopeChange}>
-              <TabsList>
-                <TabsTrigger value='all'>{t('All')}</TabsTrigger>
-                <TabsTrigger value='self'>{t('Only Mine')}</TabsTrigger>
-              </TabsList>
-            </Tabs>
-          )}
-          {isModelLog && (
-            <Tabs
-              value={result}
-              onValueChange={(value) => {
-                if (
-                  value !== 'all' &&
-                  value !== 'success' &&
-                  value !== 'failure'
-                ) {
-                  return
-                }
-                void navigate({
-                  to: '/usage-logs/$section',
-                  params: { section: 'common' },
-                  search: (previous) => ({
-                    ...previous,
-                    result: value === 'all' ? undefined : value,
-                    type: undefined,
-                    page: 1,
-                  }),
-                  resetScroll: false,
-                })
-              }}
-            >
-              <TabsList aria-label={t('Request result')}>
-                <TabsTrigger value='all'>{t('All')}</TabsTrigger>
-                <TabsTrigger value='success'>{t('Success')}</TabsTrigger>
-                <TabsTrigger value='failure'>{t('Failed')}</TabsTrigger>
-              </TabsList>
-            </Tabs>
-          )}
-        </SectionPageLayout.Actions>
+        {!compactModelLog && (
+          <SectionPageLayout.Title>
+            {t(pageMeta.titleKey)}
+          </SectionPageLayout.Title>
+        )}
+        {!compactModelLog && (
+          <SectionPageLayout.Actions className='max-sm:w-full'>
+            {pageActions}
+          </SectionPageLayout.Actions>
+        )}
         <SectionPageLayout.Content>
           <div className='flex h-full min-h-0 flex-col gap-4'>
             {showTaskSwitcher && (
@@ -203,11 +212,27 @@ function UsageLogsContent() {
                 </TabsList>
               </Tabs>
             )}
-            <div className='min-h-0 flex-1'>
-              <UsageLogsTable
-                key={`${activeCategory}:${viewScope}:${isModelLog ? result : ''}`}
-                logCategory={isTest ? 'common' : activeCategory}
-              />
+            <div className='flex min-h-0 flex-1 flex-col'>
+              {compactModelLog && (
+                <div
+                  role='group'
+                  aria-label={t(pageMeta.titleKey)}
+                  className='bg-card/50 flex min-w-0 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-t-lg border border-b-0 px-2 py-1'
+                >
+                  <h2 className='shrink-0 text-sm font-semibold'>
+                    {t(pageMeta.titleKey)}
+                  </h2>
+                  <div className='ms-auto flex max-w-full flex-wrap items-center justify-end gap-1'>
+                    {pageActions}
+                  </div>
+                </div>
+              )}
+              <div className='min-h-0 flex-1'>
+                <UsageLogsTable
+                  key={`${activeCategory}:${viewScope}:${isModelLog ? result : ''}`}
+                  logCategory={isTest ? 'common' : activeCategory}
+                />
+              </div>
             </div>
           </div>
         </SectionPageLayout.Content>
