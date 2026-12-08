@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -168,7 +169,7 @@ func TestSystemTaskClaimPassDispatchesByType(t *testing.T) {
 	_, err := model.CreateSystemTask(handler.taskType, nil, nil)
 	require.NoError(t, err)
 
-	runSystemTaskClaimPass("runner-dispatch")
+	runSystemTaskClaimPass(context.Background(), "runner-dispatch", &sync.WaitGroup{})
 
 	select {
 	case got := <-ran:
@@ -194,7 +195,7 @@ func TestSystemTaskClaimPassDispatchesByType(t *testing.T) {
 		require.Zero(t, countSystemTasks(t, blocked.taskType), "primary-only jobs remain unscheduled")
 		_, err := model.CreateSystemTask(blocked.taskType, nil, nil)
 		require.NoError(t, err)
-		runSystemTaskClaimPass("satellite-recovery")
+		runSystemTaskClaimPass(context.Background(), "satellite-recovery", &sync.WaitGroup{})
 		select {
 		case got := <-ran:
 			require.NoError(t, got.err)
@@ -250,7 +251,7 @@ func TestSystemTaskClaimPassDispatchesEarliestPendingByType(t *testing.T) {
 	firstB, err := model.CreateSystemTask(handlerB.taskType, nil, nil)
 	require.NoError(t, err)
 
-	runSystemTaskClaimPass("runner-dispatch")
+	runSystemTaskClaimPass(context.Background(), "runner-dispatch", &sync.WaitGroup{})
 
 	got := map[string]bool{}
 	for range 2 {

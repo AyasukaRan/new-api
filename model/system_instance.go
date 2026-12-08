@@ -73,8 +73,12 @@ func UpsertSystemInstance(nodeName string, info any, startedAt int64, lastSeenAt
 }
 
 func ListSystemInstances() ([]*SystemInstance, error) {
+	return ListSystemInstancesContext(context.Background())
+}
+
+func ListSystemInstancesContext(ctx context.Context) ([]*SystemInstance, error) {
 	var instances []*SystemInstance
-	err := DB.Order("last_seen_at desc").Find(&instances).Error
+	err := DB.WithContext(ctx).Order("last_seen_at desc").Find(&instances).Error
 	return instances, err
 }
 

@@ -593,6 +593,10 @@ func (job *traceWriteJob) close() {
 }
 
 func (job *traceWriteJob) persist() {
+	if common.AppComponent == common.ComponentGateway {
+		job.handoff()
+		return
+	}
 	records := make([]*model.RequestTrace, 0, len(job.legs))
 	redactor := requestTraceCollector{secrets: job.secrets}
 	for _, leg := range job.legs {
@@ -723,8 +727,9 @@ func (q *traceWriteQueue) release(size int) {
 	}
 }
 
-// DrainRequestTraces stops admitting work after the HTTP shutdown. A stalled
-// database can consume only the time left in the server's shutdown deadline.
+// DrainRequestTraces stops admitting work after HTTP shutdown and waits for
+// accepted captures. Split shutdown waits without a deadline; all retains its
+// existing deadline. A timed-out caller can resume waiting without losing jobs.
 func DrainRequestTraces(ctx context.Context) error {
 	return requestTraceWrites.drain(ctx)
 }
@@ -979,18 +984,30 @@ const requestTraceCleanupInterval = time.Hour
 // engines usage-log cleanup only runs when an administrator triggers it, and a
 // trace is orders of magnitude larger than the log row it belongs to.
 func StartRequestTraceCleanup() {
+	StartRequestTraceCleanupContext(context.Background())
+}
+
+func StartRequestTraceCleanupContext(ctx context.Context) {
+	if !common.ComponentEnabled(common.ComponentTrace) {
+		return
+	}
 	if common.IsSatellite() {
 		// Satellite expiry uses the bounded background delivery-buffer worker.
 		return
 	}
-	go func() {
+	startComponentWorker(func() {
 		cleanupExpiredRequestTraces()
 		ticker := time.NewTicker(requestTraceCleanupInterval)
 		defer ticker.Stop()
-		for range ticker.C {
-			cleanupExpiredRequestTraces()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				cleanupExpiredRequestTraces()
+			}
 		}
-	}()
+	})
 }
 
 func cleanupExpiredRequestTraces() {

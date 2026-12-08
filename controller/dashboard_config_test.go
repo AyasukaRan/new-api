@@ -216,18 +216,26 @@ func TestDashboardConfigCapabilities(t *testing.T) {
 
 func TestLiveDashboardRequestAccess(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+	previousComponent := common.AppComponent
+	t.Cleanup(func() { common.AppComponent = previousComponent })
+	t.Setenv("PROMETHEUS_QUERY_URL", "")
 	for _, tc := range []struct {
 		name, path   string
 		role, status int
 	}{
 		{"user denied", "/live", common.RoleCommonUser, http.StatusForbidden},
 		{"admin allowed", "/live", common.RoleAdminUser, http.StatusOK},
+		{"management requires shared monitoring", "/live", common.RoleAdminUser, http.StatusServiceUnavailable},
 		{"seconds rejected", "/live?seconds=123", common.RoleAdminUser, http.StatusBadRequest},
 		{"step rejected", "/live?step=2", common.RoleAdminUser, http.StatusBadRequest},
 		{"fraction rejected", "/live?seconds=900.5", common.RoleAdminUser, http.StatusBadRequest},
 		{"long model rejected", "/live?model=" + strings.Repeat("x", 129), common.RoleAdminUser, http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			common.AppComponent = common.ComponentAll
+			if tc.name == "management requires shared monitoring" {
+				common.AppComponent = common.ComponentManagement
+			}
 			r := gin.New()
 			r.GET("/live", func(c *gin.Context) { c.Set("role", tc.role); GetLiveDashboardMetrics(c) })
 			w := httptest.NewRecorder()

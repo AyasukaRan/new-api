@@ -78,12 +78,22 @@ func main() {
 			common.FatalLog(common.LogText("failed to close database: %s", err.Error()))
 		}
 	}()
+	if common.AppComponent == common.ComponentMigrate {
+		common.SysLog("database initialization completed")
+		return
+	}
+	workerCtx, stopWorkers := context.WithCancel(context.Background())
+	defer stopWorkers()
+	stopMetrics := perfmetrics.InitContext(workerCtx)
+	defer stopMetrics()
+	service.StartTraceHandoff(workerCtx)
+	requestRuntime := common.ComponentEnabled(common.ComponentGateway) || common.AppComponent == common.ComponentManagement || common.AppComponent == common.ComponentJobs
 
 	if common.RedisEnabled {
 		// for compatibility with old versions
 		common.MemoryCacheEnabled = true
 	}
-	if common.MemoryCacheEnabled {
+	if common.MemoryCacheEnabled && requestRuntime {
 		common.SysLog(common.LogText("memory cache enabled"))
 		common.SysLog(common.LogText("sync frequency: %d seconds", common.SyncFrequency))
 
@@ -91,6 +101,10 @@ func main() {
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
+					if common.AppComponent != common.ComponentAll {
+						common.FatalLog("channel cache initialization failed; repair the database before starting components")
+						return
+					}
 					common.SysLog(common.LogText("InitChannelCache panic: %v, retrying once", r))
 					// Retry once
 					_, _, fixErr := model.FixAbility()
@@ -102,15 +116,25 @@ func main() {
 			model.InitChannelCache()
 		}()
 
-		go model.SyncChannelCache(common.SyncFrequency)
+		if common.AppComponent == common.ComponentAll {
+			go model.SyncChannelCache(common.SyncFrequency)
+		}
 	}
-	wsmanager.StartSubscriber(context.Background())
-	model.StartLiveLogFeed(context.Background())
+	if common.ComponentEnabled(common.ComponentGateway) || common.AppComponent == common.ComponentManagement {
+		wsmanager.StartSubscriber(workerCtx)
+	}
+	// Every log producer publishes its own pending references and active lease.
+	// Keep this feed alive until task/trace writers have finished during drain.
+	liveLogCtx, stopLiveLogs := context.WithCancel(context.Background())
+	liveLogDone := model.StartLiveLogFeed(liveLogCtx)
+	defer func() { stopLiveLogs(); <-liveLogDone }()
 	// Verify the local GeoIP file in the background before the first map view,
 	// without delaying relay startup when the optional database is large.
-	go common.DefaultGeoIPResolver().Status()
-	if common.IsMasterNode || common.IsSatellite() {
-		originCtx, stopOrigins := context.WithCancel(context.Background())
+	if common.ComponentEnabled(common.ComponentManagement) || common.AppComponent == common.ComponentGateway {
+		go common.DefaultGeoIPResolver().Status()
+	}
+	if (common.IsMasterNode || common.IsSatellite()) && (common.ComponentEnabled(common.ComponentGateway) || common.AppComponent == common.ComponentManagement) {
+		originCtx, stopOrigins := context.WithCancel(workerCtx)
 		originDone := make(chan struct{})
 		go func() {
 			defer close(originDone)
@@ -124,52 +148,72 @@ func main() {
 
 	// Warm pricing after channel cache initialization so Advanced Custom
 	// endpoint inference can read cached route settings on first request.
-	model.GetPricing()
+	if requestRuntime {
+		model.GetPricing()
 
-	// The first plugin sync finishes before the server accepts requests, so no
-	// request runs without the uploaded plugins.
-	controller.SyncTaskPluginsOnce()
+		// The first plugin sync finishes before the server accepts requests, so no
+		// request runs without the uploaded plugins.
+		controller.SyncTaskPluginsOnce()
+	}
 
 	// Every node reloads a topic within seconds of a write to it on any node.
 	// The periodic reloads below stay for writes that do not bump a topic.
 	service.RegisterSyncTopic(model.SyncTopicOptions, func(context.Context) error { return model.LoadOptionsFromDatabase() })
-	if common.MemoryCacheEnabled || common.IsMasterNode {
+	if requestRuntime && (common.MemoryCacheEnabled || common.IsMasterNode) {
 		service.RegisterSyncTopic(model.SyncTopicChannels, func(ctx context.Context) error {
 			if common.MemoryCacheEnabled {
 				model.InitChannelCache()
 			}
-			return service.ScanScheduledPlugins(ctx)
+			if common.ComponentEnabled(common.ComponentJobs) {
+				return service.ScanScheduledPlugins(ctx)
+			}
+			return nil
 		})
 	}
-	service.RegisterSyncTopic(model.SyncTopicAuthz, func(context.Context) error { return authz.ReloadPolicy() })
-	service.RegisterSyncTopic(model.SyncTopicPlugins, controller.SyncTaskPluginsOnceContext)
-	service.RegisterSyncTopic(model.SyncTopicOAuthProviders, func(context.Context) error { return oauth.LoadCustomProviders() })
-	service.RegisterSyncTopic(model.SyncTopicModels, func(context.Context) error {
-		model.RefreshPricing()
-		return nil
-	})
-	if !common.RedisEnabled {
+	if requestRuntime {
+		service.RegisterSyncTopic(model.SyncTopicAuthz, func(context.Context) error { return authz.ReloadPolicy() })
+		service.RegisterSyncTopic(model.SyncTopicPlugins, controller.SyncTaskPluginsOnceContext)
+		service.RegisterSyncTopic(model.SyncTopicOAuthProviders, func(context.Context) error { return oauth.LoadCustomProviders() })
+		service.RegisterSyncTopic(model.SyncTopicModels, func(context.Context) error {
+			model.RefreshPricing()
+			return nil
+		})
+	}
+	if requestRuntime && !common.RedisEnabled {
 		// With Redis every node shares the plan cache.
 		service.RegisterSyncTopic(model.SyncTopicSubscriptionPlans, func(context.Context) error { return model.PurgeSubscriptionPlanCache() })
 	}
-	service.StartNodeSync()
-	keyArchiveCtx, stopKeyArchive := context.WithCancel(context.Background())
-	defer stopKeyArchive()
-	service.StartKeyUsageArchive(keyArchiveCtx)
-	service.StartSatelliteSync(context.Background())
-	service.StartDailyQuotaAccounting(context.Background())
+	service.StartNodeSyncContext(workerCtx)
+	service.InitKeyUsageHistory()
+	service.InitDailyQuotaAccounting()
+	if common.ComponentEnabled(common.ComponentSync) {
+		service.StartKeyUsageArchive(workerCtx)
+		service.StartDailyQuotaAccounting(workerCtx)
+	}
+	if common.ComponentEnabled(common.ComponentSync) || common.AppComponent == common.ComponentTrace {
+		service.StartSatelliteSync(workerCtx)
+	}
 
 	// 热更新配置
-	go model.SyncOptions(common.SyncFrequency)
-	go controller.SyncTaskPlugins()
-
-	// 周期性重载授权策略，保证多节点/多 master 部署下权限变更能传播到每个实例
-	go authz.StartPolicySync(common.SyncFrequency)
+	if common.AppComponent == common.ComponentAll {
+		go model.SyncOptions(common.SyncFrequency)
+		go controller.SyncTaskPlugins()
+		// Legacy deployments also reload writes made outside the topic protocol.
+		go authz.StartPolicySync(common.SyncFrequency)
+	}
 
 	// 数据看板
-	go model.UpdateQuotaData()
-	if common.IsMasterNode && model.DashboardFinanceRollupEnabled() {
-		financeCtx, stopFinance := context.WithCancel(context.Background())
+	// These deltas belong to the process producing requests or importing logs.
+	var quotaDataDone chan struct{}
+	if common.ComponentEnabled(common.ComponentGateway) || common.AppComponent == common.ComponentManagement || common.AppComponent == common.ComponentJobs || common.AppComponent == common.ComponentSync {
+		quotaDataDone = make(chan struct{})
+		go func() {
+			defer close(quotaDataDone)
+			model.UpdateQuotaDataContext(workerCtx)
+		}()
+	}
+	if common.ComponentEnabled(common.ComponentJobs) && common.IsMasterNode && model.DashboardFinanceRollupEnabled() {
+		financeCtx, stopFinance := context.WithCancel(workerCtx)
 		financeDone := make(chan struct{})
 		go func() {
 			defer close(financeDone)
@@ -190,18 +234,34 @@ func main() {
 	}
 
 	// Codex credential auto-refresh check every 10 minutes, refresh when expires within 1 day
-	service.StartCodexCredentialAutoRefreshTask()
-	service.StartSub2APIBillingSync()
+	if common.ComponentEnabled(common.ComponentJobs) {
+		service.StartCodexCredentialAutoRefreshTaskContext(workerCtx)
+		service.StartSub2APIBillingSyncContext(workerCtx)
 
-	// Plugin credential refresh before expiry, on the master node every minute
-	service.StartPluginCredentialRefreshTask()
+		// Plugin credential refresh before expiry, on the master node every minute
+		service.StartPluginCredentialRefreshTaskContext(workerCtx)
 
-	// Subscription quota reset task (daily/weekly/monthly/custom)
-	service.StartSubscriptionQuotaResetTask()
+		// Subscription quota reset task (daily/weekly/monthly/custom)
+		service.StartSubscriptionQuotaResetTaskContext(workerCtx)
+		service.StartAuthArtifactCleanupContext(workerCtx)
+	}
 
 	// Report this process as a system instance so the System Info page can show
 	// all currently alive nodes in multi-instance deployments.
-	service.StartSystemInstanceReporter()
+	service.StartSystemInstanceReporterContext(workerCtx)
+	if common.ComponentEnabled(common.ComponentTrace) {
+		service.StartRequestTraceCleanupContext(workerCtx)
+		if common.IsMasterNode {
+			traceDone := make(chan struct{})
+			go func() {
+				defer close(traceDone)
+				if err := service.BackfillTraceConversationFilters(workerCtx); err != nil {
+					common.SysError("failed to index historical conversation filters: " + err.Error())
+				}
+			}()
+			defer func() { stopWorkers(); <-traceDone }()
+		}
+	}
 
 	// Wire task polling adaptor factory (breaks service -> relay import cycle).
 	// Must run before the system task runner starts: the async_task_poll handler
@@ -220,11 +280,20 @@ func main() {
 	// (DB-lease dedup across masters + run history), then start the runner that
 	// schedules and executes them. Master-only execution and the UpdateTask
 	// switch are enforced inside the runner and each handler's Enabled().
-	controller.RegisterScheduledSystemTasks()
-	service.StartSystemTaskRunner()
+	var taskRunnerDone chan struct{}
+	if common.ComponentEnabled(common.ComponentJobs) {
+		controller.RegisterScheduledSystemTasks()
+		taskRunnerDone = make(chan struct{})
+		go func() {
+			defer close(taskRunnerDone)
+			if err := service.RunSystemTaskRunner(workerCtx); err != nil {
+				common.SysError("system task runner stopped: " + err.Error())
+			}
+		}()
+	}
 
 	var stopBatchUpdater func(context.Context) error
-	if os.Getenv("BATCH_UPDATE_ENABLED") == "true" && !common.IsSatellite() {
+	if os.Getenv("BATCH_UPDATE_ENABLED") == "true" && !common.IsSatellite() && (common.ComponentEnabled(common.ComponentGateway) || common.AppComponent == common.ComponentManagement || common.AppComponent == common.ComponentJobs || common.AppComponent == common.ComponentSync) {
 		common.BatchUpdateEnabled = true
 		common.SysLog(common.LogText("batch update enabled with interval %ss", strconv.Itoa(common.BatchUpdateInterval)))
 		stopBatchUpdater = model.InitBatchUpdater()
@@ -300,15 +369,49 @@ func main() {
 	}
 	common.SysLog(common.LogText("received signal: %v, shutting down...", sig))
 
-	// SSE streams may run for minutes; give them time to finish before forced exit
+	// The all-in-one shutdown keeps its existing deadline. Split components
+	// must finish accepted work before their private volumes or DBs are closed.
 	shutdownTimeout := time.Duration(common.GetEnvOrDefault("SHUTDOWN_TIMEOUT_SECONDS", 120)) * time.Second
 	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
-		common.SysError(common.LogText("server forced to shutdown: %v", err))
+		if common.AppComponent == common.ComponentAll {
+			common.SysError(common.LogText("server forced to shutdown: %v", err))
+		} else {
+			common.SysLog("component is waiting for active HTTP requests before exit")
+			for {
+				if err := srv.Shutdown(context.Background()); err == nil {
+					break
+				}
+				time.Sleep(time.Second)
+			}
+		}
 	}
+	waitCtx := ctx
+	if common.AppComponent != common.ComponentAll {
+		waitCtx = context.Background()
+	}
+	stopWorkers()
+	if quotaDataDone != nil {
+		select {
+		case <-quotaDataDone:
+		case <-waitCtx.Done():
+			common.SysError("dashboard data updates did not finish before shutdown")
+		}
+	}
+	if taskRunnerDone != nil {
+		select {
+		case <-taskRunnerDone:
+		case <-waitCtx.Done():
+			common.SysError("system tasks did not finish before shutdown")
+		}
+	}
+	if err := service.WaitComponentWorkers(waitCtx); err != nil {
+		common.SysError("component workers did not finish before shutdown: " + err.Error())
+	}
+	stopMetrics()
 	if stopBatchUpdater != nil {
-		if err := stopBatchUpdater(ctx); err != nil {
+		if err := stopBatchUpdater(waitCtx); err != nil {
 			common.SysError("pending quota updates did not finish before shutdown: " + err.Error())
 		}
 	}
@@ -319,9 +422,11 @@ func main() {
 	if common.DataExportEnabled {
 		model.SaveQuotaDataCache()
 	}
-	if err := service.DrainRequestTraces(ctx); err != nil {
+	if err := service.DrainRequestTraces(waitCtx); err != nil {
 		common.SysError("request trace writes did not finish before shutdown: " + err.Error())
 	}
+	stopLiveLogs()
+	<-liveLogDone
 	common.SysLog(common.LogText("server exited"))
 }
 
@@ -380,6 +485,15 @@ func InitResources() error {
 
 	// 加载环境变量
 	common.InitEnv()
+	if err := common.InitAppComponent(); err != nil {
+		return err
+	}
+	if err := service.ValidateComponentWorkers(); err != nil {
+		return err
+	}
+	if !common.ComponentEnabled(common.ComponentMigrate) && os.Getenv("BATCH_UPDATE_ENABLED") == "true" {
+		return fmt.Errorf("split components require BATCH_UPDATE_ENABLED=false for transactional task settlement")
+	}
 
 	logger.SetupLogger()
 
@@ -396,37 +510,47 @@ func InitResources() error {
 	}
 	// Configuration reconciliation invalidates quota and credential caches.
 	// Initialize Redis before the first satellite snapshot is applied.
-	err = common.InitRedisClient()
-	if err != nil {
-		return err
-	}
-	if common.IsSatellite() {
-		if err := service.ValidateSatelliteSyncConfiguration(); err != nil {
+	if common.AppComponent != common.ComponentMigrate {
+		err = common.InitRedisClient()
+		if err != nil {
 			return err
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
-		err := service.SyncSatelliteOnce(ctx, false)
-		cancel()
-		if err != nil {
-			if !model.SatelliteHasConfiguration(context.Background()) {
-				return fmt.Errorf("initial satellite synchronization failed: %w", err)
+	}
+	if common.IsSatellite() && common.AppComponent != common.ComponentMigrate {
+		if common.ComponentEnabled(common.ComponentSync) && (os.Getenv("SYNC_LANE") == "" || os.Getenv("SYNC_LANE") == service.SatelliteSyncModeConfig) {
+			if err := service.ValidateSatelliteSyncConfiguration(); err != nil {
+				return err
 			}
-			common.SysError("satellite starting with its last committed configuration; synchronization will retry")
+			ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
+			err := service.SyncSatelliteOnce(ctx, false)
+			cancel()
+			if err != nil {
+				if !model.SatelliteHasConfiguration(context.Background()) {
+					return fmt.Errorf("initial satellite synchronization failed: %w", err)
+				}
+				common.SysError("satellite starting with its last committed configuration; synchronization will retry")
+			}
+		} else if !model.SatelliteHasConfiguration(context.Background()) {
+			return fmt.Errorf("satellite configuration must be committed by the config component before starting other components")
 		}
 	}
 	// Before the loads below: a write made while they run is reloaded later.
-	service.ReadStartupSyncRevisions()
-	if err = authz.Init(model.DB); err != nil {
-		common.FatalLog(common.LogText("failed to initialize authorization: %s", err.Error()))
-		return err
+	if common.AppComponent != common.ComponentMigrate {
+		service.ReadStartupSyncRevisions()
 	}
-	if common.IsMasterNode {
+	if common.AppComponent != common.ComponentSync && common.AppComponent != common.ComponentTrace {
+		if err = authz.Init(model.DB); err != nil {
+			common.FatalLog(common.LogText("failed to initialize authorization: %s", err.Error()))
+			return err
+		}
+	}
+	if common.IsMasterNode && common.ComponentEnabled(common.ComponentMigrate) {
 		// The master rewrote the built-in role policies.
 		model.BumpSyncTopic(model.SyncTopicAuthz)
 	}
 	// Channel credentials use the same browser envelope even when password-login
 	// encryption is disabled. Replicas must load the shared key in either case.
-	if !common.IsSatellite() {
+	if !common.IsSatellite() && common.AppComponent != common.ComponentSync && common.AppComponent != common.ComponentTrace {
 		if err = model.InitPasswordEncryption(); err != nil {
 			common.FatalLog(common.LogText("failed to initialize password encryption: %s", err.Error()))
 			return err
@@ -436,7 +560,7 @@ func InitResources() error {
 	model.CheckSetup()
 
 	// Initialize options, should after model.InitDB()
-	if common.IsMasterNode {
+	if common.IsMasterNode && common.ComponentEnabled(common.ComponentMigrate) {
 		if err := model.MigrateRetiredFrontendOptions(); err != nil {
 			common.SysError(common.LogText("failed to migrate retired frontend options: %s", err.Error()))
 		}
@@ -447,15 +571,27 @@ func InitResources() error {
 	model.InitOptionMap()
 
 	// 清理旧的磁盘缓存文件
-	common.CleanupOldCacheFiles()
+	if common.AppComponent != common.ComponentMigrate {
+		common.CleanupOldCacheFiles()
+	}
 
 	// Initialize SQL Database
 	err = model.InitLogDB()
 	if err != nil {
 		return err
 	}
+	if common.AppComponent == common.ComponentMigrate || (common.AppComponent == common.ComponentAll && (common.IsMasterNode || common.IsSatellite())) {
+		if err := model.InitTaskSettlementStore(); err != nil {
+			return err
+		}
+	}
+	if common.AppComponent == common.ComponentMigrate {
+		return nil
+	}
 
-	perfmetrics.Init()
+	if err := service.InitTraceHandoff(); err != nil {
+		return err
+	}
 
 	// 启动系统监控
 	common.StartSystemMonitor()
@@ -472,22 +608,13 @@ func InitResources() error {
 	i18n.SetUserLangLoader(model.GetUserLanguage)
 
 	// Load custom OAuth providers from database
-	err = oauth.LoadCustomProviders()
-	if err != nil {
-		common.SysError(common.LogText("failed to load custom OAuth providers: %s", err.Error()))
-		// Don't return error, custom OAuth is not critical
-		// The node sync loads them again on its first tick.
-		service.SyncTopicLoadFailed(model.SyncTopicOAuthProviders, err)
-	}
-
-	service.StartAuthArtifactCleanup()
-	service.StartRequestTraceCleanup()
-	if common.IsMasterNode {
-		go func() {
-			if err := service.BackfillTraceConversationFilters(context.Background()); err != nil {
-				common.SysError("failed to index historical conversation filters: " + err.Error())
-			}
-		}()
+	if common.ComponentEnabled(common.ComponentGateway) || common.AppComponent == common.ComponentManagement || common.AppComponent == common.ComponentJobs {
+		err = oauth.LoadCustomProviders()
+		if err != nil {
+			common.SysError(common.LogText("failed to load custom OAuth providers: %s", err.Error()))
+			// The node sync loads them again on its first tick.
+			service.SyncTopicLoadFailed(model.SyncTopicOAuthProviders, err)
+		}
 	}
 
 	return nil

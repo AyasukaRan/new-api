@@ -2200,9 +2200,29 @@ func TestSatelliteConfigurationDatabaseMatrix(t *testing.T) {
 			}
 			t.Setenv("SATELLITE_ROLE", "satellite")
 			require.NoError(t, db.Create(&SatelliteReplicaState{ID: "primary", ConsumeLogsEnabled: true, ConsumeLogsSince: 1234}).Error)
+			previousComponent := common.AppComponent
+			common.AppComponent = common.ComponentSync
+			t.Cleanup(func() { common.AppComponent = previousComponent })
+			notificationFailure := errors.New("fixture: notification write failed")
+			require.NoError(t, db.Callback().Create().Before("gorm:create").Register("fixture:config_notification", func(tx *gorm.DB) {
+				if _, isTask := tx.Statement.Dest.(*SystemTask); isTask {
+					tx.AddError(notificationFailure)
+				}
+			}))
+			_, err = ApplySatelliteConfig(ctx, snapshot)
+			require.ErrorIs(t, err, notificationFailure)
+			require.NoError(t, db.Callback().Create().Remove("fixture:config_notification"))
+			var recipientUsers int64
+			require.NoError(t, db.Model(&User{}).Count(&recipientUsers).Error)
+			assert.Zero(t, recipientUsers, "configuration and cross-process notifications must commit together")
 			changed, err := ApplySatelliteConfig(ctx, snapshot)
 			require.NoError(t, err)
 			assert.True(t, changed)
+			revisions, err := GetLatestSyncRevisions()
+			require.NoError(t, err)
+			for _, topic := range []string{SyncTopicOptions, SyncTopicChannels, SyncTopicAuthz, SyncTopicPlugins, SyncTopicOAuthProviders, SyncTopicModels, SyncTopicSubscriptionPlans} {
+				assert.Positive(t, revisions[topic], "the gateway must reload %s after a config worker commits", topic)
+			}
 			var gotUser User
 			require.NoError(t, db.First(&gotUser, user.Id).Error)
 			assert.Empty(t, gotUser.Password)
@@ -2240,6 +2260,10 @@ func TestSatelliteConfigurationDatabaseMatrix(t *testing.T) {
 			changed, err = ApplySatelliteConfig(ctx, snapshot)
 			require.NoError(t, err)
 			assert.False(t, changed)
+			replayedRevisions, err := GetLatestSyncRevisions()
+			require.NoError(t, err)
+			assert.Equal(t, revisions, replayedRevisions, "snapshot replay must not trigger repeated full cache reloads")
+			common.AppComponent = previousComponent
 			var localCollection SatelliteReplicaState
 			require.NoError(t, db.First(&localCollection, "id = ?", "primary").Error)
 			assert.True(t, localCollection.ConsumeLogsEnabled)

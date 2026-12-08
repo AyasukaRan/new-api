@@ -15,7 +15,6 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
-
 	"github.com/bytedance/gopkg/util/gopool"
 )
 
@@ -30,6 +29,7 @@ var systemInstanceReportMu sync.Mutex
 type SystemInstanceInfo struct {
 	SchemaVersion int                       `json:"schema_version"`
 	Node          common.NodeIdentity       `json:"node"`
+	Component     *SystemComponentIdentity  `json:"component,omitempty"`
 	Role          SystemInstanceRoleInfo    `json:"role"`
 	Runtime       SystemInstanceRuntimeInfo `json:"runtime"`
 	Host          SystemInstanceHostInfo    `json:"host"`
@@ -40,6 +40,14 @@ type SystemInstanceInfo struct {
 	ConsumeLogging *model.SatelliteConsumeLogging `json:"consume_logging,omitempty"`
 	Extra          map[string]any                 `json:"extra,omitempty"`
 }
+
+type SystemComponentIdentity struct {
+	Name     string `json:"name"`
+	Lane     string `json:"lane,omitempty"`
+	Instance string `json:"instance"`
+}
+
+var componentInstanceID = common.GetUUID()
 
 type SystemInstanceRoleInfo struct {
 	IsMaster    bool `json:"is_master"`
@@ -75,14 +83,29 @@ type SystemInstanceStorageMetrics struct {
 }
 
 func StartSystemInstanceReporter() {
+	StartSystemInstanceReporterContext(context.Background())
+}
+
+func StartSystemInstanceReporterContext(ctx context.Context) {
 	systemInstanceReporterOnce.Do(func() {
+		componentWorkers.Add(1)
 		gopool.Go(func() {
+			defer componentWorkers.Done()
 			reportSystemInstanceWithLog()
 
-			ticker := time.NewTicker(systemInstanceReportInterval)
+			interval := systemInstanceReportInterval
+			if common.AppComponent != common.ComponentAll {
+				interval = 5 * time.Second
+			}
+			ticker := time.NewTicker(interval)
 			defer ticker.Stop()
-			for range ticker.C {
-				reportSystemInstanceWithLog()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					reportSystemInstanceWithLog()
+				}
 			}
 		})
 	})
@@ -95,7 +118,12 @@ func ReportCurrentSystemInstance() error {
 	if err != nil {
 		return err
 	}
-	return model.UpsertSystemInstance(info.Node.Name, info, info.Runtime.StartedAt, common.GetTimestamp())
+	key := info.Node.Name
+	if info.Component != nil {
+		// Process identity is separate from the stable node used by billing and synchronization.
+		key = fmt.Sprintf("%s/%s/%s/%s", string([]rune(info.Node.Name)[:min(32, len([]rune(info.Node.Name)))]), info.Component.Name, info.Component.Lane, info.Component.Instance)
+	}
+	return model.UpsertSystemInstance(key, info, info.Runtime.StartedAt, common.GetTimestamp())
 }
 
 func currentSystemInstanceInfo() (*SystemInstanceInfo, error) {
@@ -144,6 +172,9 @@ func currentSystemInstanceInfo() (*SystemInstanceInfo, error) {
 		},
 		Sync: NodeSyncStates(),
 	}
+	if common.AppComponent != common.ComponentAll {
+		info.Component = &SystemComponentIdentity{Name: common.AppComponent, Lane: os.Getenv("SYNC_LANE"), Instance: componentInstanceID}
+	}
 	if info.Role.IsSatellite {
 		info.Role.IsMaster = false
 		info.Sync = nil
@@ -153,6 +184,63 @@ func currentSystemInstanceInfo() (*SystemInstanceInfo, error) {
 		cancel()
 	}
 	return &info, nil
+}
+
+// The heartbeat sender reads each component's report; its own empty counters
+// must not replace a gateway or a different synchronization lane's progress.
+func currentSatelliteNodeInfo(ctx context.Context) (*SystemInstanceInfo, error) {
+	if common.AppComponent == common.ComponentAll {
+		return currentSystemInstanceInfo()
+	}
+	rows, err := model.ListSystemInstancesContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	now := common.GetTimestamp()
+	var gateway *SystemInstanceInfo
+	progress := SatelliteSyncProgress{UpdatedAt: now}
+	latest := map[string]int64{}
+	for _, row := range rows {
+		if row.LastSeenAt < now-model.SystemInstanceStaleAfterSeconds {
+			continue
+		}
+		var info SystemInstanceInfo
+		if common.UnmarshalJsonStr(row.Info, &info) != nil || info.Node.Name != common.SatelliteNodeID() || info.Component == nil {
+			continue
+		}
+		component := info.Component
+		if component.Name == common.ComponentGateway && (gateway == nil || info.Runtime.StartedAt > gateway.Runtime.StartedAt) {
+			gateway = &info
+		}
+		if info.SatelliteSync == nil {
+			continue
+		}
+		key := component.Name + ":" + component.Lane
+		if previous, seen := latest[key]; seen && row.StartedAt <= previous {
+			continue
+		}
+		latest[key] = row.StartedAt
+		switch component.Name {
+		case common.ComponentTrace:
+			progress.Traces = info.SatelliteSync.Traces
+		case common.ComponentSync:
+			if component.Lane == "" || component.Lane == SatelliteSyncModeConfig {
+				progress.Config = info.SatelliteSync.Config
+			}
+			if component.Lane == "" || component.Lane == SatelliteSyncModeLogs {
+				progress.Logs = info.SatelliteSync.Logs
+			}
+			if component.Lane == "" || component.Lane == "daily_quota" {
+				progress.DailyQuota = info.SatelliteSync.DailyQuota
+			}
+		}
+	}
+	if gateway == nil {
+		return nil, errors.New("no live gateway component report")
+	}
+	gateway.Component = nil
+	gateway.SatelliteSync = &progress
+	return gateway, nil
 }
 
 var ErrInvalidSatelliteInstance = errors.New("invalid satellite instance heartbeat")

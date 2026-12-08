@@ -146,7 +146,11 @@ func createSatelliteLog(log *Log) error {
 }
 
 func createSatelliteTraces(traces []*RequestTrace) error {
-	err := satelliteLogStore(LOG_DB).Transaction(func(tx *gorm.DB) error {
+	return createSatelliteTracesInDB(LOG_DB, traces)
+}
+
+func createSatelliteTracesInDB(db *gorm.DB, traces []*RequestTrace) error {
+	err := satelliteLogStore(db).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&traces).Error; err != nil {
 			return err
 		}
@@ -176,7 +180,11 @@ func createSatelliteTraces(traces []*RequestTrace) error {
 }
 
 func createSatelliteTraceChunks(chunks []RequestTracePayloadChunk) error {
-	err := satelliteLogStore(LOG_DB).Transaction(func(tx *gorm.DB) error {
+	return createSatelliteTraceChunksInDB(LOG_DB, chunks)
+}
+
+func createSatelliteTraceChunksInDB(db *gorm.DB, chunks []RequestTracePayloadChunk) error {
+	err := satelliteLogStore(db).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&chunks).Error; err != nil {
 			return err
 		}

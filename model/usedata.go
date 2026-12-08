@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"time"
@@ -46,12 +47,22 @@ type QuotaDataLogParams struct {
 }
 
 func UpdateQuotaData() {
-	for {
+	UpdateQuotaDataContext(context.Background())
+}
+
+func UpdateQuotaDataContext(ctx context.Context) {
+	for ctx.Err() == nil {
 		if common.DataExportEnabled {
 			common.SysLog(common.LogText("updating dashboard data..."))
 			SaveQuotaDataCache()
 		}
-		time.Sleep(time.Duration(common.DataExportInterval) * time.Minute)
+		timer := time.NewTimer(time.Duration(common.DataExportInterval) * time.Minute)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
 	}
 }
 

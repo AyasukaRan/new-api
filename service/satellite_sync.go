@@ -154,7 +154,7 @@ func syncSatelliteExchange(ctx context.Context, mode string, reload bool, traceF
 	var err error
 	switch mode {
 	case SatelliteSyncModeHeartbeat:
-		request.Instance, err = currentSystemInstanceInfo()
+		request.Instance, err = currentSatelliteNodeInfo(ctx)
 		if err == nil && request.Instance.Node.Name != common.SatelliteNodeID() {
 			return 0, ErrInvalidSatelliteInstance
 		}
@@ -349,13 +349,15 @@ func syncSatelliteExchange(ctx context.Context, mode string, reload bool, traceF
 		if err := model.LoadOptionsFromDatabase(); err != nil {
 			return 0, err
 		}
-		model.InitChannelCache()
-		model.RefreshPricing()
-		if err := model.PurgeSubscriptionPlanCache(); err != nil {
-			return 0, err
-		}
-		if err := authz.ReloadPolicy(); err != nil {
-			return 0, err
+		if common.AppComponent != common.ComponentSync {
+			model.InitChannelCache()
+			model.RefreshPricing()
+			if err := model.PurgeSubscriptionPlanCache(); err != nil {
+				return 0, err
+			}
+			if err := authz.ReloadPolicy(); err != nil {
+				return 0, err
+			}
 		}
 		satelliteLoadedConfigDigest = result.Config.Digest
 	}
@@ -371,9 +373,18 @@ func StartSatelliteSync(ctx context.Context) {
 		return
 	}
 	for _, mode := range []string{SatelliteSyncModeConfig, SatelliteSyncModeLogs, SatelliteSyncModeTraces, SatelliteSyncModeHeartbeat, SatelliteSyncModeKeyUsage} {
-		go runSatelliteSyncWorker(ctx, mode)
+		if mode == SatelliteSyncModeTraces {
+			if !common.ComponentEnabled(common.ComponentTrace) {
+				continue
+			}
+		} else if !componentSyncLaneEnabled(mode) {
+			continue
+		}
+		startComponentWorker(func() { runSatelliteSyncWorker(ctx, mode) })
 	}
-	go runSatelliteCleanupWorker(ctx)
+	if componentSyncLaneEnabled(SatelliteSyncModeLogs) || common.ComponentEnabled(common.ComponentTrace) {
+		startComponentWorker(func() { runSatelliteCleanupWorker(ctx) })
+	}
 }
 
 // Delivery confirmation and local retention have separate workers. A locked
@@ -382,34 +393,43 @@ func runSatelliteCleanupWorker(ctx context.Context) {
 	cursor := ""
 	spoolCursor := ""
 	for ctx.Err() == nil {
-		batchCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		next, _, err := model.CleanupAcknowledgedSatelliteLogs(batchCtx, cursor)
-		cancel()
-		if err != nil {
-			common.SysError("satellite acknowledged log cleanup deferred: " + err.Error())
-		} else {
-			cursor = next
-		}
-		bufferCtx, cancelBuffer := context.WithTimeout(ctx, 2*time.Second)
-		expired, bufferErr := model.CleanupExpiredSatelliteTraceBuffer(bufferCtx)
-		cancelBuffer()
-		if bufferErr != nil {
-			common.SysError("satellite request trace cleanup deferred: " + bufferErr.Error())
-		}
-		spoolCtx, cancelSpool := context.WithTimeout(ctx, 2*time.Second)
-		nextSpool, reclaimed, spoolErr := model.CleanupSatelliteTraceSpool(spoolCtx, spoolCursor)
-		cancelSpool()
-		if spoolErr != nil {
-			common.SysError("satellite trace spool cleanup deferred: " + spoolErr.Error())
-		} else {
-			spoolCursor = nextSpool
-		}
 		delay := 30 * time.Second
-		if err == nil && cursor != "" || bufferErr == nil && expired >= 256 || spoolErr == nil && (spoolCursor != "" || reclaimed >= 64) {
-			delay = 5 * time.Second
+		if componentSyncLaneEnabled(SatelliteSyncModeLogs) {
+			batchCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			next, _, err := model.CleanupAcknowledgedSatelliteLogs(batchCtx, cursor)
+			cancel()
+			if err != nil {
+				common.SysError("satellite acknowledged log cleanup deferred: " + err.Error())
+			} else {
+				cursor = next
+				if cursor != "" {
+					delay = 5 * time.Second
+				}
+			}
 		}
-		if spoolErr == nil && reclaimed >= 64 {
-			delay = time.Second
+		if common.ComponentEnabled(common.ComponentTrace) {
+			bufferCtx, cancelBuffer := context.WithTimeout(ctx, 2*time.Second)
+			expired, bufferErr := model.CleanupExpiredSatelliteTraceBuffer(bufferCtx)
+			cancelBuffer()
+			if bufferErr != nil {
+				common.SysError("satellite request trace cleanup deferred: " + bufferErr.Error())
+			} else if expired >= 256 {
+				delay = 5 * time.Second
+			}
+			spoolCtx, cancelSpool := context.WithTimeout(ctx, 2*time.Second)
+			nextSpool, reclaimed, spoolErr := model.CleanupSatelliteTraceSpool(spoolCtx, spoolCursor)
+			cancelSpool()
+			if spoolErr != nil {
+				common.SysError("satellite trace spool cleanup deferred: " + spoolErr.Error())
+			} else {
+				spoolCursor = nextSpool
+				if spoolCursor != "" {
+					delay = 5 * time.Second
+				}
+				if reclaimed >= 64 {
+					delay = time.Second
+				}
+			}
 		}
 		if !waitSatelliteSync(ctx, delay) {
 			return

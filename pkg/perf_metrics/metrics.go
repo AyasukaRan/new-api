@@ -36,13 +36,30 @@ const recentSuccessSampleLimit = 24
 const recentSuccessHistoryHours = 7 * 24
 
 func Init() {
+	InitContext(context.Background())
+}
+
+// InitContext keeps collectors alive through HTTP drain and joins their writes before SQL closes.
+func InitContext(ctx context.Context) func() {
 	if secret := os.Getenv("METRICS_TOKEN"); len(secret) >= 32 {
 		exportedMetrics = newPrometheusMetrics(secret)
 	}
-	gatewayLoad.start()
-	StartDashboardObservations(context.Background())
-	liveMetrics.start()
-	go flushLoop()
+	if common.ComponentEnabled(common.ComponentGateway) {
+		gatewayLoad.start()
+		liveMetrics.start()
+	}
+	stopObservations := StartDashboardObservations(ctx)
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		flushLoop(ctx)
+	}()
+	return sync.OnceFunc(func() {
+		cancel()
+		stopObservations()
+		<-done
+	})
 }
 
 // RecordRelayResult samples one finished relay exactly once at the request

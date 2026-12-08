@@ -1519,7 +1519,8 @@ func TestLiveLogStream(t *testing.T) {
 	common.RDB = client
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	model.StartLiveLogFeed(ctx)
+	feedDone := model.StartLiveLogFeed(ctx)
+	defer func() { cancel(); <-feedDone }()
 	engine := gin.New()
 	engine.GET("/api/log/self/stream", func(c *gin.Context) { c.Set("id", 81); c.Set("role", common.RoleCommonUser); StreamUserLogChanges(c) })
 	server := httptest.NewServer(engine)
@@ -1724,6 +1725,9 @@ func TestActiveLogRedisPeersAndCancellation(t *testing.T) {
 	previousClient, previousSecret := common.RDB, common.SessionSecret
 	defer func() { common.RDB, common.SessionSecret = previousClient, previousSecret }()
 	common.SessionSecret = "isolated-active-log-peer-regression"
+	previousComponent := common.AppComponent
+	common.AppComponent = common.ComponentGateway
+	defer func() { common.AppComponent = previousComponent }()
 	options := &redis.Options{Addr: os.Getenv("TEST_REDIS_ADDR"), Password: os.Getenv("TEST_REDIS_PASSWORD"), MaxRetries: -1}
 	if options.Addr == "" {
 		options.Addr = miniredis.RunT(t).Addr()
@@ -1737,7 +1741,8 @@ func TestActiveLogRedisPeersAndCancellation(t *testing.T) {
 	defer client.Del(context.Background(), key)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	model.StartLiveLogFeed(ctx)
+	feedDone := model.StartLiveLogFeed(ctx)
+	defer func() { cancel(); <-feedDone }()
 	peer := func(expires int64, rows []model.Log) {
 		t.Helper()
 		data, err := common.Marshal(map[string]any{"expires": expires, "items": rows})
@@ -1798,4 +1803,61 @@ func TestActiveLogRedisPeersAndCancellation(t *testing.T) {
 	var count int64
 	require.NoError(t, db.Model(&model.Log{}).Count(&count).Error)
 	assert.Zero(t, count)
+
+	// One gateway's final flush must preserve another process's live lease,
+	// publish its last committed reference and remove only its own active row.
+	peer(time.Now().Unix()+30, []model.Log{{LiveKey: "still-active", InProgress: true, UserId: 902, CreatedAt: now, RequestId: "peer-still-active", IsStream: true}})
+	activeKey := model.BeginActiveLog(model.Log{UserId: 901, RequestId: "shutdown-final", IsStream: true, CreatedAt: now})
+	require.NotEmpty(t, activeKey)
+	defer model.FinishActiveLog(activeKey)
+	require.Eventually(t, func() bool {
+		for _, raw := range client.HGetAll(t.Context(), key).Val() {
+			if strings.Contains(raw, "shutdown-final") {
+				return true
+			}
+		}
+		return false
+	}, 4*time.Second, 20*time.Millisecond)
+	streamKey := strings.TrimSuffix(key, ":active")
+	prior, err := client.XRevRangeN(t.Context(), streamKey, "+", "-", 1).Result()
+	require.NoError(t, err)
+	require.Len(t, prior, 1)
+	model.FinishActiveLog(activeKey)
+	model.RecordLog(901, model.LogTypeError, common.NewMessage("Synthetic final component notification"))
+	var completed model.Log
+	require.NoError(t, db.Where("user_id = ?", 901).Order("id desc").First(&completed).Error)
+	cancel()
+	select {
+	case <-feedDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("live-log final synchronization did not join")
+	}
+	values, err := client.HGetAll(t.Context(), key).Result()
+	require.NoError(t, err)
+	require.Len(t, values, 1)
+	assert.Contains(t, values["other-gateway"], "peer-still-active")
+	// Consume the shared journal as an independent management reader; do not
+	// infer delivery from the producer's process-local history.
+	common.AppComponent = common.ComponentManagement
+	streams, err := client.XRead(t.Context(), &redis.XReadArgs{Streams: []string{streamKey, prior[0].ID}, Count: 64, Block: -1}).Result()
+	require.NoError(t, err)
+	var received []model.LiveLogRef
+	for _, stream := range streams {
+		for _, entry := range stream.Messages {
+			var batch struct {
+				Refs  []model.LiveLogRef `json:"refs"`
+				Reset bool               `json:"reset"`
+			}
+			raw, ok := entry.Values["batch"].(string)
+			require.True(t, ok)
+			require.NoError(t, common.UnmarshalJsonStr(raw, &batch))
+			assert.False(t, batch.Reset, "final references must be delivered, not replaced by a reset")
+			received = append(received, batch.Refs...)
+		}
+	}
+	require.Equal(t, []model.LiveLogRef{{ID: completed.Id, UserID: 901}}, received)
+	changed, _, err := model.GetChangedLogs(t.Context(), model.LogFilter{}, 901, common.RoleCommonUser, false, 10, received)
+	require.NoError(t, err)
+	require.Len(t, changed, 1)
+	assert.Contains(t, changed[0].Content, "Synthetic final component notification")
 }
