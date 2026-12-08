@@ -30,6 +30,7 @@ type channelKeyDashboardKey struct {
 type channelKeyDashboardAmount struct {
 	tokens, cost               float64
 	unknownTokens, unknownCost int64
+	knownCost                  int64
 }
 type channelKeyDashboardSecond struct {
 	at  int64
@@ -87,6 +88,7 @@ func (amount channelKeyDashboardAmount) add(other channelKeyDashboardAmount) cha
 	amount.cost += other.cost
 	amount.unknownTokens += other.unknownTokens
 	amount.unknownCost += other.unknownCost
+	amount.knownCost += other.knownCost
 	return amount
 }
 
@@ -184,7 +186,7 @@ func channelKeyDashboardLog(log *model.Log, channelType int) (string, channelKey
 	}
 	if channelType == constant.ChannelTypeDeepSeek {
 		if cost, _, err := DeepSeekOfficialLogCost(log, "CNY"); err == nil {
-			amount.cost, amount.unknownCost = cost.InexactFloat64(), 0
+			amount.cost, amount.unknownCost, amount.knownCost = cost.InexactFloat64(), 0, 1
 		}
 	}
 	return identity, amount, metadata.Root.Node
@@ -747,6 +749,10 @@ func channelKeyDashboardSeries(query model.DashboardQuery, target model.Dashboar
 				point.Value = &value
 			} else if target.Metric == "channel_key_official_cost" {
 				coverage.Reason = "channel_key_official_price_unavailable"
+				point.UnconfirmedCount = amount.unknownCost
+				if amount.unknownCost > 0 && amount.knownCost > 0 {
+					point.PartialValue = &value
+				}
 			}
 			item.Points = append(item.Points, point)
 			if target.Instant {
