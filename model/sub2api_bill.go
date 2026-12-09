@@ -440,8 +440,10 @@ func applySub2APIBillStat(ctx context.Context, query *gorm.DB, stat *Stat, start
 
 func applySub2APIDashboardBills(ctx context.Context, costs map[dashboardFinanceKey]DashboardFinance, start, end int64, username string) error {
 	query := applyLogSourceFilter(LOG_DB.WithContext(ctx).Model(&Log{})).Where("type IN ? AND created_at BETWEEN ? AND ?", []int{LogTypeConsume, LogTypeError}, start, end)
-	if username != "" {
-		query = query.Where("username = ?", username)
+	var err error
+	query, err = filterLogsByUsername(query, username)
+	if err != nil {
+		return err
 	}
 	return visitSub2APIBills(ctx, query, start, end, func(log *Log, bill Sub2APIBill) error {
 		// Reuse the existing report dimensions (including node-known and source).

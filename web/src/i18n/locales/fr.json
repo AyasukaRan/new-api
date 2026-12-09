@@ -1119,6 +1119,7 @@
     "Billing Path": "Chemin de facturation",
     "Billing per minute": "Facturation par minute",
     "Billing Process": "Processus de facturation",
+    "Billing rates are estimated from monitoring samples; cumulative billing uses ledger records.": "Le débit de facturation est estimé à partir des échantillons de surveillance ; le cumul provient du registre.",
     "Billing reports are being prepared.": "Préparation des rapports de facturation.",
     "Billing reports are temporarily unavailable.": "Rapports de facturation temporairement indisponibles.",
     "Billing reports use hourly aggregates.": "Les rapports de facturation sont agrégés par heure.",

@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -18,17 +19,38 @@ import (
 // The financial hour's existing revision fences repairs and mixed-version
 // writers. These facts are advisory projections, never an accounting input.
 type dashboardLedgerKey struct {
-	Minute  int64
-	User    string
-	Model   string
-	Group   string
-	Channel int
-	Node    string // Empty means an unreceipted log from this database's local node.
+	Minute           int64
+	UserID           int
+	TokenID          int
+	ClientTool       string
+	FinanceNode      string
+	FinanceNodeKnown bool
+	User             string
+	Model            string
+	Group            string
+	Channel          int
+	Node             string // Empty means an unreceipted log from this database's local node.
 }
 type dashboardLedgerCell struct {
 	Key     dashboardLedgerKey
-	Seconds map[int]int64
+	Seconds map[int]dashboardLedgerUsage
 }
+type dashboardLedgerUsage struct {
+	Quota   int64
+	Count   int64
+	Finance DashboardFinance
+}
+
+func (usage *dashboardLedgerUsage) add(other dashboardLedgerUsage) error {
+	if other.Quota < 0 || other.Count < 0 || other.Quota > int64(common.MaxWalletQuota)-usage.Quota || other.Count > int64(common.MaxWalletQuota)-usage.Count {
+		return errDashboardLedgerLimit
+	}
+	usage.Quota += other.Quota
+	usage.Count += other.Count
+	usage.Finance.add(other.Finance)
+	return nil
+}
+
 type dashboardLedgerHour struct {
 	Version    int
 	Source     string
@@ -76,7 +98,7 @@ func dashboardLedgerSource() string {
 
 func decodeDashboardLedgerHour(row DashboardFinanceHour) (dashboardLedgerHour, bool) {
 	var value dashboardLedgerHour
-	if len(row.LedgerPayload) == 0 || len(row.LedgerPayload) > 8<<20 || row.LedgerRevision != row.Revision || common.Unmarshal(row.LedgerPayload, &value) != nil || value.Version != 1 || value.Source != dashboardLedgerSource() || len(value.Cells) > 20000 {
+	if len(row.LedgerPayload) == 0 || len(row.LedgerPayload) > 8<<20 || row.LedgerRevision != row.Revision || common.Unmarshal(row.LedgerPayload, &value) != nil || value.Version != 2 || value.Source != dashboardLedgerSource() || len(value.Cells) > 20000 {
 		return value, false
 	}
 	return value, true
@@ -85,28 +107,44 @@ func dashboardLedgerHourReady(row DashboardFinanceHour) bool {
 	value, ok := decodeDashboardLedgerHour(row)
 	return ok && value.Complete
 }
-func dashboardLedgerCells(hour dashboardLedgerHour) map[dashboardLedgerKey]map[int]int64 {
-	cells := make(map[dashboardLedgerKey]map[int]int64, len(hour.Cells))
+func dashboardLedgerCells(hour dashboardLedgerHour) map[dashboardLedgerKey]map[int]dashboardLedgerUsage {
+	cells := make(map[dashboardLedgerKey]map[int]dashboardLedgerUsage, len(hour.Cells))
 	for _, cell := range hour.Cells {
 		cells[cell.Key] = cell.Seconds
 	}
 	return cells
 }
-func addDashboardLedgerLog(cells map[dashboardLedgerKey]map[int]int64, log *Log, node string) error {
-	key := dashboardLedgerKey{Minute: log.CreatedAt / 60 * 60, User: log.Username, Model: log.ModelName, Group: log.Group, Channel: log.ChannelId, Node: node}
-	if cells[key] == nil {
-		cells[key] = make(map[int]int64)
+func addDashboardLedgerLog(cells map[dashboardLedgerKey]map[int]dashboardLedgerUsage, log *Log, node string) error {
+	var metadata struct {
+		ClientTool string `json:"client_tool"`
+		RootInfo   struct {
+			NodeName *string `json:"node_name"`
+		} `json:"root_info"`
 	}
-	second := int(log.CreatedAt % 60)
-	before := cells[key][second]
-	if log.Quota < 0 || int64(log.Quota) > int64(common.MaxWalletQuota)-before || len(cells) > 20000 {
+	_ = common.UnmarshalJsonStr(log.Other, &metadata)
+	other := NewLogOther()
+	other.SetPublic("client_tool", metadata.ClientTool)
+	key := dashboardLedgerKey{Minute: log.CreatedAt / 60 * 60, UserID: log.UserId, TokenID: log.TokenId, ClientTool: other.ClientTool(), User: log.Username, Model: log.ModelName, Group: log.Group, Channel: log.ChannelId, Node: node, FinanceNodeKnown: metadata.RootInfo.NodeName != nil}
+	if key.FinanceNodeKnown {
+		key.FinanceNode = *metadata.RootInfo.NodeName
+	}
+	if cells[key] == nil {
+		cells[key] = make(map[int]dashboardLedgerUsage)
+	}
+	if len(cells) > 20000 {
 		return errDashboardLedgerLimit
 	}
-	cells[key][second] = before + int64(log.Quota)
+	finance, _ := recordedLogFinanceJSON(log.Quota, log.Other)
+	second := int(log.CreatedAt % 60)
+	value := cells[key][second]
+	if err := value.add(dashboardLedgerUsage{Quota: int64(log.Quota), Count: 1, Finance: finance}); err != nil {
+		return err
+	}
+	cells[key][second] = value
 	return nil
 }
-func encodeDashboardLedgerHour(cells map[dashboardLedgerKey]map[int]int64, complete bool, count int64, lastID int) ([]byte, error) {
-	value := dashboardLedgerHour{Version: 1, Source: dashboardLedgerSource(), Complete: complete, ComputedAt: time.Now().UnixMilli(), LogCount: count, LastID: lastID, Cells: make([]dashboardLedgerCell, 0, len(cells))}
+func encodeDashboardLedgerHour(cells map[dashboardLedgerKey]map[int]dashboardLedgerUsage, complete bool, count int64, lastID int) ([]byte, error) {
+	value := dashboardLedgerHour{Version: 2, Source: dashboardLedgerSource(), Complete: complete, ComputedAt: time.Now().UnixMilli(), LogCount: count, LastID: lastID, Cells: make([]dashboardLedgerCell, 0, len(cells))}
 	for key, seconds := range cells {
 		value.Cells = append(value.Cells, dashboardLedgerCell{key, seconds})
 	}
@@ -185,7 +223,11 @@ func publishEmptyDashboardLedgerHour(ctx context.Context, hour int64) error {
 func queryDashboardLedger(ctx context.Context, query DashboardQuery, target DashboardTarget) ([]DashboardSeries, DashboardCoverage) {
 	coverage := DashboardCoverage{RefID: target.RefID, Metric: target.Metric, Source: "logs", Status: "unavailable", Reason: "ledger_snapshot_pending", Unit: "currency:financial:¥", EffectiveIntervalMS: 1000, SnapshotFrom: query.From, SnapshotTo: query.To}
 	empty := []DashboardSeries{{RefID: target.RefID, Metric: target.Metric, Labels: map[string]string{}, Points: []DashboardPoint{{Ts: query.To - 1}}}}
-	if target.Hide || !target.Instant || target.TopN != 0 || !DashboardFinanceRollupEnabled() {
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		coverage.Reason = "ledger_scope_unavailable"
+		return empty, coverage
+	}
+	if target.Hide || !DashboardFinanceRollupEnabled() {
 		return empty, coverage
 	}
 	var source DashboardBusinessSource
@@ -211,18 +253,208 @@ func queryDashboardLedger(ctx context.Context, query DashboardQuery, target Dash
 		return empty, coverage
 	}
 	start, end := (query.From+999)/1000, (query.To+999)/1000
+	asOf := (time.Now().Unix() + 1) * 1000
+	coverage.SnapshotTo = min(query.To, asOf)
+	coverage.SnapshotFrom = min(query.From, coverage.SnapshotTo)
+	end = min(end, asOf/1000)
 	if start >= end {
 		zero := float64(0)
-		empty[0].Points[0].Value = &zero
+		if target.Instant {
+			empty[0].Points[0].Value = &zero
+			empty[0].Points[0].Ts = coverage.SnapshotTo - 1
+		} else {
+			empty[0].Points = []DashboardPoint{}
+		}
 		coverage.Status, coverage.Reason = "ok", "ledger_snapshot"
 		return empty, coverage
 	}
-	first, last := start/3600*3600, (end-1)/3600*3600
+	ownerIDs, ownerNames, err := ResolveDashboardUserFilters(ctx, target.Filters.Users)
+	if err != nil {
+		coverage.Reason = "ledger_scope_unavailable"
+		return empty, coverage
+	}
 	totals := map[string]int64{}
+	userFacts := map[dashboardLedgerKey]dashboardLedgerUsage{}
+	buckets := map[string]map[int64]int64{}
+	storedBuckets := 0
+	step := max(int64(1), (query.IntervalMS+999)/1000, (query.To-query.From+1_999_999)/2_000_000)
+	coverage.EffectiveIntervalMS = step * 1000
+	computed, stale, err := visitDashboardLedger(ctx, start, end, func(key dashboardLedgerKey, usage dashboardLedgerUsage, at int64) error {
+		node := key.Node
+		if node == "" {
+			node = source.LogLocalNode
+		}
+		if (len(target.Filters.Users) > 0 && !ownerIDs[key.UserID] && !ownerNames[key.User]) || (len(target.Filters.Models) > 0 && !slices.Contains(target.Filters.Models, key.Model)) || (len(target.Filters.Groups) > 0 && !slices.Contains(target.Filters.Groups, key.Group)) || (len(target.Filters.Channels) > 0 && !slices.Contains(target.Filters.Channels, key.Channel)) || (len(target.Filters.Nodes) > 0 && !slices.Contains(target.Filters.Nodes, node)) {
+			return nil
+		}
+		dimension := ""
+		switch target.GroupBy {
+		case "user":
+			dimension = strconv.Itoa(key.UserID)
+			if key.UserID == 0 {
+				dimension = "name:" + key.User
+			}
+			userFacts[dashboardLedgerKey{UserID: key.UserID, User: key.User}] = dashboardLedgerUsage{}
+		case "model":
+			dimension = key.Model
+		case "group":
+			dimension = key.Group
+		case "channel":
+			dimension = strconv.Itoa(key.Channel)
+		case "node":
+			dimension = node
+		}
+		if _, known := totals[dimension]; !known && len(totals) >= 2048 {
+			return ErrDashboardQueryLimit
+		}
+		if usage.Quota > int64(common.MaxWalletQuota)-totals[dimension] {
+			return errDashboardLedgerLimit
+		}
+		totals[dimension] += usage.Quota
+		if !target.Instant {
+			if buckets[dimension] == nil {
+				buckets[dimension] = map[int64]int64{}
+			}
+			bucket := at - at%step
+			if _, known := buckets[dimension][bucket]; !known {
+				storedBuckets++
+				if storedBuckets > 50000 {
+					return ErrDashboardQueryLimit
+				}
+			}
+			buckets[dimension][bucket] += usage.Quota
+		}
+		return nil
+	})
+	if err != nil {
+		if !errors.Is(err, errDashboardConsumedPending) {
+			coverage.Reason = "ledger_snapshot_unavailable"
+		}
+		return empty, coverage
+	}
+	if len(totals) > 2048 {
+		return empty, coverage
+	}
+	if len(totals) == 0 {
+		totals[""] = 0
+		buckets[""] = map[int64]int64{}
+	}
+	coverage.Status, coverage.Reason = "ok", "ledger_snapshot"
+	coverage.SnapshotComputedAt = computed
+	if stale {
+		coverage.Status, coverage.Reason = "partial", "ledger_snapshot_stale"
+	}
+	userLabels := map[int]string{}
+	if target.GroupBy == "user" {
+		userLabels, err = dashboardLedgerUserLabels(ctx, userFacts)
+		if err != nil {
+			coverage.Status, coverage.Reason = "unavailable", "ledger_scope_unavailable"
+			return empty, coverage
+		}
+	}
+	dimensions := make([]string, 0, len(totals))
+	for dimension := range totals {
+		dimensions = append(dimensions, dimension)
+	}
+	slices.Sort(dimensions)
+	otherLabel := ""
+	if target.TopN > 0 && len(dimensions) > target.TopN {
+		slices.SortStableFunc(dimensions, func(a, b string) int {
+			if totals[a] > totals[b] {
+				return -1
+			}
+			if totals[a] < totals[b] {
+				return 1
+			}
+			return 0
+		})
+		otherLabel = "Other"
+		for _, name := range dimensions {
+			if name == otherLabel {
+				otherLabel += " (remaining)"
+			}
+		}
+		totals[otherLabel] = 0
+		buckets[otherLabel] = map[int64]int64{}
+		for _, dimension := range dimensions[target.TopN:] {
+			if totals[dimension] > int64(common.MaxWalletQuota)-totals[otherLabel] {
+				coverage.Status, coverage.Reason = "unavailable", "ledger_snapshot_unavailable"
+				return empty, coverage
+			}
+			totals[otherLabel] += totals[dimension]
+			for at, quota := range buckets[dimension] {
+				buckets[otherLabel][at] += quota
+			}
+		}
+		dimensions = append(dimensions[:target.TopN], otherLabel)
+	}
+	series := make([]DashboardSeries, 0, len(dimensions))
+	pointCount := 0
+	for _, dimension := range dimensions {
+		labels := map[string]string{}
+		if target.GroupBy != "" {
+			labels[target.GroupBy] = dimension
+		}
+		if target.GroupBy == "user" && dimension != otherLabel {
+			if name, ok := strings.CutPrefix(dimension, "name:"); ok {
+				labels["user"] = name
+			} else {
+				id, _ := strconv.Atoi(dimension)
+				labels["user"] = userLabels[id]
+				labels["user_id"] = dimension
+			}
+		}
+		if dimension == otherLabel && otherLabel != "" {
+			labels["is_other"] = "true"
+		}
+		item := DashboardSeries{RefID: target.RefID, Metric: target.Metric, Labels: labels, Points: []DashboardPoint{}}
+		if target.Instant {
+			amount := float64(totals[dimension]) / common.QuotaPerUnit * operation_setting.USDExchangeRate
+			if math.IsNaN(amount) || math.IsInf(amount, 0) {
+				coverage.Status, coverage.Reason = "unavailable", "ledger_snapshot_unavailable"
+				return empty, coverage
+			}
+			item.Points = append(item.Points, DashboardPoint{Ts: coverage.SnapshotTo - 1, Value: &amount})
+		} else {
+			for at := start - start%step; at < end; at += step {
+				amount := float64(buckets[dimension][at]) / common.QuotaPerUnit * operation_setting.USDExchangeRate
+				if math.IsNaN(amount) || math.IsInf(amount, 0) {
+					coverage.Status, coverage.Reason = "unavailable", "ledger_snapshot_unavailable"
+					return empty, coverage
+				}
+				item.Points = append(item.Points, DashboardPoint{Ts: max(query.From, at*1000), Value: &amount})
+			}
+		}
+		pointCount += len(item.Points)
+		if pointCount > 50000 {
+			coverage.Status, coverage.Reason = "unavailable", "ledger_snapshot_unavailable"
+			return empty, coverage
+		}
+		series = append(series, item)
+	}
+	return series, coverage
+}
+
+// Every reader uses a single published snapshot; absent or invalidated hours
+// are unavailable, never silently zero. Range endpoints are integer seconds,
+// start inclusive and end exclusive. Legacy APIs adapt their inclusive end.
+func visitDashboardLedger(ctx context.Context, start, end int64, visit func(dashboardLedgerKey, dashboardLedgerUsage, int64) error) (int64, bool, error) {
 	now := time.Now().UnixMilli()
-	computed := now
-	stale := false
-	missing := false
+	computed, stale := now, false
+	if start < 0 || end < start {
+		return 0, false, ErrDashboardInvalid
+	}
+	end = min(end, now/1000+1)
+	if start >= end {
+		return now, false, nil
+	}
+	if !DashboardFinanceRollupEnabled() {
+		return 0, false, errDashboardConsumedPending
+	}
+	first, last := start/3600*3600, (end-1)/3600*3600
+	if last-first > 31*86400 {
+		return 0, false, ErrDashboardQueryLimit
+	}
 	opts := &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}
 	if common.UsingLogDatabase(common.DatabaseTypeSQLite) {
 		opts.Isolation = sql.LevelSerializable
@@ -243,8 +475,7 @@ func queryDashboardLedger(ctx context.Context, query DashboardQuery, target Dash
 				value, valid := decodeDashboardLedgerHour(row)
 				if !found || !valid || !value.Complete {
 					requestDashboardLedgerHour(hour)
-					missing = true
-					continue
+					return errDashboardConsumedPending
 				}
 				computed = min(computed, value.ComputedAt)
 				if hour >= now/3_600_000*3600 {
@@ -255,89 +486,150 @@ func queryDashboardLedger(ctx context.Context, query DashboardQuery, target Dash
 				}
 				for _, cell := range value.Cells {
 					key := cell.Key
-					node := key.Node
-					if node == "" {
-						node = source.LogLocalNode
-					}
-					// This is the local authoritative ledger, not a federated source.
-					// Unfiltered totals retain retired/new nodes already recorded here.
 					if key.Minute < hour || key.Minute >= hour+3600 || key.Minute%60 != 0 {
 						return ErrDashboardInvalid
 					}
 					if key.Minute+60 <= start || key.Minute >= end {
 						continue
 					}
-					if (len(target.Filters.Users) > 0 && !slices.Contains(target.Filters.Users, key.User)) || (len(target.Filters.Models) > 0 && !slices.Contains(target.Filters.Models, key.Model)) || (len(target.Filters.Groups) > 0 && !slices.Contains(target.Filters.Groups, key.Group)) || (len(target.Filters.Channels) > 0 && !slices.Contains(target.Filters.Channels, key.Channel)) || (len(target.Filters.Nodes) > 0 && !slices.Contains(target.Filters.Nodes, node)) {
-						continue
-					}
-					dimension := ""
-					switch target.GroupBy {
-					case "user":
-						dimension = key.User
-					case "model":
-						dimension = key.Model
-					case "group":
-						dimension = key.Group
-					case "channel":
-						dimension = strconv.Itoa(key.Channel)
-					case "node":
-						dimension = node
-					}
-					for second, quota := range cell.Seconds {
-						if second < 0 || second >= 60 || quota < 0 {
+					for second, usage := range cell.Seconds {
+						if second < 0 || second >= 60 || usage.Quota < 0 || usage.Count < 0 {
 							return ErrDashboardInvalid
 						}
 						at := key.Minute + int64(second)
 						if at < start || at >= end {
 							continue
 						}
-						if quota > int64(common.MaxWalletQuota)-totals[dimension] {
-							return errDashboardLedgerLimit
+						if err := visit(key, usage, at); err != nil {
+							return err
 						}
-						totals[dimension] += quota
 					}
 				}
 			}
 		}
 		return nil
 	}, opts)
+	return computed, stale, err
+}
+
+// ResolveDashboardUserFilters resolves current owners in one query. Database
+// collation decides which names match; only unassigned names use historical
+// labels, so renames and reused names cannot combine two owners' records.
+func ResolveDashboardUserFilters(ctx context.Context, names []string) (map[int]bool, map[string]bool, error) {
+	ids, historical := make(map[int]bool), make(map[string]bool)
+	if len(names) == 0 {
+		return ids, historical, nil
+	}
+	columns := []string{"id"}
+	arguments := make([]any, 0, len(names))
+	for _, name := range names {
+		columns = append(columns, "CASE WHEN username = ? THEN 1 ELSE 0 END")
+		arguments = append(arguments, name)
+		historical[name] = true
+	}
+	rows, err := DB.WithContext(ctx).Model(&User{}).Select(strings.Join(columns, ", "), arguments...).Where("username IN ?", names).Rows()
 	if err != nil {
-		coverage.Reason = "ledger_snapshot_unavailable"
-		return empty, coverage
+		return nil, nil, err
 	}
-	if missing {
-		return empty, coverage
+	defer rows.Close()
+	for rows.Next() {
+		var id int
+		matched := make([]bool, len(names))
+		values := []any{&id}
+		for i := range matched {
+			values = append(values, &matched[i])
+		}
+		if err := rows.Scan(values...); err != nil {
+			return nil, nil, err
+		}
+		ids[id] = true
+		for i, matches := range matched {
+			if matches {
+				delete(historical, names[i])
+			}
+		}
 	}
-	if len(totals) > 2048 {
-		return empty, coverage
+	return ids, historical, rows.Err()
+}
+
+// User reports group by account identity. Current names are labels; reused
+// historic names must never merge the previous and the current account.
+func dashboardLedgerUserLabel(labels map[int]string, id int, historical string) string {
+	if id == 0 {
+		return historical
 	}
-	if len(totals) == 0 {
-		totals[""] = 0
+	if name := labels[id]; name != "" {
+		return name
 	}
-	coverage.Status, coverage.Reason = "ok", "ledger_snapshot"
-	coverage.SnapshotComputedAt = computed
+	return historical + " (#" + strconv.Itoa(id) + ")"
+}
+
+func dashboardLedgerUserLabels(ctx context.Context, facts map[dashboardLedgerKey]dashboardLedgerUsage) (map[int]string, error) {
+	labels := map[int]string{}
+	for key := range facts {
+		labels[key.UserID] = key.User + " (#" + strconv.Itoa(key.UserID) + ")"
+	}
+	ids := make([]int, 0, len(labels))
+	for id := range labels {
+		ids = append(ids, id)
+	}
+	for batch := range slices.Chunk(ids, 300) {
+		var users []struct {
+			ID       int
+			Username string
+		}
+		if err := DB.WithContext(ctx).Model(&User{}).Select("id,username").Where("id IN ?", batch).Find(&users).Error; err != nil {
+			return nil, err
+		}
+		for _, user := range users {
+			labels[user.ID] = user.Username
+		}
+	}
+	return labels, nil
+}
+
+func loadDashboardLedgerUsage(ctx context.Context, start, end int64, username string, userID *int) (map[dashboardLedgerKey]dashboardLedgerUsage, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if userID == nil && username != "" {
+		var id int
+		if err := DB.WithContext(ctx).Model(&User{}).Where("username = ?", username).Limit(1).Pluck("id", &id).Error; err != nil {
+			return nil, err
+		}
+		if id != 0 {
+			userID = &id
+		}
+	}
+	result := map[dashboardLedgerKey]dashboardLedgerUsage{}
+	_, stale, err := visitDashboardLedger(ctx, start, end, func(key dashboardLedgerKey, usage dashboardLedgerUsage, _ int64) error {
+		if userID != nil && key.UserID != *userID {
+			return nil
+		}
+		if userID == nil && username != "" && key.User != username {
+			return nil
+		}
+		key.Minute -= key.Minute % 3600
+		sum := result[key]
+		if err := sum.add(usage); err != nil {
+			return err
+		}
+		result[key] = sum
+		if len(result) > 20000 {
+			return ErrDashboardQueryLimit
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
 	if stale {
-		coverage.Status, coverage.Reason = "partial", "ledger_snapshot_stale"
+		return nil, errDashboardConsumedPending
 	}
-	dimensions := make([]string, 0, len(totals))
-	for dimension := range totals {
-		dimensions = append(dimensions, dimension)
-	}
-	slices.Sort(dimensions)
-	series := make([]DashboardSeries, 0, len(totals))
-	for _, dimension := range dimensions {
-		amount := float64(totals[dimension]) / common.QuotaPerUnit * operation_setting.USDExchangeRate
-		if math.IsNaN(amount) || math.IsInf(amount, 0) {
-			coverage.Status, coverage.Reason = "unavailable", "ledger_snapshot_unavailable"
-			return empty, coverage
-		}
-		labels := map[string]string{}
-		if target.GroupBy != "" {
-			labels[target.GroupBy] = dimension
-		}
-		series = append(series, DashboardSeries{RefID: target.RefID, Metric: target.Metric, Labels: labels, Points: []DashboardPoint{{Ts: query.To - 1, Value: &amount}}})
-	}
-	return series, coverage
+	return result, nil
+}
+
+func (key dashboardLedgerKey) financeKey() dashboardFinanceKey {
+	return dashboardFinanceKey{CreatedAt: key.Minute, UserID: key.UserID, Username: key.User, ModelName: key.Model, ClientTool: key.ClientTool, UseGroup: key.Group, TokenID: key.TokenID, ChannelID: key.Channel, NodeName: key.FinanceNode, NodeKnown: key.FinanceNodeKnown}
 }
 
 // Poll primary keys rather than log bodies: writers and the jobs process may
@@ -387,8 +679,8 @@ func dashboardLedgerChangedHours(ctx context.Context, after int, overlap bool) (
 	return result, after, nil
 }
 
-// Upgrade an already complete cost hour without decoding large metadata or
-// rewriting cost entries. Its own bounded cursor survives the worker budget.
+// Upgrade a complete cost hour without rewriting its entries. Metadata is
+// decoded only in bounded background batches for the reporting dimensions.
 func refreshDashboardLedgerOnly(ctx context.Context, state financeHourSource) error {
 	db := LOG_DB.WithContext(ctx)
 	ledger, valid := decodeDashboardLedgerHour(state.DashboardFinanceHour)
@@ -402,8 +694,8 @@ func refreshDashboardLedgerOnly(ctx context.Context, state financeHourSource) er
 			LegacyTest bool
 		}
 		var batch []input
-		err := db.Table("logs").Select("id, created_at, username, model_name, channel_id, "+db.Statement.Quote("group")+", quota, CASE WHEN COALESCE(token_id, 0) = 0 AND token_name = ? AND content = ? THEN 1 ELSE 0 END AS legacy_test", "模型测试", "模型测试").
-			Where("type = ? AND created_at BETWEEN ? AND ? AND id > ? AND id <= ?", LogTypeConsume, state.Hour, state.Hour+3599, ledger.LastID, state.SourceMax).Order("id").Limit(256).Scan(&batch).Error
+		err := db.Table("logs").Select("id, created_at, user_id, token_id, username, model_name, channel_id, other, "+db.Statement.Quote("group")+", quota, CASE WHEN COALESCE(token_id, 0) = 0 AND token_name = ? AND content = ? THEN 1 ELSE 0 END AS legacy_test", "模型测试", "模型测试").
+			Where("type = ? AND created_at BETWEEN ? AND ? AND id >= ? AND id > ? AND id <= ?", LogTypeConsume, state.Hour, state.Hour+3599, state.SourceMin, ledger.LastID, state.SourceMax).Order("id").Limit(256).Scan(&batch).Error
 		if err != nil {
 			return err
 		}

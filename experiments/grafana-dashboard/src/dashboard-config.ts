@@ -481,7 +481,12 @@ export function createDashboard(
       description:
         "Aggregate and per-model input tokens per second, including cached tokens. Legend values show the last available sample in the selected range.",
     },
-    { title: "Billing per minute", metrics: ["monitor_billing_cny_per_minute"] },
+    {
+      title: "Billing per minute",
+      metrics: ["monitor_billing_cny_per_minute"],
+      description:
+        "Billing rates are estimated from monitoring samples; cumulative billing uses ledger records.",
+    },
     { title: "Collector status", metrics: ["monitor_collector_up"] },
     {
       title: "CPU cores used",

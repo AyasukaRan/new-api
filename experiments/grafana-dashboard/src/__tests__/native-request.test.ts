@@ -1054,17 +1054,76 @@ describe("retained Grafana runRequest", () => {
     },
   );
 
-  it("queries the ledger when a copied sampled billing panel is switched to Stat before saving", async () => {
-    const transport = vi
-      .spyOn(SharedMetrics.prototype, "observe")
-      .mockReturnValue(of({ streaming: false }));
+  it.each(["stat", "table", "timeseries"])(
+    "queries cumulative billing from the ledger in an unsaved %s preview",
+    async (type) => {
+      const transport = vi
+        .spyOn(SharedMetrics.prototype, "observe")
+        .mockReturnValue(of({ streaming: false }));
+      try {
+        await firstValueFrom(
+          new NewApiDataSource().query(keyPanelRequest("monitor_billed_cny", type, false)),
+        );
+        expect(transport.mock.calls[0][0].queries).toEqual([
+          {
+            refId: "A",
+            metric: "ledger_billed_cny",
+            instant: type === "stat",
+            filters: {},
+            hide: false,
+          },
+        ]);
+      } finally {
+        transport.mockRestore();
+      }
+    },
+  );
+
+  it("keeps billing rate queries sampled and explains that totals use the ledger", async () => {
+    const transport = vi.spyOn(SharedMetrics.prototype, "observe").mockReturnValue(
+      of({
+        streaming: false,
+        batch: {
+          from: 0,
+          to: 60_000,
+          series: [
+            {
+              refId: "A",
+              metric: "monitor_billing_cny_per_minute",
+              labels: {},
+              points: [{ ts: 0, value: 1.2 }],
+            },
+          ],
+          coverage: [
+            {
+              refId: "A",
+              metric: "monitor_billing_cny_per_minute",
+              source: "prometheus",
+              status: "ok",
+              reason: "prometheus_sampled",
+              effective_interval_ms: 1000,
+              unit: "suffix:¥/min",
+            },
+          ],
+        },
+      }),
+    );
     try {
-      await firstValueFrom(
-        new NewApiDataSource().query(keyPanelRequest("monitor_billed_cny", "stat", false)),
+      const result = await firstValueFrom(
+        new NewApiDataSource().query(
+          keyPanelRequest("monitor_billing_cny_per_minute", "timeseries", false),
+        ),
       );
-      expect(transport.mock.calls[0][0].queries).toEqual([
-        { refId: "A", metric: "ledger_billed_cny", instant: true, filters: {}, hide: false },
-      ]);
+      expect(transport.mock.calls[0][0].queries[0]).toMatchObject({
+        metric: "monitor_billing_cny_per_minute",
+        instant: false,
+      });
+      expect(result.data[0].meta?.notices).toContainEqual({
+        severity: "info",
+        text: i18n.t(
+          "Billing rates are estimated from monitoring samples; cumulative billing uses ledger records.",
+        ),
+      });
     } finally {
       transport.mockRestore();
     }

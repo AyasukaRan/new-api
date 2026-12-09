@@ -1119,6 +1119,7 @@
     "Billing Path": "Billing Path",
     "Billing per minute": "Billing per minute",
     "Billing Process": "Billing Process",
+    "Billing rates are estimated from monitoring samples; cumulative billing uses ledger records.": "Billing rates are estimated from monitoring samples; cumulative billing uses ledger records.",
     "Billing reports are being prepared.": "Billing reports are being prepared.",
     "Billing reports are temporarily unavailable.": "Billing reports are temporarily unavailable.",
     "Billing reports use hourly aggregates.": "Billing reports use hourly aggregates.",

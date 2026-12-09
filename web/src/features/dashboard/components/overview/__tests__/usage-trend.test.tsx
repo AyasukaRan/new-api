@@ -39,6 +39,32 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+it('keeps server-clipped first-hour ledger amounts in the personal total and ranking rows', () => {
+  const hour = Date.UTC(2026, 10, 20, 0) / 1000
+  const first = { created_at: hour, quota: 5, count: 1 }
+  const last = { created_at: hour + 3600, quota: 7, count: 2 }
+  const summary = summarizeUsageRows(
+    [
+      { created_at: hour - 3600, quota: 999 },
+      first,
+      last,
+      { created_at: hour + 7200, quota: 999 },
+    ],
+    {
+      start_timestamp: hour + 1200,
+      end_timestamp: hour + 4500,
+      buckets: [
+        { start: hour + 1200, end: hour + 3600 },
+        { start: hour + 3600, end: hour + 7200 },
+      ],
+    }
+  )
+  expect(summary.rows).toEqual([first, last])
+  expect(summary.totals.usage).toBe(12)
+  expect(summary.totals.requests).toBe(3)
+  expect(summary.points.map((point) => point.usage)).toEqual([5, 7])
+})
+
 it('preserves empty time buckets and sums hourly model rows for both views', () => {
   const day = dayjs('2026-11-18').startOf('day')
   const hour = Math.ceil(day.unix() / 3600) * 3600

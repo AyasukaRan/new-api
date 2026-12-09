@@ -124,10 +124,11 @@ function QueryTabRenderer(props: SceneComponentProps<PanelDataQueriesTab>) {
                         if (panel.state.pluginId === "table" || panel.state.pluginId === "stat")
                           next.instant = true;
                       } else {
-                        next.topN = undefined;
+                        if (next.metric !== "ledger_billed_cny") next.topN = undefined;
                         if (next.groupBy === "source") next.groupBy = undefined;
                       }
-                      if (next.metric === "ledger_billed_cny") next.instant = true;
+                      if (next.metric === "ledger_billed_cny" && panel.state.pluginId === "stat")
+                        next.instant = true;
                       if (next.groupBy === "container" && !isContainerMetric(next.metric))
                         next.groupBy = undefined;
                       if (
@@ -256,7 +257,7 @@ function QueryTabRenderer(props: SceneComponentProps<PanelDataQueriesTab>) {
                 <span>{t("Query mode")}</span>
                 <NativeSelect
                   value={query.instant ? "instant" : "range"}
-                  disabled={query.metric === "ledger_billed_cny"}
+                  disabled={query.metric === "ledger_billed_cny" && panel.state.pluginId === "stat"}
                   aria-label={`${query.refId} ${t("Query mode")}`}
                   onChange={(event) =>
                     update(

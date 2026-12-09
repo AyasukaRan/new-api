@@ -1119,6 +1119,7 @@
     "Billing Path": "Путь тарификации",
     "Billing per minute": "Начисления в минуту",
     "Billing Process": "Процесс тарификации",
+    "Billing rates are estimated from monitoring samples; cumulative billing uses ledger records.": "Скорость начислений оценивается по выборкам мониторинга; итоговая сумма берётся из реестра.",
     "Billing reports are being prepared.": "Подготовка отчётов о начислениях.",
     "Billing reports are temporarily unavailable.": "Отчёты о начислениях временно недоступны.",
     "Billing reports use hourly aggregates.": "Отчёты по начислениям агрегируются по часам.",

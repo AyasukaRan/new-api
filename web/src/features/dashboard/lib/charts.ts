@@ -61,10 +61,10 @@ export function buildChartTimeDomain(
     return undefined
   }
   const unit = granularity === 'hour' ? 'hour' : 'day'
-  // The gateway filters stored UTC-hour keys, so a partial leading hour cannot be observed.
+  // Ledger amounts are clipped by the server while retaining their UTC-hour keys.
   const first =
     unit === 'hour'
-      ? dayjs(Math.ceil(range.start_timestamp / 3600) * 3600 * 1000)
+      ? dayjs(Math.floor(range.start_timestamp / 3600) * 3600 * 1000)
       : dayjs(range.start_timestamp * 1000).startOf('day')
   const end = dayjs(range.end_timestamp * 1000)
   if (!first.isValid() || !end.isValid()) return undefined
@@ -380,23 +380,24 @@ export function processChartData(
     if (timeDomain) {
       if (
         !Number.isFinite(timestamp) ||
-        timestamp < timeDomain.start_timestamp ||
+        timestamp + 3600 <= timeDomain.start_timestamp ||
         timestamp > timeDomain.end_timestamp
       ) {
         return
       }
+      const bucketTimestamp = Math.max(timestamp, timeDomain.start_timestamp)
       let low = 0
       let high = timeDomain.buckets.length - 1
       while (low <= high) {
         const middle = Math.floor((low + high) / 2)
-        if (timeDomain.buckets[middle].start <= timestamp) {
+        if (timeDomain.buckets[middle].start <= bucketTimestamp) {
           low = middle + 1
         } else {
           high = middle - 1
         }
       }
       const bucket = timeDomain.buckets[high]
-      if (!bucket || timestamp >= bucket.end) return
+      if (!bucket || bucketTimestamp >= bucket.end) return
       timeKey = bucket.label
     } else {
       timeKey = formatChartTime(timestamp, timeGranularity)
@@ -466,13 +467,17 @@ export function processChartData(
   const missingCostBuckets = new Set<string>()
   for (const item of missingCostData) {
     const timestamp = Number(item.created_at)
+    const bucketTimestamp = Math.max(
+      timestamp,
+      timeDomain?.start_timestamp ?? timestamp
+    )
     const bucket = timeDomain?.buckets.find(
-      (entry) => timestamp >= entry.start && timestamp < entry.end
+      (entry) => bucketTimestamp >= entry.start && bucketTimestamp < entry.end
     )
     if (
       timeDomain &&
       (!bucket ||
-        timestamp < timeDomain.start_timestamp ||
+        timestamp + 3600 <= timeDomain.start_timestamp ||
         timestamp > timeDomain.end_timestamp)
     ) {
       continue
