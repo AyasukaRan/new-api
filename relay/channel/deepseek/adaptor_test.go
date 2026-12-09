@@ -680,6 +680,109 @@ func TestDeepSeekThinkingHistoryKeepsPassthroughAndOtherProvidersUntouched(t *te
 	}
 }
 
+func TestDeepSeekJSONModePrompt(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, path, original string
+	}{
+		{name: "append after latest user text", body: `{"response_format":{"type":"json_object","extension":false},"messages":[{"role":"system","content":"Keep these instructions."},{"role":"user","content":"Return an object."},{"role":"assistant","content":null,"tool_calls":[{"id":"call_1"}]},{"role":"tool","content":"ready","tool_call_id":"call_1"}],"temperature":0,"max_tokens":0,"metadata":{"large":9007199254740993,"enabled":false}}`, path: "messages.1.content", original: "Return an object."},
+		{name: "text block preserves media and extensions", body: `{"response_format":{"type":"json_object"},"messages":[{"role":"user","content":[{"type":"text","text":"Describe this."},{"type":"image_url","image_url":{"url":"https://example.test/json.png","detail":"original"}}],"extension":42}]}`, path: "messages.0.content.0.text", original: "Describe this."},
+		{name: "mixed case keyword", body: `{"response_format":{"type":"json_object"},"messages":[{"role":"user","content":"Return JsOn."}]}`},
+		{name: "escaped keyword", body: `{"response_format":{"type":"json_object"},"messages":[{"role":"system","content":"Return j\u0073on."}]}`},
+		{name: "keyword in text block", body: `{"response_format":{"type":"json_object"},"messages":[{"role":"system","content":[{"type":"text","text":"Use JSON."}]},{"role":"user","content":"Answer."}]}`},
+		{name: "assistant alone does not instruct JSON", body: `{"response_format":{"type":"json_object"},"messages":[{"role":"user","content":"Answer."},{"role":"assistant","content":"JSON"}]}`, path: "messages.0.content", original: "Answer."},
+		{name: "text format", body: `{"response_format":{"type":"text"},"messages":[{"role":"user","content":"Answer."}]}`},
+		{name: "schema format", body: `{"response_format":{"type":"json_schema"},"messages":[{"role":"user","content":"Answer."}]}`},
+		{name: "missing format", body: `{"messages":[{"role":"user","content":"Answer."}]}`},
+		{name: "unsupported content remains upstream owned", body: `{"response_format":{"type":"json_object"},"messages":[{"role":"user","content":{"text":"Answer."}}]}`},
+		{name: "missing messages", body: `{"response_format":{"type":"json_object"}}`},
+		{name: "malformed input remains unchanged", body: `{"response_format":{"type":"json_object"},"messages":[{"role":"user","content":"Answer."}]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			original := []byte(tc.body)
+			actual := deepseek.CompleteJSONModePrompt(original)
+			assert.Equal(t, tc.body, string(original), "retries keep the original bytes")
+			assert.Equal(t, actual, deepseek.CompleteJSONModePrompt(actual), "normalization is idempotent")
+			if tc.path == "" {
+				assert.Equal(t, tc.body, string(actual))
+				return
+			}
+			assert.Equal(t, tc.original+"\n\nRespond with a JSON object.", ojson.GetBytes(actual, tc.path).String())
+			restored, err := ojson.SetBytes(actual, tc.path, tc.original)
+			require.NoError(t, err)
+			assert.Equal(t, tc.body, string(restored), "only the selected text changes, including exact numbers and opaque fields")
+		})
+	}
+}
+
+func TestDeepSeekJSONModeUsesFinalOutboundBody(t *testing.T) {
+	service.InitHttpClient()
+	settings := model_setting.GetGlobalSettings()
+	original := *settings
+	t.Cleanup(func() { *settings = original })
+	settings.ChatCompletionsToResponsesPolicy = model_setting.ChatCompletionsToResponsesPolicy{}
+	for _, tc := range []struct {
+		name, format, text, wantText string
+		channelType                  int
+		globalPass, channelPass      bool
+		override                     map[string]any
+	}{
+		{name: "normal JSON request", format: "json_object", text: "Answer.", wantText: "Answer.\n\nRespond with a JSON object."},
+		{name: "override enables JSON", format: "text", text: "Answer.", override: map[string]any{"response_format": map[string]any{"type": "json_object"}}, wantText: "Answer.\n\nRespond with a JSON object."},
+		{name: "override disables JSON", format: "json_object", text: "Answer.", override: map[string]any{"response_format": map[string]any{"type": "text"}}, wantText: "Answer."},
+		{name: "override supplies instruction", format: "json_object", text: "Answer.", override: map[string]any{"messages": []any{map[string]any{"role": "user", "content": "Use JSON."}}}, wantText: "Use JSON."},
+		{name: "override replaces earlier instruction", format: "json_object", text: "Use JSON.", override: map[string]any{"messages": []any{map[string]any{"role": "user", "content": "Answer."}}}, wantText: "Answer.\n\nRespond with a JSON object."},
+		{name: "global passthrough", format: "json_object", text: "Answer.", globalPass: true, wantText: "Answer."},
+		{name: "channel passthrough", format: "json_object", text: "Answer.", channelPass: true, wantText: "Answer."},
+		{name: "other provider", format: "json_object", text: "Answer.", channelType: constant.ChannelTypeOpenAI, wantText: "Answer."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := fmt.Sprintf(`{"model":"deepseek-flash","stream":true,"response_format":{"type":%q},"messages":[{"role":"user","content":%q}],"temperature":0}`, tc.format, tc.text)
+			received := make(chan []byte, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				received <- body
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, `{"error":{"message":"fixture stops before accounting","type":"invalid_request_error"}}`)
+			}))
+			defer server.Close()
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(payload))
+			c.Request.Header.Set("Content-Type", "application/json")
+			t.Cleanup(func() { common.CleanupBodyStorage(c) })
+			channelType := tc.channelType
+			if channelType == 0 {
+				channelType = constant.ChannelTypeDeepSeek
+			}
+			common.SetContextKey(c, constant.ContextKeyChannelType, channelType)
+			common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, server.URL)
+			common.SetContextKey(c, constant.ContextKeyOriginalModel, "deepseek-flash")
+			common.SetContextKey(c, constant.ContextKeyChannelSetting, dto.ChannelSettings{PassThroughBodyEnabled: tc.channelPass})
+			common.SetContextKey(c, constant.ContextKeyChannelParamOverride, tc.override)
+			request := &dto.GeneralOpenAIRequest{}
+			require.NoError(t, common.UnmarshalJsonStr(payload, request))
+			info := &relaycommon.RelayInfo{IsStream: true, OriginModelName: "deepseek-flash", RelayFormat: types.RelayFormatOpenAI, RelayMode: relayconstant.RelayModeChatCompletions, RequestURLPath: "/v1/chat/completions", Request: request}
+			settings.PassThroughRequestEnabled = tc.globalPass
+			apiErr := relay.TextHelper(c, info)
+			require.NotNil(t, apiErr)
+			require.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
+			var body []byte
+			select {
+			case body = <-received:
+			default:
+				t.Fatal("the fixture upstream did not receive a request")
+			}
+			assert.Equal(t, tc.wantText, ojson.GetBytes(body, "messages.0.content").String())
+			assert.Equal(t, "0", ojson.GetBytes(body, "temperature").Raw)
+			assert.Equal(t, tc.text, request.Messages[0].StringContent(), "normalization does not alter the original request")
+			if tc.globalPass || tc.channelPass {
+				assert.Equal(t, payload, string(body))
+			}
+		})
+	}
+}
+
 func TestDeepSeekStableToolSchemas(t *testing.T) {
 	const unordered = `{"type":"object","required":["z","a"],"properties":{"z":{"type":"number","minimum":1.00,"maximum":9007199254740993},"a":{"type":"array","items":{"type":"object","properties":{"z":{"const":{"z":2,"a":1}},"a":{"examples":[{"z":2,"a":1}],"type":"string"}}}}},"default":{"z":2,"a":1},"x-extension":{"z":1e3,"a":-0}}`
 	const ordered = `{"default":{"z":2,"a":1},"properties":{"a":{"items":{"properties":{"a":{"examples":[{"z":2,"a":1}],"type":"string"},"z":{"const":{"z":2,"a":1}}},"type":"object"},"type":"array"},"z":{"maximum":9007199254740993,"minimum":1.00,"type":"number"}},"required":["z","a"],"type":"object","x-extension":{"z":1e3,"a":-0}}`

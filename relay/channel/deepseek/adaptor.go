@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/claude"
@@ -27,6 +28,69 @@ import (
 )
 
 type Adaptor struct {
+}
+
+// CompleteJSONModePrompt runs after outbound overrides, outside raw passthrough.
+// DeepSeek requires the explicit JSON output intent to appear in message text.
+func CompleteJSONModePrompt(body []byte) []byte {
+	if ojson.GetBytes(body, "response_format.type").String() != "json_object" || !ojson.ValidBytes(body) {
+		return body
+	}
+	messages := ojson.GetBytes(body, "messages")
+	if !messages.IsArray() {
+		return body
+	}
+	path, text := "", ""
+	for i, message := range messages.Array() {
+		role := message.Get("role").String()
+		if role != "system" && role != "user" {
+			continue
+		}
+		content := message.Get("content")
+		if content.Type == ojson.String {
+			if containsJSONKeyword(content.String()) {
+				return body
+			}
+			path, text = fmt.Sprintf("messages.%d.content", i), content.String()
+			continue
+		}
+		if !content.IsArray() {
+			continue
+		}
+		for j, block := range content.Array() {
+			value := block.Get("text")
+			if block.Get("type").String() != "text" || value.Type != ojson.String {
+				continue
+			}
+			if containsJSONKeyword(value.String()) {
+				return body
+			}
+			path, text = fmt.Sprintf("messages.%d.content.%d.text", i, j), value.String()
+		}
+	}
+	if path == "" {
+		return body
+	}
+	// Append to the latest existing text so the cached prompt prefix stays intact.
+	updated, err := ojson.SetBytes(body, path, text+"\n\nRespond with a JSON object.")
+	if err != nil {
+		return body
+	}
+	return updated
+}
+
+func containsJSONKeyword(text string) bool {
+	for len(text) >= 4 {
+		i := strings.IndexAny(text, "jJ")
+		if i < 0 || len(text)-i < 4 {
+			return false
+		}
+		if strings.EqualFold(text[i:i+4], "json") {
+			return true
+		}
+		text = text[i+1:]
+	}
+	return false
 }
 
 func (a *Adaptor) ConvertGeminiRequest(*gin.Context, *relaycommon.RelayInfo, *dto.GeminiChatRequest) (any, error) {
