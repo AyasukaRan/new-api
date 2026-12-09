@@ -580,9 +580,18 @@ class Rollout:
                 expected['Mounts'].append(mount)
             mount = frontend_operations.validate(self.release, inspect)
             if mount is not None:
+                binds = list(expected['HostConfig'].get('Binds') or [])
+                existing_binds = [bind for bind in binds if frontend_operations.CONTAINER_SOCKET_DIR in bind]
+                existing_mounts = [item for item in expected['Mounts']
+                                   if item.get('Destination') == frontend_operations.CONTAINER_SOCKET_DIR]
+                if existing_binds or existing_mounts:
+                    check(existing_binds == [frontend_operations.BIND] and existing_mounts == [mount]
+                          and all(values.get(key) == value for key, value in frontend_operations.ENVIRONMENT.items()),
+                          'frontend_operations_existing_configuration_mismatch')
+                else:
+                    expected['HostConfig']['Binds'] = binds + [frontend_operations.BIND]
+                    expected['Mounts'].append(mount)
                 values.update(frontend_operations.ENVIRONMENT)
-                expected['HostConfig']['Binds'] = list(expected['HostConfig'].get('Binds') or []) + [frontend_operations.BIND]
-                expected['Mounts'].append(mount)
         if name == BRIDGE:
             values.update(NODE_TYPE='slave', NODE_NAME=values['NODE_NAME'] + '-bridge')
             if not old:
@@ -900,11 +909,15 @@ def initialize(args):
         final.setdefault('volumes', {})['new-api-document-pages-socket'] = {
             'name': 'new-api-document-pages-socket', 'external': True}
     if release.get('frontend_operations'):
-        check(not any(key in values for key in frontend_operations.ENVIRONMENT) and not any(
-              frontend_operations.CONTAINER_SOCKET_DIR in str(volume) for volume in service.get('volumes', [])),
-              'frontend_operations_already_configured')
-        values.update(frontend_operations.ENVIRONMENT)
-        service.setdefault('volumes', []).append(frontend_operations.BIND)
+        existing_mounts = [volume for volume in service.get('volumes', [])
+                           if frontend_operations.CONTAINER_SOCKET_DIR in str(volume)]
+        if any(key in values for key in frontend_operations.ENVIRONMENT) or existing_mounts:
+            check(all(values.get(key) == value for key, value in frontend_operations.ENVIRONMENT.items())
+                  and existing_mounts == [frontend_operations.BIND],
+                  'frontend_operations_existing_configuration_mismatch')
+        else:
+            values.update(frontend_operations.ENVIRONMENT)
+            service.setdefault('volumes', []).append(frontend_operations.BIND)
     service.update(image=release['image'], environment=values)
     bridge = copy.deepcopy(final)
     service = bridge['services']['new-api']
