@@ -1121,6 +1121,7 @@
     "Billing Path": "计费路径",
     "Billing per minute": "每分钟计费",
     "Billing Process": "计费过程",
+    "Billing rates are estimated from monitoring samples; cumulative billing uses ledger records.": "计费速率由监控采样估算，累计计费以账本记录为准。",
     "Billing reports are being prepared.": "正在生成计费报表。",
     "Billing reports are temporarily unavailable.": "暂时无法获取计费报表。",
     "Billing reports use hourly aggregates.": "计费用量按小时汇总。",

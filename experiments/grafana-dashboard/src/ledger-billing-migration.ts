@@ -5,15 +5,15 @@ import type { DashboardConfig } from "./dashboard-config";
 export function migrateLedgerBillingTotals(dashboard: DashboardConfig): DashboardConfig {
   let changed = false;
   const panels = dashboard.panels.map((panel) => {
-    if (
-      panel.type !== "stat" ||
-      !panel.targets.some((target) => target.metric === "monitor_billed_cny")
-    )
-      return panel;
+    if (!panel.targets.some((target) => target.metric === "monitor_billed_cny")) return panel;
     changed = true;
     const targets = panel.targets.map((target) =>
       target.metric === "monitor_billed_cny"
-        ? { ...target, metric: "ledger_billed_cny" as const, instant: true }
+        ? {
+            ...target,
+            metric: "ledger_billed_cny" as const,
+            ...(panel.type === "stat" ? { instant: true } : {}),
+          }
         : target,
     );
     // A mixed stat may use its reducer for another target. A single-point ledger
@@ -25,12 +25,13 @@ export function migrateLedgerBillingTotals(dashboard: DashboardConfig): Dashboar
     return {
       ...panel,
       targets,
-      options: billingOnly
-        ? {
-            ...panel.options,
-            reduceOptions: { ...previousReduction, calcs: ["last"], values: false },
-          }
-        : panel.options,
+      options:
+        panel.type === "stat" && billingOnly
+          ? {
+              ...panel.options,
+              reduceOptions: { ...previousReduction, calcs: ["last"], values: false },
+            }
+          : panel.options,
     };
   });
   return changed ? { ...dashboard, panels } : dashboard;

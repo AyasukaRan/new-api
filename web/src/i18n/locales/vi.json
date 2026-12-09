@@ -1121,6 +1121,7 @@
     "Billing Path": "Đường dẫn tính phí",
     "Billing per minute": "Phí mỗi phút",
     "Billing Process": "Quá trình tính phí",
+    "Billing rates are estimated from monitoring samples; cumulative billing uses ledger records.": "Tốc độ tính phí được ước tính từ mẫu giám sát; tổng phí dựa trên bản ghi trong sổ.",
     "Billing reports are being prepared.": "Đang chuẩn bị báo cáo tính phí.",
     "Billing reports are temporarily unavailable.": "Báo cáo tính phí tạm thời không khả dụng.",
     "Billing reports use hourly aggregates.": "Báo cáo tính phí được tổng hợp theo giờ.",

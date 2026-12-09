@@ -510,16 +510,31 @@ describe("native editor template adapter", () => {
     );
   });
 
-  it("keeps saved sampled time series and existing ledger reports unchanged", () => {
-    const document = createDashboard("Custom billing");
-    const trend = createPanel(501, "timeseries", "Sampled billing");
-    trend.targets = [{ refId: "A", metric: "monitor_billed_cny" }];
-    document.panels.push(trend);
-    expect(migrateLedgerBillingTotals(document)).toBe(document);
-    expect(
-      document.panels.some((panel) => panel.targets[0].metric === "consumed_revenue_cny"),
-    ).toBe(true);
-  });
+  it.each([
+    ["table", false],
+    ["table", true],
+    ["timeseries", false],
+  ] as const)(
+    "migrates saved %s billing with instant=%s without changing its layout or query mode",
+    (type, instant) => {
+      const document = createDashboard("Custom billing");
+      const trend = createPanel(501, type, "Billing total");
+      trend.targets = [{ refId: "A", metric: "monitor_billed_cny", groupBy: "node", instant }];
+      document.panels.push(trend);
+      const before = structuredClone(document);
+      const migrated = migrateLedgerBillingTotals(document);
+      expect(migrated.panels.at(-1)).toEqual({
+        ...trend,
+        targets: [{ refId: "A", metric: "ledger_billed_cny", groupBy: "node", instant }],
+      });
+      expect(migrated.panels.slice(0, -1)).toEqual(before.panels.slice(0, -1));
+      expect(document).toEqual(before);
+      expect(migrateLedgerBillingTotals(migrated)).toBe(migrated);
+      expect(
+        document.panels.some((panel) => panel.targets[0].metric === "consumed_revenue_cny"),
+      ).toBe(true);
+    },
+  );
 
   it("opens the complete monitoring layout with server-side summaries and preserves the saved layout", () => {
     const document = createDashboard("Dashboard", true, true);
@@ -817,54 +832,62 @@ describe("native editor template adapter", () => {
     }
   });
 
-  it("selects ledger billing as a summary in a stat editor without offering sampled cumulative billing", async () => {
-    const translations = i18n.createInstance();
-    await translations.init({ lng: "en", resources: { en: { translation: {} } } });
-    const panel = new VizPanel({
-      pluginId: "stat",
-      title: "Billing",
-      $data: new SceneQueryRunner({
-        datasource: { type: "new-api", uid: "new-api" },
-        queries: [{ refId: "A", metric: "quota" }],
-        runQueriesMode: "manual",
-      }),
-    });
-    const runner = getPanelQueryRunner(panel);
-    const refresh = vi.spyOn(runner, "runQueries").mockImplementation(() => {});
-    const model = new PanelDataQueriesTab({ panelRef: panel.getRef() });
-    const element = document.createElement("div");
-    document.body.append(element);
-    const root = createRoot(element);
-    try {
-      await act(async () =>
-        root.render(
-          createElement(
-            I18nextProvider,
-            { i18n: translations },
-            createElement(PanelDataQueriesTab.Component, { model }),
-          ),
-        ),
-      );
-      const metric = element.querySelector<HTMLSelectElement>('select[aria-label="A Metric"]')!;
-      expect(metric.querySelector('option[value="monitor_billed_cny"]')).toBeNull();
-      expect(metric.querySelector('option[value="monitor_billing_cny_per_minute"]')).not.toBeNull();
-      await act(async () => {
-        metric.value = "ledger_billed_cny";
-        metric.dispatchEvent(new Event("change", { bubbles: true }));
+  it.each(["stat", "timeseries"])(
+    "selects ledger billing with the appropriate %s query mode",
+    async (type) => {
+      const translations = i18n.createInstance();
+      await translations.init({ lng: "en", resources: { en: { translation: {} } } });
+      const panel = new VizPanel({
+        pluginId: type,
+        title: "Billing",
+        $data: new SceneQueryRunner({
+          datasource: { type: "new-api", uid: "new-api" },
+          queries: [{ refId: "A", metric: "quota", instant: false }],
+          runQueriesMode: "manual",
+        }),
       });
-      expect(runner.state.queries[0]).toMatchObject({ metric: "ledger_billed_cny", instant: true });
-      expect(
-        element.querySelector<HTMLSelectElement>('select[aria-label="A Query mode"]')!.value,
-      ).toBe("instant");
-      expect(
-        element.querySelector<HTMLSelectElement>('select[aria-label="A Query mode"]')!.disabled,
-      ).toBe(true);
-    } finally {
-      await act(async () => root.unmount());
-      element.remove();
-      refresh.mockRestore();
-    }
-  });
+      const runner = getPanelQueryRunner(panel);
+      const refresh = vi.spyOn(runner, "runQueries").mockImplementation(() => {});
+      const model = new PanelDataQueriesTab({ panelRef: panel.getRef() });
+      const element = document.createElement("div");
+      document.body.append(element);
+      const root = createRoot(element);
+      try {
+        await act(async () =>
+          root.render(
+            createElement(
+              I18nextProvider,
+              { i18n: translations },
+              createElement(PanelDataQueriesTab.Component, { model }),
+            ),
+          ),
+        );
+        const metric = element.querySelector<HTMLSelectElement>('select[aria-label="A Metric"]')!;
+        expect(metric.querySelector('option[value="monitor_billed_cny"]')).toBeNull();
+        expect(
+          metric.querySelector('option[value="monitor_billing_cny_per_minute"]'),
+        ).not.toBeNull();
+        await act(async () => {
+          metric.value = "ledger_billed_cny";
+          metric.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        expect(runner.state.queries[0]).toMatchObject({
+          metric: "ledger_billed_cny",
+          instant: type === "stat",
+        });
+        expect(
+          element.querySelector<HTMLSelectElement>('select[aria-label="A Query mode"]')!.value,
+        ).toBe(type === "stat" ? "instant" : "range");
+        expect(
+          element.querySelector<HTMLSelectElement>('select[aria-label="A Query mode"]')!.disabled,
+        ).toBe(type === "stat");
+      } finally {
+        await act(async () => root.unmount());
+        element.remove();
+        refresh.mockRestore();
+      }
+    },
+  );
 
   it("hides unavailable channel metrics in the editor but preserves a saved selection as disabled", async () => {
     const translations = i18n.createInstance();

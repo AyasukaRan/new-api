@@ -1121,6 +1121,7 @@
     "Billing Path": "課金パス",
     "Billing per minute": "1分あたりの課金",
     "Billing Process": "課金プロセス",
+    "Billing rates are estimated from monitoring samples; cumulative billing uses ledger records.": "請求額の増加率は監視サンプルからの推定値です。累計請求額は台帳の記録に基づきます。",
     "Billing reports are being prepared.": "請求レポートを作成中です。",
     "Billing reports are temporarily unavailable.": "請求レポートを一時的に取得できません。",
     "Billing reports use hourly aggregates.": "課金レポートは1時間単位で集計されます。",

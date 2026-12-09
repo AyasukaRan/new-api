@@ -39,6 +39,11 @@ func QueryChannelKeyFlow(ctx context.Context, query model.DashboardQuery, role i
 	result := &ChannelKeyFlowResult{Data: []*model.FlowQuotaData{}, Coverage: []model.DashboardCoverage{}}
 	coverage := model.DashboardCoverage{RefID: "flow", Metric: "requests", Source: "channel_history", Status: "unavailable", Unit: "short", EffectiveIntervalMS: query.To - query.From}
 	read, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	userIDs, historicalUsers, err := model.ResolveDashboardUserFilters(read, filters.Users)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
 	catalog, err := model.ListChannelKeyDashboardChannels(read, filters.Channels)
 	cancel()
 	if err != nil {
@@ -117,7 +122,7 @@ func QueryChannelKeyFlow(ctx context.Context, query model.DashboardQuery, role i
 				}
 			}
 			for route, value := range source {
-				if (len(filters.Users) > 0 && !slices.Contains(filters.Users, route.username)) ||
+				if (len(filters.Users) > 0 && !userIDs[route.userID] && !historicalUsers[route.username]) ||
 					(len(filters.Models) > 0 && !slices.Contains(filters.Models, route.model)) ||
 					(len(filters.Groups) > 0 && !slices.Contains(filters.Groups, route.group)) ||
 					(len(filters.Nodes) > 0 && !slices.Contains(filters.Nodes, route.node)) {

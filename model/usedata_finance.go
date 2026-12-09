@@ -132,8 +132,8 @@ func getDashboardFinance(ctx context.Context, startTime, endTime int64, username
 	for key, value := range costs {
 		result[key] = value
 	}
-	start := ((startTime + 3599) / 3600) * 3600
-	end := endTime - endTime%3600 + 3599
+	start := startTime
+	end := min(endTime, time.Now().Unix())
 	if start > end {
 		return result, nil
 	}
@@ -143,6 +143,20 @@ func getDashboardFinance(ctx context.Context, startTime, endTime int64, username
 func getRecordedDashboardFinance(ctx context.Context, startTime, endTime int64, username string) (map[dashboardFinanceKey]DashboardFinance, error) {
 	if startTime < 0 || endTime < startTime || endTime > math.MaxInt64-3599 {
 		return nil, fmt.Errorf("invalid time range")
+	}
+	if DashboardFinanceRollupEnabled() {
+		facts, err := loadDashboardLedgerUsage(ctx, startTime, endTime+1, username, nil)
+		if err != nil {
+			return nil, err
+		}
+		result := map[dashboardFinanceKey]DashboardFinance{}
+		for key, usage := range facts {
+			index := key.financeKey()
+			sum := result[index]
+			sum.add(usage.Finance)
+			result[index] = sum
+		}
+		return result, nil
 	}
 	// quota_data stores hourly bucket starts, including the entire end bucket.
 	startTime = ((startTime + 3599) / 3600) * 3600
@@ -270,7 +284,10 @@ func AttachQuotaFinance(ctx context.Context, rows []*QuotaData, startTime, endTi
 	for key, finance := range costs {
 		groupKey := dashboardFinanceKey{CreatedAt: key.CreatedAt}
 		if byUser {
-			groupKey.Username = key.Username
+			groupKey.UserID = key.UserID
+			if key.UserID == 0 {
+				groupKey.Username = key.Username
+			}
 		} else {
 			groupKey.ModelName = key.ModelName
 			if username != "" {
@@ -284,7 +301,10 @@ func AttachQuotaFinance(ctx context.Context, rows []*QuotaData, startTime, endTi
 	for _, row := range rows {
 		key := dashboardFinanceKey{CreatedAt: row.CreatedAt}
 		if byUser {
-			key.Username = row.Username
+			key.UserID = row.UserID
+			if row.UserID == 0 {
+				key.Username = row.Username
+			}
 		} else {
 			key.ModelName = row.ModelName
 			if username != "" {
