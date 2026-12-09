@@ -38,9 +38,18 @@ func (watch *satelliteTraceSpoolUsageWatch) close() {
 // The caller holds the existing cross-process flock. Old and new writers both
 // finish filesystem operations before releasing it, so queued events describe
 // their final state; coalesced events must never be counted as writes/deletes.
-func getSatelliteTraceSpoolUsage(root *os.Root, dir *os.File) (*satelliteTraceSpoolUsage, error) {
+func getSatelliteTraceSpoolUsage(root *os.Root, dir *os.File) (int64, int64, error) {
 	satelliteTraceSpoolUsageCache.Lock()
 	defer satelliteTraceSpoolUsageCache.Unlock()
+	usage, err := loadSatelliteTraceSpoolUsageLocked(root, dir)
+	if err != nil {
+		return 0, 0, err
+	}
+	return int64(len(usage.files)), usage.bytes, nil
+}
+
+// The cache mutex protects the mutable map; callers only receive scalar snapshots.
+func loadSatelliteTraceSpoolUsageLocked(root *os.Root, dir *os.File) (*satelliteTraceSpoolUsage, error) {
 	watch := &satelliteTraceSpoolUsageCache.watch
 	info, err := dir.Stat()
 	if err != nil {
