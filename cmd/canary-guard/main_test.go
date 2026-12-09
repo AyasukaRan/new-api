@@ -244,9 +244,10 @@ func TestDirectOffloadBypassStreamsOriginalBodyWithoutInspection(t *testing.T) {
 }
 
 func TestDirectOffloadSamplesEligibleRequestsAndSeparatesHealth(t *testing.T) {
-	var remoteCalls atomic.Int64
+	var remoteCalls, homeCalls atomic.Int64
 	largeHeader := strings.Repeat("x", (1<<20)+8192)
 	home := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		homeCalls.Add(1)
 		w.Header().Set("X-Codex-Turn-State", largeHeader)
 		w.WriteHeader(http.StatusAccepted)
 		_, _ = w.Write([]byte("gateway-response"))
@@ -275,6 +276,17 @@ func TestDirectOffloadSamplesEligibleRequestsAndSeparatesHealth(t *testing.T) {
 		assert.Equal(t, largeHeader, res.Header.Get("X-Codex-Turn-State"))
 		assert.Equal(t, "gateway-response", string(body))
 	}
+	before := homeCalls.Load()
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		r, err := http.NewRequest(method, server.URL+"/internal/metrics", nil)
+		require.NoError(t, err)
+		res, err := server.Client().Do(r)
+		require.NoError(t, err)
+		res.Body.Close()
+		assert.Equal(t, http.StatusNotFound, res.StatusCode)
+	}
+	assert.Equal(t, before, homeCalls.Load())
+	assert.EqualValues(t, 1, remoteCalls.Load())
 	request := httptest.NewRequest(http.MethodGet, "/internal/health", nil)
 	request.RemoteAddr = "127.0.0.1:1234"
 	w := httptest.NewRecorder()
