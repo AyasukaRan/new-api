@@ -199,7 +199,7 @@ it('keeps the independent test page and its filters on test-only API requests', 
   ).toBe(true)
 })
 
-it('filters Model Logs by request result and preserves the personal scope without adding a result column', async () => {
+it('filters all Model Logs by request result without a personal-scope toggle', async () => {
   const get = vi.spyOn(api, 'get').mockImplementation(async (path) => {
     const url = new URL(path, 'http://localhost')
     if (url.pathname === '/api/group/') {
@@ -212,6 +212,9 @@ it('filters Model Logs by request result and preserves the personal scope withou
   })
   const router = await renderLogs('common')
   const user = userEvent.setup()
+  expect(
+    screen.queryByRole('button', { name: 'Only Mine' })
+  ).not.toBeInTheDocument()
   expect(screen.getByRole('tab', { name: 'All' })).toHaveAttribute(
     'aria-selected',
     'true'
@@ -238,18 +241,13 @@ it('filters Model Logs by request result and preserves the personal scope withou
       })
     ).toBe(true)
   )
-  await user.click(screen.getByRole('button', { name: 'Only Mine' }))
-  expect(screen.getByRole('button', { name: 'Only Mine' })).toHaveAttribute(
-    'aria-pressed',
-    'true'
-  )
   await user.click(screen.getByRole('tab', { name: 'Success' }))
   await waitFor(() =>
     expect(
       get.mock.calls.some(([path]) => {
         const url = new URL(path, 'http://localhost')
         return (
-          url.pathname === '/api/log/self' &&
+          url.pathname === '/api/log/' &&
           url.searchParams.get('category') === 'model' &&
           url.searchParams.get('result') === 'success'
         )
@@ -260,10 +258,79 @@ it('filters Model Logs by request result and preserves the personal scope withou
   await waitFor(() =>
     expect(router.state.location.search.result).toBeUndefined()
   )
-  expect(screen.getByRole('button', { name: 'Only Mine' })).toHaveAttribute(
-    'aria-pressed',
-    'true'
+  expect(
+    get.mock.calls.some(([path]) => path.startsWith('/api/log/self'))
+  ).toBe(false)
+})
+
+it('returns to all Model Logs after viewing only personal task logs', async () => {
+  const get = vi.spyOn(api, 'get').mockImplementation(async (path) => {
+    const url = new URL(path, 'http://localhost')
+    if (url.pathname === '/api/group/') {
+      return { data: { success: true, data: ['default'] } }
+    }
+    if (url.pathname.endsWith('/stat')) {
+      return { data: { success: true, data: { quota: 0, rpm: 0, tpm: 0 } } }
+    }
+    return { data: { success: true, data: { items: [], total: 0 } } }
+  })
+  const router = await renderLogs('common')
+  await act(async () => {
+    await router.navigate({
+      to: '/usage-logs/$section',
+      params: { section: 'task' },
+    })
+  })
+  await userEvent.click(await screen.findByRole('tab', { name: 'Only Mine' }))
+  await waitFor(() =>
+    expect(
+      get.mock.calls.some(([path]) => path.startsWith('/api/task/self'))
+    ).toBe(true)
   )
+  get.mockClear()
+  await act(async () => {
+    await router.navigate({
+      to: '/usage-logs/$section',
+      params: { section: 'common' },
+    })
+  })
+  await waitFor(() =>
+    expect(get.mock.calls.some(([path]) => path.startsWith('/api/log/?'))).toBe(
+      true
+    )
+  )
+  expect(
+    screen.queryByRole('button', { name: 'Only Mine' })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('tab', { name: 'Only Mine' })
+  ).not.toBeInTheDocument()
+  expect(
+    get.mock.calls.some(([path]) => path.startsWith('/api/log/self'))
+  ).toBe(false)
+})
+
+it('keeps ordinary users on their own Model Logs without a scope toggle', async () => {
+  const get = vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: { items: [usageLog], total: 1 } },
+  })
+  await renderLogs('common', 1)
+  await screen.findByText('real-request-model')
+  expect(
+    screen.queryByRole('button', { name: 'Only Mine' })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('tab', { name: 'Only Mine' })
+  ).not.toBeInTheDocument()
+  expect(
+    get.mock.calls.some(([path]) => path.startsWith('/api/log/self?'))
+  ).toBe(true)
+  expect(get.mock.calls.some(([path]) => path.startsWith('/api/log/?'))).toBe(
+    false
+  )
+  expect(
+    screen.queryByRole('button', { name: 'Filter · User' })
+  ).not.toBeInTheDocument()
 })
 
 it('does not show usage rows while the separate test page is loading', async () => {
@@ -361,7 +428,7 @@ it.each([
   }
 )
 
-it('discarding the administrator role also discards cached personal log rows', async () => {
+it('discarding the administrator role also discards cached administrator log rows', async () => {
   let resolve: ((value: { data: unknown }) => void) | undefined
   const pending = new Promise<{ data: unknown }>((complete) => {
     resolve = complete
@@ -375,7 +442,9 @@ it('discarding the administrator role also discards cached personal log rows', a
       return { data: { success: true, data: { quota: 0, rpm: 0, tpm: 0 } } }
     }
     if (url.pathname === '/api/log/self') {
-      if (useAuthStore.getState().auth.user?.role === 1) return pending
+      return pending
+    }
+    if (url.pathname === '/api/log/') {
       return {
         data: {
           success: true,
@@ -391,7 +460,6 @@ it('discarding the administrator role also discards cached personal log rows', a
     return { data: { success: true, data: { items: [], total: 0 } } }
   })
   await renderLogs('common', 10)
-  await userEvent.click(screen.getByRole('button', { name: 'Only Mine' }))
   await userEvent.click(
     await screen.findByRole('button', { name: /Details · #82/ })
   )
