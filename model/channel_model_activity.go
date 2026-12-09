@@ -37,6 +37,11 @@ func RecordChannelModelRequest(channelID int, modelName string, at, activeUntil 
 // RecordChannelModelRequestBatch accepts concurrent observations of one route.
 // A later heartbeat or cancellation may postdate its latest known outcome.
 func RecordChannelModelRequestBatch(row ChannelModelActivity) error {
+	return RecordChannelModelRequestBatchWithDB(DB, row)
+}
+
+// RecordChannelModelRequestBatchWithDB keeps background observations bound to their originating database.
+func RecordChannelModelRequestBatchWithDB(database *gorm.DB, row ChannelModelActivity) error {
 	if row.LastProbeAt != 0 || row.LastResultAt < 0 || row.LastResultAt > row.LastRequestAt {
 		return errors.New("invalid channel request observation")
 	}
@@ -44,7 +49,7 @@ func RecordChannelModelRequestBatch(row ChannelModelActivity) error {
 		"last_request_at":      gorm.Expr("CASE WHEN channel_model_activities.last_request_at < ? THEN ? ELSE channel_model_activities.last_request_at END", row.LastRequestAt, row.LastRequestAt),
 		"request_active_until": gorm.Expr("CASE WHEN channel_model_activities.request_active_until < ? THEN ? ELSE channel_model_activities.request_active_until END", row.RequestActiveUntil, row.RequestActiveUntil),
 	}
-	return recordChannelModelActivity(row, row.LastRequestAt, updates)
+	return recordChannelModelActivity(database, row, row.LastRequestAt, updates)
 }
 
 func RecordChannelModelProbe(channelID int, modelName string, at int64, success *bool) error {
@@ -55,11 +60,11 @@ func RecordChannelModelProbe(channelID int, modelName string, at int64, success 
 	updates := map[string]any{
 		"last_probe_at": gorm.Expr("CASE WHEN channel_model_activities.last_probe_at < ? THEN ? ELSE channel_model_activities.last_probe_at END", at, at),
 	}
-	return recordChannelModelActivity(row, at, updates)
+	return recordChannelModelActivity(DB, row, at, updates)
 }
 
-func recordChannelModelActivity(row ChannelModelActivity, at int64, updates map[string]any) error {
-	if DB == nil {
+func recordChannelModelActivity(database *gorm.DB, row ChannelModelActivity, at int64, updates map[string]any) error {
+	if database == nil {
 		return errors.New("channel activity database is unavailable")
 	}
 	if row.ChannelID <= 0 || strings.TrimSpace(row.ModelName) == "" || utf8.RuneCountInString(row.ModelName) > 128 || at <= 0 || row.RequestActiveUntil < 0 {
@@ -73,7 +78,7 @@ func recordChannelModelActivity(row ChannelModelActivity, at int64, updates map[
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), channelActivityDatabaseTimeout)
 	defer cancel()
-	return DB.WithContext(ctx).Clauses(clause.OnConflict{
+	return database.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "channel_id"}, {Name: "model_name"}},
 		DoUpdates: clause.Assignments(updates),
 	}).Create(&row).Error

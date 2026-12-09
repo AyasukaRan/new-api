@@ -39,6 +39,23 @@ import (
 )
 
 func TestComponentObserversPersistBeforeStopping(t *testing.T) {
+	// InitContext starts live collectors as well as the observer under test.
+	// Keep their quiet-hour samples out of other tests' diagnostic windows.
+	gatewayLoad.mu.Lock()
+	oldRunning, oldObserving, oldEpoch := gatewayLoad.running, gatewayLoad.observing, gatewayLoad.epoch
+	oldActive, oldHour, oldBuckets := gatewayLoad.active, gatewayLoad.hour, gatewayLoad.buckets
+	gatewayLoad.running, gatewayLoad.observing, gatewayLoad.epoch = false, false, 0
+	gatewayLoad.active, gatewayLoad.hour, gatewayLoad.buckets = 0, 0, nil
+	gatewayLoad.mu.Unlock()
+	oldLiveMetrics := liveMetrics
+	liveMetrics = &liveCollector{now: time.Now, instance: gatewayLoad.instance}
+	t.Cleanup(func() {
+		gatewayLoad.mu.Lock()
+		gatewayLoad.running, gatewayLoad.observing, gatewayLoad.epoch = oldRunning, oldObserving, oldEpoch
+		gatewayLoad.active, gatewayLoad.hour, gatewayLoad.buckets = oldActive, oldHour, oldBuckets
+		gatewayLoad.mu.Unlock()
+		liveMetrics = oldLiveMetrics
+	})
 	var dialect gorm.Dialector = sqlite.Open(filepath.Join(t.TempDir(), "component.db"))
 	switch os.Getenv("TEST_TASK_DB_DIALECT") {
 	case "mysql":
@@ -1940,6 +1957,10 @@ func TestGatewayLoadMonitoringGap(t *testing.T) {
 // TEST_PERF_MYSQL_DSN / TEST_PERF_POSTGRES_DSN optionally run the aggregation
 // against isolated real MySQL/PostgreSQL databases.
 func TestPerformanceAggregationAndFlush(t *testing.T) {
+	const settingKey = "perf_metrics_setting.enabled"
+	original := config.GlobalConfig.ExportAllConfigs()[settingKey]
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{settingKey: "true"}))
+	t.Cleanup(func() { require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{settingKey: original})) })
 	for _, dialect := range []struct{ name, env string }{
 		{"sqlite", ""}, {"mysql", "TEST_PERF_MYSQL_DSN"}, {"postgres", "TEST_PERF_POSTGRES_DSN"},
 	} {
@@ -1977,6 +1998,115 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 			var version string
 			require.NoError(t, db.Raw(versionQuery).Scan(&version).Error)
 			t.Logf("database version: %s", version)
+
+			for _, channel := range []bool{false, true} {
+				t.Run(fmt.Sprintf("recording during SQL channel=%t", channel), func(t *testing.T) {
+					name := fmt.Sprintf("handoff-%t", channel)
+					sample := Sample{Model: name, Group: "handoff", ChannelID: 1, Success: true, LatencyMs: 30, OutputTokens: 4, GenerationMs: 20}
+					record := func() {
+						if channel {
+							recordChannelSample(sample, SourceRequest, time.Now().Unix(), sourceTaskAttempt)
+						} else {
+							Record(sample)
+						}
+					}
+					flush := flushAggregateMetrics
+					table := "perf_metrics"
+					if channel {
+						flush, table = FlushChannelMetrics, "channel_perf_metrics"
+					}
+					query := func() (int64, error) {
+						if channel {
+							rows, err := queryChannelBuckets(name, 1, nil, 24, SourceRequest)
+							var count int64
+							for _, row := range rows {
+								count += row.requestCount
+							}
+							return count, err
+						}
+						result, err := QueryAdminSummary(24, []string{"handoff"}, false)
+						for _, item := range result.Models {
+							if item.ModelName == name {
+								return item.RequestCount, err
+							}
+						}
+						return 0, err
+					}
+					failure := errors.New("test metric flush unavailable")
+					for _, writing := range []bool{true, false} {
+						t.Run(fmt.Sprintf("writing=%t", writing), func(t *testing.T) {
+							entered, release := make(chan struct{}), make(chan struct{})
+							var once sync.Once
+							var workers sync.WaitGroup
+							defer workers.Wait()
+							defer close(release)
+							callback := func(tx *gorm.DB) {
+								if tx.Statement.Table != table {
+									return
+								}
+								once.Do(func() { close(entered) })
+								<-release
+								if writing {
+									tx.AddError(failure)
+								}
+							}
+							if writing {
+								record()
+								require.NoError(t, db.Callback().Create().Before("gorm:create").Register("test:metric-handoff", callback))
+								t.Cleanup(func() { require.NoError(t, db.Callback().Create().Remove("test:metric-handoff")) })
+							} else {
+								require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:metric-handoff", callback))
+								t.Cleanup(func() { require.NoError(t, db.Callback().Query().Remove("test:metric-handoff")) })
+							}
+							result := make(chan error, 1)
+							workers.Go(func() {
+								if writing {
+									result <- flush()
+								} else {
+									_, err := query()
+									result <- err
+								}
+							})
+							select {
+							case <-entered:
+							case <-time.After(5 * time.Second):
+								t.Fatal("SQL callback was not reached")
+							}
+							recorded := make(chan struct{})
+							workers.Go(func() { record(); close(recorded) })
+							select {
+							case <-recorded:
+							case <-time.After(5 * time.Second):
+								t.Fatal("request recording waited for the blocked SQL operation")
+							}
+							// The deferred release runs only after recording finishes.
+							t.Cleanup(func() {
+								if writing {
+									assert.ErrorIs(t, <-result, failure)
+								} else {
+									assert.NoError(t, <-result)
+								}
+							})
+						})
+						count, err := query()
+						require.NoError(t, err)
+						want := int64(2)
+						if !writing {
+							want = 3
+						}
+						assert.Equal(t, want, count, "failed writes and concurrent arrivals remain visible exactly once")
+						require.NoError(t, flush())
+						require.NoError(t, flush())
+						count, err = query()
+						require.NoError(t, err)
+						assert.Equal(t, want, count, "successful retry and repeated flush do not duplicate samples")
+					}
+				})
+			}
+			hotBuckets.Clear()
+			channelBuckets.Clear()
+			require.NoError(t, db.Where("model_name LIKE ?", "handoff-%").Delete(&model.PerfMetric{}).Error)
+			require.NoError(t, db.Where("model_name LIKE ?", "handoff-%").Delete(&model.ChannelPerfMetric{}).Error)
 
 			now := time.Now()
 			start, _ := queryWindow(now, 24)
@@ -2537,4 +2667,27 @@ func TestLiveDashboardQueryAdmissionReleasesCapacity(t *testing.T) {
 	assert.True(t, accepted)
 	assert.Equal(t, "admission", result.Instance)
 	<-liveQuerySlots
+}
+
+func BenchmarkPerformanceRecording(b *testing.B) {
+	const settingKey = "perf_metrics_setting.enabled"
+	original := config.GlobalConfig.ExportAllConfigs()[settingKey]
+	oldRedis := common.RedisEnabled
+	common.RedisEnabled = false
+	require.NoError(b, config.GlobalConfig.LoadFromDB(map[string]string{settingKey: "true"}))
+	b.Cleanup(func() {
+		common.RedisEnabled = oldRedis
+		require.NoError(b, config.GlobalConfig.LoadFromDB(map[string]string{settingKey: original}))
+		hotBuckets.Clear()
+		channelBuckets.Clear()
+	})
+	sample := Sample{Model: "benchmark-model", Group: "default", ChannelID: 1, Success: true, LatencyMs: 80, HasTtft: true, TtftMs: 20, OutputTokens: 16, GenerationMs: 60}
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			Record(sample)
+			RecordChannelSample(sample, SourceRequest)
+		}
+	})
 }

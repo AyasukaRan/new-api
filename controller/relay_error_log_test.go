@@ -140,14 +140,20 @@ func TestRelayFinalErrorLogDatabaseMatrix(t *testing.T) {
 			oldCount, oldMedia, oldNonStreamMedia, oldTrace, oldErrors, oldConsume := constant.CountToken, constant.GetMediaToken, constant.GetMediaTokenNotStream, common.RequestTraceEnabled, constant.ErrorLogEnabled, common.LogConsumeEnabled
 			settings := operation_setting.GetGeneralSetting()
 			oldPing := settings.PingIntervalEnabled
+			quotaSettings := operation_setting.GetQuotaSetting()
+			oldMultiplier := quotaSettings.PreConsumeMultiplier
 			fetch := system_setting.GetFetchSetting()
 			oldFetch := *fetch
 			constant.CountToken, constant.GetMediaToken, constant.GetMediaTokenNotStream, common.RequestTraceEnabled, constant.ErrorLogEnabled, common.LogConsumeEnabled = true, true, true, false, true, true
 			settings.PingIntervalEnabled = false
+			// Media lookup failures now fall back to an estimate. Keep a real
+			// terminal billing error after preparation to exercise log ordering.
+			quotaSettings.PreConsumeMultiplier = 0
 			fetch.AllowPrivateIp, fetch.AllowedPorts = true, []string{"1-65535"}
 			t.Cleanup(func() {
 				constant.CountToken, constant.GetMediaToken, constant.GetMediaTokenNotStream, common.RequestTraceEnabled, constant.ErrorLogEnabled, common.LogConsumeEnabled = oldCount, oldMedia, oldNonStreamMedia, oldTrace, oldErrors, oldConsume
 				settings.PingIntervalEnabled = oldPing
+				quotaSettings.PreConsumeMultiplier = oldMultiplier
 				*fetch = oldFetch
 			})
 			service.InitHttpClient()
@@ -165,21 +171,23 @@ func TestRelayFinalErrorLogDatabaseMatrix(t *testing.T) {
 					requestID := fmt.Sprintf("terminal-%s-%t", fixture.format, fixture.stream)
 					arrived, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
 					var releaseOnce sync.Once
-					upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-						close(arrived)
-						<-release
-						w.WriteHeader(http.StatusBadGateway)
+					callback := "test:terminal-log-order"
+					require.NoError(t, db.Callback().Create().Before("gorm:create").Register(callback, func(tx *gorm.DB) {
+						if tx.Statement.Table == "logs" {
+							close(arrived)
+							<-release
+						}
 					}))
-					defer upstream.Close()
+					t.Cleanup(func() { require.NoError(t, db.Callback().Create().Remove(callback)) })
 					defer releaseOnce.Do(func() { close(release) })
 					payload := map[string]any{"model": "gpt-4o", "stream": fixture.stream, "max_tokens": 16}
 					switch fixture.format {
 					case types.RelayFormatOpenAIResponses:
-						payload["input"] = []any{map[string]any{"role": "user", "content": []any{map[string]any{"type": "input_image", "image_url": upstream.URL}}}}
+						payload["input"] = []any{map[string]any{"role": "user", "content": []any{map[string]any{"type": "input_image", "image_url": "https://media.invalid/history.png"}}}}
 					case types.RelayFormatClaude:
-						payload["messages"] = []any{map[string]any{"role": "user", "content": []any{map[string]any{"type": "image", "source": map[string]any{"type": "url", "url": upstream.URL}}}}}
+						payload["messages"] = []any{map[string]any{"role": "user", "content": []any{map[string]any{"type": "image", "source": map[string]any{"type": "url", "url": "https://media.invalid/history.png"}}}}}
 					default:
-						payload["messages"] = []any{map[string]any{"role": "user", "content": []any{map[string]any{"type": "image_url", "image_url": map[string]any{"url": upstream.URL}}}}}
+						payload["messages"] = []any{map[string]any{"role": "user", "content": []any{map[string]any{"type": "image_url", "image_url": map[string]any{"url": "https://media.invalid/history.png"}}}}}
 					}
 					body, err := common.Marshal(payload)
 					require.NoError(t, err)
@@ -211,7 +219,7 @@ func TestRelayFinalErrorLogDatabaseMatrix(t *testing.T) {
 					select {
 					case <-arrived:
 					case <-time.After(3 * time.Second):
-						t.Fatal("media estimation did not reach the isolated upstream")
+						t.Fatal("relay did not reach terminal error persistence")
 					}
 					rows, err := model.ActiveLogSnapshot(t.Context(), model.LogFilter{RequestId: requestID}, 773, common.RoleCommonUser)
 					require.NoError(t, err)
@@ -226,8 +234,8 @@ func TestRelayFinalErrorLogDatabaseMatrix(t *testing.T) {
 					case <-time.After(3 * time.Second):
 						t.Fatal("relay did not finish")
 					}
-					assert.Equal(t, http.StatusInternalServerError, recorder.Code)
-					assert.Contains(t, recorder.Body.String(), "failed to download file")
+					assert.Equal(t, http.StatusBadRequest, recorder.Code)
+					assert.Contains(t, recorder.Body.String(), "pre-consume multiplier")
 					assert.True(t, loggedBeforeResponse, "the original terminal failure must be persisted before its response and active cleanup")
 					assert.Equal(t, fixture.stream, activeAtResponse)
 					rows, err = model.ActiveLogSnapshot(t.Context(), model.LogFilter{RequestId: requestID}, 773, common.RoleCommonUser)
@@ -244,8 +252,8 @@ func TestRelayFinalErrorLogDatabaseMatrix(t *testing.T) {
 					assert.Zero(t, logs[0].PromptTokens)
 					assert.Zero(t, logs[0].CompletionTokens)
 					assert.Zero(t, logs[0].ChannelId)
-					assert.Contains(t, logs[0].Other, "count_token_failed")
-					assert.Contains(t, logs[0].Content, "failed to download file")
+					assert.Contains(t, logs[0].Other, "model_price_error")
+					assert.Contains(t, logs[0].Content, "pre-consume multiplier")
 				})
 			}
 			t.Run("final error policy and attempt deduplication", func(t *testing.T) {

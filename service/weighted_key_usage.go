@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/keyusage"
@@ -61,10 +62,15 @@ func EstimateKeyRoutingUsage(c *gin.Context, info *relaycommon.RelayInfo, reques
 	tokens, _ := cached.(*keyRoutingTokenEstimate)
 	if tokens == nil || tokens.Request != request {
 		meta := request.GetTokenCountMeta()
-		// The counter's context metadata belongs to this estimate, not billing.
-		input, err := CountRequestToken(c.Copy(), meta, info)
-		if err != nil {
-			return KeyRoutingEstimate{}, err
+		input := info.GetEstimatePromptTokens()
+		// Billing already counted this request, including unavailable media.
+		// Independent routing still counts when billing estimation is disabled.
+		if !constant.CountToken || info.Request != request || info.PricingTokenCountMeta == nil {
+			var err error
+			input, err = countRequestToken(c.Copy(), meta, info, true)
+			if err != nil {
+				return KeyRoutingEstimate{}, err
+			}
 		}
 		tokens = &keyRoutingTokenEstimate{Request: request, InputTokens: int64(min(max(input, 0), common.MaxQuota)), OutputTokens: 1024}
 		if meta.MaxTokens > 0 {

@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"gorm.io/gorm"
 )
 
 // AdminKeyResult is deliberately separate from public performance DTOs.
@@ -90,20 +92,158 @@ func currentChannelKeyAvailability(channel *model.Channel, modelName string, obs
 	return modelCurrentAvailability(states)
 }
 
-// RecordChannelKeyResult is independent of the optional hourly metrics switch.
-// Call at each actual relay attempt's completion, before retry metadata changes.
+type channelKeyResultTarget struct {
+	database *gorm.DB
+	id       string
+}
+
+type channelKeyResult struct {
+	database         *gorm.DB
+	channel          model.Channel
+	modelName        string
+	key              string
+	observedAt       int64
+	attemptStartedAt int64
+	success          bool
+	statusCode       int
+	errorMessage     string
+}
+
+type channelKeyResultBatch struct {
+	latest   channelKeyResult
+	recovery channelKeyResult
+}
+
+var channelKeyResults = struct {
+	sync.Mutex
+	flushMu sync.Mutex
+	once    sync.Once
+	wake    chan struct{}
+	pending map[channelKeyResultTarget]channelKeyResultBatch
+	dropped int
+}{wake: make(chan struct{}, 1), pending: make(map[channelKeyResultTarget]channelKeyResultBatch)}
+
+// RecordChannelKeyResult captures immutable attempt metadata before a retry.
+// A single worker coalesces diagnostics without making the relay wait for SQL.
 func RecordChannelKeyResult(info *relaycommon.RelayInfo, channel *model.Channel, success *bool, statusCode int, errorMessage string) {
-	if info == nil || info.ChannelMeta == nil || info.ApiKey == "" || info.IsChannelTest || channel == nil || success == nil {
+	if model.DB == nil || info == nil || info.ChannelMeta == nil || info.ApiKey == "" || info.IsChannelTest || channel == nil || success == nil || channel.Key == "" {
 		return
 	}
-	// A failed pre-request configuration snapshot leaves diagnostics unknown.
-	// Loading current configuration here could misattribute an in-flight result
-	// after an administrator changed its mapping, endpoint, or credentials.
-	if channel.Key == "" {
+	snapshot := *channel
+	snapshot.Keys, snapshot.BalanceMonitor, snapshot.BalanceDetail = nil, nil, nil
+	snapshot.ChannelInfo = model.ChannelInfo{IsMultiKey: channel.ChannelInfo.IsMultiKey, MultiKeyMode: channel.ChannelInfo.MultiKeyMode}
+	for _, field := range []**string{&snapshot.BaseURL, &snapshot.OpenAIOrganization, &snapshot.ModelMapping, &snapshot.ParamOverride, &snapshot.HeaderOverride, &snapshot.Setting} {
+		if *field != nil {
+			value := **field
+			*field = &value
+		}
+	}
+	id, err := model.ChannelKeyObservationID(&snapshot, info.OriginModelName, info.ApiKey)
+	if err != nil {
 		return
 	}
-	if err := model.RecordChannelKeyObservation(channel, info.OriginModelName, info.ApiKey, time.Now().UnixMilli(), success, statusCode, errorMessage, SourceRequest, info.ChannelAttemptStartTime.UnixMilli()); err != nil {
-		common.SysError(fmt.Sprintf("channel key observation persistence failed: channel_id=%d model=%q", channel.Id, info.OriginModelName))
+	if *success {
+		errorMessage = ""
+	} else {
+		errorMessage = model.SanitizeChannelObservationError(&snapshot, info.ApiKey, errorMessage)
+	}
+	target := channelKeyResultTarget{database: model.DB, id: id}
+	result := channelKeyResult{database: target.database, channel: snapshot, modelName: info.OriginModelName, key: info.ApiKey, observedAt: time.Now().UnixMilli(), attemptStartedAt: info.ChannelAttemptStartTime.UnixMilli(), success: *success, statusCode: statusCode, errorMessage: errorMessage}
+	batch := channelKeyResultBatch{latest: result}
+	if result.success {
+		batch.recovery = result
+	}
+	channelKeyResults.Lock()
+	if previous, found := channelKeyResults.pending[target]; found {
+		channelKeyResults.pending[target] = mergeChannelKeyResults(previous, batch)
+	} else if len(channelKeyResults.pending) < maxPendingChannelObservations {
+		channelKeyResults.pending[target] = batch
+	} else {
+		channelKeyResults.dropped++
+	}
+	channelKeyResults.Unlock()
+	channelKeyResults.once.Do(func() { go persistChannelKeyResults() })
+	select {
+	case channelKeyResults.wake <- struct{}{}:
+	default:
+	}
+}
+
+func mergeChannelKeyResults(earlier, later channelKeyResultBatch) channelKeyResultBatch {
+	if earlier.latest.observedAt > later.latest.observedAt {
+		later.latest = earlier.latest
+	}
+	// A later failure must not erase an earlier successful probe recovery.
+	if earlier.recovery.success && (!later.recovery.success || earlier.recovery.recoveryAt() > later.recovery.recoveryAt()) {
+		later.recovery = earlier.recovery
+	}
+	return later
+}
+
+func (result channelKeyResult) recoveryAt() int64 {
+	if result.attemptStartedAt > 0 {
+		return min(result.observedAt, result.attemptStartedAt)
+	}
+	return result.observedAt
+}
+
+func (result channelKeyResult) persist() error {
+	return model.RecordChannelKeyObservationWithDB(result.database, &result.channel, result.modelName, result.key, result.observedAt, &result.success, result.statusCode, result.errorMessage, SourceRequest, result.attemptStartedAt)
+}
+
+func flushChannelKeyResults() error {
+	channelKeyResults.flushMu.Lock()
+	defer channelKeyResults.flushMu.Unlock()
+	channelKeyResults.Lock()
+	pending := channelKeyResults.pending
+	dropped := channelKeyResults.dropped
+	channelKeyResults.dropped = 0
+	channelKeyResults.pending = make(map[channelKeyResultTarget]channelKeyResultBatch)
+	channelKeyResults.Unlock()
+	if dropped > 0 {
+		common.SysError(fmt.Sprintf("channel key observation buffer full: dropped=%d", dropped))
+	}
+	var firstErr error
+	for target, batch := range pending {
+		if target.database != model.DB {
+			continue
+		}
+		err := firstErr
+		if err == nil && batch.recovery.success && (!batch.latest.success || batch.recovery.recoveryAt() != batch.latest.recoveryAt()) {
+			err = batch.recovery.persist()
+		}
+		if err == nil {
+			err = batch.latest.persist()
+		}
+		if err == nil {
+			continue
+		}
+		channelKeyResults.Lock()
+		if latest, found := channelKeyResults.pending[target]; found {
+			channelKeyResults.pending[target] = mergeChannelKeyResults(batch, latest)
+		} else if len(channelKeyResults.pending) < maxPendingChannelObservations {
+			channelKeyResults.pending[target] = batch
+		} else {
+			channelKeyResults.dropped++
+		}
+		channelKeyResults.Unlock()
+		if firstErr == nil {
+			firstErr = fmt.Errorf("channel key observation persistence failed: channel_id=%d model=%q", batch.latest.channel.Id, batch.latest.modelName)
+		}
+	}
+	return firstErr
+}
+
+func persistChannelKeyResults() {
+	for range channelKeyResults.wake {
+		for {
+			if err := flushChannelKeyResults(); err != nil {
+				common.SysError(err.Error())
+				time.Sleep(time.Second)
+				continue
+			}
+			break
+		}
 	}
 }
 

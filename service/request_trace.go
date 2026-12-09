@@ -233,9 +233,11 @@ func (b *traceObjectBuffer) Close() {
 // traceLeg is one captured direction. Streaming legs keep a live buffer that is
 // only turned into a payload once the exchange is over.
 type traceLeg struct {
-	record *model.RequestTrace
-	buffer *traceCaptureBuffer
-	object *traceObjectBuffer
+	record       *model.RequestTrace
+	buffer       *traceCaptureBuffer
+	object       *traceObjectBuffer
+	source       io.ReadCloser
+	sourceMemory traceBufferReservation
 	// objectContentType is the media type the payload was served with, kept so
 	// the viewer can play or display it rather than offering a blind download.
 	objectContentType string
@@ -458,27 +460,47 @@ func CaptureUpstreamRequest(c *gin.Context, info *relaycommon.RelayInfo, req *ht
 
 	leg := &traceLeg{record: record}
 	contentType := req.Header.Get("Content-Type")
-	if req.GetBody != nil {
-		// GetBody hands out an independent reader, so this does not consume the
-		// body the transport is about to send.
-		if body, err := req.GetBody(); err == nil && body != nil {
-			if bodyCapturable(contentType) {
-				leg.buffer = newTraceCaptureBuffer(common.RequestTraceMaxBytes)
-				if err := copyIntoTraceSink(leg.buffer, body); err != nil {
-					leg.buffer.failed = true
-				}
-			} else if objectCapturable(contentType) {
-				leg.object = newTraceObjectBuffer(common.RequestTraceMaxObjectBytes)
-				leg.objectContentType = contentType
-				copyIntoTraceSink(leg.object, body)
-			}
-			_ = body.Close()
+	if req.GetBody != nil && (bodyCapturable(contentType) || objectCapturable(contentType)) {
+		size := req.ContentLength
+		if size == 0 && req.Body != nil && req.Body != http.NoBody {
+			size = -1
 		}
+		leg.retainBody(contentType, size, req.GetBody)
 	}
 
 	collector.mu.Lock()
 	collector.legs = append(collector.legs, leg)
 	collector.mu.Unlock()
+}
+
+// Independent readers outlive request storage cleanup; read them only in the
+// persistence workers instead of scanning the full body before contacting upstream.
+func (leg *traceLeg) retainBody(contentType string, size int64, open func() (io.ReadCloser, error)) {
+	if bodyCapturable(contentType) {
+		leg.buffer = newTraceCaptureBuffer(common.RequestTraceMaxBytes)
+	} else {
+		leg.object = newTraceObjectBuffer(common.RequestTraceMaxObjectBytes)
+		leg.objectContentType = contentType
+	}
+	if size == 0 {
+		return
+	}
+	// Unknown-length readers must not hold an unbounded body or starve other captures.
+	if size > 0 && size < traceLargeQueueBytes && leg.sourceMemory.grow(int(size), int(size)) {
+		reader, err := open()
+		if err == nil && reader != nil {
+			leg.source = reader
+			return
+		}
+		leg.sourceMemory.release()
+	}
+	if leg.buffer != nil {
+		leg.buffer.failed = true
+		leg.buffer.preview.total = max(0, size)
+	} else {
+		leg.object.overflow = true
+		leg.object.total = max(0, size)
+	}
 }
 
 // objectCapturable reports whether a payload that cannot go in a text column
@@ -583,6 +605,11 @@ type traceWriteJob struct {
 
 func (job *traceWriteJob) close() {
 	for _, leg := range job.legs {
+		if leg.source != nil {
+			_ = leg.source.Close()
+			leg.source = nil
+		}
+		leg.sourceMemory.release()
 		if leg.buffer != nil {
 			leg.buffer.Close()
 		}
@@ -592,14 +619,36 @@ func (job *traceWriteJob) close() {
 	}
 }
 
+func (leg *traceLeg) materializeSource() {
+	if leg.source == nil {
+		return
+	}
+	if leg.buffer != nil {
+		if err := copyIntoTraceSink(leg.buffer, leg.source); err != nil {
+			leg.buffer.failed = true
+		}
+	} else {
+		if err := copyIntoTraceSink(leg.object, leg.source); err != nil {
+			leg.object.overflow = true
+		}
+	}
+	_ = leg.source.Close()
+	leg.source = nil
+	leg.sourceMemory.release()
+}
+
 func (job *traceWriteJob) persist() {
 	if common.AppComponent == common.ComponentGateway {
+		for _, leg := range job.legs {
+			leg.materializeSource()
+		}
 		job.handoff()
 		return
 	}
 	records := make([]*model.RequestTrace, 0, len(job.legs))
 	redactor := requestTraceCollector{secrets: job.secrets}
 	for _, leg := range job.legs {
+		leg.materializeSource()
 		var conversationBody string
 		conversation := leg.record.Direction == model.TraceDirectionClientRequest && model.IsConversationTrace(leg.record.Format, leg.record.Url)
 		if b := leg.buffer; b != nil {
@@ -731,7 +780,11 @@ func (q *traceWriteQueue) release(size int) {
 // accepted captures. Split shutdown waits without a deadline; all retains its
 // existing deadline. A timed-out caller can resume waiting without losing jobs.
 func DrainRequestTraces(ctx context.Context) error {
-	return requestTraceWrites.drain(ctx)
+	if err := requestTraceWrites.drain(ctx); err != nil {
+		return err
+	}
+	// Persistence can still start spools while draining; seal them only afterwards.
+	return requestTraceSpools.drain(ctx)
 }
 
 func (q *traceWriteQueue) drain(ctx context.Context) error {
@@ -763,6 +816,7 @@ func (q *traceWriteQueue) submit(job traceWriteJob) bool {
 	}
 	for _, leg := range job.legs {
 		r := leg.record
+		job.bytes += int(leg.sourceMemory)
 		job.bytes += 512 + len(r.Headers) + len(r.Url) + len(r.Format) + len(r.RequestId) + len(r.TraceId) + len(leg.objectContentType)
 		if b := leg.buffer; b != nil {
 			job.bytes += cap(b.preview.head) + cap(b.preview.tail)
@@ -878,22 +932,7 @@ func (t *requestTraceCollector) clientRequestLeg(c *gin.Context) *traceLeg {
 	if !ok || storage.Size() <= 0 {
 		return leg
 	}
-	reader, err := storage.NewReader()
-	if err != nil {
-		return leg
-	}
-	defer reader.Close()
-
-	if !asText {
-		leg.object = newTraceObjectBuffer(common.RequestTraceMaxObjectBytes)
-		leg.objectContentType = contentType
-		copyIntoTraceSink(leg.object, reader)
-		return leg
-	}
-	leg.buffer = newTraceCaptureBuffer(common.RequestTraceMaxBytes)
-	if err := copyIntoTraceSink(leg.buffer, reader); err != nil {
-		leg.buffer.failed = true
-	}
+	leg.retainBody(contentType, storage.Size(), storage.NewReader)
 	return leg
 }
 
@@ -962,17 +1001,19 @@ func (w *traceResponseWriter) Unwrap() http.ResponseWriter {
 }
 
 func (w *traceResponseWriter) Write(data []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(data)
 	w.collector.mu.Lock()
-	w.collector.clientTo.Write(data)
+	w.collector.clientTo.Write(data[:n])
 	w.collector.mu.Unlock()
-	return w.ResponseWriter.Write(data)
+	return n, err
 }
 
 func (w *traceResponseWriter) WriteString(data string) (int, error) {
+	n, err := w.ResponseWriter.WriteString(data)
 	w.collector.mu.Lock()
-	w.collector.clientTo.Write([]byte(data))
+	w.collector.clientTo.Write([]byte(data[:n]))
 	w.collector.mu.Unlock()
-	return w.ResponseWriter.WriteString(data)
+	return n, err
 }
 
 const requestTraceCleanupInterval = time.Hour
