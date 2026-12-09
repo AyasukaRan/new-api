@@ -38,6 +38,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestRelayMultiKeyFailoverResponseHeaderTimeout(t *testing.T) {
@@ -65,7 +66,7 @@ func TestRelayDeepSeekBufferedChat(t *testing.T) {
 func testRelayDeepSeekBufferedChat(t *testing.T, kind, dsn string) {
 	require.NoError(t, i18n.Init())
 	db := modelManagementDB(t, kind, dsn)
-	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.Token{}, &model.UserSubscription{}))
+	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.Token{}, &model.UserSubscription{}, &model.RequestTrace{}))
 	oldRetries, oldCount, oldTrace, oldLogs, oldErrors := common.RetryTimes, constant.CountToken, common.RequestTraceEnabled, common.LogConsumeEnabled, constant.ErrorLogEnabled
 	oldDisable, oldGroups := common.AutomaticDisableChannelEnabled, ratio_setting.GroupRatio2JSONString()
 	oldStreamingTimeout := constant.StreamingTimeout
@@ -113,9 +114,9 @@ func testRelayDeepSeekBufferedChat(t *testing.T, kind, dsn string) {
 	last := `data: {"id":"upstream-private-id","object":"chat.completion.chunk","model":"deepseek-chat","future_top":{"integer":9007199254740993},"choices":[{"index":0,"delta":{"content":"lo","title":"Fixture","refusal":null,"annotations":[{"type":"fixture"}],"server_tool_calls":[{"calls":[{"id":"opaque-tool","signature":"sig=="}]}],"future_message":{"ok":true},"future_null":null},"logprobs":{"content":[{"token":"lo","logprob":-0.3}],"reasoning_content":[{"token":"answer","logprob":-0.4}]},"finish_reason":"stop"}],"usage":` + usage + "}\n\n"
 	complete := first + second + last + "data: [DONE]\n\n"
 	type chatFixture struct {
-		name, body                                                     string
-		passthrough, downstreamStream, jsonResponse, cancel, estimated bool
-		channelType, status, consumed, output                          int
+		name, body                                                                   string
+		passthrough, downstreamStream, jsonResponse, cancel, estimated, traceBlocked bool
+		channelType, status, consumed, output                                        int
 	}
 	fixtures := []chatFixture{
 		{name: "complete fields and usage", body: complete, status: 200, consumed: 1},
@@ -134,6 +135,8 @@ func testRelayDeepSeekBufferedChat(t *testing.T, kind, dsn string) {
 		{name: "cancel retains confirmed bill", body: first + second + last, cancel: true, status: 499, consumed: 1},
 		{name: "cancel with delivered terminal usage retains bill", body: first + second + last, cancel: true, status: 499, consumed: 1},
 		{name: "cancel charges received answer reasoning and tools", body: first + second, cancel: true, estimated: true, output: 11, status: 499, consumed: 1},
+		{name: "cancel with trace blocked preserves confirmed bill", body: first + second + last, cancel: true, traceBlocked: true, status: 499, consumed: 1},
+		{name: "cancel with trace blocked charges received work", body: first + second, cancel: true, estimated: true, traceBlocked: true, output: 11, status: 499, consumed: 1},
 		{name: "cancel charges reasoning before visible answer", body: "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"think \"},\"finish_reason\":null}]}\n\n", cancel: true, estimated: true, output: 2, status: 499, consumed: 1},
 		{name: "cancel without received work refunds reservation", body: ": heartbeat\n\n", cancel: true, status: 499},
 	}
@@ -148,6 +151,51 @@ func testRelayDeepSeekBufferedChat(t *testing.T, kind, dsn string) {
 				require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"deepseek-chat":1}`))
 			} else {
 				require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"deepseek-chat":0}`))
+			}
+			var traceStarted, traceRelease chan struct{}
+			traceLaunched := false
+			if fixture.traceBlocked {
+				traceStarted, traceRelease = make(chan struct{}), make(chan struct{})
+				common.RequestTraceEnabled = true
+				var started sync.Once
+				require.NoError(t, db.Callback().Create().Before("gorm:begin_transaction").Register("test:hold-canceled-trace", func(tx *gorm.DB) {
+					if tx.Statement.Table == "request_traces" {
+						started.Do(func() { close(traceStarted) })
+						<-traceRelease
+					}
+				}))
+				feedCtx, stopFeed := context.WithCancel(context.Background())
+				feedDone := model.StartLiveLogFeed(feedCtx)
+				cursor := model.LiveLogCursor()
+				var consumed model.Log
+				waitForCommit := func() bool {
+					return assert.Eventually(t, func() bool {
+						refs, next, reset := model.LiveLogChanges(cursor, user.Id)
+						cursor = next
+						if reset {
+							return false
+						}
+						for _, ref := range refs {
+							if ref.ID == consumed.Id {
+								return true
+							}
+						}
+						return false
+					}, 5*time.Second, 10*time.Millisecond, "expected committed cancellation log notification")
+				}
+				t.Cleanup(func() {
+					// First publish settlement; the subsequent trace notification proves
+					// all persistence reads finished before shared database state resets.
+					settled := traceLaunched && assert.NoError(t, db.Where("request_id = ? AND type = ?", "buffer-"+fixture.name, model.LogTypeConsume).First(&consumed).Error) && waitForCommit()
+					close(traceRelease)
+					if settled {
+						waitForCommit()
+					}
+					stopFeed()
+					<-feedDone
+					common.RequestTraceEnabled = false
+					require.NoError(t, db.Callback().Create().Remove("test:hold-canceled-trace"))
+				})
 			}
 			var before model.User
 			require.NoError(t, db.First(&before, user.Id).Error)
@@ -216,6 +264,7 @@ func testRelayDeepSeekBufferedChat(t *testing.T, kind, dsn string) {
 			c.Set("username", user.Username)
 			c.Set(common.RequestIdKey, "buffer-"+fixture.name)
 			require.Nil(t, middleware.SetupContextForSelectedChannel(c, ch, ch.Models))
+			traceLaunched = fixture.traceBlocked
 			Relay(c, types.RelayFormatOpenAI)
 			assert.Equal(t, fixture.status, c.Writer.Status())
 			assert.Equal(t, 1, attempts)
@@ -311,6 +360,16 @@ func testRelayDeepSeekBufferedChat(t *testing.T, kind, dsn string) {
 				var after model.User
 				require.NoError(t, db.First(&after, user.Id).Error)
 				assert.Equal(t, before.Quota-charged, after.Quota, "consumed work settles exactly once; an empty canceled response costs nothing")
+				if fixture.traceBlocked {
+					select {
+					case <-traceStarted:
+					case <-time.After(5 * time.Second):
+						t.Fatal("trace persistence did not reach the blocked storage callback")
+					}
+					var traceCount int64
+					require.NoError(t, db.Model(&model.RequestTrace{}).Where("request_id = ?", "buffer-"+fixture.name).Count(&traceCount).Error)
+					assert.Zero(t, traceCount, "cancellation billing and its consumption log finish before diagnostic persistence")
+				}
 			}
 		})
 	}

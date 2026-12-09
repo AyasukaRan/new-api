@@ -137,7 +137,7 @@ async function respond(title: string) {
   await act(async () =>
     request.resolve({
       config: request.config,
-      data: { success: true, data: { revision: 1, dashboard: { title } } },
+      data: { success: true, data: { revision: 1, dashboard: { title, panels: [] } } },
       status: 200,
       statusText: "OK",
       headers: {},

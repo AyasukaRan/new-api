@@ -25,11 +25,13 @@ type DashboardFinanceEntry struct {
 }
 
 type DashboardFinanceHour struct {
-	Hour     int64 `gorm:"primaryKey;autoIncrement:false"`
-	Revision int64
-	LogCount int64
-	LastID   int
-	Payload  []byte
+	Hour           int64 `gorm:"primaryKey;autoIncrement:false"`
+	Revision       int64
+	LogCount       int64
+	LastID         int
+	Payload        []byte
+	LedgerPayload  []byte
+	LedgerRevision int64
 }
 
 type dashboardFinanceCell struct {
@@ -59,7 +61,7 @@ func financeHoursInRange(db *gorm.DB, start, end int64) ([]financeHourSource, er
 	source := db.Table("logs").Select(hourExpr+" AS bucket, COUNT(*) AS source_count, MAX(id) AS source_max").
 		Where("type = ? AND created_at BETWEEN ? AND ?", LogTypeConsume, start, end+3599).Group(hourExpr)
 	err := db.Table("(?) AS src", source).
-		Select("src.bucket AS hour, src.source_count, src.source_max, h.revision, h.log_count, h.last_id, h.payload").
+		Select("src.bucket AS hour, src.source_count, src.source_max, h.revision, h.log_count, h.last_id, h.payload, h.ledger_payload, h.ledger_revision").
 		Joins("LEFT JOIN dashboard_finance_hours AS h ON h.hour = src.bucket").Order("src.bucket").
 		Scan(&rows).Error
 	return rows, err
@@ -246,13 +248,31 @@ func refreshDashboardFinanceHour(ctx context.Context, hour int64) error {
 	}
 	for {
 		rows, err := financeHoursInRange(db, hour, hour)
-		if err != nil || len(rows) == 0 {
+		if err != nil {
 			return err
 		}
-		state := rows[0]
-		if state.complete() {
-			return nil
+		if len(rows) == 0 {
+			return publishEmptyDashboardLedgerHour(ctx, hour)
 		}
+		state := rows[0]
+		if state.complete() && dashboardLedgerHourReady(state.DashboardFinanceHour) {
+			ledger, _ := decodeDashboardLedgerHour(state.DashboardFinanceHour)
+			ledger.ComputedAt = time.Now().UnixMilli()
+			raw, err := common.Marshal(ledger)
+			if err != nil {
+				return err
+			}
+			return db.Model(&DashboardFinanceHour{}).Where("hour = ? AND revision = ?", hour, state.Revision).Update("ledger_payload", raw).Error
+		}
+		if state.complete() {
+			return refreshDashboardLedgerOnly(ctx, state)
+		}
+		ledger, ledgerOK := decodeDashboardLedgerHour(state.DashboardFinanceHour)
+		if !ledgerOK || ledger.LastID != state.LastID || ledger.LogCount != state.LogCount {
+			state.LastID, state.LogCount, state.Payload = 0, 0, nil
+			ledger = dashboardLedgerHour{Version: 1}
+		}
+		ledgerCells := dashboardLedgerCells(ledger)
 		var cells []dashboardFinanceCell
 		if len(state.Payload) != 0 {
 			if err := common.Unmarshal(state.Payload, &cells); err != nil {
@@ -274,9 +294,17 @@ func refreshDashboardFinanceHour(ctx context.Context, hour int64) error {
 			}
 			var batch []input
 			err := db.Table("logs").
-				Select("id, user_id, username, model_name, channel_id, token_id, "+db.Statement.Quote("group")+", quota, other, CASE WHEN COALESCE(token_id, 0) = 0 AND token_name = ? AND content = ? THEN 1 ELSE 0 END AS legacy_test", "模型测试", "模型测试").
+				Select("id, created_at, user_id, username, model_name, channel_id, token_id, "+db.Statement.Quote("group")+", quota, other, CASE WHEN COALESCE(token_id, 0) = 0 AND token_name = ? AND content = ? THEN 1 ELSE 0 END AS legacy_test", "模型测试", "模型测试").
 				Where("type = ? AND created_at BETWEEN ? AND ? AND id > ? AND id <= ?", LogTypeConsume, hour, hour+3599, state.LastID, state.SourceMax).
 				Order("id").Limit(256).Scan(&batch).Error
+			if err != nil {
+				return err
+			}
+			ids := make([]int, 0, len(batch))
+			for _, log := range batch {
+				ids = append(ids, log.Id)
+			}
+			nodes, err := dashboardLedgerReceiptNodes(db, ids)
 			if err != nil {
 				return err
 			}
@@ -286,8 +314,10 @@ func refreshDashboardFinanceHour(ctx context.Context, hour int64) error {
 				state.LogCount++
 				entry := DashboardFinanceEntry{LogID: log.Id}
 				if !log.LegacyTest {
-					log.CreatedAt = hour
 					entry = projectDashboardLogFinance(&log.Log, costs)
+					if err := addDashboardLedgerLog(ledgerCells, &log.Log, nodes[log.Id]); err != nil {
+						return err
+					}
 				}
 				entries = append(entries, entry)
 			}
@@ -309,9 +339,16 @@ func refreshDashboardFinanceHour(ctx context.Context, hour int64) error {
 				// hour only; Never advance past a row that wasn't accounted for.
 				state.LastID, state.LogCount, payload = 0, -1, nil
 			}
+			ledgerPayload, err := encodeDashboardLedgerHour(ledgerCells, done && !reset, state.LogCount, state.LastID)
+			if err != nil {
+				return err
+			}
+			if reset {
+				ledgerPayload = nil
+			}
 			err = db.Transaction(func(tx *gorm.DB) error {
 				updated := tx.Model(&DashboardFinanceHour{}).Where("hour = ? AND revision = ?", hour, state.Revision).
-					Updates(map[string]any{"revision": state.Revision + 1, "log_count": state.LogCount, "last_id": state.LastID, "payload": payload})
+					Updates(map[string]any{"revision": state.Revision + 1, "log_count": state.LogCount, "last_id": state.LastID, "payload": payload, "ledger_payload": ledgerPayload, "ledger_revision": state.Revision + 1})
 				if updated.Error != nil {
 					return updated.Error
 				}
@@ -348,16 +385,90 @@ func WarmDashboardFinanceHours(ctx context.Context) {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	var lastLive int64
+	pending := map[int64]int64{}
+	var sequence int64
+	var logCursor int
+	var lastOverlap int64
+	retryAfter := map[int64]int64{}
+	var turn int
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case now := <-ticker.C:
+			for range 4096 {
+				select {
+				case request := <-dashboardLedgerWarmRequests:
+					if request.db == LOG_DB && request.hour != now.Unix()/3600*3600 && len(pending) < 2048 {
+						if _, found := pending[request.hour]; !found {
+							sequence++
+							pending[request.hour] = sequence
+						}
+					}
+				default:
+					goto drained
+				}
+			}
+		drained:
 			hour := now.Unix() / 3600 * 3600
+			work, pollCancel := context.WithTimeout(ctx, 500*time.Millisecond)
+			changed, nextCursor, pollErr := dashboardLedgerChangedHours(work, logCursor, false)
+			pollCancel()
+			if pollErr == nil {
+				logCursor = nextCursor
+			}
+			if now.Unix()-lastOverlap >= 30 {
+				lastOverlap = now.Unix()
+				work, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+				overlapped, _, err := dashboardLedgerChangedHours(work, logCursor, true)
+				cancel()
+				if err == nil {
+					changed = append(changed, overlapped...)
+				}
+			}
+			for _, h := range changed {
+				if h == hour {
+					continue
+				}
+				if _, found := pending[h]; !found && len(pending) < 2048 {
+					sequence++
+					pending[h] = sequence
+				}
+			}
 			if now.Unix()-lastLive >= 15 {
 				lastLive = now.Unix()
-				if err := ensureDashboardFinanceHours(ctx, hour, hour); err != nil && ctx.Err() == nil {
+				work, cancel := context.WithTimeout(ctx, time.Second)
+				err := refreshDashboardFinanceHour(work, hour)
+				cancel()
+				if err != nil && ctx.Err() == nil && !errors.Is(err, context.DeadlineExceeded) {
 					common.SysError(common.LogText("failed to warm finance hour: %s", err.Error()))
+				}
+			}
+			turn++
+			if len(pending) > 0 && turn%5 != 0 {
+				var selected int64
+				var oldest int64
+				for h, order := range pending {
+					if retryAfter[h] > now.Unix() {
+						continue
+					}
+					if oldest == 0 || order < oldest {
+						selected, oldest = h, order
+					}
+				}
+				if oldest != 0 {
+					work, cancel := context.WithTimeout(ctx, time.Second)
+					err := refreshDashboardFinanceHour(work, selected)
+					cancel()
+					if err == nil {
+						delete(pending, selected)
+						delete(retryAfter, selected)
+					} else {
+						sequence++
+						pending[selected] = sequence
+						retryAfter[selected] = now.Unix() + 30
+					}
+					continue
 				}
 			}
 			if now.Before(idleUntil) {
@@ -366,17 +477,32 @@ func WarmDashboardFinanceHours(ctx context.Context) {
 			if before == 0 {
 				before = hour
 			}
-			var timestamps []int64
-			err := LOG_DB.WithContext(ctx).Table("logs").Where("type = ? AND created_at < ?", LogTypeConsume, before).Order("created_at DESC").Limit(1).Pluck("created_at", &timestamps).Error
-			if err == nil && len(timestamps) > 0 {
-				h := timestamps[0] / 3600 * 3600
-				err = ensureDashboardFinanceHours(ctx, h, h)
-				if err == nil {
-					before = h
+			h := before - 3600
+			var err error
+			if h < hour-31*86400 {
+				var timestamps []int64
+				work, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+				err = LOG_DB.WithContext(work).Table("logs").Where("type = ? AND created_at < ?", LogTypeConsume, before).Order("created_at DESC").Limit(1).Pluck("created_at", &timestamps).Error
+				cancel()
+				if err == nil && len(timestamps) == 0 {
+					idleUntil = now.Truncate(time.Hour).Add(time.Hour)
+					before = 0
+					continue
 				}
-			} else if err == nil {
-				idleUntil = now.Truncate(time.Hour).Add(time.Hour)
-				before = 0
+				if len(timestamps) > 0 {
+					h = timestamps[0] / 3600 * 3600
+				}
+			}
+			if err == nil {
+				work, cancel := context.WithTimeout(ctx, time.Second)
+				err = refreshDashboardFinanceHour(work, h)
+				cancel()
+				// A bad/oversized hour must not prevent coverage of later hours.
+				before = h
+				if err != nil && len(pending) < 2048 {
+					sequence++
+					pending[h], retryAfter[h] = sequence, now.Unix()+30
+				}
 			}
 			if err != nil && ctx.Err() == nil {
 				common.SysError(common.LogText("failed to backfill finance hour: %s", err.Error()))

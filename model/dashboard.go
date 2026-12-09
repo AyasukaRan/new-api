@@ -145,7 +145,7 @@ var dashboardMetrics = []string{
 	"monitor_active_requests", "monitor_requests_rate", "monitor_success_rate",
 	"monitor_latency_mean_ms", "monitor_latency_p95_ms", "monitor_ttft_mean_ms", "monitor_ttft_p95_ms",
 	"monitor_output_tps", "monitor_input_tps", "monitor_input_tokens", "monitor_output_tokens",
-	"monitor_billed_cny", "monitor_billing_cny_per_minute", "monitor_upstream_attempts_rate",
+	"ledger_billed_cny", "monitor_billed_cny", "monitor_billing_cny_per_minute", "monitor_upstream_attempts_rate",
 	"monitor_collector_up", "monitor_process_resident_memory_bytes", "monitor_process_heap_bytes", "monitor_process_cpu_cores",
 	"monitor_container_cpu_cores", "monitor_container_memory_working_set_bytes",
 	"monitor_cache_read_tps", "monitor_cache_write_tps", "monitor_cache_hit_percent", "monitor_tasks_rate",
