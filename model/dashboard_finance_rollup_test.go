@@ -287,8 +287,23 @@ func testDashboardLedgerProjection(t *testing.T, db *gorm.DB) {
 	}
 	series, coverage := get(DashboardFilters{}, query.From, query.To)
 	assert.Equal(t, "ledger_snapshot_pending", coverage.Reason)
+	assertDashboardLedgerSnapshotJSON(t, coverage, false)
 	require.Len(t, series, 1)
 	assert.Nil(t, series[0].Points[0].Value, "missing projection is not zero")
+	t.Run("pending-ledger-keeps-other-metrics-readable", func(t *testing.T) {
+		mixed := query
+		mixed.Queries = []DashboardTarget{target, {RefID: "B", Metric: "requests", Instant: true}}
+		result, err := QueryDashboardData(t.Context(), mixed)
+		require.NoError(t, err)
+		require.Len(t, result.Coverage, 2)
+		assert.Equal(t, "ledger_snapshot_pending", result.Coverage[0].Reason)
+		assertDashboardLedgerSnapshotJSON(t, result.Coverage[0], false)
+		assert.NotEqual(t, "unavailable", result.Coverage[1].Status)
+		require.Len(t, result.Series, 2)
+		require.Len(t, result.Series[1].Points, 1)
+		require.NotNil(t, result.Series[1].Points[0].Value)
+		assert.Greater(t, *result.Series[1].Points[0].Value, 0.0)
+	})
 	require.NoError(t, refreshDashboardFinanceHour(t.Context(), hour))
 	expected, err := SumUsedQuota(t.Context(), LogFilter{Source: LogSourceUsage, StartTimestamp: hour, EndTimestamp: hour + 3599}, nil, false)
 	require.NoError(t, err)
@@ -312,6 +327,7 @@ func testDashboardLedgerProjection(t *testing.T, db *gorm.DB) {
 		t.Run(tc.name, func(t *testing.T) {
 			values, cov := get(tc.filters, tc.from, tc.to)
 			assert.Equal(t, "ok", cov.Status)
+			assertDashboardLedgerSnapshotJSON(t, cov, true)
 			require.Len(t, values, 1)
 			require.NotNil(t, values[0].Points[0].Value)
 			assert.InDelta(t, tc.quota*factor, *values[0].Points[0].Value, 1e-10)
@@ -634,6 +650,7 @@ func testDashboardLedgerReports(t *testing.T, db *gorm.DB) {
 		assert.Equal(t, 99999, rows[0].Quota)
 		_, coverage := queryDashboardLedger(t.Context(), q, DashboardTarget{RefID: "A", Metric: "ledger_billed_cny", Instant: true})
 		assert.Equal(t, "ledger_scope_unavailable", coverage.Reason)
+		assertDashboardLedgerSnapshotJSON(t, coverage, false)
 	})
 
 	t.Run("future-window-uses-current-as-of", func(t *testing.T) {
@@ -647,12 +664,20 @@ func testDashboardLedgerReports(t *testing.T, db *gorm.DB) {
 		require.Len(t, values, 1)
 		require.Len(t, values[0].Points, 1)
 		assert.LessOrEqual(t, coverage.SnapshotTo, (time.Now().Unix()+1)*1000)
+		assertDashboardLedgerSnapshotJSON(t, coverage, true)
 		assert.InDelta(t, 9/common.QuotaPerUnit*operation_setting.USDExchangeRate, *values[0].Points[0].Value, 1e-10)
 		q.From = (live + 2*3600) * 1000
 		values, coverage = queryDashboardLedger(t.Context(), q, target)
 		require.Equal(t, "ok", coverage.Status)
 		require.Len(t, values, 1)
 		assert.Empty(t, values[0].Points)
+		assertDashboardLedgerSnapshotJSON(t, coverage, false)
+		target.Instant = true
+		values, coverage = queryDashboardLedger(t.Context(), q, target)
+		require.Equal(t, "ok", coverage.Status)
+		require.NotNil(t, values[0].Points[0].Value)
+		assert.Zero(t, *values[0].Points[0].Value)
+		assertDashboardLedgerSnapshotJSON(t, coverage, false)
 	})
 
 	t.Run("quota-query-budget-is-shared-by-targets", func(t *testing.T) {
@@ -723,4 +748,25 @@ func testDashboardLedgerReports(t *testing.T, db *gorm.DB) {
 		quota += row.Quota
 	}
 	assert.Equal(t, 300, quota)
+}
+
+func assertDashboardLedgerSnapshotJSON(t *testing.T, coverage DashboardCoverage, present bool) {
+	t.Helper()
+	raw, err := common.Marshal(coverage)
+	require.NoError(t, err)
+	var fields map[string]any
+	require.NoError(t, common.Unmarshal(raw, &fields))
+	for _, name := range []string{"snapshot_from", "snapshot_to", "snapshot_computed_at"} {
+		if present {
+			assert.Contains(t, fields, name)
+		} else {
+			assert.NotContains(t, fields, name)
+		}
+	}
+	if present {
+		assert.Positive(t, coverage.SnapshotFrom)
+		assert.Greater(t, coverage.SnapshotTo, coverage.SnapshotFrom)
+		assert.LessOrEqual(t, coverage.SnapshotTo-coverage.SnapshotFrom, int64(31*86400_000))
+		assert.GreaterOrEqual(t, coverage.SnapshotComputedAt, coverage.SnapshotFrom)
+	}
 }

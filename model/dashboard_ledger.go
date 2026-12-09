@@ -221,7 +221,7 @@ func publishEmptyDashboardLedgerHour(ctx context.Context, hour int64) error {
 // Seconds retained inside minute cells give exact range edges without any raw
 // log scan, token/body decoding, or writes on the request path.
 func queryDashboardLedger(ctx context.Context, query DashboardQuery, target DashboardTarget) ([]DashboardSeries, DashboardCoverage) {
-	coverage := DashboardCoverage{RefID: target.RefID, Metric: target.Metric, Source: "logs", Status: "unavailable", Reason: "ledger_snapshot_pending", Unit: "currency:financial:¥", EffectiveIntervalMS: 1000, SnapshotFrom: query.From, SnapshotTo: query.To}
+	coverage := DashboardCoverage{RefID: target.RefID, Metric: target.Metric, Source: "logs", Status: "unavailable", Reason: "ledger_snapshot_pending", Unit: "currency:financial:¥", EffectiveIntervalMS: 1000}
 	empty := []DashboardSeries{{RefID: target.RefID, Metric: target.Metric, Labels: map[string]string{}, Points: []DashboardPoint{{Ts: query.To - 1}}}}
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		coverage.Reason = "ledger_scope_unavailable"
@@ -254,14 +254,13 @@ func queryDashboardLedger(ctx context.Context, query DashboardQuery, target Dash
 	}
 	start, end := (query.From+999)/1000, (query.To+999)/1000
 	asOf := (time.Now().Unix() + 1) * 1000
-	coverage.SnapshotTo = min(query.To, asOf)
-	coverage.SnapshotFrom = min(query.From, coverage.SnapshotTo)
+	snapshotTo := min(query.To, asOf)
 	end = min(end, asOf/1000)
 	if start >= end {
 		zero := float64(0)
 		if target.Instant {
 			empty[0].Points[0].Value = &zero
-			empty[0].Points[0].Ts = coverage.SnapshotTo - 1
+			empty[0].Points[0].Ts = snapshotTo - 1
 		} else {
 			empty[0].Points = []DashboardPoint{}
 		}
@@ -340,7 +339,6 @@ func queryDashboardLedger(ctx context.Context, query DashboardQuery, target Dash
 		buckets[""] = map[int64]int64{}
 	}
 	coverage.Status, coverage.Reason = "ok", "ledger_snapshot"
-	coverage.SnapshotComputedAt = computed
 	if stale {
 		coverage.Status, coverage.Reason = "partial", "ledger_snapshot_stale"
 	}
@@ -414,7 +412,7 @@ func queryDashboardLedger(ctx context.Context, query DashboardQuery, target Dash
 				coverage.Status, coverage.Reason = "unavailable", "ledger_snapshot_unavailable"
 				return empty, coverage
 			}
-			item.Points = append(item.Points, DashboardPoint{Ts: coverage.SnapshotTo - 1, Value: &amount})
+			item.Points = append(item.Points, DashboardPoint{Ts: snapshotTo - 1, Value: &amount})
 		} else {
 			for at := start - start%step; at < end; at += step {
 				amount := float64(buckets[dimension][at]) / common.QuotaPerUnit * operation_setting.USDExchangeRate
@@ -431,6 +429,12 @@ func queryDashboardLedger(ctx context.Context, query DashboardQuery, target Dash
 			return empty, coverage
 		}
 		series = append(series, item)
+	}
+	// Snapshot metadata is an optional, indivisible window. Pending, failed,
+	// empty-future and older-than-window snapshots must not publish a partial
+	// tuple that would invalidate unrelated metrics in the same response.
+	if query.From > 0 && snapshotTo > query.From && computed >= query.From {
+		coverage.SnapshotFrom, coverage.SnapshotTo, coverage.SnapshotComputedAt = query.From, snapshotTo, computed
 	}
 	return series, coverage
 }
