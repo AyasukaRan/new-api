@@ -242,7 +242,13 @@ func projectDashboardLogFinance(log *Log, costs map[dashboardFinanceKey]Dashboar
 // Source reads and JSON decoding happen outside the write transaction. Each
 // bounded batch atomically advances the hour revision and publishes its entries.
 // Edits or competing workers change the revision, so a stale batch cannot win.
-func refreshDashboardFinanceHour(ctx context.Context, hour int64) error {
+func refreshDashboardFinanceHour(ctx context.Context, hour int64) (err error) {
+	defer func() {
+		// Rollback can replace the driver error; preserve the task's actual budget outcome.
+		if err != nil && ctx.Err() != nil {
+			err = errors.Join(err, ctx.Err())
+		}
+	}()
 	db := LOG_DB.WithContext(ctx)
 	if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&DashboardFinanceHour{Hour: hour}).Error; err != nil {
 		return err
