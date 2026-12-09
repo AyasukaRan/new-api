@@ -9,7 +9,7 @@ import { api } from "@/lib/http-client";
 import { useAuthStore, type AuthBundle } from "@/stores/auth-store";
 import { config } from "@grafana/runtime";
 import NativeDashboard from "../main";
-import { loadDashboard } from "../dashboard-api";
+import { loadDashboard, streamMetrics } from "../dashboard-api";
 
 const lifecycle = vi.hoisted(() => ({ created: 0, mounted: 0, unmounted: 0 }));
 const theme = vi.hoisted(() => ({ resolvedTheme: "dark", primary: "rgb(255, 128, 64)" }));
@@ -183,6 +183,36 @@ afterEach(async () => {
 });
 
 describe("native dashboard authenticated lifecycle", () => {
+  it("advertises point deletions on the stream while accepting an older server snapshot", async () => {
+    const request = { from: 1000, to: 4000, interval_ms: 1000, queries: [] };
+    const snapshot = { from: 1000, to: 4000, series: [], coverage: [] };
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          new TextEncoder().encode(`event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`),
+        );
+        controller.close();
+      },
+    });
+    const transport = vi.spyOn(api, "post").mockResolvedValue({ data: stream });
+    const onEvent = vi.fn();
+    const signal = new AbortController().signal;
+    try {
+      await streamMetrics(request, signal, onEvent);
+      expect(transport).toHaveBeenCalledWith(
+        "/api/dashboard/stream",
+        { ...request, point_deltas: true },
+        expect.objectContaining({ signal, adapter: "fetch", responseType: "stream" }),
+      );
+      expect(request).not.toHaveProperty("point_deltas");
+      expect(onEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ event: "snapshot", data: JSON.stringify(snapshot) }),
+      );
+    } finally {
+      transport.mockRestore();
+    }
+  });
+
   it("does not share cancellation between two layout loads in the same session", async () => {
     const previous = new AbortController();
     const first = loadDashboard(previous.signal).catch((error: unknown) => error);

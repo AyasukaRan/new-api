@@ -413,8 +413,11 @@ def verify_release(path):
     manifest = read_json(manifest_path)
     commit = receipt['commit']
     if receipt.get('frontend_operations'):
+        frontend_tree = manifest.get('frontend_tree', manifest.get('web_tree'))
+        tree_pattern = r'[a-f0-9]{64}' if 'frontend_tree' in manifest else r'[a-f0-9]{40}'
         check(isinstance(manifest.get('web_tree'), str) and re.fullmatch(r'[a-f0-9]{40}', manifest['web_tree'])
-              and receipt['frontend_operations'].get('web_version') == 'ran-web-' + manifest['web_tree'][:9],
+              and isinstance(frontend_tree, str) and re.fullmatch(tree_pattern, frontend_tree)
+              and receipt['frontend_operations'].get('web_version') == 'ran-web-' + frontend_tree[:9],
               'frontend_web_tree_mismatch')
     check(receipt['result'] == 'passed' and manifest['commit'] == commit and len(commit) == 40, 'invalid_release')
     check(receipt['version'] == 'ran-' + commit[:9] and receipt['image'] == 'new-api:' + receipt['version']

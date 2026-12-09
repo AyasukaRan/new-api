@@ -112,6 +112,7 @@ export interface MetricBatch {
   series: MetricSeries[];
   coverage: MetricCoverage[];
   removed_series?: Array<Omit<MetricSeries, "points">>;
+  removed_points?: Array<Omit<MetricSeries, "points"> & { timestamps: number[] }>;
 }
 export interface MetricQueryRequest {
   from: number;
@@ -262,6 +263,36 @@ export function parseMetricBatch(value: unknown): MetricBatch {
   });
   if (value.removed_series !== undefined && !Array.isArray(value.removed_series))
     throw new Error("Invalid removed series");
+  if (
+    value.removed_points !== undefined &&
+    (!Array.isArray(value.removed_points) || value.removed_points.length > 2048)
+  )
+    throw new Error("Invalid removed points");
+  let removedCount = 0;
+  const removedPoints = (value.removed_points as unknown[] | undefined)?.map((item) => {
+    if (!isRecord(item) || !Array.isArray(item.timestamps) || item.timestamps.length > 10000)
+      throw new Error("Invalid removed points");
+    removedCount += item.timestamps.length;
+    if (removedCount > 50000) throw new Error("Invalid removed points");
+    const identity = parseSeries(item, true);
+    let previous = -1;
+    for (const timestamp of item.timestamps) {
+      if (
+        !Number.isSafeInteger(timestamp) ||
+        timestamp < Math.max(0, Number(value.from)) ||
+        timestamp >= Number(value.to) ||
+        timestamp <= previous
+      )
+        throw new Error("Invalid removed points");
+      previous = timestamp;
+    }
+    return {
+      refId: identity.refId,
+      metric: identity.metric,
+      labels: identity.labels,
+      timestamps: item.timestamps as number[],
+    };
+  });
   return {
     from: Number(value.from),
     to: Number(value.to),
@@ -270,6 +301,7 @@ export function parseMetricBatch(value: unknown): MetricBatch {
     removed_series: (value.removed_series as unknown[] | undefined)?.map((item) =>
       parseSeries(item, true),
     ),
+    removed_points: removedPoints,
   };
 }
 
@@ -291,6 +323,16 @@ export function mergeMetricBatch(
     (snapshot ? [] : (current?.series ?? [])).map((entry) => [metricSeriesKey(entry), entry]),
   );
   for (const removed of incoming.removed_series ?? []) series.delete(metricSeriesKey(removed));
+  for (const removed of incoming.removed_points ?? []) {
+    const key = metricSeriesKey(removed);
+    const entry = series.get(key);
+    if (!entry) continue;
+    const timestamps = new Set(removed.timestamps);
+    series.set(key, {
+      ...entry,
+      points: entry.points.filter((point) => !timestamps.has(point.ts)),
+    });
+  }
   for (const entry of incoming.series) {
     const key = metricSeriesKey(entry);
     const points = new Map((series.get(key)?.points ?? []).map((point) => [point.ts, point]));
