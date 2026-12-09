@@ -162,6 +162,9 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 				return newAPIErrorFromParamOverride(err)
 			}
 		}
+		if info.ChannelType == constant.ChannelTypeDeepSeek && info.RelayMode == relayconstant.RelayModeChatCompletions {
+			jsonData = deepseek.CompleteJSONModePrompt(jsonData)
+		}
 		if bufferDeepSeekChat {
 			jsonData, err = deepseek.StreamChatRequest(jsonData)
 			if err != nil {
