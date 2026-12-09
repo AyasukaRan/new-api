@@ -171,13 +171,15 @@ def switch(args):
     edge, old, candidate = inspect(args.edge), inspect(args.current), inspect(args.candidate)
     if old['Id'] == candidate['Id']:
         raise RuntimeError('same_application_container')
-    for info in (edge, old, candidate):
-        if args.network not in info['NetworkSettings']['Networks']:
+    current_network = getattr(args, 'current_network', None) or args.network
+    for info, expected_network in ((edge, current_network), (edge, args.network),
+                                   (old, current_network), (candidate, args.network)):
+        if expected_network not in info['NetworkSettings']['Networks']:
             raise RuntimeError('container_network_mismatch')
     network = candidate['NetworkSettings']['Networks'][args.network]
     original = args.config.read_bytes()
     match = re.compile(UPSTREAM.pattern.replace('gateway', args.upstream)).search(original.decode())
-    aliases = old['NetworkSettings']['Networks'][args.network].get('Aliases') or []
+    aliases = old['NetworkSettings']['Networks'][current_network].get('Aliases') or []
     if match and match[2] in (network.get('Aliases') or []):
         raise RuntimeError('candidate_owns_live_service_alias')
     if match is None or match[2] not in [args.current, *aliases]:
@@ -185,7 +187,7 @@ def switch(args):
     expected_mount = next((item for item in edge['Mounts'] if item['Destination'] == '/etc/nginx/nginx.conf'), None)
     if expected_mount is None or Path(expected_mount['Source']) != args.config.resolve():
         raise RuntimeError('nginx_config_mount_mismatch')
-    old_ip = old['NetworkSettings']['Networks'][args.network]['IPAddress']
+    old_ip = old['NetworkSettings']['Networks'][current_network]['IPAddress']
     probe = {'path': args.probe_path, 'expected_status': args.probe_status, 'version_header': args.probe_header}
     current_version = status(old_ip, 3000, **probe)
     status(args.host, args.port, current_version, **probe)
@@ -200,7 +202,7 @@ def switch(args):
     state = {'edge': args.edge, 'config': str(args.config.resolve()), 'current': args.current,
              'candidate': args.candidate, 'current_id': old['Id'], 'candidate_id': candidate['Id'],
              'current_version': current_version, 'version': args.version, 'host': args.host, 'port': args.port,
-             'network': args.network, 'original_sha256': digest(original),
+             'network': args.network, 'current_network': current_network, 'original_sha256': digest(original),
              'before_sha256': digest(rollback_config), 'after_sha256': digest(proposed),
              'upstream': args.upstream, 'probe': probe, 'phase': 'prepared'}
     persist_json(args.receipt / 'state.json', state)
@@ -281,7 +283,7 @@ def follow_up(args):
     old = inspect(state['current'])
     if old['Id'] != state['current_id']:
         raise RuntimeError('rollback_container_changed')
-    old_ip = old['NetworkSettings']['Networks'][state['network']]['IPAddress']
+    old_ip = old['NetworkSettings']['Networks'][state.get('current_network', state['network'])]['IPAddress']
     status(old_ip, 3000, state['current_version'], **probe)
     original = (args.receipt / 'before.conf').read_bytes()
     if digest(original) != state['before_sha256']:
@@ -308,6 +310,7 @@ def main():
     parser.add_argument('--edge', default='new-api-ran-edge110')
     parser.add_argument('--config', type=Path, default=Path('/data/new-api-ran-edge/target.current.conf'))
     parser.add_argument('--network', default='new-api-ran')
+    parser.add_argument('--current-network', help='Old application network during a dual-attached edge migration')
     parser.add_argument('--current', default='new-api-ran-app')
     parser.add_argument('--candidate')
     parser.add_argument('--version')
