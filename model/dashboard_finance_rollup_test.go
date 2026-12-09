@@ -2,6 +2,8 @@ package model
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -209,6 +211,62 @@ func TestDashboardFinanceRollup(t *testing.T) {
 			assert.Equal(t, 30.0, total.CostQuota)
 
 			t.Run("ledger", func(t *testing.T) { testDashboardLedgerProjection(t, db) })
+			for _, tc := range []struct {
+				name             string
+				databaseError    error
+				cancel, deadline bool
+			}{
+				{name: "cancel-retains-transaction-error", databaseError: sql.ErrTxDone, cancel: true},
+				{name: "cancel-retains-driver-error", databaseError: driver.ErrBadConn, cancel: true},
+				{name: "deadline-retains-transaction-error", databaseError: sql.ErrTxDone, deadline: true},
+				{name: "active-context-keeps-driver-error", databaseError: driver.ErrBadConn},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					work, cancel := context.WithCancel(t.Context())
+					if tc.deadline {
+						cancel()
+						work, cancel = context.WithDeadline(t.Context(), time.Unix(0, 0))
+					}
+					t.Cleanup(cancel)
+					callback := "test:finance_context_error"
+					require.NoError(t, db.Callback().Create().Before("gorm:begin_transaction").Register(callback, func(tx *gorm.DB) {
+						if tx.Statement.Table == "dashboard_finance_hours" && tx.Statement.Context == work {
+							if tc.cancel {
+								cancel()
+							}
+							tx.AddError(tc.databaseError)
+						}
+					}))
+					t.Cleanup(func() { require.NoError(t, db.Callback().Create().Remove(callback)) })
+					err := refreshDashboardFinanceHour(work, last)
+					require.ErrorIs(t, err, tc.databaseError)
+					if tc.cancel || tc.deadline {
+						require.Error(t, work.Err())
+						assert.ErrorIs(t, err, work.Err())
+					} else {
+						assert.NoError(t, work.Err())
+						assert.NotErrorIs(t, err, context.Canceled)
+						assert.NotErrorIs(t, err, context.DeadlineExceeded)
+					}
+				})
+			}
+			t.Run("successful-refresh-survives-later-cancel", func(t *testing.T) {
+				require.NoError(t, refreshDashboardFinanceHour(t.Context(), last))
+				work, cancel := context.WithCancel(t.Context())
+				t.Cleanup(cancel)
+				callback := "test:finance_cancel_after_commit"
+				require.NoError(t, db.Callback().Update().After("gorm:commit_or_rollback_transaction").Register(callback, func(tx *gorm.DB) {
+					if tx.Statement.Table == "dashboard_finance_hours" && tx.Statement.Context == work && tx.Error == nil {
+						cancel()
+					}
+				}))
+				t.Cleanup(func() { require.NoError(t, db.Callback().Update().Remove(callback)) })
+				require.NoError(t, refreshDashboardFinanceHour(work, last))
+				require.ErrorIs(t, work.Err(), context.Canceled)
+				var published DashboardFinanceHour
+				require.NoError(t, db.First(&published, "hour = ?", last).Error)
+				assert.True(t, dashboardLedgerHourReady(published))
+			})
 
 		})
 	}
