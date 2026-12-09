@@ -298,9 +298,12 @@ func main() {
 	}
 
 	var stopBatchUpdater func(context.Context) error
-	if os.Getenv("BATCH_UPDATE_ENABLED") == "true" && !common.IsSatellite() && (common.ComponentEnabled(common.ComponentGateway) || common.AppComponent == common.ComponentManagement || common.AppComponent == common.ComponentJobs || common.AppComponent == common.ComponentSync) {
-		common.BatchUpdateEnabled = true
-		common.SysLog(common.LogText("batch update enabled with interval %ss", strconv.Itoa(common.BatchUpdateInterval)))
+	if !common.IsSatellite() && (common.ComponentEnabled(common.ComponentGateway) || common.AppComponent == common.ComponentManagement || common.AppComponent == common.ComponentJobs || common.AppComponent == common.ComponentSync) {
+		common.BatchUpdateEnabled = os.Getenv("BATCH_UPDATE_ENABLED") == "true"
+		if common.BatchUpdateEnabled {
+			common.SysLog(common.LogText("batch update enabled with interval %ss", strconv.Itoa(common.BatchUpdateInterval)))
+		}
+		// Disabling new batch writes must still recover previously persisted work.
 		stopBatchUpdater = model.InitBatchUpdater()
 	}
 

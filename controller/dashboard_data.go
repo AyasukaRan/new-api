@@ -494,6 +494,18 @@ func acceptsDashboardGzip(header http.Header) bool {
 	return wildcard && wildcardAllowed
 }
 
+func rejectExpiredDashboardStream(c *gin.Context, expires int64) bool {
+	if expires <= 0 || time.Now().Unix() < expires {
+		return false
+	}
+	code, message := "ACCESS_TOKEN_EXPIRED", "Unauthorized, the access token has expired"
+	if _, session := middleware.GetSessionAuthIdentity(c); session {
+		code, message = "AUTH_TOKEN_EXPIRED", "Unauthorized, not logged in and no access token provided"
+	}
+	common.ApiErrorStatus(c, http.StatusUnauthorized, common.NewMessage(message), gin.H{"code": code})
+	return true
+}
+
 func StreamDashboard(c *gin.Context) {
 	query, ok := readDashboardQuery(c)
 	if !ok {
@@ -505,8 +517,12 @@ func StreamDashboard(c *gin.Context) {
 		live := query.To >= time.Now().Add(-time.Minute).UnixMilli()
 		query.Rolling = &live
 	}
+	expires := middleware.DashboardAccessTokenExpiry(c)
+	if rejectExpiredDashboardStream(c, expires) {
+		return
+	}
 	lifetime := 10 * time.Minute
-	if expires := middleware.DashboardAccessTokenExpiry(c); expires > 0 {
+	if expires > 0 {
 		lifetime = min(lifetime, time.Until(time.Unix(expires, 0)))
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), lifetime)
@@ -517,6 +533,10 @@ func StreamDashboard(c *gin.Context) {
 	stopShutdown := context.AfterFunc(generation, cancel)
 	defer stopShutdown()
 	initial, err := authorizedDashboardQuery(c, ctx, query)
+	// Auth clock skew must not turn the stream's hard credential deadline into a service failure.
+	if rejectExpiredDashboardStream(c, expires) {
+		return
+	}
 	if err != nil {
 		if errors.Is(err, model.ErrDashboardQueryLimit) {
 			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Dashboard query limit exceeded. Reduce the time range, panels, or distinct filters and groups."), gin.H{"code": "dashboard_query_limit", "max_combinations": model.DashboardMaxQueryCombinations})
