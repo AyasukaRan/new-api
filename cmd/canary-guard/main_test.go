@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"io"
 	"math/big"
 	"net"
@@ -23,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -538,6 +540,7 @@ func TestDirectOffloadConfigurationIsExplicitAndPrivate(t *testing.T) {
 		"CANARY_LISTEN": "127.0.0.1:3000", "CANARY_HOME_URL": "http://127.0.0.1:3001", "CANARY_LOCAL_URL": "http://127.0.0.1:28086",
 		"CANARY_TRUSTED_EDGE_IPS": "127.0.0.1", "CANARY_MODELS": "deepseek-flash", "CANARY_DIRECT_OFFLOAD": "", "CANARY_SAMPLE_PERCENT": "", "CANARY_HEALTH_LISTEN": "",
 		"CANARY_HOME_CA_FILE": "", "CANARY_HOME_CERT_FILE": "", "CANARY_HOME_KEY_FILE": "", "CANARY_LOCAL_HEALTH_URL": "", "CANARY_READY_FILE": "",
+		"CANARY_CPU_AUTO_OFFLOAD": "", "CANARY_REMOTE_VERSION": "",
 	} {
 		t.Setenv(key, value)
 	}
@@ -576,5 +579,221 @@ func TestDirectOffloadConfigurationIsExplicitAndPrivate(t *testing.T) {
 				require.Error(t, err)
 			}
 		})
+	}
+	t.Run("automatic CPU mode", func(t *testing.T) {
+		t.Setenv("CANARY_CPU_AUTO_OFFLOAD", "true")
+		t.Setenv("CANARY_SAMPLE_PERCENT", "")
+		t.Setenv("CANARY_REMOTE_VERSION", "fixture-version")
+		config, err := readConfiguration()
+		require.NoError(t, err)
+		assert.True(t, config.cpuAutoOffload)
+		assert.Equal(t, 100, config.samplePercent)
+		assert.Equal(t, "fixture-version", config.remoteVersion)
+		for _, tc := range []struct{ key, value string }{
+			{"CANARY_SAMPLE_PERCENT", "30"}, {"CANARY_DIRECT_OFFLOAD", "false"},
+			{"CANARY_CPU_AUTO_OFFLOAD", "invalid"}, {"CANARY_REMOTE_VERSION", ""},
+			{"CANARY_REMOTE_VERSION", "bad\nversion"},
+		} {
+			t.Run(tc.key+tc.value, func(t *testing.T) {
+				t.Setenv(tc.key, tc.value)
+				_, err := readConfiguration()
+				require.Error(t, err)
+			})
+		}
+	})
+}
+
+func TestHostCPUThresholdRecoveryAndUnavailableSamples(t *testing.T) {
+	ticks, err := parseHostCPUTicks("cpu 20 10 20 30 10 5 5 0 900 300\n")
+	require.NoError(t, err)
+	assert.Equal(t, hostCPUTicks{total: 100, idle: 40}, ticks, "guest time must not be counted twice")
+	for _, raw := range []string{"cpu0 1 2 3 4 5 6 7 8", "cpu 1 2 3", "cpu -1 2 3 4 5 6 7 8", "cpu 18446744073709551615 1 0 0 0 0 0 0"} {
+		_, err := parseHostCPUTicks(raw)
+		require.Error(t, err)
+	}
+	var state hostCPUState
+	now := time.Unix(100, 0)
+	ticks = hostCPUTicks{total: 1000, idle: 500}
+	assert.False(t, state.observe(ticks, nil, now).valid)
+	for _, tc := range []struct {
+		name           string
+		busy           uint64
+		gap            time.Duration
+		failure        bool
+		valid, offload bool
+		reason         string
+	}{
+		{"exactly fifty stays home", 50, 2 * time.Second, false, true, false, "cpu_below_threshold"},
+		{"above fifty admits immediately", 51, 2 * time.Second, false, true, true, "cpu_above_threshold"},
+		{"exactly forty holds", 40, 2 * time.Second, false, true, true, "cpu_hysteresis"},
+		{"first low", 39, 2 * time.Second, false, true, true, "cpu_recovery_pending"},
+		{"middle band resets low streak", 45, 2 * time.Second, false, true, true, "cpu_hysteresis"},
+		{"low one", 39, 2 * time.Second, false, true, true, "cpu_recovery_pending"},
+		{"low two", 39, 2 * time.Second, false, true, true, "cpu_recovery_pending"},
+		{"low three restores home", 39, 2 * time.Second, false, true, false, "cpu_below_threshold"},
+		{"high again", 80, 2 * time.Second, false, true, true, "cpu_above_threshold"},
+		{"read failure goes home", 80, 2 * time.Second, true, false, false, "cpu_unavailable"},
+		{"recovery needs new baseline", 80, 2 * time.Second, false, false, false, "cpu_warming"},
+		{"fresh high", 80, 2 * time.Second, false, true, true, "cpu_above_threshold"},
+		{"sampling gap discards old decision", 80, 6 * time.Second, false, false, false, "cpu_warming"},
+		{"middle band after gap stays home", 45, 2 * time.Second, false, true, false, "cpu_below_threshold"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now = now.Add(tc.gap)
+			ticks.total += 100
+			ticks.idle += 100 - tc.busy
+			var readErr error
+			if tc.failure {
+				readErr = errors.New("unavailable")
+			}
+			sample := state.observe(ticks, readErr, now)
+			assert.Equal(t, tc.valid, sample.valid)
+			assert.Equal(t, tc.offload, sample.offload)
+			assert.Equal(t, tc.reason, sample.reason)
+			if tc.valid {
+				assert.Equal(t, float64(tc.busy), sample.percent)
+			}
+		})
+	}
+	assert.False(t, state.observe(hostCPUTicks{total: 1}, nil, now.Add(2*time.Second)).valid)
+}
+
+func TestAutomaticOffloadAdmissionAndPrivateDecision(t *testing.T) {
+	var probes atomic.Int64
+	handler := func(name string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/status" {
+				probes.Add(1)
+			}
+			body, _ := io.ReadAll(r.Body)
+			w.Header().Set("X-Fixture-Origin", name)
+			_, _ = w.Write(body)
+		}
+	}
+	g, server := testGuard(t, handler("home"), handler("remote"), func(c *configuration) {
+		c.directOffload, c.cpuAutoOffload, c.samplePercent, c.remoteVersion = true, true, 100, "fixture-version"
+	})
+	for _, tc := range []struct {
+		name, body, want string
+		sample           *hostCPUSample
+		unready, hop     bool
+	}{
+		{name: "no sample", body: plainChat, want: "home"},
+		{name: "high CPU", body: plainChat, want: "remote", sample: &hostCPUSample{valid: true, offload: true, percent: 75, reason: "cpu_above_threshold"}},
+		{name: "low CPU", body: plainChat, want: "home", sample: &hostCPUSample{valid: true, percent: 35, reason: "cpu_below_threshold"}},
+		{name: "stale CPU", body: plainChat, want: "home", sample: &hostCPUSample{at: time.Now().Add(-time.Minute), valid: true, offload: true, percent: 75}},
+		{name: "unavailable CPU", body: plainChat, want: "home", sample: &hostCPUSample{reason: "cpu_unavailable"}},
+		{name: "target unready", body: plainChat, want: "home", unready: true, sample: &hostCPUSample{valid: true, offload: true, percent: 75}},
+		{name: "already forwarded", body: plainChat, want: "home", hop: true, sample: &hostCPUSample{valid: true, offload: true, percent: 75}},
+		{name: "sticky file stays home", body: `{"model":"deepseek-chat","messages":[{"role":"user","content":[{"type":"file","file":{"file_id":"f1"}}]}]}`, want: "home", sample: &hostCPUSample{valid: true, offload: true, percent: 75}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.sample != nil && tc.sample.at.IsZero() {
+				tc.sample.at = time.Now()
+			}
+			g.cpu.Store(tc.sample)
+			g.readyUntil.Store(time.Now().Add(time.Minute).UnixNano())
+			if tc.unready {
+				g.readyUntil.Store(0)
+			}
+			request := chatRequest(t, server.URL, strings.NewReader(tc.body))
+			if tc.hop {
+				request.Header.Set(hopHeader, "local")
+			}
+			response, err := server.Client().Do(request)
+			require.NoError(t, err)
+			defer response.Body.Close()
+			body, err := io.ReadAll(response.Body)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, response.Header.Get("X-Fixture-Origin"))
+			assert.Equal(t, tc.body, string(body))
+		})
+	}
+	assert.Zero(t, probes.Load(), "admission never performs remote status calls")
+	g.cpu.Store(&hostCPUSample{at: time.Now(), valid: true, offload: true, percent: 75, reason: "cpu_above_threshold"})
+	g.readyUntil.Store(time.Now().Add(time.Minute).UnixNano())
+	r := httptest.NewRequest("GET", "/internal/health", nil)
+	r.RemoteAddr = "127.0.0.1:1234"
+	w := httptest.NewRecorder()
+	g.serveHealth(w, r)
+	var health map[string]any
+	require.NoError(t, common.Unmarshal(w.Body.Bytes(), &health))
+	assert.Equal(t, "cpu", health["routing_mode"])
+	assert.Equal(t, "fixture-version", health["expected_remote_version"])
+	assert.Equal(t, true, health["offload_decision"])
+	assert.Equal(t, float64(75), health["cpu_percent"])
+	r.RemoteAddr = "198.51.100.7:1234"
+	w = httptest.NewRecorder()
+	g.serveHealth(w, r)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestAutomaticOffloadRecoveryDoesNotMoveInflightResponse(t *testing.T) {
+	release := make(chan struct{}, 1)
+	defer func() {
+		select {
+		case release <- struct{}{}:
+		default:
+		}
+	}()
+	var remoteCalls, homeCalls atomic.Int64
+	home := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { homeCalls.Add(1); _, _ = w.Write([]byte("home")) })
+	remote := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		remoteCalls.Add(1)
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: started\n\n"))
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+			_, _ = w.Write([]byte("data: complete\n\n"))
+		case <-r.Context().Done():
+		}
+	})
+	g, server := testGuard(t, home, remote, func(c *configuration) { c.directOffload = true; c.cpuAutoOffload = true; c.samplePercent = 100 })
+	g.cpu.Store(&hostCPUSample{at: time.Now(), valid: true, offload: true, percent: 80})
+	response, err := server.Client().Do(chatRequest(t, server.URL, strings.NewReader(plainChat)))
+	require.NoError(t, err)
+	defer response.Body.Close()
+	first := make([]byte, len("data: started\n\n"))
+	_, err = io.ReadFull(response.Body, first)
+	require.NoError(t, err)
+	g.cpu.Store(&hostCPUSample{at: time.Now(), valid: true, percent: 30})
+	g.readyUntil.Store(0)
+	next, err := server.Client().Do(chatRequest(t, server.URL, strings.NewReader(plainChat)))
+	require.NoError(t, err)
+	body, err := io.ReadAll(next.Body)
+	next.Body.Close()
+	require.NoError(t, err)
+	assert.Equal(t, "home", string(body))
+	release <- struct{}{}
+	body, err = io.ReadAll(response.Body)
+	require.NoError(t, err)
+	assert.Equal(t, "data: complete\n\n", string(body))
+	assert.EqualValues(t, 1, remoteCalls.Load())
+	assert.EqualValues(t, 1, homeCalls.Load())
+}
+
+func TestAutomaticOffloadRequiresExactRemoteHealthVersion(t *testing.T) {
+	var body atomic.Value
+	body.Store("")
+	remote := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body.Load().(string))) })
+	g, _ := testGuard(t, remote, remote, func(c *configuration) {
+		c.directOffload = true
+		c.cpuAutoOffload = true
+		c.remoteVersion = "expected-version"
+	})
+	client := &http.Client{Timeout: time.Second}
+	for _, tc := range []struct {
+		body string
+		want bool
+	}{
+		{`{"success":true,"data":{"version":"expected-version"}}`, true},
+		{`{"success":true,"data":{"version":"other-version"}}`, false},
+		{`{"success":false,"data":{"version":"expected-version"}}`, false},
+		{`{"success":true}`, false}, {`invalid`, false}, {strings.Repeat("x", 65537), false},
+	} {
+		body.Store(tc.body)
+		assert.Equal(t, tc.want, g.probeLocal(context.Background(), client))
 	}
 }
