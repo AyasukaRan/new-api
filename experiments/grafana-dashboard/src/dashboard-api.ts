@@ -56,14 +56,18 @@ export async function streamMetrics(
   signal: AbortSignal,
   onEvent: (event: EventSourceMessage) => void,
 ) {
-  const response = await api.post<ReadableStream<Uint8Array>>("/api/dashboard/stream", request, {
-    headers: { Accept: "text/event-stream" },
-    timeout: 0,
-    adapter: "fetch",
-    responseType: "stream",
-    signal,
-    skipErrorHandler: true,
-  });
+  const response = await api.post<ReadableStream<Uint8Array>>(
+    "/api/dashboard/stream",
+    { ...request, point_deltas: true },
+    {
+      headers: { Accept: "text/event-stream" },
+      timeout: 0,
+      adapter: "fetch",
+      responseType: "stream",
+      signal,
+      skipErrorHandler: true,
+    },
+  );
   const reader = response.data.getReader();
   const decoder = new TextDecoder();
   const parser = createParser({ onEvent });

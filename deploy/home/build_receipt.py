@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Prepare a home build from Git and record its artifacts for rolling_release.py."""
 import argparse
+import hashlib
 from html.parser import HTMLParser
 import re
 from pathlib import Path
@@ -38,9 +39,12 @@ def prepare(root, commit):
         tar.extractall(source, filter='data')
     files = {path.relative_to(source).as_posix(): digest(path)
              for path in sorted(source.rglob('*')) if path.is_file()}
+    frontend_trees = {name: command('git', 'rev-parse', commit + ':' + name)
+                      for name in ('web', 'experiments/grafana-dashboard')}
     manifest = {
         'commit': commit, 'files': files, 'archive_sha256': digest(archive), 'immutable_git_archive': True,
-        'web_tree': command('git', 'rev-parse', commit + ':web'),
+        'web_tree': frontend_trees['web'],
+        'frontend_tree': hashlib.sha256(json_bytes(frontend_trees)).hexdigest(),
         'module_trees': {mod: command('git', 'rev-parse', commit + ':' + mod) for mod in ('relaykit', 'tokenkit', 'pluginkit')},
     }
     path = root / 'source-manifest.json'

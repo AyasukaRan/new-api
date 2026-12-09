@@ -8,12 +8,14 @@ import io
 import json
 from pathlib import Path
 import socket
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import rolling_release as release
 import satellite_release as satellite
+import build_receipt as build
 
 
 @contextlib.contextmanager
@@ -123,6 +125,52 @@ class FakeRollout(release.Rollout):
             assert not item['State']['Running']
             del self.containers[release.BRIDGE]
             self.events.append('remove:' + release.BRIDGE)
+
+
+class BuildReceiptTests(unittest.TestCase):
+    def test_frontend_version_tracks_both_frontend_trees_but_not_backend_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repository = root / 'repository'
+            repository.mkdir()
+
+            def git(*args):
+                return subprocess.run(
+                    ['git', '-c', 'user.name=Build fixture', '-c', 'user.email=fixture@example.invalid',
+                     '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', *args],
+                    cwd=repository, check=True, capture_output=True, text=True,
+                ).stdout.strip()
+
+            git('init', '-q')
+            for name in ('web/index.ts', 'experiments/grafana-dashboard/src/main.ts',
+                         'main.go', 'relaykit/go.mod', 'tokenkit/go.mod', 'pluginkit/go.mod'):
+                path = repository / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('initial\n')
+            manifests = []
+            for index, changed in enumerate((None, 'main.go', 'experiments/grafana-dashboard/src/main.ts', 'web/index.ts')):
+                if changed:
+                    (repository / changed).write_text('changed\n')
+                git('add', '.')
+                git('commit', '-qm', f'fixture {index}')
+                commit = git('rev-parse', 'HEAD')
+                output = root / f'build-{index}'
+                with contextlib.chdir(repository), contextlib.redirect_stdout(io.StringIO()):
+                    build.prepare(output, commit)
+                manifest = json.loads((output / 'source-manifest.json').read_bytes())
+                self.assertEqual(manifest['web_tree'], git('rev-parse', commit + ':web'))
+                self.assertRegex(manifest['frontend_tree'], r'^[0-9a-f]{64}$')
+                self.assertEqual(manifest['archive_sha256'], release.digest(output / 'source.tar.gz'))
+                self.assertEqual(manifest['files']['experiments/grafana-dashboard/src/main.ts'],
+                                 release.digest(repository / 'experiments/grafana-dashboard/src/main.ts'))
+                manifests.append(manifest)
+            versions = ['ran-web-' + item['frontend_tree'][:9] for item in manifests]
+            self.assertEqual(manifests[0]['frontend_tree'], manifests[1]['frontend_tree'])
+            self.assertEqual(versions[0], versions[1])
+            self.assertEqual(manifests[1]['web_tree'], manifests[2]['web_tree'])
+            self.assertNotEqual(versions[1], versions[2])
+            self.assertNotEqual(manifests[2]['web_tree'], manifests[3]['web_tree'])
+            self.assertNotEqual(versions[2], versions[3])
 
 
 class RollingReleaseTests(unittest.TestCase):

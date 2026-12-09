@@ -42,7 +42,8 @@ func TestDashboardDataDeltaUnconfirmedAmounts(t *testing.T) {
 			test.before.Ts, test.after.Ts = 1000, 1000
 			before := &model.DashboardQueryResult{From: 1000, To: 2000, Series: []model.DashboardSeries{{RefID: "cost", Metric: "channel_key_official_cost", Points: []model.DashboardPoint{test.before}}}}
 			after := &model.DashboardQueryResult{From: 1000, To: 2000, Series: []model.DashboardSeries{{RefID: "cost", Metric: "channel_key_official_cost", Points: []model.DashboardPoint{test.after}}}}
-			update := dashboardDataDelta(before, after)
+			update := dashboardDataDelta(before, after, false)
+			assert.Equal(t, update, dashboardDataDelta(before, after, true))
 			assert.Empty(t, update.RemovedSeries)
 			if !test.changed {
 				assert.Empty(t, update.Series)
@@ -55,6 +56,138 @@ func TestDashboardDataDeltaUnconfirmedAmounts(t *testing.T) {
 			var decoded model.DashboardQueryResult
 			require.NoError(t, common.Unmarshal(raw, &decoded))
 			assert.Equal(t, after.Series, decoded.Series)
+		})
+	}
+}
+
+func TestDashboardDataDeltaPointRemovals(t *testing.T) {
+	one, firstPeak, secondPeak, correctedPeak := 1.0, 40.0, 70.0, 75.0
+	points := []model.DashboardPoint{{Ts: 1000, Value: &one}, {Ts: 2000, Value: &firstPeak}, {Ts: 3000, Value: &one}, {Ts: 4000}, {Ts: 5000, Value: &one}, {Ts: 6000, Value: &secondPeak}, {Ts: 7000, Value: &one}, {Ts: 8000, Value: &one}}
+	for _, test := range []struct {
+		name           string
+		from, to       int64
+		after, upserts []model.DashboardPoint
+		removed        []int64
+	}{
+		{"interior reselection retains both peaks", 1000, 10000, []model.DashboardPoint{points[0], points[1], points[3], points[4], {Ts: 6000, Value: &correctedPeak}, points[6], points[7], {Ts: 9000, Value: &one}}, []model.DashboardPoint{{Ts: 6000, Value: &correctedPeak}, {Ts: 9000, Value: &one}}, []int64{3000}},
+		{"deletion without upserts", 1000, 10000, []model.DashboardPoint{points[0], points[1], points[3], points[4], points[5], points[6], points[7]}, nil, []int64{3000}},
+		{"window expiry needs no tombstone", 2000, 10000, points[1:], nil, nil},
+		{"exclusive window end needs no tombstone", 1000, 8000, points[:7], nil, nil},
+		{"removed timestamps are sorted", 1000, 10000, []model.DashboardPoint{points[0], points[1], points[3], points[5], points[7]}, nil, []int64{3000, 5000, 7000}},
+		{"null remains a gap value", 1000, 10000, []model.DashboardPoint{points[0], points[1], points[2], {Ts: 4000, Value: &one}, points[4], {Ts: 6000}, points[6], points[7]}, []model.DashboardPoint{{Ts: 4000, Value: &one}, {Ts: 6000}}, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			before := &model.DashboardQueryResult{From: 1000, To: 10000, Series: []model.DashboardSeries{{RefID: "peak", Metric: "active_requests", Labels: map[string]string{"node": "ran-us2"}, Points: points}}}
+			after := &model.DashboardQueryResult{From: test.from, To: test.to, Series: []model.DashboardSeries{{RefID: "peak", Metric: "active_requests", Labels: map[string]string{"node": "ran-us2"}, Points: test.after}}}
+			update := dashboardDataDelta(before, after, true)
+			assert.Empty(t, update.RemovedSeries)
+			if len(test.upserts) == 0 {
+				assert.Empty(t, update.Series)
+			} else {
+				require.Len(t, update.Series, 1)
+				assert.Equal(t, test.upserts, update.Series[0].Points)
+			}
+			raw, err := common.Marshal(update)
+			require.NoError(t, err)
+			var decoded struct {
+				RemovedPoints []struct {
+					dashboardSeriesIdentity
+					Timestamps []int64 `json:"timestamps"`
+				} `json:"removed_points"`
+			}
+			require.NoError(t, common.Unmarshal(raw, &decoded))
+			if len(test.removed) == 0 {
+				assert.Empty(t, decoded.RemovedPoints)
+			} else {
+				require.Len(t, decoded.RemovedPoints, 1)
+				assert.Equal(t, "peak", decoded.RemovedPoints[0].RefID)
+				assert.Equal(t, "active_requests", decoded.RemovedPoints[0].Metric)
+				assert.Equal(t, after.Series[0].Labels, decoded.RemovedPoints[0].Labels)
+				assert.Equal(t, test.removed, decoded.RemovedPoints[0].Timestamps)
+			}
+			legacy := dashboardDataDelta(before, after, false)
+			assert.Empty(t, legacy.RemovedPoints)
+			if len(test.removed) > 0 {
+				require.Len(t, legacy.RemovedSeries, 1)
+				assert.Equal(t, after.Series, legacy.Series)
+			} else {
+				assert.Equal(t, update, legacy)
+			}
+		})
+	}
+	before := &model.DashboardQueryResult{From: 1000, To: 10000, Series: []model.DashboardSeries{{RefID: "instant", Metric: "active_requests", Labels: map[string]string{"node": "ran-us2"}, Points: []model.DashboardPoint{{Ts: 9999, Value: &one}}}}}
+	after := &model.DashboardQueryResult{From: 1000, To: 15000, Series: []model.DashboardSeries{{RefID: "instant", Metric: "active_requests", Labels: map[string]string{"node": "ran-us2"}, Points: []model.DashboardPoint{{Ts: 14999, Value: &one}}}}}
+	update := dashboardDataDelta(before, after, true)
+	require.Len(t, update.RemovedPoints, 1)
+	assert.Equal(t, []int64{9999}, update.RemovedPoints[0].Timestamps)
+	assert.Equal(t, after.Series, update.Series)
+	after.Series = nil
+	for _, enabled := range []bool{false, true} {
+		update := dashboardDataDelta(before, after, enabled)
+		assert.Empty(t, update.Series)
+		assert.Empty(t, update.RemovedPoints)
+		require.Len(t, update.RemovedSeries, 1)
+		assert.Equal(t, "instant", update.RemovedSeries[0].RefID)
+	}
+}
+
+func TestDashboardPointDeltaCapability(t *testing.T) {
+	for _, test := range []struct {
+		field          string
+		valid, enabled bool
+	}{
+		{"", true, false},
+		{`,"point_deltas":false`, true, false},
+		{`,"point_deltas":true`, true, true},
+		{`,"point_deltas":"true"`, false, false},
+		{`,"point_deltas":1`, false, false},
+	} {
+		t.Run(test.field, func(t *testing.T) {
+			context, _ := gin.CreateTestContext(httptest.NewRecorder())
+			context.Set("role", common.RoleRootUser)
+			context.Request = httptest.NewRequest(http.MethodPost, "/api/dashboard/stream", strings.NewReader(`{"from":1000,"to":2000,"interval_ms":1000,"queries":[{"refId":"A","metric":"requests"}]`+test.field+`}`))
+			context.Request.Header.Set("Content-Type", "application/json")
+			query, ok := readDashboardQuery(context)
+			assert.Equal(t, test.valid, ok)
+			assert.Equal(t, test.enabled, query.PointDeltas)
+		})
+	}
+}
+
+func TestDashboardStreamGzipNegotiation(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		values  []string
+		allowed bool
+	}{
+		{"absent", nil, false},
+		{"identity", []string{"identity"}, false},
+		{"gzip", []string{"gzip"}, true},
+		{"case and whitespace", []string{"br, GZip ; Q = 0.5"}, true},
+		{"multiple headers", []string{"br", "gzip;q=1.000"}, true},
+		{"zero", []string{"gzip;q=0"}, false},
+		{"decimal zero", []string{"gzip;q=0.000"}, false},
+		{"positive fraction", []string{"gzip;q=0.001"}, true},
+		{"wildcard", []string{"br, *;q=0.5"}, true},
+		{"explicit refusal overrides wildcard", []string{"*;q=1", "gzip;q=0"}, false},
+		{"explicit acceptance overrides wildcard", []string{"*;q=0", "gzip;q=0.5"}, true},
+		{"conflicting duplicate", []string{"gzip;q=1", "gzip;q=0"}, false},
+		{"substring is not a coding", []string{"not-gzip, gzip2"}, false},
+		{"invalid quality", []string{"gzip;q=fast, *;q=1"}, false},
+		{"invalid decimal", []string{"gzip;q=.5"}, false},
+		{"too much precision", []string{"gzip;q=0.0001"}, false},
+		{"greater than one", []string{"gzip;q=1.001"}, false},
+		{"negative quality", []string{"gzip;q=-1"}, false},
+		{"quoted quality", []string{`gzip;q="0.5"`}, false},
+		{"duplicate parameter", []string{"gzip;q=0;q=1"}, false},
+		{"unknown parameter", []string{"gzip;level=1"}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			header := http.Header{}
+			for _, value := range test.values {
+				header.Add("Accept-Encoding", value)
+			}
+			assert.Equal(t, test.allowed, acceptsDashboardGzip(header))
 		})
 	}
 }
