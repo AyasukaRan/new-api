@@ -408,6 +408,12 @@ func (g *guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
+	if g.config.directOffload && r.URL.Path == "/internal/metrics" {
+		// The helper occupies the inactive slot. Serving the active gateway's
+		// metrics here would make the two fixed scrape targets count it twice.
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
 	if !g.config.directOffload && len(r.Header.Values(hopHeader)) != 0 {
 		g.rejected.Add(1)
 		w.WriteHeader(http.StatusLoopDetected)
