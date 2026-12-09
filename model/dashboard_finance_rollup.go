@@ -43,6 +43,7 @@ type financeHourSource struct {
 	DashboardFinanceHour `gorm:"embedded"`
 	SourceCount          int64
 	SourceMax            int
+	SourceMin            int
 }
 
 var financeHourLoads singleflight.Group
@@ -58,10 +59,10 @@ func financeHoursInRange(db *gorm.DB, start, end int64) ([]financeHourSource, er
 	}
 	var rows []financeHourSource
 	hourExpr := "created_at - (created_at % 3600)"
-	source := db.Table("logs").Select(hourExpr+" AS bucket, COUNT(*) AS source_count, MAX(id) AS source_max").
+	source := db.Table("logs").Select(hourExpr+" AS bucket, COUNT(*) AS source_count, MIN(id) AS source_min, MAX(id) AS source_max").
 		Where("type = ? AND created_at BETWEEN ? AND ?", LogTypeConsume, start, end+3599).Group(hourExpr)
 	err := db.Table("(?) AS src", source).
-		Select("src.bucket AS hour, src.source_count, src.source_max, h.revision, h.log_count, h.last_id, h.payload, h.ledger_payload, h.ledger_revision").
+		Select("src.bucket AS hour, src.source_count, src.source_min, src.source_max, h.revision, h.log_count, h.last_id, h.payload, h.ledger_payload, h.ledger_revision").
 		Joins("LEFT JOIN dashboard_finance_hours AS h ON h.hour = src.bucket").Order("src.bucket").
 		Scan(&rows).Error
 	return rows, err
@@ -270,7 +271,7 @@ func refreshDashboardFinanceHour(ctx context.Context, hour int64) error {
 		ledger, ledgerOK := decodeDashboardLedgerHour(state.DashboardFinanceHour)
 		if !ledgerOK || ledger.LastID != state.LastID || ledger.LogCount != state.LogCount {
 			state.LastID, state.LogCount, state.Payload = 0, 0, nil
-			ledger = dashboardLedgerHour{Version: 1}
+			ledger = dashboardLedgerHour{}
 		}
 		ledgerCells := dashboardLedgerCells(ledger)
 		var cells []dashboardFinanceCell
@@ -295,7 +296,7 @@ func refreshDashboardFinanceHour(ctx context.Context, hour int64) error {
 			var batch []input
 			err := db.Table("logs").
 				Select("id, created_at, user_id, username, model_name, channel_id, token_id, "+db.Statement.Quote("group")+", quota, other, CASE WHEN COALESCE(token_id, 0) = 0 AND token_name = ? AND content = ? THEN 1 ELSE 0 END AS legacy_test", "模型测试", "模型测试").
-				Where("type = ? AND created_at BETWEEN ? AND ? AND id > ? AND id <= ?", LogTypeConsume, hour, hour+3599, state.LastID, state.SourceMax).
+				Where("type = ? AND created_at BETWEEN ? AND ? AND id >= ? AND id > ? AND id <= ?", LogTypeConsume, hour, hour+3599, state.SourceMin, state.LastID, state.SourceMax).
 				Order("id").Limit(256).Scan(&batch).Error
 			if err != nil {
 				return err
@@ -467,6 +468,9 @@ func WarmDashboardFinanceHours(ctx context.Context) {
 						sequence++
 						pending[selected] = sequence
 						retryAfter[selected] = now.Unix() + 30
+						if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errFinanceHourChanged) {
+							retryAfter[selected] = now.Unix() + 2
+						}
 					}
 					continue
 				}
@@ -502,9 +506,12 @@ func WarmDashboardFinanceHours(ctx context.Context) {
 				if err != nil && len(pending) < 2048 {
 					sequence++
 					pending[h], retryAfter[h] = sequence, now.Unix()+30
+					if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errFinanceHourChanged) {
+						retryAfter[h] = now.Unix() + 2
+					}
 				}
 			}
-			if err != nil && ctx.Err() == nil {
+			if err != nil && ctx.Err() == nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, errFinanceHourChanged) {
 				common.SysError(common.LogText("failed to backfill finance hour: %s", err.Error()))
 				idleUntil = now.Add(time.Minute)
 			}

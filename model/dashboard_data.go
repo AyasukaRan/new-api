@@ -204,8 +204,14 @@ func QueryDashboardDataWithBusiness(ctx context.Context, query DashboardQuery, b
 	observationsByQuery := map[string]*dashboardObservationData{}
 	rowCount, pointCount := 0, 0
 	for _, target := range query.Queries {
-		if target.Metric == "ledger_billed_cny" {
+		if target.Metric == "ledger_billed_cny" || target.Metric == "quota" {
 			series, coverage := queryDashboardLedger(ctx, query, target)
+			for _, item := range series {
+				pointCount += len(item.Points)
+			}
+			if pointCount > 50000 || len(result.Series)+len(series) > 2048 {
+				return nil, ErrDashboardQueryLimit
+			}
 			result.Series = append(result.Series, series...)
 			result.Coverage = append(result.Coverage, coverage)
 			continue

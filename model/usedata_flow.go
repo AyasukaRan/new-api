@@ -3,6 +3,8 @@ package model
 import (
 	"context"
 	"fmt"
+	"math"
+	"slices"
 
 	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
@@ -33,14 +35,89 @@ func FillFlowTokenNames(ctx context.Context, rows []*FlowQuotaData) error {
 }
 
 func GetFlowQuotaData(startTime int64, endTime int64, username string, userID int, role int) ([]*FlowQuotaData, error) {
+	var rows []*FlowQuotaData
+	var err error
 	switch {
 	case role >= common.RoleRootUser:
-		return getRootFlowQuotaData(startTime, endTime, username)
+		rows, err = getRootFlowQuotaData(startTime, endTime, username)
 	case role >= common.RoleAdminUser:
-		return getAdminFlowQuotaData(startTime, endTime, username)
+		rows, err = getAdminFlowQuotaData(startTime, endTime, username)
 	default:
-		return getSelfFlowQuotaData(startTime, endTime, userID)
+		rows, err = getSelfFlowQuotaData(startTime, endTime, userID)
 	}
+	if err != nil {
+		return nil, err
+	}
+	if !common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		if endTime == math.MaxInt64 {
+			return nil, ErrDashboardInvalid
+		}
+		var owner *int
+		if role < common.RoleAdminUser {
+			owner = &userID
+			username = ""
+		}
+		facts, err := loadDashboardLedgerUsage(context.Background(), startTime, endTime+1, username, owner)
+		if err != nil {
+			return nil, err
+		}
+		indexed := map[dashboardFinanceKey]*FlowQuotaData{}
+		for _, row := range rows {
+			row.Quota, row.Count = 0, 0
+			indexed[dashboardFinanceKey{UserID: row.UserID, Username: row.Username, ModelName: row.ModelName, UseGroup: row.UseGroup, ChannelID: row.ChannelID, TokenID: row.TokenID, NodeName: row.NodeName}] = row
+		}
+		for key, usage := range facts {
+			if key.Group == "" {
+				continue
+			}
+			group := dashboardFinanceKey{UseGroup: key.Group, ModelName: key.Model}
+			if role >= common.RoleAdminUser {
+				group.UserID = key.UserID
+				group.Username = key.User
+				group.ChannelID = key.Channel
+			}
+			if role < common.RoleAdminUser || role >= common.RoleRootUser {
+				group.TokenID = key.TokenID
+			}
+			if role >= common.RoleRootUser {
+				group.NodeName = key.Node
+				if group.NodeName == "" {
+					group.NodeName = key.FinanceNode
+				}
+			}
+			row := indexed[group]
+			if row == nil {
+				row = &FlowQuotaData{UserID: group.UserID, Username: group.Username, ModelName: group.ModelName, UseGroup: group.UseGroup, ChannelID: group.ChannelID, TokenID: group.TokenID, NodeName: group.NodeName}
+				indexed[group] = row
+				rows = append(rows, row)
+			}
+			if usage.Quota > int64(common.MaxWalletQuota)-int64(row.Quota) {
+				return nil, errDashboardLedgerLimit
+			}
+			row.Quota += int(usage.Quota)
+			row.Count += int(usage.Count)
+		}
+		slices.SortStableFunc(rows, func(a, b *FlowQuotaData) int {
+			if a.Quota > b.Quota {
+				return -1
+			}
+			if a.Quota < b.Quota {
+				return 1
+			}
+			return 0
+		})
+	}
+	if role < common.RoleAdminUser || role >= common.RoleRootUser {
+		if err := fillFlowTokenNames(DB, rows); err != nil {
+			return nil, err
+		}
+	}
+	if role >= common.RoleAdminUser {
+		if err := fillFlowChannelNames(rows); err != nil {
+			return nil, err
+		}
+	}
+	return rows, nil
 }
 
 func flowQuotaBaseQuery(startTime int64, endTime int64) *gorm.DB {
@@ -61,7 +138,7 @@ func getSelfFlowQuotaData(startTime int64, endTime int64, userID int) ([]*FlowQu
 	if err != nil {
 		return nil, err
 	}
-	return rows, fillFlowTokenNames(DB, rows)
+	return rows, nil
 }
 
 func getAdminFlowQuotaData(startTime int64, endTime int64, username string) ([]*FlowQuotaData, error) {
@@ -78,7 +155,7 @@ func getAdminFlowQuotaData(startTime int64, endTime int64, username string) ([]*
 	if err != nil {
 		return nil, err
 	}
-	return rows, fillFlowChannelNames(rows)
+	return rows, nil
 }
 
 func getRootFlowQuotaData(startTime int64, endTime int64, username string) ([]*FlowQuotaData, error) {
@@ -95,10 +172,7 @@ func getRootFlowQuotaData(startTime int64, endTime int64, username string) ([]*F
 	if err != nil {
 		return nil, err
 	}
-	if err := fillFlowTokenNames(DB, rows); err != nil {
-		return rows, err
-	}
-	return rows, fillFlowChannelNames(rows)
+	return rows, nil
 }
 
 func fillFlowTokenNames(db *gorm.DB, rows []*FlowQuotaData) error {
