@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -45,6 +46,8 @@ type configuration struct {
 	directOffload       bool
 	samplePercent       int
 	healthListen        string
+	cpuAutoOffload      bool
+	remoteVersion       string
 }
 
 // Literal addresses prevent DNS rebinding; HTTP is intended for a private
@@ -82,6 +85,12 @@ func readConfiguration() (configuration, error) {
 			return c, errors.New("invalid direct offload mode")
 		}
 	}
+	if raw := os.Getenv("CANARY_CPU_AUTO_OFFLOAD"); raw != "" {
+		c.cpuAutoOffload, err = strconv.ParseBool(raw)
+		if err != nil || c.cpuAutoOffload && !c.directOffload {
+			return c, errors.New("automatic CPU offload requires direct mode")
+		}
+	}
 	if raw := os.Getenv("CANARY_SAMPLE_PERCENT"); raw != "" {
 		c.samplePercent, err = strconv.Atoi(raw)
 		if err != nil || c.samplePercent < 0 || c.samplePercent > 100 || (!c.directOffload && c.samplePercent != 100) {
@@ -90,8 +99,14 @@ func readConfiguration() (configuration, error) {
 	}
 	c.healthListen = os.Getenv("CANARY_HEALTH_LISTEN")
 	if c.directOffload {
-		if os.Getenv("CANARY_SAMPLE_PERCENT") == "" {
+		if !c.cpuAutoOffload && os.Getenv("CANARY_SAMPLE_PERCENT") == "" {
 			return c, errors.New("direct offload requires an explicit sample percentage")
+		}
+		if c.cpuAutoOffload {
+			c.remoteVersion = os.Getenv("CANARY_REMOTE_VERSION")
+			if c.samplePercent != 100 || c.remoteVersion == "" || len(c.remoteVersion) > 128 || strings.ContainsAny(c.remoteVersion, "\r\n") {
+				return c, errors.New("automatic CPU offload requires all eligible requests and an exact remote version")
+			}
 		}
 		healthHost, healthPort, splitErr := net.SplitHostPort(c.healthListen)
 		healthIP, addressErr := netip.ParseAddr(healthHost)
@@ -281,7 +296,111 @@ type guard struct {
 	config                                        configuration
 	home, local                                   *httputil.ReverseProxy
 	readyUntil                                    atomic.Int64
+	cpu                                           atomic.Pointer[hostCPUSample]
 	active, sentHome, sentLocal, failed, rejected atomic.Int64
+}
+
+const hostCPUSampleTTL = 5 * time.Second
+
+type hostCPUTicks struct{ total, idle uint64 }
+
+type hostCPUSample struct {
+	at             time.Time
+	percent        float64
+	valid, offload bool
+	reason         string
+}
+
+type hostCPUState struct {
+	previous          hostCPUTicks
+	at                time.Time
+	baseline, offload bool
+	lowSamples        int
+}
+
+func parseHostCPUTicks(line string) (hostCPUTicks, error) {
+	fields := strings.Fields(line)
+	if len(fields) < 9 || fields[0] != "cpu" {
+		return hostCPUTicks{}, errors.New("host CPU counters unavailable")
+	}
+	var ticks hostCPUTicks
+	// guest/guest_nice are already included in user/nice. iowait is idle.
+	for index, field := range fields[1:9] {
+		value, err := strconv.ParseUint(field, 10, 64)
+		if err != nil || ticks.total+value < ticks.total {
+			return hostCPUTicks{}, errors.New("invalid host CPU counters")
+		}
+		ticks.total += value
+		if index == 3 || index == 4 {
+			ticks.idle += value
+		}
+	}
+	return ticks, nil
+}
+
+func readHostCPUTicks() (hostCPUTicks, error) {
+	file, err := os.Open("/proc/stat")
+	if err != nil {
+		return hostCPUTicks{}, err
+	}
+	defer file.Close()
+	line, err := bufio.NewReader(io.LimitReader(file, 4096)).ReadString('\n')
+	if err != nil {
+		return hostCPUTicks{}, err
+	}
+	return parseHostCPUTicks(line)
+}
+
+func (s *hostCPUState) observe(ticks hostCPUTicks, err error, now time.Time) *hostCPUSample {
+	sample := &hostCPUSample{at: now, reason: "cpu_unavailable"}
+	if err != nil {
+		*s = hostCPUState{}
+		return sample
+	}
+	previous, previousAt, baseline := s.previous, s.at, s.baseline
+	s.previous, s.at, s.baseline = ticks, now, true
+	if !baseline || now.Before(previousAt) || now.Sub(previousAt) > hostCPUSampleTTL {
+		s.offload, s.lowSamples = false, 0
+		sample.reason = "cpu_warming"
+		return sample
+	}
+	if ticks.total <= previous.total || ticks.idle < previous.idle || ticks.idle-previous.idle > ticks.total-previous.total {
+		s.offload, s.lowSamples = false, 0
+		return sample
+	}
+	sample.valid = true
+	sample.percent = 100 * float64((ticks.total-previous.total)-(ticks.idle-previous.idle)) / float64(ticks.total-previous.total)
+	sample.reason = "cpu_below_threshold"
+	switch {
+	case sample.percent > 50:
+		s.offload, s.lowSamples = true, 0
+		sample.reason = "cpu_above_threshold"
+	case s.offload && sample.percent < 40:
+		s.lowSamples++
+		if s.lowSamples >= 3 {
+			s.offload, s.lowSamples = false, 0
+		} else {
+			sample.reason = "cpu_recovery_pending"
+		}
+	default:
+		s.lowSamples = 0
+		if s.offload {
+			sample.reason = "cpu_hysteresis"
+		}
+	}
+	sample.offload = s.offload
+	return sample
+}
+
+func (g *guard) cpuOffloadDecision(now time.Time) (bool, string) {
+	sample := g.cpu.Load()
+	if sample == nil {
+		return false, "cpu_warming"
+	}
+	if now.Before(sample.at) || now.Sub(sample.at) > hostCPUSampleTTL {
+		return false, "cpu_stale"
+	}
+	return sample.valid && sample.offload, sample.reason
 }
 
 func transport(tlsConfig *tls.Config) *http.Transport {
@@ -371,7 +490,23 @@ func (g *guard) probeLocal(ctx context.Context, client *http.Client) bool {
 	if response != nil {
 		defer response.Body.Close()
 	}
-	return err == nil && response.StatusCode == http.StatusOK
+	if err != nil || response.StatusCode != http.StatusOK {
+		return false
+	}
+	if !g.config.cpuAutoOffload {
+		return true
+	}
+	raw, err := io.ReadAll(io.LimitReader(response.Body, 65537))
+	if err != nil || len(raw) > 65536 {
+		return false
+	}
+	var status struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Version string `json:"version"`
+		} `json:"data"`
+	}
+	return common.Unmarshal(raw, &status) == nil && status.Success && status.Data.Version == g.config.remoteVersion
 }
 
 func (g *guard) healthLoop(ctx context.Context) {
@@ -379,7 +514,12 @@ func (g *guard) healthLoop(ctx context.Context) {
 	defer client.CloseIdleConnections()
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
+	var cpu hostCPUState
 	for {
+		if g.config.cpuAutoOffload {
+			ticks, err := readHostCPUTicks()
+			g.cpu.Store(cpu.observe(ticks, err, time.Now()))
+		}
 		ready := g.probeLocal(ctx, client)
 		if ready {
 			g.readyUntil.Store(time.Now().Add(5 * time.Second).UnixNano())
@@ -423,7 +563,11 @@ func (g *guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer g.active.Add(-1)
 	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	candidate := g.localReady() && r.Method == http.MethodPost && r.URL.Path == "/v1/chat/completions" && r.URL.RawPath == "" && r.Header.Get("Content-Encoding") == "" && r.Header.Get("Upgrade") == "" && mediaType == "application/json" && r.ContentLength <= inspectionLimit && r.Body != nil
-	if g.config.directOffload && (!candidate || r.ContentLength <= 0 || len(r.Header.Values(hopHeader)) != 0 || rand.IntN(100) >= g.config.samplePercent) {
+	if g.config.cpuAutoOffload {
+		allowed, _ := g.cpuOffloadDecision(time.Now())
+		candidate = candidate && allowed
+	}
+	if g.config.directOffload && (!candidate || r.ContentLength <= 0 || len(r.Header.Values(hopHeader)) != 0 || !g.config.cpuAutoOffload && rand.IntN(100) >= g.config.samplePercent) {
 		g.sentHome.Add(1)
 		g.home.ServeHTTP(w, r)
 		return
@@ -454,6 +598,10 @@ func (g *guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		local = len(prefix) <= inspectionLimit && statelessChat(prefix, g.config.models) && g.localReady()
+		if g.config.cpuAutoOffload {
+			allowed, _ := g.cpuOffloadDecision(time.Now())
+			local = local && allowed
+		}
 	}
 	if local {
 		g.sentLocal.Add(1)
@@ -477,7 +625,26 @@ func (g *guard) serveHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	body, _ := common.Marshal(map[string]any{"local_ready": g.localReady(), "active": g.active.Load(), "home": g.sentHome.Load(), "local": g.sentLocal.Load(), "failed": g.failed.Load(), "rejected": g.rejected.Load()})
+	ready := g.localReady()
+	health := map[string]any{"local_ready": ready, "active": g.active.Load(), "home": g.sentHome.Load(), "local": g.sentLocal.Load(), "failed": g.failed.Load(), "rejected": g.rejected.Load()}
+	if g.config.cpuAutoOffload {
+		now := time.Now()
+		decision, reason := g.cpuOffloadDecision(now)
+		if !ready {
+			decision, reason = false, "target_not_ready"
+		}
+		health["routing_mode"], health["expected_remote_version"] = "cpu", g.config.remoteVersion
+		health["offload_decision"], health["offload_reason"] = decision, reason
+		health["cpu_percent"], health["cpu_sample_age_seconds"] = nil, nil
+		if sample := g.cpu.Load(); sample != nil {
+			age := now.Sub(sample.at)
+			health["cpu_sample_age_seconds"] = age.Seconds()
+			if sample.valid && age >= 0 && age <= hostCPUSampleTTL {
+				health["cpu_percent"] = sample.percent
+			}
+		}
+	}
+	body, _ := common.Marshal(health)
 	_, _ = w.Write(body)
 }
 
