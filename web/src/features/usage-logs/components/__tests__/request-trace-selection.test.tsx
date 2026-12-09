@@ -437,7 +437,7 @@ test('row values combine filters, toggle individual values, and preserve the sel
   })
 })
 
-test('row shortcuts respect hidden values and the personal view', async () => {
+test('row shortcuts respect hidden values and the ordinary user role', async () => {
   const user = userEvent.setup()
   const { router } = renderLogs(
     false,
@@ -469,7 +469,11 @@ test('row shortcuts respect hidden values and the personal view', async () => {
   ).toHaveAccessibleName('Remove filter · Username: ••••')
   expect(router.state.location.search.username).toBe('alice')
   await user.click(screen.getByRole('button', { name: 'Show' }))
-  await user.click(screen.getByRole('button', { name: 'Only Mine' }))
+  await act(() =>
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 1, username: 'tester', role: ROLE.USER })
+  )
   await screen.findByText('model-100')
   expect(
     screen.queryByRole('button', {
@@ -773,7 +777,11 @@ test('shows only the private nickname in admin user cells and falls back to user
   expect(screen.queryByText('Operations')).not.toBeInTheDocument()
   expect(screen.queryByTitle('alice')).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Show' }))
-  await user.click(screen.getByRole('button', { name: 'Only Mine' }))
+  await act(() =>
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 1, username: 'tester', role: ROLE.USER })
+  )
   await screen.findByText('model-100')
   expect(screen.queryByText('Operations')).not.toBeInTheDocument()
   expect(screen.queryByTitle('alice')).not.toBeInTheDocument()
@@ -1320,8 +1328,7 @@ test('buffers offscreen rows and recovers a stale cursor only when the reader ac
   expect(scrollArea.scrollTop).toBe(0)
 })
 
-test('resumes with the applied filters and cursor then drops the old stream on a scope change', async () => {
-  const user = userEvent.setup()
+test('resumes with the applied filters and cursor then drops the old stream when the administrator role is removed', async () => {
   const { append } = renderLogs(true, '/usage-logs/common?model=model')
   await screen.findByText('model-11')
   await append(20)
@@ -1340,7 +1347,11 @@ test('resumes with the applied filters and cursor then drops the old stream on a
     await waitFor(() =>
       expect(calls()[1]?.[1]?.params).toMatchObject({ cursor: '20' })
     )
-    await user.click(screen.getByRole('button', { name: 'Only Mine' }))
+    await act(() =>
+      useAuthStore
+        .getState()
+        .auth.setUser({ id: 1, username: 'tester', role: ROLE.USER })
+    )
     expect(await screen.findByText('model-100')).toBeVisible()
     expect(screen.queryByText('model-20')).not.toBeInTheDocument()
     expect(calls()[1][1]?.signal?.aborted).toBe(true)
