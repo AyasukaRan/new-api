@@ -204,6 +204,12 @@ func QueryDashboardDataWithBusiness(ctx context.Context, query DashboardQuery, b
 	observationsByQuery := map[string]*dashboardObservationData{}
 	rowCount, pointCount := 0, 0
 	for _, target := range query.Queries {
+		if target.Metric == "ledger_billed_cny" {
+			series, coverage := queryDashboardLedger(ctx, query, target)
+			result.Series = append(result.Series, series...)
+			result.Coverage = append(result.Coverage, coverage)
+			continue
+		}
 		provided, hasBusiness := business[target.RefID]
 		_, _, tokenMetric := DashboardRequestTokenMetric(target.Metric)
 		// Final relay health observations intentionally exclude business rejections.

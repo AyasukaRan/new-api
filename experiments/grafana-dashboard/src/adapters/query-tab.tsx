@@ -127,6 +127,7 @@ function QueryTabRenderer(props: SceneComponentProps<PanelDataQueriesTab>) {
                         next.topN = undefined;
                         if (next.groupBy === "source") next.groupBy = undefined;
                       }
+                      if (next.metric === "ledger_billed_cny") next.instant = true;
                       if (next.groupBy === "container" && !isContainerMetric(next.metric))
                         next.groupBy = undefined;
                       if (
@@ -138,7 +139,8 @@ function QueryTabRenderer(props: SceneComponentProps<PanelDataQueriesTab>) {
                       if (
                         !isMonitoringMetric(next.metric) &&
                         !isChannelKeyMetric(next.metric) &&
-                        !isConsumedMetric(next.metric)
+                        !isConsumedMetric(next.metric) &&
+                        next.metric !== "ledger_billed_cny"
                       )
                         next.instant = undefined;
                       return next;
@@ -147,6 +149,7 @@ function QueryTabRenderer(props: SceneComponentProps<PanelDataQueriesTab>) {
                 }
               >
                 {metricNames
+                  .filter((metric) => metric !== "monitor_billed_cny" || metric === query.metric)
                   .filter(
                     (metric) =>
                       canReadChannels || !isChannelKeyMetric(metric) || metric === query.metric,
@@ -247,11 +250,13 @@ function QueryTabRenderer(props: SceneComponentProps<PanelDataQueriesTab>) {
             </label>
             {(isMonitoringMetric(query.metric) ||
               isChannelKeyMetric(query.metric) ||
-              isConsumedMetric(query.metric)) && (
+              isConsumedMetric(query.metric) ||
+              query.metric === "ledger_billed_cny") && (
               <label>
                 <span>{t("Query mode")}</span>
                 <NativeSelect
                   value={query.instant ? "instant" : "range"}
+                  disabled={query.metric === "ledger_billed_cny"}
                   aria-label={`${query.refId} ${t("Query mode")}`}
                   onChange={(event) =>
                     update(

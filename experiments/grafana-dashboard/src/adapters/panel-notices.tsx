@@ -13,6 +13,9 @@ import type { PanelStatusItem } from "../../vendor/grafana/packages/grafana-ui/s
 import { metricCoverageLabels } from "../metrics";
 
 const emptyInstructions = new Set([
+  "ledger_snapshot_pending",
+  "ledger_snapshot_unavailable",
+  "ledger_scope_unavailable",
   "monitoring_source_unavailable",
   "monitoring_history_preparing",
   "dashboard_source_unavailable",

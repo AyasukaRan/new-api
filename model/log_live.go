@@ -45,6 +45,9 @@ type liveLogFeed struct {
 var usageLiveFeed = liveLogFeed{history: []liveLogBatch{{Cursor: rand.Text()}}}
 
 func (f *liveLogFeed) committed(log *Log) {
+	if log != nil && log.Type == LogTypeConsume {
+		requestDashboardLedgerHour(log.CreatedAt / 3600 * 3600)
+	}
 	ref := LiveLogRef{ID: log.Id, UserID: log.UserId}
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		ref.RequestID = log.RequestId

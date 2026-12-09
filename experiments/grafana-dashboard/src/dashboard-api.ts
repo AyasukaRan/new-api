@@ -4,13 +4,17 @@ import { requireServerSuccess } from "@/lib/server-error-message";
 import type { DashboardConfig, DashboardEnvelope, Dimension } from "./dashboard-config";
 import type { MetricQueryRequest } from "./metrics";
 import { parseMetricBatch } from "./metrics";
+import { migrateLedgerBillingTotals } from "./ledger-billing-migration";
 
 export async function loadDashboard(signal?: AbortSignal): Promise<DashboardEnvelope> {
   const response = await api.get<{ success: boolean; data: DashboardEnvelope }>("/api/dashboard", {
     signal,
     disableDuplicate: true,
   });
-  return requireServerSuccess(response.data).data;
+  const envelope = requireServerSuccess(response.data).data;
+  return envelope.dashboard
+    ? { ...envelope, dashboard: migrateLedgerBillingTotals(envelope.dashboard) }
+    : envelope;
 }
 
 export async function saveDashboard(
@@ -19,7 +23,7 @@ export async function saveDashboard(
 ): Promise<DashboardEnvelope> {
   const response = await api.put<{ success: boolean; data: DashboardEnvelope }>("/api/dashboard", {
     revision,
-    dashboard,
+    dashboard: migrateLedgerBillingTotals(dashboard),
   });
   return requireServerSuccess(response.data).data;
 }

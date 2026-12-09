@@ -29,6 +29,7 @@ import {
   type DashboardConfig,
 } from "../dashboard-config";
 import { HostDashboard } from "../host-dashboard";
+import { migrateLedgerBillingTotals } from "../ledger-billing-migration";
 import { subscribeAnalyticsScope } from "../analytics-scope";
 import { PanelDataQueriesTab } from "../adapters/query-tab";
 import { ROLE } from "@/lib/roles";
@@ -463,6 +464,63 @@ describe("native editor template adapter", () => {
     expect(model.serialize().panels[0]).toMatchObject(document.panels[0]);
   });
 
+  it("migrates saved billing totals without resetting layout, filters, rate charts, or mixed-target reducers", () => {
+    const document = createDashboard("My dashboard", true, true);
+    const total = document.panels[8];
+    total.title = "My billing total";
+    total.gridPos = { x: 3, y: 42, w: 9, h: 7 };
+    total.targets = [
+      {
+        refId: "cost",
+        metric: "monitor_billed_cny",
+        filters: { models: ["deepseek-flash"], nodes: ["ran-us2"] },
+      },
+    ];
+    total.options = {
+      graphMode: "area",
+      reduceOptions: { calcs: ["sum"], values: true, fields: "/cost/" },
+    };
+    const mixed = createPanel(501, "stat", "Mixed totals");
+    mixed.targets = [
+      { refId: "A", metric: "monitor_billed_cny" },
+      { refId: "B", metric: "tokens" },
+    ];
+    mixed.options = { reduceOptions: { calcs: ["sum"], values: false } };
+    document.panels.push(mixed);
+    const before = structuredClone(document);
+    const migrated = migrateLedgerBillingTotals(document);
+    const expected = structuredClone(before);
+    expected.panels[8].targets[0] = {
+      ...total.targets[0],
+      metric: "ledger_billed_cny",
+      instant: true,
+    };
+    expected.panels[8].options = {
+      graphMode: "area",
+      reduceOptions: { calcs: ["last"], values: false, fields: "/cost/" },
+    };
+    expected.panels.at(-1)!.targets[0] = { refId: "A", metric: "ledger_billed_cny", instant: true };
+    expect(migrated).toEqual(expected);
+    expect(document).toEqual(before);
+    expect(migrateLedgerBillingTotals(migrated)).toBe(migrated);
+    expect(
+      migrated.panels.find((panel) => panel.targets[0].metric === "monitor_billing_cny_per_minute"),
+    ).toEqual(
+      before.panels.find((panel) => panel.targets[0].metric === "monitor_billing_cny_per_minute"),
+    );
+  });
+
+  it("keeps saved sampled time series and existing ledger reports unchanged", () => {
+    const document = createDashboard("Custom billing");
+    const trend = createPanel(501, "timeseries", "Sampled billing");
+    trend.targets = [{ refId: "A", metric: "monitor_billed_cny" }];
+    document.panels.push(trend);
+    expect(migrateLedgerBillingTotals(document)).toBe(document);
+    expect(
+      document.panels.some((panel) => panel.targets[0].metric === "consumed_revenue_cny"),
+    ).toBe(true);
+  });
+
   it("opens the complete monitoring layout with server-side summaries and preserves the saved layout", () => {
     const document = createDashboard("Dashboard", true, true);
     expect(document.panels.slice(0, 6).map((panel) => panel.targets[0].metric)).toEqual([
@@ -476,7 +534,7 @@ describe("native editor template adapter", () => {
     expect(document.panels.slice(6, 9).map((panel) => panel.targets[0].metric)).toEqual([
       "monitor_input_tokens",
       "monitor_output_tokens",
-      "monitor_billed_cny",
+      "ledger_billed_cny",
     ]);
     for (const panel of document.panels.filter((item) => item.type === "stat")) {
       expect(panel.options).toMatchObject({ reduceOptions: { calcs: ["last"], values: false } });
@@ -487,7 +545,9 @@ describe("native editor template adapter", () => {
     );
     expect(requested).toEqual(
       expect.arrayContaining(
-        monitoringMetricNames.filter((metric) => !metric.startsWith("monitor_process_")),
+        monitoringMetricNames.filter(
+          (metric) => !metric.startsWith("monitor_process_") && metric !== "monitor_billed_cny",
+        ),
       ),
     );
     expect(metricNames).toEqual(
@@ -754,6 +814,55 @@ describe("native editor template adapter", () => {
       element.remove();
       refresh.mockRestore();
       useAuthStore.getState().auth.setUser(previous);
+    }
+  });
+
+  it("selects ledger billing as a summary in a stat editor without offering sampled cumulative billing", async () => {
+    const translations = i18n.createInstance();
+    await translations.init({ lng: "en", resources: { en: { translation: {} } } });
+    const panel = new VizPanel({
+      pluginId: "stat",
+      title: "Billing",
+      $data: new SceneQueryRunner({
+        datasource: { type: "new-api", uid: "new-api" },
+        queries: [{ refId: "A", metric: "quota" }],
+        runQueriesMode: "manual",
+      }),
+    });
+    const runner = getPanelQueryRunner(panel);
+    const refresh = vi.spyOn(runner, "runQueries").mockImplementation(() => {});
+    const model = new PanelDataQueriesTab({ panelRef: panel.getRef() });
+    const element = document.createElement("div");
+    document.body.append(element);
+    const root = createRoot(element);
+    try {
+      await act(async () =>
+        root.render(
+          createElement(
+            I18nextProvider,
+            { i18n: translations },
+            createElement(PanelDataQueriesTab.Component, { model }),
+          ),
+        ),
+      );
+      const metric = element.querySelector<HTMLSelectElement>('select[aria-label="A Metric"]')!;
+      expect(metric.querySelector('option[value="monitor_billed_cny"]')).toBeNull();
+      expect(metric.querySelector('option[value="monitor_billing_cny_per_minute"]')).not.toBeNull();
+      await act(async () => {
+        metric.value = "ledger_billed_cny";
+        metric.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(runner.state.queries[0]).toMatchObject({ metric: "ledger_billed_cny", instant: true });
+      expect(
+        element.querySelector<HTMLSelectElement>('select[aria-label="A Query mode"]')!.value,
+      ).toBe("instant");
+      expect(
+        element.querySelector<HTMLSelectElement>('select[aria-label="A Query mode"]')!.disabled,
+      ).toBe(true);
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+      refresh.mockRestore();
     }
   });
 

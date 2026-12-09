@@ -89,6 +89,7 @@ export function isConsumedMetric(metric: string): boolean {
 export const metricNames = [
   ...monitoringMetricNames,
   ...consumedMetricNames,
+  "ledger_billed_cny",
   "requests",
   "errors",
   "tokens",
@@ -124,6 +125,7 @@ export const metricNames = [
 
 export type MetricName = (typeof metricNames)[number];
 export const metricLabels: Record<MetricName, string> = {
+  ledger_billed_cny: "Billing",
   consumed_requests: "Billed requests",
   consumed_tokens: "Billed tokens",
   consumed_billed_cny: "Billing",
@@ -414,7 +416,7 @@ export function createDashboard(
     "monitor_output_tps",
     "monitor_input_tokens",
     "monitor_output_tokens",
-    "monitor_billed_cny",
+    "ledger_billed_cny",
   ] as const;
   const panels: DashboardPanel[] = summaryMetrics.map((metric, index) => ({
     ...createPanel(index + 1, "stat", i18n.t(metricLabels[metric])),
@@ -446,7 +448,7 @@ export function createDashboard(
           ][index],
         },
         noValue: "—",
-        ...(metric === "monitor_billed_cny" ? { decimals: 4 } : {}),
+        ...(metric === "ledger_billed_cny" ? { decimals: 4 } : {}),
       },
       overrides: [],
     },
