@@ -1,9 +1,12 @@
 package model
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/base64"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -972,6 +975,102 @@ func TestSatelliteTraceSpoolDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, 1, rejected)
 		})
 	}
+}
+
+func TestSatelliteTraceSpoolCapacityBackpressure(t *testing.T) {
+	t.Setenv("SATELLITE_ROLE", "satellite")
+	t.Setenv("SATELLITE_TRACE_SPOOL_ENABLED", "true")
+	t.Setenv("SATELLITE_TRACE_SPOOL_MAX_BYTES", "1048576")
+	t.Setenv("SATELLITE_TRACE_SPOOL_MAX_FILES", "1")
+	previousDiskSpace := satelliteTraceSpoolDiskSpace
+	satelliteTraceSpoolDiskSpace = func(string) (uint64, uint64, error) { return 32 << 30, 24 << 30, nil }
+	t.Cleanup(func() { satelliteTraceSpoolDiskSpace = previousDiskSpace })
+	body := strings.Repeat("A complete trace: \"quoted\", \\escaped, 中文\n", 4096)
+
+	t.Run("limits preserve stored bodies and recover after cleanup", func(t *testing.T) {
+		t.Setenv("SATELLITE_TRACE_SPOOL_DIR", t.TempDir())
+		registered := 0
+		register := func(string) error { registered++; return nil }
+		value, err := storeSatelliteTraceSpool(body, register)
+		require.NoError(t, err)
+		ref, err := parseSatelliteTraceSpoolRef(value)
+		require.NoError(t, err)
+		_, err = storeSatelliteTraceSpool(body, register)
+		require.ErrorIs(t, err, errSatelliteTraceSpoolCapacity, "the file cap rejects without publishing a new reference")
+		t.Setenv("SATELLITE_TRACE_SPOOL_MAX_FILES", "2")
+		t.Setenv("SATELLITE_TRACE_SPOOL_MAX_BYTES", strconv.FormatInt(ref.CompressedSize, 10))
+		_, err = storeSatelliteTraceSpool(body, register)
+		require.ErrorIs(t, err, errSatelliteTraceSpoolCapacity, "the byte cap rejects independently of the file cap")
+		assert.Equal(t, 1, registered)
+		retained, err := readSatelliteTraceSpool(t.Context(), value)
+		require.NoError(t, err)
+		assert.Equal(t, body, retained)
+
+		require.NoError(t, withSatelliteTraceSpoolLock(func() error { return removeSatelliteTraceSpoolIDLocked(ref.ID) }))
+		value, err = storeSatelliteTraceSpool(body, register)
+		require.NoError(t, err, "use compressed size: the full body fits after cleanup, exactly at the byte cap")
+		ref, err = parseSatelliteTraceSpoolRef(value)
+		require.NoError(t, err)
+		assert.Less(t, ref.CompressedSize, int64(len(body)))
+		t.Setenv("SATELLITE_TRACE_SPOOL_MAX_BYTES", strconv.FormatInt(2*ref.CompressedSize-1, 10))
+		_, err = storeSatelliteTraceSpool(body, register)
+		require.ErrorIs(t, err, errSatelliteTraceSpoolCapacity, "a near-full spool cannot publish a body whose gzip footer exceeds the remaining bytes")
+		assert.Equal(t, 2, registered)
+		retained, err = readSatelliteTraceSpool(t.Context(), value)
+		require.NoError(t, err)
+		assert.Equal(t, body, retained)
+	})
+
+	t.Run("registration failure releases the unpublished file", func(t *testing.T) {
+		directory := t.TempDir()
+		t.Setenv("SATELLITE_TRACE_SPOOL_DIR", directory)
+		_, err := storeSatelliteTraceSpool(body, func(string) error { return errors.New("registration unavailable") })
+		require.EqualError(t, err, "satellite trace spool registration failed")
+		entries, err := os.ReadDir(directory)
+		require.NoError(t, err)
+		require.Len(t, entries, 1)
+		assert.Equal(t, ".lock", entries[0].Name())
+		value, err := storeSatelliteTraceSpool(body, func(string) error { return nil })
+		require.NoError(t, err, "a rolled-back publication must not consume the only file slot")
+		retained, err := readSatelliteTraceSpool(t.Context(), value)
+		require.NoError(t, err)
+		assert.Equal(t, body, retained)
+	})
+
+	t.Run("compression stops consuming an oversized body", func(t *testing.T) {
+		t.Setenv("SATELLITE_TRACE_SPOOL_DIR", t.TempDir())
+		compressed := satelliteTraceSpoolBuffer{limit: 32, maxBytes: 32, maxFiles: 1}
+		writer, err := gzip.NewWriterLevel(&compressed, gzip.BestSpeed)
+		require.NoError(t, err)
+		source := &io.LimitedReader{R: strings.NewReader(body), N: int64(len(body))}
+		_, err = io.Copy(writer, source)
+		require.ErrorIs(t, err, errSatelliteTraceSpoolCapacity)
+		assert.Positive(t, source.N, "stop reading and hashing the rest of the body once it cannot fit")
+		assert.LessOrEqual(t, compressed.Len(), 32)
+		assert.ErrorIs(t, writer.Close(), errSatelliteTraceSpoolCapacity)
+	})
+
+	t.Run("cleanup during compression admits the current body", func(t *testing.T) {
+		directory := t.TempDir()
+		t.Setenv("SATELLITE_TRACE_SPOOL_DIR", directory)
+		padding := filepath.Join(directory, "previous.gz")
+		require.NoError(t, os.WriteFile(padding, make([]byte, 1048566), 0600))
+		remaining, err := satelliteTraceSpoolCapacity(1048576, 2)
+		require.NoError(t, err)
+		compressed := satelliteTraceSpoolBuffer{limit: remaining, maxBytes: 1048576, maxFiles: 2}
+		writer, err := gzip.NewWriterLevel(&compressed, gzip.BestSpeed)
+		require.NoError(t, err)
+		_, err = writer.Write([]byte("complete body"))
+		require.NoError(t, err)
+		require.NoError(t, withSatelliteTraceSpoolLock(func() error { return os.Remove(padding) }))
+		require.NoError(t, writer.Close(), "recheck capacity before rejecting bytes buffered until Close")
+		reader, err := gzip.NewReader(bytes.NewReader(compressed.Bytes()))
+		require.NoError(t, err)
+		decoded, err := io.ReadAll(reader)
+		require.NoError(t, err)
+		require.NoError(t, reader.Close())
+		assert.Equal(t, "complete body", string(decoded))
+	})
 }
 
 func TestSatelliteTraceNotificationsDatabaseMatrix(t *testing.T) {

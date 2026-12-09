@@ -22,6 +22,7 @@ import (
 const satelliteTraceSpoolEncoding = "spool_v1"
 
 var satelliteTraceSpoolDiskSpace = getSatelliteTraceSpoolDiskSpace
+var errSatelliteTraceSpoolCapacity = errors.New("satellite trace spool capacity reached")
 
 type satelliteTraceSpoolRef struct {
 	ID             string `json:"id"`
@@ -41,6 +42,58 @@ type satelliteTraceSpoolFile struct {
 type satelliteTraceSpoolUsage struct {
 	files map[string]int64
 	bytes int64
+}
+
+type satelliteTraceSpoolBuffer struct {
+	bytes.Buffer
+	limit, maxBytes, maxFiles int64
+	rechecked                 bool
+}
+
+func (buffer *satelliteTraceSpoolBuffer) Write(value []byte) (int, error) {
+	if int64(len(value)) > buffer.limit-int64(buffer.Len()) && !buffer.rechecked {
+		// Cleanup may have freed space while compression ran outside the lock.
+		buffer.rechecked = true
+		var err error
+		buffer.limit, err = satelliteTraceSpoolCapacity(buffer.maxBytes, buffer.maxFiles)
+		if err != nil {
+			return 0, err
+		}
+	}
+	if int64(len(value)) > buffer.limit-int64(buffer.Len()) {
+		return 0, errSatelliteTraceSpoolCapacity
+	}
+	return buffer.Buffer.Write(value)
+}
+
+func satelliteTraceSpoolCapacity(maxBytes, maxFiles int64) (int64, error) {
+	var remaining int64
+	err := withSatelliteTraceSpoolLock(func() error {
+		directory, err := satelliteTraceSpoolDirectory()
+		if err != nil {
+			return err
+		}
+		root, err := os.OpenRoot(directory)
+		if err != nil {
+			return errors.New("satellite trace spool directory cannot be opened")
+		}
+		defer root.Close()
+		dir, err := root.Open(".")
+		if err != nil {
+			return errors.New("satellite trace spool directory cannot be read")
+		}
+		defer dir.Close()
+		files, usedBytes, err := getSatelliteTraceSpoolUsage(root, dir)
+		if err != nil {
+			return err
+		}
+		remaining = maxBytes - usedBytes
+		if files >= maxFiles || remaining <= 0 {
+			return errSatelliteTraceSpoolCapacity
+		}
+		return nil
+	})
+	return remaining, err
 }
 
 // Scan is also the fallback when filesystem notifications cannot be trusted.
@@ -199,14 +252,18 @@ func storeSatelliteTraceSpool(body string, register func(string) error) (string,
 		}
 	}
 
-	var compressed bytes.Buffer
+	remaining, err := satelliteTraceSpoolCapacity(maxBytes, maxFiles)
+	if err != nil {
+		return "", err
+	}
+	compressed := satelliteTraceSpoolBuffer{limit: remaining, maxBytes: maxBytes, maxFiles: maxFiles}
 	writer, _ := gzip.NewWriterLevel(&compressed, gzip.BestSpeed)
 	digest := sha256.New()
 	if _, err := io.Copy(writer, io.TeeReader(strings.NewReader(body), digest)); err != nil {
-		return "", errors.New("satellite trace spool compression failed")
+		return "", err
 	}
 	if err := writer.Close(); err != nil {
-		return "", errors.New("satellite trace spool compression failed")
+		return "", err
 	}
 	var randomID [32]byte
 	if _, err := rand.Read(randomID[:]); err != nil {
@@ -241,12 +298,12 @@ func storeSatelliteTraceSpool(body string, register func(string) error) (string,
 			return errors.New("satellite trace spool directory cannot be read")
 		}
 		defer dir.Close()
-		usage, err := getSatelliteTraceSpoolUsage(root, dir)
+		files, usedBytes, err := getSatelliteTraceSpoolUsage(root, dir)
 		if err != nil {
 			return err
 		}
-		if int64(len(usage.files)) >= maxFiles || ref.CompressedSize > maxBytes-usage.bytes {
-			return errors.New("satellite trace spool capacity reached")
+		if files >= maxFiles || ref.CompressedSize > maxBytes-usedBytes {
+			return errSatelliteTraceSpoolCapacity
 		}
 		total, available, err := satelliteTraceSpoolDiskSpace(directory)
 		if err != nil || total == 0 || available > total {
