@@ -338,6 +338,62 @@ describe("metric data protocol", () => {
     ).toEqual(futureWindow);
   });
 
+  it.each(["ledger_snapshot_pending", "ledger_snapshot_unavailable", "ledger_scope_unavailable"])(
+    "keeps monitoring data when legacy ledger coverage is %s",
+    (reason) => {
+      const unavailable = {
+        ...initial.coverage[0],
+        refId: "billing",
+        metric: "ledger_billed_cny",
+        status: "unavailable",
+        reason,
+        snapshot_from: initial.from,
+        snapshot_to: initial.to,
+      };
+      const monitoring = {
+        ...initial.coverage[0],
+        metric: "monitor_requests_rate",
+        source: "prometheus",
+      };
+      const series = [{ ...initial.series[0], metric: "monitor_requests_rate" }];
+      const parsed = parseMetricBatch({ ...initial, coverage: [unavailable, monitoring], series });
+      expect(parsed.coverage[0]).toMatchObject({ status: "unavailable", reason });
+      expect(parsed.coverage[0]).not.toHaveProperty("snapshot_from");
+      expect(parsed.coverage[0]).not.toHaveProperty("snapshot_to");
+      expect(parsed.coverage[0]).not.toHaveProperty("snapshot_computed_at");
+      expect(parsed.coverage[1]).toEqual(monitoring);
+      expect(parsed.series).toEqual(series);
+      expect(unavailable.snapshot_from).toBe(initial.from);
+    },
+  );
+
+  it.each([
+    { status: "ok", reason: "ledger_snapshot" },
+    { status: "partial", reason: "ledger_snapshot_stale" },
+    { metric: "monitor_requests_rate" },
+    { reason: "monitoring_history_preparing" },
+    { snapshot_computed_at: 0 },
+    { snapshot_computed_at: "5000" },
+    { snapshot_computed_at: 5000, snapshot_from: 3000, snapshot_to: 1000 },
+  ])("does not bypass snapshot validation for other coverage or completed metadata %j", (extra) => {
+    expect(() =>
+      parseMetricBatch({
+        ...initial,
+        coverage: [
+          {
+            ...initial.coverage[0],
+            metric: "ledger_billed_cny",
+            status: "unavailable",
+            reason: "ledger_snapshot_pending",
+            snapshot_from: initial.from,
+            snapshot_to: initial.to,
+            ...extra,
+          },
+        ],
+      }),
+    ).toThrow("Invalid metric snapshot window");
+  });
+
   it.each([
     { snapshot_from: 1 },
     { snapshot_computed_at: 5000 },

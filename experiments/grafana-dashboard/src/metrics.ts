@@ -226,6 +226,22 @@ export function parseMetricBatch(value: unknown): MetricBatch {
         throw new Error("Invalid metric observation window");
     }
     if (
+      entry.metric === "ledger_billed_cny" &&
+      entry.status === "unavailable" &&
+      [
+        "ledger_snapshot_pending",
+        "ledger_snapshot_unavailable",
+        "ledger_scope_unavailable",
+      ].includes(String(entry.reason)) &&
+      entry.snapshot_computed_at === undefined
+    ) {
+      // Older servers sent the requested window before the ledger snapshot was ready.
+      const unavailable = { ...entry };
+      delete unavailable.snapshot_from;
+      delete unavailable.snapshot_to;
+      return unavailable as unknown as MetricCoverage;
+    }
+    if (
       entry.snapshot_from !== undefined ||
       entry.snapshot_to !== undefined ||
       entry.snapshot_computed_at !== undefined
