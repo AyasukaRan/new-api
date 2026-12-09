@@ -26,13 +26,57 @@ EDGE_TEMPLATE = Path('/data/new-api-ran-edge/conf/target-active.conf')
 APP, BRIDGE = 'new-api-ran-app', 'new-api-ran-bridge'
 DB, CACHE, EDGE = 'new-api-ran-postgres', 'new-api-ran-redis', 'new-api-ran-edge110'
 NETWORK = 'new-api-ran'
+APPLICATION_NETWORK = 'new-api-ran-v2'
+NETWORK_DEPENDENCIES = {
+    DB: (3, 'postgres'), CACHE: (2, 'redis'), EDGE: (14, None),
+    'new-api-ran-prometheus': (5, 'new-api-ran-prometheus'),
+    'new-api-ran-grafana': (6, 'new-api-ran-grafana'),
+    'new-api-native-metrics-frp': (7, 'new-api-ran-native-metrics'),
+    'new-api-us2b-metrics-native': (12, 'new-api-ran-us2b-metrics'),
+}
 EDGE_TOOL = Path(__file__).with_name('edge_switch.py')
 REQUIRED_CHECKS = {'backend', 'standalone', 'typecheck', 'lint', 'frontend-tests', 'frontend-build', 'binary', 'image'}
 
 
+def application_network(item):
+    networks = set(item['NetworkSettings']['Networks'])
+    check(len(networks) == 1 and networks <= {NETWORK, APPLICATION_NETWORK}, 'unexpected_application_network')
+    return next(iter(networks))
+
+
+def migration_network_binding(target, required_slots=0):
+    if target == NETWORK:
+        return None
+    check(target == APPLICATION_NETWORK, 'unexpected_application_network')
+    network = json.loads(command('docker', 'network', 'inspect', target))[0]
+    check(network['Name'] == target and network['Driver'] == 'bridge' and not network['Internal']
+          and network['IPAM']['Config'] == [{'Subnet': '172.17.8.0/24', 'Gateway': '172.17.8.1'}]
+          and (network.get('Labels') or {}).get('io.new-api.home.network') == 'v2', 'unapproved_application_network')
+    check(253 - len(network.get('Containers') or {}) >= required_slots, 'application_network_capacity_exhausted')
+    check(all(item.get('Name') in {*NETWORK_DEPENDENCIES, APP, BRIDGE}
+              for item in (network.get('Containers') or {}).values()), 'unexpected_application_network_member')
+    peers = {}
+    for name, (suffix, alias) in NETWORK_DEPENDENCIES.items():
+        item = inspect(name)
+        endpoints = item['NetworkSettings']['Networks']
+        check(item['State']['Running'] and set(endpoints) == {NETWORK, target}, 'migration_dependency_networks_changed')
+        old, new = endpoints[NETWORK], endpoints[target]
+        check(old['IPAddress'] == '172.17.7.' + str(suffix) and old['Gateway'] == '172.17.7.1'
+              and old.get('GwPriority', 0) == 0 and new['IPAddress'] == '172.17.8.' + str(suffix)
+              and new['Gateway'] == '172.17.8.1' and new.get('GwPriority') == -1
+              and (alias is None or alias in (new.get('Aliases') or [])), 'migration_dependency_endpoint_changed')
+        peers[name] = {'id': item['Id'], 'started_at': item['State']['StartedAt'],
+                       'endpoints': {key: {field: value.get(field) for field in
+                           ('NetworkID', 'EndpointID', 'IPAddress', 'Gateway', 'GwPriority', 'Aliases')}
+                           for key, value in endpoints.items()}}
+    # Seven fixed dependencies plus the main and temporary bridge fit without
+    # borrowing a legacy address. Never create networks inside the rollout.
+    return {'id': network['Id'], 'peers': peers}
+
+
 def idle_application(item):
     env = environment(item['Config']['Env'])
-    address = item['NetworkSettings']['Networks'][NETWORK]['IPAddress']
+    address = item['NetworkSettings']['Networks'][application_network(item)]['IPAddress']
     request = urllib.request.Request('http://' + address + ':3000/internal/metrics',
                                      headers={'Authorization': 'Bearer ' + env['METRICS_TOKEN'],
                                               'Connection': 'close'})
@@ -401,7 +445,7 @@ def json_bytes(value):
 
 def fetch(info, path):
     check(path.startswith('/') and not path.startswith('//'), 'invalid_asset_path')
-    address = info['NetworkSettings']['Networks'][NETWORK]['IPAddress']
+    address = info['NetworkSettings']['Networks'][application_network(info)]['IPAddress']
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with opener.open('http://' + address + ':3000' + path, timeout=4) as response:
         return response.read()
@@ -452,7 +496,7 @@ def verify_release(path):
     return receipt
 
 
-def preflight(release_path, backup_path):
+def preflight(release_path, backup_path, target_network=None):
     release = verify_release(release_path)
     document_pages_mount(release)
     frontend_operations.validate(release, inspect)
@@ -463,8 +507,14 @@ def preflight(release_path, backup_path):
     check(inspect(BRIDGE, optional=True) is None, 'bridge_already_exists')
     service = compose['services']['new-api']
     check(service['image'] == release['runtime_base'] and service['container_name'] == APP, 'unexpected_compose')
-    check(not service.get('env_file') and service['networks'] == ['private']
-          and compose['networks']['private'] == {'name': NETWORK, 'external': True}, 'unexpected_compose_network_or_env')
+    current_network = application_network(app)
+    target_network = target_network or current_network
+    check(target_network in {NETWORK, APPLICATION_NETWORK}
+          and not (current_network == APPLICATION_NETWORK and target_network == NETWORK), 'unsupported_network_transition')
+    logical = 'private' if current_network == NETWORK else 'application'
+    check(not service.get('env_file') and service['networks'] == [logical]
+          and compose['networks'][logical] == {'name': current_network, 'external': True}, 'unexpected_compose_network_or_env')
+    network_binding = migration_network_binding(target_network, 2 if current_network != target_network else 1)
     env = environment(app['Config']['Env'])
     check(env.get('NODE_TYPE', 'master') != 'slave' and env.get('NODE_NAME'), 'unexpected_master_role')
     check(not env.get('LOG_SQL_DSN') or env.get('LOG_SQL_DSN') == env.get('SQL_DSN'), 'separate_log_database_needs_guard')
@@ -484,7 +534,9 @@ def preflight(release_path, backup_path):
              'old_id': app['Id'], 'old_version': release['runtime_base'].split(':', 1)[1],
              'old_runtime_sha256': runtime_fingerprint(app),
              'compose_sha256': digest(COMPOSE), 'env_sha256': digest(ENV), 'dependencies': dependencies(),
-             'logs_before': log_bounds(), 'edges': {}, 'started_at': datetime.datetime.now(datetime.timezone.utc).isoformat()}
+             'logs_before': log_bounds(), 'edges': {}, 'current_network': current_network,
+             'target_network': target_network, 'network_binding': network_binding,
+             'started_at': datetime.datetime.now(datetime.timezone.utc).isoformat()}
     return release, original, app, state
 
 
@@ -504,6 +556,12 @@ class Rollout:
         private_write(self.args.state, json_bytes(self.state))
 
     def guard(self):
+        target_network = self.state.get('target_network', NETWORK)
+        check((getattr(self.args, 'application_network', None) or self.state.get('current_network', NETWORK)) == target_network,
+              'application_network_option_changed')
+        check(migration_network_binding(target_network) == self.state.get('network_binding'), 'migration_network_changed')
+        if target_network == APPLICATION_NETWORK:
+            check(self.args.trusted_https_proxy in (None, '172.17.8.14/32'), 'untrusted_https_proxy')
         check(self.state.get('trusted_https_proxy') == self.args.trusted_https_proxy,
               'trusted_https_proxy_changed')
         check(self.state.get('allow_http_sub2api_management', False) == self.args.allow_http_sub2api_management,
@@ -563,6 +621,12 @@ class Rollout:
         expected = copy.deepcopy(self.old)
         values = environment(expected['Config']['Env'])
         if not old:
+            target_network = self.state.get('target_network', NETWORK)
+            if target_network == APPLICATION_NETWORK:
+                expected['HostConfig']['NetworkMode'] = target_network
+                expected['NetworkSettings']['Networks'] = {target_network: {}}
+                values['TRUSTED_PROXIES'] = '172.17.8.14/32'
+                values['SUB2API_TRUSTED_HTTPS_PROXIES'] = '172.17.8.14/32'
             values['AUTH_CACHE_LEGACY_FENCE_KEYS'] = 'true'
             sync_values, sync_binding = satellite_sync_environment(getattr(self.args, 'satellite_sync_env', None))
             check(self.state.get('satellite_sync_env') == sync_binding, 'satellite_sync_environment_changed')
@@ -609,7 +673,7 @@ class Rollout:
             item = inspect(name)
             check(item['Image'] == identity, 'application_image_mismatch')
             if name == BRIDGE:
-                check('new-api' not in (item['NetworkSettings']['Networks'][NETWORK].get('Aliases') or []), 'bridge_owns_master_alias')
+                check('new-api' not in (item['NetworkSettings']['Networks'][application_network(item)].get('Aliases') or []), 'bridge_owns_master_alias')
             check(runtime_fingerprint(item) == runtime_fingerprint(expected), 'application_configuration_changed')
             try:
                 status = json.loads(fetch(item, '/api/status'))
@@ -628,7 +692,7 @@ class Rollout:
             if self.release.get('frontend_operations'):
                 frontend = inspect(frontend_operations.CONTAINER)
                 expected_index = raw_index
-                address = item['NetworkSettings']['Networks'][NETWORK]['IPAddress']
+                address = item['NetworkSettings']['Networks'][application_network(item)]['IPAddress']
                 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
                 for path in ('/usage-logs', *self.release['entry_assets']):
                     with opener.open('http://' + address + ':3000' + path, timeout=4) as response:
@@ -663,7 +727,11 @@ class Rollout:
         path = self.private / (key + '-' + str(len(receipts) + 1))
         receipts.append(path.name)
         self.save()
-        self.edge('switch', path, current=current, candidate=candidate, version=version)
+        networks = {}
+        if self.state.get('target_network', NETWORK) == APPLICATION_NETWORK:
+            networks = {'network': application_network(inspect(candidate)),
+                        'current-network': application_network(inspect(current))}
+        self.edge('switch', path, current=current, candidate=candidate, version=version, **networks)
 
     def drained(self, key):
         path = self.private / self.state['edges'][key][-1]
@@ -878,7 +946,9 @@ def initialize(args):
     sync_values, sync_binding = satellite_sync_environment(getattr(args, 'satellite_sync_env', None))
     observability_values, observability_binding = observability_environment(
         getattr(args, 'observability_env', None), allow_grafana=True)
-    release, original, app, state = preflight(args.release, args.backup)
+    release, original, app, state = preflight(args.release, args.backup, getattr(args, 'application_network', None))
+    if state.get('target_network', NETWORK) == APPLICATION_NETWORK:
+        check(args.trusted_https_proxy in (None, '172.17.8.14/32'), 'untrusted_https_proxy')
     state['canary_receipt'] = None
     if getattr(args, 'canary_receipt', None) is not None:
         state['canary_receipt'] = frontend_operations.canary_binding(args.canary_receipt, EDGE_CONFIG, inspect(EDGE)['Id'], bridge='__no_bridge__')
@@ -897,6 +967,11 @@ def initialize(args):
     final = json.loads(original)
     service = final['services']['new-api']
     values = environment(service['environment'])
+    if state.get('target_network', NETWORK) == APPLICATION_NETWORK:
+        final['networks']['application'] = {'name': APPLICATION_NETWORK, 'external': True}
+        service['networks'] = ['application']
+        values['TRUSTED_PROXIES'] = '172.17.8.14/32'
+        values['SUB2API_TRUSTED_HTTPS_PROXIES'] = '172.17.8.14/32'
     values['AUTH_CACHE_LEGACY_FENCE_KEYS'] = 'true'
     values.update(sync_values)
     values.update(observability_values)
@@ -949,6 +1024,8 @@ def main(argv=None):
     parser.add_argument('--canary-receipt', type=Path, help='Paused, watcher-free canary receipt matching the live edge')
     parser.add_argument('--drain-timeout', type=float, default=20)
     parser.add_argument('--trusted-https-proxy', help='Explicitly trust only the current home edge peer for HTTPS metadata')
+    parser.add_argument('--application-network', choices=(NETWORK, APPLICATION_NETWORK),
+                        help='Use the pre-attached, verified application network; retain the legacy network')
     parser.add_argument('--allow-http-sub2api-management', action='store_true',
                         help='Explicitly allow Sub2API management over HTTP in the new home app and bridge')
     parser.add_argument('--satellite-sync-env', type=Path,
@@ -965,7 +1042,8 @@ def main(argv=None):
         satellite_sync_environment(args.satellite_sync_env)
         observability_environment(args.observability_env, allow_grafana=True)
         if args.trusted_https_proxy is not None:
-            edge_ip = inspect(EDGE)['NetworkSettings']['Networks'][NETWORK]['IPAddress']
+            target_network = args.application_network or application_network(inspect(APP))
+            edge_ip = inspect(EDGE)['NetworkSettings']['Networks'][target_network]['IPAddress']
             check(args.trusted_https_proxy == edge_ip + '/32', 'untrusted_https_proxy')
         if not args.apply:
             if args.state.exists():
@@ -973,7 +1051,7 @@ def main(argv=None):
                 Rollout(args, state).guard()
                 phase = state['phase']
             else:
-                _, _, _, state = preflight(args.release, args.backup)
+                _, _, _, state = preflight(args.release, args.backup, args.application_network)
                 if args.canary_receipt is not None:
                     frontend_operations.canary_binding(args.canary_receipt, EDGE_CONFIG, inspect(EDGE)['Id'], bridge='__no_bridge__')
                 phase = 'preflight_passed'
