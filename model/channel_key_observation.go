@@ -209,6 +209,11 @@ type channelKeyObservationWrite struct {
 var channelKeySuccessWrites common.CoalescedWrites[channelKeyObservationTarget, channelKeyObservationWrite]
 
 func RecordChannelKeyObservation(channel *Channel, modelName, key string, observedAt int64, success *bool, statusCode int, errorMessage, source string, attemptStartedAt ...int64) error {
+	return RecordChannelKeyObservationWithDB(DB, channel, modelName, key, observedAt, success, statusCode, errorMessage, source, attemptStartedAt...)
+}
+
+// RecordChannelKeyObservationWithDB keeps background observations bound to their originating database.
+func RecordChannelKeyObservationWithDB(database *gorm.DB, channel *Channel, modelName, key string, observedAt int64, success *bool, statusCode int, errorMessage, source string, attemptStartedAt ...int64) error {
 	if success == nil {
 		return nil
 	}
@@ -216,7 +221,7 @@ func RecordChannelKeyObservation(channel *Channel, modelName, key string, observ
 	if err != nil {
 		return err
 	}
-	if DB == nil {
+	if database == nil {
 		return errors.New("channel observation database is unavailable")
 	}
 	if observedAt <= 0 || (source != "request" && source != "probe") {
@@ -234,7 +239,7 @@ func RecordChannelKeyObservation(channel *Channel, modelName, key string, observ
 		stateAt = min(observedAt, attemptStartedAt[0])
 	}
 	probeModel := channel.probeModelName(modelName)
-	target := channelKeyObservationTarget{database: DB, observationID: id, probeObservationID: id}
+	target := channelKeyObservationTarget{database: database, observationID: id, probeObservationID: id}
 	if probeModel != modelName {
 		target.probeObservationID, err = ChannelKeyObservationID(channel, probeModel, key)
 		if err != nil {
@@ -284,7 +289,10 @@ func RecordChannelKeyRoutingFailure(channel *Channel, modelName, key string, obs
 
 func (target channelKeyObservationTarget) persist(channel *Channel, probeModel, key string, row ChannelKeyObservation, stateAt int64) error {
 	stateID := channelProbeStateID(target.probeObservationID)
-	_, stateKnown := channelProbeObservations(channel, probeModel)[stateID]
+	stateKnown := false
+	if target.database == DB {
+		_, stateKnown = channelProbeObservations(channel, probeModel)[stateID]
+	}
 	committed := []ChannelKeyObservation{row}
 	database := target.database
 	ctx, cancel := context.WithTimeout(context.Background(), channelActivityDatabaseTimeout)

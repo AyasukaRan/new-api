@@ -32,23 +32,26 @@ func flushLoop() {
 // Flush persists both aggregate and channel observations, including the current
 // bucket. Failed writes remain buffered so a later flush can retry them.
 func Flush() error {
-	return errors.Join(flushAggregateMetrics(), FlushChannelMetrics(), gatewayLoad.flush())
+	return errors.Join(flushAggregateMetrics(), FlushChannelMetrics(), gatewayLoad.flush(), FlushChannelObservations())
 }
 
 func flushAggregateMetrics() error {
+	metricsFlushMu.Lock()
+	defer metricsFlushMu.Unlock()
+	pending := make(map[bucketKey]counters)
 	metricsMu.Lock()
-	defer metricsMu.Unlock()
-	var firstErr error
 	hotBuckets.Range(func(key, value any) bool {
-		k := key.(bucketKey)
+		pending[key.(bucketKey)] = value.(*atomicBucket).snapshot()
+		return true
+	})
+	hotBuckets.Clear()
+	metricsMu.Unlock()
 
-		bucket := value.(*atomicBucket)
-		drained := bucket.drain()
+	var firstErr error
+	for k, drained := range pending {
 		if drained.requestCount == 0 {
-			hotBuckets.Delete(key)
-			return true
+			continue
 		}
-
 		err := model.UpsertPerfMetric(&model.PerfMetric{
 			ModelName:      k.model,
 			Group:          k.group,
@@ -62,16 +65,15 @@ func flushAggregateMetrics() error {
 			GenerationMs:   drained.generationMs,
 		})
 		if err != nil {
-			bucket.addCounters(drained)
+			metricsMu.Lock()
+			bucket, _ := hotBuckets.LoadOrStore(k, &atomicBucket{})
+			bucket.(*atomicBucket).addCounters(drained)
+			metricsMu.Unlock()
 			if firstErr == nil {
 				firstErr = fmt.Errorf("failed to flush perf metric bucket model=%s group=%s bucket=%d: %w", k.model, k.group, k.bucketTs, err)
 			}
-			return true
 		}
-
-		hotBuckets.Delete(key)
-		return true
-	})
+	}
 	return firstErr
 }
 

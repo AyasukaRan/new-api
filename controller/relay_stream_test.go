@@ -35,7 +35,6 @@ import (
 	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
-	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -705,68 +704,35 @@ func TestMultiKeyFailoverHeaderTimeoutScope(t *testing.T) {
 	}
 }
 
-func TestRelayKeepAliveDuringImagePreparation(t *testing.T) {
+func TestRelayEstimationDoesNotWaitForRemoteMedia(t *testing.T) {
+	withMediaTokenCounting(t)
 	settings := operation_setting.GetGeneralSetting()
-	previousEnabled, previousInterval := settings.PingIntervalEnabled, settings.PingIntervalSeconds
-	previousCount, previousMedia := constant.CountToken, constant.GetMediaToken
-	fetchSettings := system_setting.GetFetchSetting()
-	previousFetchSettings := *fetchSettings
-	fetchSettings.AllowPrivateIp = true
-	fetchSettings.AllowedPorts = []string{"1-65535"}
-	settings.PingIntervalEnabled, settings.PingIntervalSeconds = true, 1
-	constant.CountToken, constant.GetMediaToken = true, true
+	previousEnabled := settings.PingIntervalEnabled
+	settings.PingIntervalEnabled = true
+	quotaSettings := operation_setting.GetQuotaSetting()
+	previousMultiplier := quotaSettings.PreConsumeMultiplier
+	quotaSettings.PreConsumeMultiplier = 0
 	t.Cleanup(func() {
-		settings.PingIntervalEnabled, settings.PingIntervalSeconds = previousEnabled, previousInterval
-		constant.CountToken, constant.GetMediaToken = previousCount, previousMedia
-		*fetchSettings = previousFetchSettings
+		settings.PingIntervalEnabled = previousEnabled
+		quotaSettings.PreConsumeMultiplier = previousMultiplier
 	})
-	service.InitHttpClient()
-
-	imageRequested := make(chan struct{})
-	releaseImage := make(chan struct{})
-	var releaseOnce sync.Once
+	var imageRequests atomic.Int32
 	imageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		close(imageRequested)
-		<-releaseImage
+		imageRequests.Add(1)
 		w.WriteHeader(http.StatusBadGateway)
 	}))
 	defer imageServer.Close()
-	engine := gin.New()
-	engine.POST("/v1/messages", func(c *gin.Context) {
-		common.SetContextKey(c, constant.ContextKeyOriginalModel, "claude-sonnet-4-20250514")
-		Relay(c, types.RelayFormatClaude)
-	})
-	gateway := httptest.NewServer(engine)
-	defer gateway.Close()
-	defer releaseOnce.Do(func() { close(releaseImage) })
-
 	body := `{"model":"claude-sonnet-4-20250514","max_tokens":16,"stream":true,"messages":[{"role":"user","content":[{"type":"image","source":{"type":"url","url":"` + imageServer.URL + `"}}]}]}`
-	client := &http.Client{Timeout: 4 * time.Second}
-	response, err := client.Post(gateway.URL+"/v1/messages", "application/json", strings.NewReader(body))
-	require.NoError(t, err, "the gateway must send keepalive while its image download is blocked")
-	defer response.Body.Close()
-	require.Equal(t, http.StatusOK, response.StatusCode)
-	require.Equal(t, "text/event-stream", response.Header.Get("Content-Type"))
-	reader := bufio.NewReader(response.Body)
-	for range 2 {
-		line, readErr := reader.ReadString('\n')
-		require.NoError(t, readErr)
-		require.Equal(t, ": PING\n", line)
-		line, readErr = reader.ReadString('\n')
-		require.NoError(t, readErr)
-		require.Equal(t, "\n", line)
-	}
-	select {
-	case <-imageRequested:
-	default:
-		t.Fatal("the request never reached image preparation")
-	}
-	releaseOnce.Do(func() { close(releaseImage) })
-	remaining, err := io.ReadAll(reader)
-	require.NoError(t, err)
-	require.Contains(t, string(remaining), "event: error\n")
-	require.Contains(t, string(remaining), `"type":"error"`)
-	require.Contains(t, string(remaining), "data: ")
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+	common.SetContextKey(c, constant.ContextKeyOriginalModel, "claude-sonnet-4-20250514")
+	Relay(c, types.RelayFormatClaude)
+	assert.Zero(t, imageRequests.Load(), "request preparation must not contact a remote image host")
+	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+	assert.Contains(t, recorder.Body.String(), "pre-consume multiplier", "billing validation must still run")
+	assert.NotContains(t, recorder.Body.String(), ": PING")
 }
 
 func TestRelayKeepAliveAcrossUpstreamRetries(t *testing.T) {
@@ -915,10 +881,14 @@ func TestStreamKeepAlivePreservesFastHTTPFailures(t *testing.T) {
 func TestRelayKeepAliveHonorsStreamSettings(t *testing.T) {
 	settings := operation_setting.GetGeneralSetting()
 	previousEnabled := settings.PingIntervalEnabled
+	quotaSettings := operation_setting.GetQuotaSetting()
+	previousMultiplier := quotaSettings.PreConsumeMultiplier
 	previousCount, previousMedia, previousNonStreamMedia := constant.CountToken, constant.GetMediaToken, constant.GetMediaTokenNotStream
 	constant.CountToken, constant.GetMediaToken, constant.GetMediaTokenNotStream = true, true, true
+	quotaSettings.PreConsumeMultiplier = 0
 	t.Cleanup(func() {
 		settings.PingIntervalEnabled = previousEnabled
+		quotaSettings.PreConsumeMultiplier = previousMultiplier
 		constant.CountToken, constant.GetMediaToken, constant.GetMediaTokenNotStream = previousCount, previousMedia, previousNonStreamMedia
 	})
 	for _, test := range []struct {
@@ -934,12 +904,13 @@ func TestRelayKeepAliveHonorsStreamSettings(t *testing.T) {
 			settings.PingIntervalEnabled = test.enabled
 			recorder := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(recorder)
-			body := `{"model":"claude-sonnet-4-20250514","max_tokens":16,"stream":` + strconv.FormatBool(test.stream) + `,"messages":[{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"!"}}]}]}`
+			body := `{"model":"claude-sonnet-4-20250514","max_tokens":16,"stream":` + strconv.FormatBool(test.stream) + `,"messages":[{"role":"user","content":"hello"}]}`
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
 			c.Request.Header.Set("Content-Type", "application/json")
 			common.SetContextKey(c, constant.ContextKeyOriginalModel, "claude-sonnet-4-20250514")
 			Relay(c, types.RelayFormatClaude)
-			require.Equal(t, http.StatusInternalServerError, recorder.Code)
+			require.Equal(t, http.StatusBadRequest, recorder.Code)
+			require.Contains(t, recorder.Body.String(), "pre-consume multiplier")
 			require.Contains(t, recorder.Header().Get("Content-Type"), "application/json")
 			require.NotContains(t, recorder.Body.String(), ": PING")
 			var response map[string]any

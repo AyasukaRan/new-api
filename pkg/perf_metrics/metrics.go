@@ -22,9 +22,11 @@ import (
 
 var hotBuckets sync.Map
 
-// Protects the SQL/memory handoff so a flush cannot hide or double-count a
-// bucket in queries, or discard a sample added while that bucket is removed.
+// Recording only waits for the in-memory batch handoff, never SQL.
 var metricsMu sync.RWMutex
+
+// Queries and flushes share a gate so SQL and memory are counted exactly once.
+var metricsFlushMu sync.RWMutex
 
 // seriesSchema is a stable client cache/schema marker. Do not change it when
 // hiding fields or making response-only privacy hardening changes.
@@ -283,7 +285,10 @@ func Record(sample Sample) {
 		bucketTs: bucketStart(time.Now().Unix()),
 	}
 	metricsMu.RLock()
-	actual, _ := hotBuckets.LoadOrStore(key, &atomicBucket{})
+	actual, found := hotBuckets.Load(key)
+	if !found {
+		actual, _ = hotBuckets.LoadOrStore(key, &atomicBucket{})
+	}
 	actual.(*atomicBucket).add(sample)
 	metricsMu.RUnlock()
 	if client := common.RDB; common.RedisEnabled && client != nil {
@@ -307,10 +312,10 @@ func Query(params QueryParams) (QueryResult, error) {
 	allowedGroups := allowedGroupSet(params.AllowedGroups)
 
 	merged := map[bucketKey]counters{}
-	metricsMu.RLock()
+	metricsFlushMu.RLock()
 	rows, err := model.GetPerfMetrics(params.Model, params.Group, startTs, endTs)
 	if err != nil {
-		metricsMu.RUnlock()
+		metricsFlushMu.RUnlock()
 		return QueryResult{}, err
 	}
 	for _, row := range rows {
@@ -334,6 +339,7 @@ func Query(params QueryParams) (QueryResult, error) {
 		})
 	}
 
+	metricsMu.RLock()
 	hotBuckets.Range(func(key, value any) bool {
 		k := key.(bucketKey)
 		if k.model != params.Model || k.bucketTs < startTs || k.bucketTs > endTs {
@@ -351,6 +357,7 @@ func Query(params QueryParams) (QueryResult, error) {
 		return true
 	})
 	metricsMu.RUnlock()
+	metricsFlushMu.RUnlock()
 
 	result := buildQueryResult(params.Model, merged)
 	if err := attachModelAvailability(&result, params, merged, startTs); err != nil {
@@ -373,10 +380,10 @@ func QueryAdminSummary(hours int, groups []string, includeDiagnostics bool, rece
 	recentStartTs, _ := queryWindow(now, recentSuccessHistoryHours)
 	allowedGroups := allowedGroupSet(groups)
 
-	metricsMu.RLock()
+	metricsFlushMu.RLock()
 	rows, err := model.GetPerfMetricsSummaryBucketsAll(startTs, endTs, groups)
 	if err != nil {
-		metricsMu.RUnlock()
+		metricsFlushMu.RUnlock()
 		return SummaryAllResult{}, err
 	}
 
@@ -391,7 +398,7 @@ func QueryAdminSummary(hours int, groups []string, includeDiagnostics bool, rece
 		recentBuckets[name] = map[int64]counters{}
 		buckets, err := model.GetRecentPerfMetricSuccessBuckets(name, recentStartTs, endTs, groups, recentSuccessSampleLimit)
 		if err != nil {
-			metricsMu.RUnlock()
+			metricsFlushMu.RUnlock()
 			return SummaryAllResult{}, err
 		}
 		for _, bucket := range buckets {
@@ -415,6 +422,7 @@ func QueryAdminSummary(hours int, groups []string, includeDiagnostics bool, rece
 		mergeModelBucket(modelBuckets, row.ModelName, row.BucketTs, value)
 	}
 
+	metricsMu.RLock()
 	hotBuckets.Range(func(key, value any) bool {
 		k := key.(bucketKey)
 		if k.bucketTs > endTs {
@@ -439,6 +447,7 @@ func QueryAdminSummary(hours int, groups []string, includeDiagnostics bool, rece
 		return true
 	})
 	metricsMu.RUnlock()
+	metricsFlushMu.RUnlock()
 
 	all := counters{}
 	models := make([]ModelSummary, 0, len(modelBuckets))

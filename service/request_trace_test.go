@@ -27,6 +27,373 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type observedTraceReader struct {
+	io.ReadCloser
+	reads  int
+	closes int
+}
+
+func (r *observedTraceReader) Read(p []byte) (int, error) {
+	r.reads++
+	return r.ReadCloser.Read(p)
+}
+
+func (r *observedTraceReader) Close() error {
+	r.closes++
+	return r.ReadCloser.Close()
+}
+
+func TestTraceRequestCaptureDefersReadsAndPreservesBodyOwnership(t *testing.T) {
+	previousConfig := common.GetDiskCacheConfig()
+	previousMax := common.RequestTraceMaxBytes
+	common.RequestTraceMaxBytes = 4 << 20
+	t.Cleanup(func() {
+		common.SetDiskCacheConfig(previousConfig)
+		common.RequestTraceMaxBytes = previousMax
+	})
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	driver, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, driver.Close()) })
+	require.NoError(t, db.AutoMigrate(&model.RequestTrace{}))
+	previousDB := model.LOG_DB
+	model.LOG_DB = db
+	t.Cleanup(func() { model.LOG_DB = previousDB })
+	payload := `{"model":"test-model","messages":[{"role":"user","content":"independent body"}]}`
+	for _, disk := range []bool{false, true} {
+		t.Run(strconv.FormatBool(disk), func(t *testing.T) {
+			common.SetDiskCacheConfig(common.DiskCacheConfig{Enabled: disk, ThresholdMB: 0, MaxSizeMB: 16, Path: t.TempDir()})
+			storage, err := common.CreateBodyStorage([]byte(payload))
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, storage.Close()) })
+			require.Equal(t, disk, storage.IsDisk())
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(payload))
+			c.Request.Header.Set("Content-Type", "application/json")
+			c.Set(common.KeyBodyStorage, storage)
+			collector := &requestTraceCollector{traceId: "deferred-" + strconv.FormatBool(disk)}
+			c.Set(requestTraceContextKey, collector)
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				assert.Equal(t, payload, string(body))
+				w.WriteHeader(http.StatusOK)
+			}))
+			t.Cleanup(upstream.Close)
+			req, err := http.NewRequest(http.MethodPost, upstream.URL, strings.NewReader(payload))
+			require.NoError(t, err)
+			req.Header.Set("Content-Type", "application/json")
+			var reader *observedTraceReader
+			opens := 0
+			req.GetBody = func() (io.ReadCloser, error) {
+				opens++
+				independent, err := storage.NewReader()
+				if err != nil {
+					return nil, err
+				}
+				reader = &observedTraceReader{ReadCloser: independent}
+				return reader, nil
+			}
+			CaptureUpstreamRequest(c, nil, req)
+			require.NotNil(t, reader)
+			assert.Zero(t, reader.reads, "capture must not scan a body before upstream starts")
+			assert.Equal(t, 1, opens)
+			response, err := upstream.Client().Do(req)
+			require.NoError(t, err)
+			require.NoError(t, response.Body.Close())
+			assert.Equal(t, http.StatusOK, response.StatusCode)
+			assert.Zero(t, reader.reads, "transport uses its original body while diagnostics stay deferred")
+			client := collector.clientRequestLeg(c)
+			client.record.Seq = 1
+			common.CleanupBodyStorage(c)
+			job := traceWriteJob{legs: append(collector.legs, client)}
+			job.persist()
+			job.close()
+			assert.Positive(t, reader.reads)
+			assert.Equal(t, 1, reader.closes, "retained reader must close exactly once")
+			var records []model.RequestTrace
+			require.NoError(t, db.Where("trace_id = ?", collector.traceId).Order("seq").Find(&records).Error)
+			require.Len(t, records, 2)
+			for _, record := range records {
+				assert.Equal(t, payload, record.Body)
+				assert.False(t, record.Truncated)
+			}
+		})
+	}
+}
+
+func TestTraceUnknownLengthDoesNotStarveCaptureOrChangeRequest(t *testing.T) {
+	previous := common.GetDiskCacheConfig()
+	config := previous
+	config.Path = t.TempDir()
+	common.SetDiskCacheConfig(config)
+	t.Cleanup(func() { common.SetDiskCacheConfig(previous) })
+	for _, test := range []struct {
+		name      string
+		length    int64
+		payload   string
+		truncated bool
+	}{
+		{"unknown", -1, "original request", true},
+		{"zero means unknown for nonempty body", 0, "original request", true},
+		{"known empty", 0, "", false},
+		{"body cannot fit trace queue", traceLargeQueueBytes, "original request", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				assert.Equal(t, test.payload, string(body))
+				w.WriteHeader(http.StatusOK)
+			}))
+			t.Cleanup(upstream.Close)
+			req, err := http.NewRequest(http.MethodPost, upstream.URL, strings.NewReader(test.payload))
+			require.NoError(t, err)
+			req.Header.Set("Content-Type", "application/json")
+			req.ContentLength = test.length
+			opens := 0
+			req.GetBody = func() (io.ReadCloser, error) {
+				opens++
+				return io.NopCloser(strings.NewReader(test.payload)), nil
+			}
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			collector := &requestTraceCollector{}
+			c.Set(requestTraceContextKey, collector)
+			CaptureUpstreamRequest(c, nil, req)
+			job := traceWriteJob{legs: collector.legs}
+			t.Cleanup(job.close)
+			assert.Zero(t, opens, "unknown capture must not retain a reader; known empty bodies need no read")
+			require.Len(t, collector.legs, 1)
+			body, size, truncated := collector.legs[0].buffer.Payload()
+			if test.length >= traceLargeQueueBytes {
+				assert.NotContains(t, body, test.payload)
+				assert.Contains(t, body, strconv.FormatInt(test.length, 10)+" bytes elided")
+				assert.Equal(t, test.length, size)
+				forwarded, err := io.ReadAll(req.Body)
+				require.NoError(t, err)
+				assert.Equal(t, test.payload, string(forwarded))
+				require.NoError(t, req.Body.Close())
+			} else {
+				assert.Empty(t, body)
+				assert.Zero(t, size)
+				response, err := upstream.Client().Do(req)
+				require.NoError(t, err)
+				require.NoError(t, response.Body.Close())
+				assert.Equal(t, http.StatusOK, response.StatusCode)
+			}
+			assert.Equal(t, test.truncated, truncated)
+			// Keep the unknown capture alive while a normal large trace is collected.
+			payload := strings.Repeat("normal capture", 128<<10)
+			normal := newTraceCaptureBuffer(4 << 20)
+			t.Cleanup(normal.Close)
+			normal.Write([]byte(payload))
+			complete, ok := normal.CompletePayload()
+			require.True(t, ok)
+			assert.Equal(t, payload, complete)
+			spool := normal.spool
+			normal.Close()
+			if spool != nil {
+				<-spool.cleaned
+			}
+		})
+	}
+}
+
+func TestTraceSlowSpoolDoesNotDelayResponseOrCleanup(t *testing.T) {
+	buffer := newTraceCaptureBuffer(4 << 20)
+	buffer.Write([]byte("HEAD"))
+	require.True(t, requestTraceSpools.reserve())
+	spool := &traceSpool{tracker: &requestTraceSpools, chunks: make(chan []byte, 1), done: make(chan struct{}), release: make(chan struct{}), cleaned: make(chan struct{})}
+	buffer.spool = spool
+	require.True(t, spool.enqueue([]byte("HEAD")))
+	unblock := make(chan struct{})
+	go func() { <-unblock; spool.run() }()
+	t.Cleanup(func() { buffer.Close(); close(unblock); <-spool.cleaned })
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	collector := &requestTraceCollector{clientTo: buffer}
+	writer := &traceResponseWriter{ResponseWriter: c.Writer, collector: collector}
+	payload := strings.Repeat("x", 2<<20) + "TAIL"
+	n, err := writer.Write([]byte(payload))
+	require.NoError(t, err)
+	assert.Equal(t, len(payload), n)
+	assert.Equal(t, payload, recorder.Body.String(), "a blocked diagnostic consumer cannot hold client bytes")
+	preview, size, truncated := buffer.Payload()
+	assert.True(t, truncated)
+	assert.EqualValues(t, len(payload)+4, size)
+	assert.True(t, strings.HasPrefix(preview, "HEAD"))
+	assert.True(t, strings.HasSuffix(preview, "TAIL"))
+	buffer.Close()
+	select {
+	case <-spool.cleaned:
+		t.Fatal("spool worker was meant to stay blocked until cleanup")
+	default:
+	}
+}
+
+func TestTraceSpoolShutdownWaitsForCleanupAndRejectsNewCaptures(t *testing.T) {
+	previous := common.GetDiskCacheConfig()
+	config := previous
+	config.Path = t.TempDir()
+	common.SetDiskCacheConfig(config)
+	t.Cleanup(func() { common.SetDiskCacheConfig(previous) })
+	for _, discarded := range []bool{false, true} {
+		t.Run(strconv.FormatBool(discarded), func(t *testing.T) {
+			tracker := &traceSpoolTracker{}
+			require.True(t, tracker.reserve())
+			spool := &traceSpool{tracker: tracker, chunks: make(chan []byte, 1), done: make(chan struct{}), release: make(chan struct{}), cleaned: make(chan struct{})}
+			require.True(t, spool.enqueue([]byte("complete payload")))
+			spool.seal()
+			unblock := make(chan struct{})
+			go func() { <-unblock; spool.run() }()
+			var once sync.Once
+			t.Cleanup(func() { spool.close(); once.Do(func() { close(unblock) }); <-spool.cleaned })
+			if discarded {
+				spool.close() // A rejected trace has no persistence job keeping drain open.
+			} else {
+				once.Do(func() { close(unblock) })
+				<-spool.done
+				require.NotEmpty(t, spool.filePath)
+				_, err := os.Stat(spool.filePath)
+				require.NoError(t, err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			assert.ErrorIs(t, tracker.drain(ctx), context.Canceled, "shutdown must wait for physical cleanup, including discarded traces")
+			assert.False(t, tracker.reserve(), "a drain must seal registrations before waiting")
+			spool.close()
+			once.Do(func() { close(unblock) })
+			require.NoError(t, tracker.drain(t.Context()))
+			select {
+			case <-spool.cleaned:
+			default:
+				t.Fatal("shutdown returned before spool cleanup completed")
+			}
+			if spool.filePath != "" {
+				_, err := os.Stat(spool.filePath)
+				assert.True(t, os.IsNotExist(err))
+			}
+		})
+	}
+}
+
+type partialTraceWriter struct {
+	gin.ResponseWriter
+	capture     *traceCaptureBuffer
+	clientFirst bool
+}
+
+func (w *partialTraceWriter) Write(p []byte) (int, error) {
+	w.clientFirst = w.capture.preview.total == 0
+	n, _ := w.ResponseWriter.Write(p[:2])
+	return n, io.ErrClosedPipe
+}
+
+func (w *partialTraceWriter) WriteString(p string) (int, error) { return w.Write([]byte(p)) }
+
+func TestTraceResponseObservesOnlyDeliveredBytes(t *testing.T) {
+	for _, asString := range []bool{false, true} {
+		t.Run(strconv.FormatBool(asString), func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			buffer := newTraceCaptureBuffer(1024)
+			t.Cleanup(buffer.Close)
+			client := &partialTraceWriter{ResponseWriter: c.Writer, capture: buffer}
+			writer := &traceResponseWriter{ResponseWriter: client, collector: &requestTraceCollector{clientTo: buffer}}
+			var n int
+			var err error
+			if asString {
+				n, err = writer.WriteString("partial")
+			} else {
+				n, err = writer.Write([]byte("partial"))
+			}
+			assert.Equal(t, 2, n)
+			assert.ErrorIs(t, err, io.ErrClosedPipe)
+			assert.True(t, client.clientFirst)
+			body, size, truncated := buffer.Payload()
+			assert.Equal(t, "pa", body)
+			assert.EqualValues(t, 2, size)
+			assert.False(t, truncated)
+		})
+	}
+	t.Run("SSE frames and flush", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		buffer := newTraceCaptureBuffer(1024)
+		t.Cleanup(buffer.Close)
+		writer := &traceResponseWriter{ResponseWriter: c.Writer, collector: &requestTraceCollector{clientTo: buffer}}
+		chunks := []string{": keepalive\n\n", "event: message\ndata: {\"text\":\"hello\"}\n\n", "data: [DONE]\n\n"}
+		for _, chunk := range chunks {
+			n, err := writer.WriteString(chunk)
+			require.NoError(t, err)
+			require.Equal(t, len(chunk), n)
+			writer.Flush()
+		}
+		assert.True(t, recorder.Flushed)
+		assert.Equal(t, strings.Join(chunks, ""), recorder.Body.String())
+		body, _, truncated := buffer.Payload()
+		assert.Equal(t, recorder.Body.String(), body)
+		assert.False(t, truncated)
+	})
+}
+
+func BenchmarkTraceRequestCapture(b *testing.B) {
+	previousConfig := common.GetDiskCacheConfig()
+	previousMax := common.RequestTraceMaxBytes
+	config := previousConfig
+	config.Path = b.TempDir()
+	common.SetDiskCacheConfig(config)
+	common.RequestTraceMaxBytes = 8 << 20
+	b.Cleanup(func() { common.SetDiskCacheConfig(previousConfig); common.RequestTraceMaxBytes = previousMax })
+	payload := strings.Repeat("x", 4<<20)
+	req, err := http.NewRequest(http.MethodPost, "https://upstream.invalid/v1/chat/completions", strings.NewReader(payload))
+	require.NoError(b, err)
+	req.Header.Set("Content-Type", "application/json")
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	b.ReportAllocs()
+	b.SetBytes(int64(len(payload)))
+	for b.Loop() {
+		collector := &requestTraceCollector{}
+		c.Set(requestTraceContextKey, collector)
+		CaptureUpstreamRequest(c, nil, req)
+		b.StopTimer()
+		job := traceWriteJob{legs: collector.legs}
+		job.close()
+		b.StartTimer()
+	}
+}
+
+func BenchmarkTraceCapture(b *testing.B) {
+	previous := common.GetDiskCacheConfig()
+	config := previous
+	config.Path = b.TempDir()
+	common.SetDiskCacheConfig(config)
+	b.Cleanup(func() { common.SetDiskCacheConfig(previous) })
+	for _, size := range []int{8 << 10, 2 << 20} {
+		b.Run(strconv.Itoa(size), func(b *testing.B) {
+			payload := bytes.Repeat([]byte("x"), size)
+			b.ReportAllocs()
+			b.SetBytes(int64(size))
+			for b.Loop() {
+				buffer := newTraceCaptureBuffer(4 << 20)
+				buffer.Write(payload)
+				b.StopTimer()
+				_, complete := buffer.CompletePayload()
+				if !complete {
+					b.Fatal("complete capture unexpectedly lost")
+				}
+				spool := buffer.spool
+				buffer.Close()
+				if spool != nil {
+					<-spool.cleaned
+				}
+				b.StartTimer()
+			}
+		})
+	}
+}
+
 func TestTraceCaptureSpoolsCompletePayloadAndScrubsBeforeStorage(t *testing.T) {
 	previous := common.GetDiskCacheConfig()
 	config := previous
@@ -43,7 +410,11 @@ func TestTraceCaptureSpoolsCompletePayloadAndScrubsBeforeStorage(t *testing.T) {
 	relayed, err := io.ReadAll(tee)
 	require.NoError(t, err)
 	assert.Equal(t, payload, string(relayed), "capture must not change forwarded bytes")
-	path := buffer.filePath
+	complete, ok := buffer.CompletePayload()
+	require.True(t, ok)
+	spool := buffer.spool
+	require.NotNil(t, spool)
+	path := spool.filePath
 	require.NotEmpty(t, path)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
@@ -59,13 +430,12 @@ func TestTraceCaptureSpoolsCompletePayloadAndScrubsBeforeStorage(t *testing.T) {
 	assert.EqualValues(t, len(payload), size)
 	assert.True(t, truncated)
 	assert.Less(t, len(preview), tracePreviewBytes+100)
-	complete, ok := buffer.CompletePayload()
-	require.True(t, ok)
 	assert.Equal(t, payload, complete)
 	collector := &requestTraceCollector{}
 	collector.addSecret(secret)
 	assert.Equal(t, strings.ReplaceAll(payload, secret, redactedPlaceholder), collector.scrub(complete))
 	buffer.Close()
+	<-spool.cleaned
 	_, err = os.Stat(path)
 	assert.True(t, os.IsNotExist(err), "the complete capture must not leave a temporary payload behind")
 	assert.Equal(t, previousStats.ActiveDiskFiles, common.GetDiskCacheStats().ActiveDiskFiles)
@@ -76,7 +446,10 @@ func TestTraceCaptureQueueOverloadCleansFilesWithoutChangingResponse(t *testing.
 	buffer := newTraceCaptureBuffer(4 << 20)
 	t.Cleanup(buffer.Close)
 	buffer.Write([]byte(strings.Repeat("x", tracePreviewBytes+1)))
-	path := buffer.filePath
+	_, complete := buffer.CompletePayload()
+	require.True(t, complete)
+	spool := buffer.spool
+	path := spool.filePath
 	require.NotEmpty(t, path)
 	require.True(t, requestTraceWrites.reserve(traceLargeQueueBytes))
 	t.Cleanup(func() { requestTraceWrites.release(traceLargeQueueBytes) })
@@ -88,6 +461,7 @@ func TestTraceCaptureQueueOverloadCleansFilesWithoutChangingResponse(t *testing.
 	FinishRequestTrace(c)
 	assert.Equal(t, http.StatusOK, recorder.Code)
 	assert.Equal(t, "original response", recorder.Body.String())
+	<-spool.cleaned
 	_, err := os.Stat(path)
 	assert.True(t, os.IsNotExist(err))
 }
@@ -174,7 +548,7 @@ func TestTraceCaptureMemoryPressurePreservesPreviewAndOtherSmallBodies(t *testin
 	assert.True(t, strings.HasSuffix(body, "TAIL"))
 	_, complete := buffer.CompletePayload()
 	assert.False(t, complete)
-	assert.Empty(t, buffer.filePath)
+	assert.Nil(t, buffer.spool)
 
 	small := newTraceCaptureBuffer(4 << 20)
 	t.Cleanup(small.Close)
@@ -249,16 +623,28 @@ func TestTraceWriterPersistsRedactedBodiesAndZeroMemoryFallback(t *testing.T) {
 }
 
 func TestTraceCaptureOverLimitOrFailedSpoolRetainsHonestPreview(t *testing.T) {
-	for _, mode := range []string{"limit", "disk write failure"} {
+	for _, mode := range []string{"limit", "disk create failure"} {
 		t.Run(mode, func(t *testing.T) {
+			if mode == "disk create failure" {
+				previous := common.GetDiskCacheConfig()
+				config := previous
+				config.Path = t.TempDir() + "/not-a-directory"
+				require.NoError(t, os.WriteFile(config.Path, nil, 0600))
+				common.SetDiskCacheConfig(config)
+				t.Cleanup(func() { common.SetDiskCacheConfig(previous) })
+			}
 			buffer := newTraceCaptureBuffer(2 << 20)
 			t.Cleanup(buffer.Close)
+			if mode == "disk create failure" {
+				require.True(t, requestTraceSpools.reserve())
+				buffer.spool = &traceSpool{tracker: &requestTraceSpools, chunks: make(chan []byte, 512), done: make(chan struct{}), release: make(chan struct{}), cleaned: make(chan struct{})}
+			}
 			buffer.Write([]byte("HEAD" + strings.Repeat("x", tracePreviewBytes)))
-			path := buffer.filePath
-			require.NotEmpty(t, path)
-			if mode == "disk write failure" {
-				require.NoError(t, buffer.file.Close())
+			spool := buffer.spool
+			require.NotNil(t, spool)
+			if mode == "disk create failure" {
 				buffer.Write([]byte("TAIL"))
+				go spool.run()
 			} else {
 				buffer.Write([]byte(strings.Repeat("y", tracePreviewBytes) + "TAIL"))
 			}
@@ -268,8 +654,12 @@ func TestTraceCaptureOverLimitOrFailedSpoolRetainsHonestPreview(t *testing.T) {
 			assert.True(t, truncated)
 			assert.True(t, strings.HasPrefix(preview, "HEAD"))
 			assert.True(t, strings.HasSuffix(preview, "TAIL"))
-			_, err := os.Stat(path)
-			assert.True(t, os.IsNotExist(err))
+			buffer.Close()
+			<-spool.cleaned
+			if spool.filePath != "" {
+				_, err := os.Stat(spool.filePath)
+				assert.True(t, os.IsNotExist(err))
+			}
 		})
 	}
 }
@@ -695,8 +1085,8 @@ func TestTraceDiskPressureKeepsBoundedPreviewAndRelayBytes(t *testing.T) {
 	t.Cleanup(buffer.Close)
 	prefix := "HEAD" + strings.Repeat("x", tracePreviewBytes+1024)
 	buffer.Write([]byte(prefix))
-	path := buffer.filePath
-	require.NotEmpty(t, path)
+	spool := buffer.spool
+	require.NotNil(t, spool)
 	common.ObserveRequestBodyDiskSpace(common.DiskSpaceInfo{Total: 20 << 30, Free: 1 << 30})
 	tail := strings.Repeat("y", 4096) + "TAIL"
 	tee := &traceBodyTee{ReadCloser: io.NopCloser(strings.NewReader(tail)), collector: &requestTraceCollector{}, sink: buffer}
@@ -709,8 +1099,9 @@ func TestTraceDiskPressureKeepsBoundedPreviewAndRelayBytes(t *testing.T) {
 	assert.True(t, strings.HasPrefix(preview, "HEAD"))
 	assert.True(t, strings.HasSuffix(preview, "TAIL"))
 	assert.LessOrEqual(t, len(preview), (2<<10)+100)
-	assert.Empty(t, buffer.filePath)
-	_, err = os.Stat(path)
+	assert.Nil(t, buffer.spool)
+	<-spool.cleaned
+	_, err = os.Stat(spool.filePath)
 	assert.True(t, os.IsNotExist(err), "pressure must release the spool and its reserved slot")
 	_, complete := buffer.CompletePayload()
 	assert.False(t, complete)
@@ -718,7 +1109,7 @@ func TestTraceDiskPressureKeepsBoundedPreviewAndRelayBytes(t *testing.T) {
 	fresh := newTraceCaptureBuffer(4 << 20)
 	t.Cleanup(fresh.Close)
 	fresh.Write([]byte(prefix))
-	assert.Empty(t, fresh.filePath, "low disk capture must never create a full spool")
+	assert.Nil(t, fresh.spool, "low disk capture must never create a full spool")
 	object := newTraceObjectBuffer(4 << 20)
 	t.Cleanup(object.Close)
 	object.Write([]byte(prefix))
@@ -761,8 +1152,8 @@ func TestTraceWriterDiskPressureAvoidsQueuedChunksAndObjects(t *testing.T) {
 	payload := "HEAD " + secret + strings.Repeat("x", tracePreviewBytes+1024) + " TAIL"
 	buffer := newTraceCaptureBuffer(4 << 20)
 	buffer.Write([]byte(payload))
-	path := buffer.filePath
-	require.NotEmpty(t, path)
+	spool := buffer.spool
+	require.NotNil(t, spool)
 	object := newTraceObjectBuffer(4 << 20)
 	object.Write([]byte(payload))
 	require.NotEmpty(t, object.data)
@@ -789,7 +1180,8 @@ func TestTraceWriterDiskPressureAvoidsQueuedChunksAndObjects(t *testing.T) {
 	var chunks int64
 	require.NoError(t, db.Model(&model.RequestTracePayloadChunk{}).Count(&chunks).Error)
 	assert.Zero(t, chunks, "queued diagnostic bodies must not add chunks after pressure starts")
-	_, err = os.Stat(path)
+	<-spool.cleaned
+	_, err = os.Stat(spool.filePath)
 	assert.True(t, os.IsNotExist(err))
 }
 
