@@ -505,6 +505,7 @@ func TestChannelKeyMonitoringAdminAPI(t *testing.T) {
 	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{"perf_metrics_setting.enabled": "false"}))
 	info := &relaycommon.RelayInfo{OriginModelName: "admin-key-model", ChannelMeta: &relaycommon.ChannelMeta{ChannelId: channel.Id, ChannelType: channel.Type, ChannelBaseUrl: channel.GetBaseURL(), ApiKey: "private-key-fail"}}
 	perfmetrics.RecordChannelKeyResult(info, channel, common.GetPointer(true), 200, "")
+	require.NoError(t, perfmetrics.FlushChannelObservations())
 	private, err := perfmetrics.QueryAdminModel("admin-key-model", 24)
 	require.NoError(t, err)
 	assert.Equal(t, common.GetPointer(true), private.Channels[0].Keys[0].Success)
@@ -680,7 +681,12 @@ func TestChannelRequestActivityLifecycle(t *testing.T) {
 			t.Cleanup(cancel)
 			finishFirst := perfmetrics.BeginChannelRequest(ctx, info, 11)
 			finishSecond := perfmetrics.BeginChannelRequest(context.Background(), info, 11)
-			t.Cleanup(func() { finishFirst(nil); finishSecond(nil) })
+			t.Cleanup(func() {
+				finishFirst(nil)
+				finishSecond(nil)
+				require.NoError(t, perfmetrics.FlushChannelObservations())
+			})
+			require.NoError(t, perfmetrics.FlushChannelObservations())
 			started, err := model.GetChannelModelActivity(11, "active-model")
 			require.NoError(t, err)
 			assert.Positive(t, started.LastRequestAt)
@@ -697,6 +703,7 @@ func TestChannelRequestActivityLifecycle(t *testing.T) {
 			}
 			cancel()
 			finishFirst(nil)
+			require.NoError(t, perfmetrics.FlushChannelObservations())
 			cancelled, err := model.GetChannelModelActivity(11, "active-model")
 			require.NoError(t, err)
 			assert.Zero(t, cancelled.LastResultAt, "client cancellation is not an upstream failure")
@@ -706,6 +713,7 @@ func TestChannelRequestActivityLifecycle(t *testing.T) {
 				t.Fatal("ending one request stopped the other active request's heartbeat")
 			}
 			finishSecond(common.GetPointer(true))
+			require.NoError(t, perfmetrics.FlushChannelObservations())
 			finished, err := model.GetChannelModelActivity(11, "active-model")
 			require.NoError(t, err)
 			assert.True(t, finished.LastResultSuccess)
@@ -725,6 +733,7 @@ func TestChannelRequestActivityLifecycle(t *testing.T) {
 			finishCancelled := perfmetrics.BeginChannelRequest(cancelledCtx, &relaycommon.RelayInfo{OriginModelName: "cancel-before-finish"}, 11)
 			cancelBeforeFinish()
 			finishCancelled(nil)
+			require.NoError(t, perfmetrics.FlushChannelObservations())
 			cancelledBeforeFinish, err := model.GetChannelModelActivity(11, "cancel-before-finish")
 			require.NoError(t, err)
 			assert.Equal(t, previousResultAt, cancelledBeforeFinish.LastResultAt, "cancellation must not overwrite the last completed upstream observation")
@@ -749,40 +758,114 @@ func TestChannelRequestBurstSharesLease(t *testing.T) {
 			}
 			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
 			require.NoError(t, db.AutoMigrate(&model.ChannelModelActivity{}))
-			var starts atomic.Int64
+			entered, release := make(chan struct{}), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			t.Cleanup(unblock)
+			var writes atomic.Int64
 			require.NoError(t, db.Callback().Create().Before("gorm:create").Register("test:activity_lease", func(tx *gorm.DB) {
-				if row, ok := tx.Statement.Dest.(*model.ChannelModelActivity); ok && row.RequestActiveUntil > 0 && starts.Add(1) == 1 {
+				if row, ok := tx.Statement.Dest.(*model.ChannelModelActivity); ok && row.ModelName == "busy-model" && writes.Add(1) == 1 {
+					close(entered)
+					<-release
 					tx.AddError(context.DeadlineExceeded)
 				}
 			}))
 			t.Cleanup(func() { require.NoError(t, db.Callback().Create().Remove("test:activity_lease")) })
 			info := &relaycommon.RelayInfo{OriginModelName: "busy-model"}
-			// Simulate 1,000 overlapping calls on one channel. The failed
-			// initial write is retried by the next caller, not by every caller.
-			finish := make([]func(*bool), 1000)
-			for i := range finish {
-				finish[i] = perfmetrics.BeginChannelRequest(t.Context(), info, 11)
+			finishFirst := perfmetrics.BeginChannelRequest(t.Context(), info, 11)
+			t.Cleanup(func() { finishFirst(nil); unblock(); require.NoError(t, perfmetrics.FlushChannelObservations()) })
+			select {
+			case <-entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("activity persistence did not start")
 			}
-			assert.EqualValues(t, 2, starts.Load())
+			// The database is held until all overlapping request callbacks return.
+			// A synchronous write or heartbeat wait would deadlock this contract.
+			finished := make(chan struct{})
+			go func() {
+				finishSecond := perfmetrics.BeginChannelRequest(t.Context(), info, 11)
+				finishFirst(common.GetPointer(true))
+				finishSecond(common.GetPointer(false))
+				close(finished)
+			}()
+			select {
+			case <-finished:
+			case <-time.After(5 * time.Second):
+				unblock()
+				t.Fatal("request callbacks waited for activity persistence")
+			}
+			assert.False(t, perfmetrics.HasActiveChannelRequest(11, "busy-model"))
+			assert.EqualValues(t, 1, writes.Load(), "overlapping requests share one in-flight write")
+			unblock()
+			require.NoError(t, perfmetrics.FlushChannelObservations())
 			state, err := model.GetChannelModelActivity(11, "busy-model")
 			require.NoError(t, err)
-			assert.Greater(t, state.RequestActiveUntil, state.LastRequestAt)
-
-			var callers sync.WaitGroup
-			gate := make(chan struct{})
-			for _, complete := range finish[:len(finish)-1] {
-				callers.Go(func() { <-gate; complete(common.GetPointer(true)) })
-			}
-			close(gate)
-			callers.Wait()
-			state, err = model.GetChannelModelActivity(11, "busy-model")
-			require.NoError(t, err)
-			assert.True(t, state.LastResultSuccess)
-			finish[len(finish)-1](common.GetPointer(false))
-			state, err = model.GetChannelModelActivity(11, "busy-model")
-			require.NoError(t, err)
+			assert.Greater(t, state.RequestActiveUntil, state.LastRequestAt, "the failed lease is merged into the completed observation")
 			assert.Equal(t, state.LastRequestAt, state.LastResultAt)
-			assert.False(t, state.LastResultSuccess)
+			assert.False(t, state.LastResultSuccess, "the latest outcome survives a failed predecessor")
+		})
+	}
+}
+
+func TestChannelKeyObservationsDoNotDelayRelay(t *testing.T) {
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env + " to run this database")
+			}
+			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			channel := model.Channel{Id: 41, Type: constant.ChannelTypeOpenAI, Key: "observation-private-key", Models: "observed-model", Status: common.ChannelStatusEnabled, BaseURL: common.GetPointer("https://original.invalid")}
+			previousFailure := time.Now().Add(-time.Second).UnixMilli()
+			require.NoError(t, model.RecordChannelKeyObservation(&channel, channel.Models, channel.Key, previousFailure, common.GetPointer(false), 503, "probe unavailable", "probe"))
+			require.NotNil(t, channel.RelayCredentialProbeError(channel.Models, channel.Key))
+			original := channel
+			entered, release := make(chan struct{}), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			t.Cleanup(unblock)
+			var writes atomic.Int64
+			require.NoError(t, db.Callback().Create().Before("gorm:create").Register("test:key_observation_wait", func(tx *gorm.DB) {
+				if row, ok := tx.Statement.Dest.(*model.ChannelKeyObservation); ok && row.Source == "request" && writes.Add(1) == 1 {
+					close(entered)
+					<-release
+					tx.AddError(context.DeadlineExceeded)
+				}
+			}))
+			t.Cleanup(func() { require.NoError(t, db.Callback().Create().Remove("test:key_observation_wait")) })
+			t.Cleanup(func() { unblock(); require.NoError(t, perfmetrics.FlushChannelObservations()) })
+			info := &relaycommon.RelayInfo{OriginModelName: channel.Models, ChannelAttemptStartTime: time.Now().Add(-500 * time.Millisecond), ChannelMeta: &relaycommon.ChannelMeta{ApiKey: channel.Key}}
+			perfmetrics.RecordChannelKeyResult(info, &channel, common.GetPointer(false), 500, "initial unavailable")
+			select {
+			case <-entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("key observation persistence did not start")
+			}
+			finished := make(chan struct{})
+			go func() {
+				perfmetrics.RecordChannelKeyResult(info, &channel, common.GetPointer(true), 200, "")
+				perfmetrics.RecordChannelKeyResult(info, &channel, common.GetPointer(false), 502, "failed with "+channel.Key)
+				close(finished)
+			}()
+			select {
+			case <-finished:
+			case <-time.After(5 * time.Second):
+				unblock()
+				t.Fatal("request result callbacks waited for observation persistence")
+			}
+			// A retry/admin edit must not change the queued credential/configuration.
+			channel.Key, channel.BaseURL = "replacement-key", common.GetPointer("https://replacement.invalid")
+			info.OriginModelName, info.ApiKey = "retry-model", channel.Key
+			unblock()
+			require.NoError(t, perfmetrics.FlushChannelObservations())
+			rows, err := model.GetChannelKeyObservations([]int{original.Id}, original.Models)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			assert.False(t, rows[0].Success)
+			assert.Equal(t, 502, rows[0].StatusCode)
+			assert.NotContains(t, rows[0].ErrorText, original.Key)
+			assert.Contains(t, rows[0].ErrorText, "[redacted]")
+			assert.Nil(t, original.RelayCredentialProbeError(original.Models, original.Key), "a later request failure must not erase the prior successful recovery")
+			rows, err = model.GetChannelKeyObservations([]int{original.Id}, info.OriginModelName)
+			require.NoError(t, err)
+			assert.Empty(t, rows)
 		})
 	}
 }
@@ -905,6 +988,7 @@ func TestChannelIdleMonitoringUsesRealRequests(t *testing.T) {
 			require.NoError(t, db.Where("source = ?", perfmetrics.SourceProbe).Find(&physical).Error)
 			require.Len(t, physical, 2, "borrowed real outcomes do not manufacture physical probe samples")
 			for _, name := range []string{shared, failed, unknown} {
+				require.NoError(t, perfmetrics.FlushChannelObservations())
 				activity, err := model.GetChannelModelActivity(channels[0].Id, name)
 				require.NoError(t, err)
 				assert.Zero(t, activity.LastProbeAt)
@@ -1212,6 +1296,7 @@ func TestAutomaticChannelProbeDeadlineAndIncompleteSetup(t *testing.T) {
 					})
 					result := testChannel(ctx, channel, user.Id, "", "", true)
 					require.NoError(t, perfmetrics.Flush())
+					require.NoError(t, perfmetrics.FlushChannelObservations())
 					activity, err := model.GetChannelModelActivity(channel.Id, first)
 					require.NoError(t, err)
 					switch {

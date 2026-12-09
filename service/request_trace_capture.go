@@ -1,10 +1,13 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/QuantumNous/new-api/common"
 	"golang.org/x/sync/semaphore"
@@ -15,7 +18,161 @@ import (
 const tracePreviewBytes = 1 << 20
 
 // Include captures still streaming and captures queued for persistence.
-var requestTraceSpoolSlots = make(chan struct{}, 64)
+var requestTraceSpools traceSpoolTracker
+var requestTraceSpoolBytes = semaphore.NewWeighted(32 << 20)
+
+// Reuse full blocks without retaining more than 4 MiB of idle diagnostic data.
+var requestTraceSpoolChunks = make(chan []byte, 64)
+
+const traceSpoolChunkBytes = 64 << 10
+
+type traceSpoolTracker struct {
+	mu      sync.Mutex
+	active  int
+	drained chan struct{}
+}
+
+func (t *traceSpoolTracker) reserve() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.drained != nil || t.active >= 64 {
+		return false
+	}
+	t.active++
+	return true
+}
+
+func (t *traceSpoolTracker) release() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.active--
+	if t.drained != nil && t.active == 0 {
+		close(t.drained)
+	}
+}
+
+func (t *traceSpoolTracker) drain(ctx context.Context) error {
+	t.mu.Lock()
+	if t.drained == nil {
+		t.drained = make(chan struct{})
+		if t.active == 0 {
+			close(t.drained)
+		}
+	}
+	done := t.drained
+	t.mu.Unlock()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+type traceSpool struct {
+	tracker                *traceSpoolTracker
+	chunks                 chan []byte
+	done, release, cleaned chan struct{}
+	sealOnce, closeOnce    sync.Once
+	failed                 atomic.Bool
+	discard                atomic.Bool
+	file                   *os.File
+	filePath               string
+	fileSize               int64
+}
+
+func (s *traceSpool) enqueue(p []byte) bool {
+	for len(p) > 0 {
+		n := min(len(p), traceSpoolChunkBytes)
+		if s.failed.Load() || !requestTraceSpoolBytes.TryAcquire(int64(n)) {
+			return false
+		}
+		var chunk []byte
+		if n == traceSpoolChunkBytes {
+			select {
+			case chunk = <-requestTraceSpoolChunks:
+			default:
+			}
+		}
+		if chunk == nil {
+			chunk = make([]byte, n)
+		}
+		copy(chunk, p[:n])
+		select {
+		case s.chunks <- chunk:
+		default:
+			if n == traceSpoolChunkBytes {
+				select {
+				case requestTraceSpoolChunks <- chunk:
+				default:
+				}
+			}
+			requestTraceSpoolBytes.Release(int64(n))
+			return false
+		}
+		p = p[n:]
+	}
+	return true
+}
+
+func (s *traceSpool) seal() { s.sealOnce.Do(func() { close(s.chunks) }) }
+
+func (s *traceSpool) close() {
+	s.discard.Store(true)
+	s.seal()
+	s.closeOnce.Do(func() { close(s.release) })
+}
+
+// Only the spool worker performs file operations. Its bounded queue can shed
+// diagnostic bytes without ever making a response wait for a slow disk.
+func (s *traceSpool) run() {
+	defer s.tracker.release()
+	defer close(s.cleaned)
+	var path string
+	var file *os.File
+	if s.discard.Load() || common.RequestBodyDiskPressure() {
+		s.failed.Store(true)
+	} else {
+		var err error
+		path, file, err = common.CreateDiskCacheFile(common.DiskCacheTypeBody)
+		if err != nil {
+			s.failed.Store(true)
+		} else {
+			s.filePath, s.file = path, file
+			common.SetDiskCacheFileActive(path, true)
+			common.IncrementDiskFiles(0)
+		}
+	}
+	for chunk := range s.chunks {
+		if !s.failed.Load() && !s.discard.Load() {
+			n, err := file.Write(chunk)
+			s.fileSize += int64(n)
+			common.AddDiskCacheBytes(int64(n))
+			if err != nil || n != len(chunk) {
+				s.failed.Store(true)
+			}
+		}
+		if len(chunk) == traceSpoolChunkBytes {
+			select {
+			case requestTraceSpoolChunks <- chunk:
+			default:
+			}
+		}
+		requestTraceSpoolBytes.Release(int64(len(chunk)))
+	}
+	close(s.done)
+	<-s.release
+	if file == nil {
+		return
+	}
+	_ = file.Close()
+	if err := os.Remove(path); err == nil || os.IsNotExist(err) {
+		common.DecrementDiskFiles(s.fileSize)
+	} else {
+		common.SysError(fmt.Sprintf("failed to remove request trace temporary file: %v", err))
+	}
+	common.SetDiskCacheFileActive(path, false)
+}
 
 // Account for growing buffers while requests are still streaming as well as
 // while waiting for a writer. A large body never draws on the small-body pool.
@@ -71,9 +228,7 @@ type traceCaptureBuffer struct {
 	emergency bool
 	degraded  bool
 	limit     int64
-	file      *os.File
-	filePath  string
-	fileSize  int64
+	spool     *traceSpool
 	failed    bool
 }
 
@@ -106,42 +261,27 @@ func (b *traceCaptureBuffer) Write(p []byte) {
 		b.closeSpool()
 		return
 	}
-	if b.file == nil && b.preview.total+int64(len(p)) > tracePreviewBytes {
-		select {
-		case requestTraceSpoolSlots <- struct{}{}:
-		default:
+	if b.spool == nil && b.preview.total+int64(len(p)) > tracePreviewBytes {
+		if !requestTraceSpools.reserve() {
 			b.failed = true
 			return
 		}
-		path, file, err := common.CreateDiskCacheFile(common.DiskCacheTypeBody)
-		if err != nil {
-			<-requestTraceSpoolSlots
-			b.failed = true
-			return
+		b.spool = &traceSpool{
+			tracker: &requestTraceSpools,
+			chunks:  make(chan []byte, (32<<20)/traceSpoolChunkBytes),
+			done:    make(chan struct{}), release: make(chan struct{}), cleaned: make(chan struct{}),
 		}
-		b.filePath, b.file = path, file
-		common.SetDiskCacheFileActive(path, true)
-		common.IncrementDiskFiles(0)
+		go b.spool.run()
 		// Before spilling, the preview still contains every original byte.
-		for _, part := range [][]byte{b.preview.head, b.preview.tail} {
-			n, err := file.Write(part)
-			b.fileSize += int64(n)
-			common.AddDiskCacheBytes(int64(n))
-			if err != nil || n != len(part) {
-				b.failed = true
-				b.closeSpool()
-				return
-			}
-		}
-	}
-	if b.file != nil {
-		n, err := b.file.Write(p)
-		b.fileSize += int64(n)
-		common.AddDiskCacheBytes(int64(n))
-		if err != nil || n != len(p) {
+		if !b.spool.enqueue(b.preview.head) || !b.spool.enqueue(b.preview.tail) {
 			b.failed = true
 			b.closeSpool()
+			return
 		}
+	}
+	if b.spool != nil && !b.spool.enqueue(p) {
+		b.failed = true
+		b.closeSpool()
 	}
 }
 
@@ -174,7 +314,7 @@ func (b *traceCaptureBuffer) Payload() (string, int64, bool) {
 
 func (b *traceCaptureBuffer) payload(redactor *requestTraceCollector) (string, int64, bool) {
 	body, size, truncated := b.preview.payload(redactor)
-	return body, size, truncated || b.failed
+	return body, size, truncated || b.failed || (b.spool != nil && b.spool.failed.Load())
 }
 
 // CompletePayload must only run after capture finishes. A disk error or an
@@ -187,14 +327,20 @@ func (b *traceCaptureBuffer) CompletePayload() (string, bool) {
 	if b.failed {
 		return "", false
 	}
-	if b.file == nil {
+	if b.spool == nil {
 		body, _, truncated := b.preview.Payload()
 		return body, !truncated
 	}
-	if _, err := b.file.Seek(0, io.SeekStart); err != nil {
+	b.spool.seal()
+	<-b.spool.done
+	if b.spool.failed.Load() {
+		b.failed = true
 		return "", false
 	}
-	data, err := io.ReadAll(io.LimitReader(b.file, b.limit+1))
+	if _, err := b.spool.file.Seek(0, io.SeekStart); err != nil {
+		return "", false
+	}
+	data, err := io.ReadAll(io.LimitReader(b.spool.file, b.limit+1))
 	if err != nil || int64(len(data)) != b.preview.total {
 		return "", false
 	}
@@ -212,18 +358,10 @@ func (b *traceCaptureBuffer) Close() {
 }
 
 func (b *traceCaptureBuffer) closeSpool() {
-	if b.file == nil {
-		return
+	if b.spool != nil {
+		b.spool.close()
+		b.spool = nil
 	}
-	_ = b.file.Close()
-	if err := os.Remove(b.filePath); err == nil || os.IsNotExist(err) {
-		common.DecrementDiskFiles(b.fileSize)
-	} else {
-		common.SysError(fmt.Sprintf("failed to remove request trace temporary file: %v", err))
-	}
-	common.SetDiskCacheFileActive(b.filePath, false)
-	<-requestTraceSpoolSlots
-	b.file, b.filePath = nil, ""
 }
 
 func normalizeTraceText(payload string) string {

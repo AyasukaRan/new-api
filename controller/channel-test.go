@@ -244,7 +244,7 @@ models:
 					result.summary.Skipped++
 					continue models
 				}
-				if !channelModelProbeDue(activity, now, interval) {
+				if perfmetrics.HasActiveChannelRequest(channel.Id, name) || !channelModelProbeDue(activity, now, interval) {
 					result.summary.Skipped++
 					// Cached outcomes only assist a new probe's model-wide result.
 					// Read them when the round ends, so a request completing while
