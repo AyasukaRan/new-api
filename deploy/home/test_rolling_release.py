@@ -8,6 +8,7 @@ import io
 import json
 from pathlib import Path
 import socket
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -15,6 +16,7 @@ from unittest.mock import patch
 import rolling_release as release
 import frontend_operations as frontend
 import satellite_release as satellite
+import build_receipt as build
 
 
 @contextlib.contextmanager
@@ -124,6 +126,52 @@ class FakeRollout(release.Rollout):
             assert not item['State']['Running']
             del self.containers[release.BRIDGE]
             self.events.append('remove:' + release.BRIDGE)
+
+
+class BuildReceiptTests(unittest.TestCase):
+    def test_frontend_version_tracks_both_frontend_trees_but_not_backend_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repository = root / 'repository'
+            repository.mkdir()
+
+            def git(*args):
+                return subprocess.run(
+                    ['git', '-c', 'user.name=Build fixture', '-c', 'user.email=fixture@example.invalid',
+                     '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', *args],
+                    cwd=repository, check=True, capture_output=True, text=True,
+                ).stdout.strip()
+
+            git('init', '-q')
+            for name in ('web/index.ts', 'experiments/grafana-dashboard/src/main.ts',
+                         'main.go', 'relaykit/go.mod', 'tokenkit/go.mod', 'pluginkit/go.mod'):
+                path = repository / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('initial\n')
+            manifests = []
+            for index, changed in enumerate((None, 'main.go', 'experiments/grafana-dashboard/src/main.ts', 'web/index.ts')):
+                if changed:
+                    (repository / changed).write_text('changed\n')
+                git('add', '.')
+                git('commit', '-qm', f'fixture {index}')
+                commit = git('rev-parse', 'HEAD')
+                output = root / f'build-{index}'
+                with contextlib.chdir(repository), contextlib.redirect_stdout(io.StringIO()):
+                    build.prepare(output, commit)
+                manifest = json.loads((output / 'source-manifest.json').read_bytes())
+                self.assertEqual(manifest['web_tree'], git('rev-parse', commit + ':web'))
+                self.assertRegex(manifest['frontend_tree'], r'^[0-9a-f]{64}$')
+                self.assertEqual(manifest['archive_sha256'], release.digest(output / 'source.tar.gz'))
+                self.assertEqual(manifest['files']['experiments/grafana-dashboard/src/main.ts'],
+                                 release.digest(repository / 'experiments/grafana-dashboard/src/main.ts'))
+                manifests.append(manifest)
+            versions = ['ran-web-' + item['frontend_tree'][:9] for item in manifests]
+            self.assertEqual(manifests[0]['frontend_tree'], manifests[1]['frontend_tree'])
+            self.assertEqual(versions[0], versions[1])
+            self.assertEqual(manifests[1]['web_tree'], manifests[2]['web_tree'])
+            self.assertNotEqual(versions[1], versions[2])
+            self.assertNotEqual(manifests[2]['web_tree'], manifests[3]['web_tree'])
+            self.assertNotEqual(versions[2], versions[3])
 
 
 class RollingReleaseTests(unittest.TestCase):
@@ -1015,11 +1063,12 @@ class RollingReleaseTests(unittest.TestCase):
             for path, content in ((root / 'candidate/main.go', b'code'), (root / 'source.tar.gz', b'archive'),
                                   (work / 'new-api', b'binary'), (dist / 'entry.js', b'entry'), (dist / 'index.html', b'index')):
                 path.write_bytes(content)
-            manifest = {'commit': commit, 'archive_sha256': release.digest(root / 'source.tar.gz'),
+            manifest = {'commit': commit, 'web_tree': 'b' * 40, 'archive_sha256': release.digest(root / 'source.tar.gz'),
                         'files': {'main.go': release.digest(root / 'candidate/main.go')}}
             (root / 'source-manifest.json').write_bytes(release.json_bytes(manifest))
             receipt = {'result': 'passed', 'commit': commit, 'version': 'ran-aaaaaaaaa', 'image': 'new-api:ran-aaaaaaaaa',
                        'base_path': '/', 'runtime_base': 'new-api:old', 'runtime_base_id': 'old-id', 'image_id': 'new-id',
+                       'frontend_operations': {'web_version': 'ran-web-bbbbbbbbb'},
                        'manifest_sha256': release.digest(root / 'source-manifest.json'), 'binary_sha256': release.digest(work / 'new-api'),
                        'assets': {'/entry.js': release.digest(dist / 'entry.js')}, 'entry_assets': {'/entry.js': release.digest(dist / 'entry.js')}}
             (work / 'release.json').write_bytes(release.json_bytes(receipt))
@@ -1036,6 +1085,15 @@ class RollingReleaseTests(unittest.TestCase):
             labels = {'org.opencontainers.image.revision': commit, 'org.opencontainers.image.version': receipt['version'],
                       'io.new-api.source-manifest-sha256': receipt['manifest_sha256'], 'io.new-api.frontend-base-path': '/'}
             with patch.object(release, 'inspect', side_effect=lambda name, **_kwargs: {'Id': 'old-id' if name == 'new-api:old' else 'new-id', 'Config': {'Labels': labels}}):
+                self.assertEqual(release.verify_release(work / 'release.json'), receipt)
+                manifest['frontend_tree'] = 'c' * 64
+                (root / 'source-manifest.json').write_bytes(release.json_bytes(manifest))
+                receipt['manifest_sha256'] = release.digest(root / 'source-manifest.json')
+                receipt['frontend_operations']['web_version'] = 'ran-web-ccccccccc'
+                (work / 'release.json').write_bytes(release.json_bytes(receipt))
+                gates['manifest_sha256'] = receipt['manifest_sha256']
+                (work / 'gates.json').write_bytes(release.json_bytes(gates))
+                labels['io.new-api.source-manifest-sha256'] = receipt['manifest_sha256']
                 self.assertEqual(release.verify_release(work / 'release.json'), receipt)
                 reused.write_bytes(b'changed')
                 with self.assertRaisesRegex(RuntimeError, 'gate_evidence_changed'):
@@ -1752,9 +1810,12 @@ class HomeFrontendOperationsTests(unittest.TestCase):
             work.mkdir()
             receipt = {'commit': 'a' * 40, 'frontend_operations': {'web_version': 'ran-web-bbbbbbbbb'}}
             (work / 'release.json').write_text(json.dumps(receipt))
-            for tree in (None, 'not-a-tree', 'c' * 40):
-                (root / 'source-manifest.json').write_text(json.dumps({'web_tree': tree}))
-                with self.subTest(tree=tree), self.assertRaisesRegex(RuntimeError, 'frontend_web_tree_mismatch'):
+            manifests = [{'web_tree': tree} for tree in (None, 'not-a-tree', 'c' * 40)]
+            manifests += [{'web_tree': 'b' * 40, 'frontend_tree': tree}
+                          for tree in (None, 'not-a-tree', 'b' * 40, 'c' * 64)]
+            for manifest in manifests:
+                (root / 'source-manifest.json').write_text(json.dumps(manifest))
+                with self.subTest(manifest=manifest), self.assertRaisesRegex(RuntimeError, 'frontend_web_tree_mismatch'):
                     release.verify_release(work / 'release.json')
 
     def test_frontend_attachment_checks_actual_isolation_registered_version_and_fixed_paths(self):

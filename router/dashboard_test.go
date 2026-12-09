@@ -3,6 +3,7 @@ package router
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -2344,10 +2345,11 @@ func TestDashboardQueryRouteAndStream(t *testing.T) {
 			name        string
 			rolling     *bool
 			wantRolling bool
+			encoding    string
 		}{
-			{"fixed near now", &fixed, false},
-			{"explicit rolling", &rolling, true},
-			{"legacy stream", nil, true},
+			{"fixed near now", &fixed, false, "identity"},
+			{"explicit rolling", &rolling, true, "gzip;q=0"},
+			{"legacy stream", nil, true, "br"},
 		} {
 			t.Run(test.name, func(t *testing.T) {
 				end := time.Now().Add(-20 * time.Second).UnixMilli()
@@ -2360,10 +2362,12 @@ func TestDashboardQueryRouteAndStream(t *testing.T) {
 				require.NoError(t, err)
 				request.Header.Set("Content-Type", "application/json")
 				request.Header.Set("Authorization", "Bearer "+sessions[common.RoleRootUser])
+				request.Header.Set("Accept-Encoding", test.encoding)
 				response, err := server.Client().Do(request)
 				require.NoError(t, err)
 				defer response.Body.Close()
 				require.Equal(t, http.StatusOK, response.StatusCode)
+				assert.Empty(t, response.Header.Get("Content-Encoding"))
 				reader := bufio.NewReader(response.Body)
 				var first, next model.DashboardQueryResult
 				event, data := readDashboardSSEFrame(t, reader)
@@ -2384,6 +2388,72 @@ func TestDashboardQueryRouteAndStream(t *testing.T) {
 			})
 		}
 	})
+	t.Run("point delta capability removes an interior point", func(t *testing.T) {
+		const modelName = "dashboard-point-deltas"
+		for _, offset := range []int64{3, 6, 9} {
+			require.NoError(t, model.DB.Create(&model.Log{CreatedAt: start + offset, Type: model.LogTypeConsume, Username: users[0].Username, ModelName: modelName, PromptTokens: 1, CompletionTokens: 1}).Error)
+		}
+		t.Cleanup(func() { assert.NoError(t, model.DB.Where("model_name = ?", modelName).Delete(&model.Log{}).Error) })
+		query := model.DashboardQuery{From: start * 1000, To: (start + 30) * 1000, IntervalMS: 1000, PointDeltas: true, Queries: []model.DashboardTarget{{RefID: "point_deltas", Metric: "requests", Filters: model.DashboardFilters{Models: []string{modelName}}}}}
+		require.NoError(t, model.ValidateDashboardQuery(&query))
+		body, err := common.Marshal(query)
+		require.NoError(t, err)
+		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			writer.Header().Set("Vary", "Origin")
+			writer.Header().Set("Content-Length", "1")
+			engine.ServeHTTP(writer, request)
+		}))
+		defer server.Close()
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/api/dashboard/stream", bytes.NewReader(body))
+		require.NoError(t, err)
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Authorization", "Bearer "+sessions[common.RoleRootUser])
+		request.Header.Set("Accept-Encoding", "gzip")
+		response, err := server.Client().Do(request)
+		require.NoError(t, err)
+		defer response.Body.Close()
+		require.Equal(t, http.StatusOK, response.StatusCode)
+		assert.Equal(t, "gzip", response.Header.Get("Content-Encoding"))
+		assert.Empty(t, response.Header.Get("Content-Length"))
+		assert.Equal(t, "no-store, no-transform", response.Header.Get("Cache-Control"))
+		assert.Equal(t, "no", response.Header.Get("X-Accel-Buffering"))
+		assert.Contains(t, response.Header.Values("Vary"), "Origin")
+		assert.Contains(t, response.Header.Values("Vary"), "Accept-Encoding")
+		decoded, err := gzip.NewReader(response.Body)
+		require.NoError(t, err)
+		defer decoded.Close()
+		reader := bufio.NewReader(decoded)
+		event, payload := readDashboardSSEFrame(t, reader)
+		require.Equal(t, "snapshot", event)
+		var first model.DashboardQueryResult
+		require.NoError(t, common.Unmarshal([]byte(payload), &first))
+		require.Len(t, first.Series, 1)
+		require.Len(t, first.Series[0].Points, 3)
+		require.NoError(t, model.DB.Where("model_name = ? AND created_at = ?", modelName, start+6).Delete(&model.Log{}).Error)
+		event, payload = readDashboardSSEFrame(t, reader)
+		require.Equal(t, "update", event)
+		var update struct {
+			model.DashboardQueryResult
+			RemovedSeries []any `json:"removed_series"`
+			RemovedPoints []struct {
+				RefID      string            `json:"refId"`
+				Metric     string            `json:"metric"`
+				Labels     map[string]string `json:"labels"`
+				Timestamps []int64           `json:"timestamps"`
+			} `json:"removed_points"`
+		}
+		require.NoError(t, common.Unmarshal([]byte(payload), &update))
+		assert.Empty(t, update.Series)
+		assert.Empty(t, update.RemovedSeries)
+		require.Len(t, update.RemovedPoints, 1)
+		assert.Equal(t, first.Series[0].RefID, update.RemovedPoints[0].RefID)
+		assert.Equal(t, first.Series[0].Metric, update.RemovedPoints[0].Metric)
+		assert.Equal(t, first.Series[0].Labels, update.RemovedPoints[0].Labels)
+		assert.Equal(t, []int64{(start + 6) * 1000}, update.RemovedPoints[0].Timestamps)
+		cancel()
+	})
 	// Exercise the actual shared stream, changed-point upserts and revocation.
 	// The test waits for protocol events; it does not sleep or assert wall time.
 	server := httptest.NewServer(engine)
@@ -2394,12 +2464,16 @@ func TestDashboardQueryRouteAndStream(t *testing.T) {
 	require.NoError(t, err)
 	streamRequest.Header.Set("Content-Type", "application/json")
 	streamRequest.Header.Set("Authorization", "Bearer "+sessions[common.RoleRootUser])
+	streamRequest.Header.Set("Accept-Encoding", "gzip")
 	response, err := server.Client().Do(streamRequest)
 	require.NoError(t, err)
 	defer response.Body.Close()
 	assert.Equal(t, "text/event-stream", response.Header.Get("Content-Type"))
-	assert.Empty(t, response.Header.Get("Content-Encoding"))
-	reader := bufio.NewReader(response.Body)
+	assert.Equal(t, "gzip", response.Header.Get("Content-Encoding"))
+	decoded, err := gzip.NewReader(response.Body)
+	require.NoError(t, err)
+	defer decoded.Close()
+	reader := bufio.NewReader(decoded)
 	event, payload := readDashboardSSEFrame(t, reader)
 	assert.Equal(t, "snapshot", event)
 	var snapshot model.DashboardQueryResult
@@ -2443,11 +2517,16 @@ func TestDashboardQueryRouteAndStream(t *testing.T) {
 	require.NoError(t, err)
 	streamRequest.Header.Set("Content-Type", "application/json")
 	streamRequest.Header.Set("Authorization", "Bearer "+sessions[common.RoleRootUser])
+	streamRequest.Header.Set("Accept-Encoding", "gzip")
 	response, err = server.Client().Do(streamRequest)
 	require.NoError(t, err)
 	defer response.Body.Close()
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	reader = bufio.NewReader(response.Body)
+	assert.Equal(t, "gzip", response.Header.Get("Content-Encoding"))
+	decoded, err = gzip.NewReader(response.Body)
+	require.NoError(t, err)
+	defer decoded.Close()
+	reader = bufio.NewReader(decoded)
 	event, _ = readDashboardSSEFrame(t, reader)
 	assert.Equal(t, "snapshot", event)
 	_, err = model.RevokeAllUserSessions(users[0].Id, "dashboard-stream-test")

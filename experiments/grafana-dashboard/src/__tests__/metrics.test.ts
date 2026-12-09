@@ -250,6 +250,128 @@ describe("metric data protocol", () => {
     ).toEqual([]);
   });
 
+  it("removes only reselected timestamps while retaining other peaks and applying new points", () => {
+    const current = structuredClone(initial);
+    current.series[0].points.push({ ts: 3000, value: 9 });
+    const incoming = parseMetricBatch({
+      ...initial,
+      to: 5000,
+      series: [{ ...initial.series[0], points: [{ ts: 4000, value: 4 }] }],
+      removed_points: [
+        {
+          refId: "A",
+          metric: "requests",
+          labels: { node: "home", model: "example" },
+          timestamps: [2000],
+        },
+      ],
+    });
+    const merged = mergeMetricBatch(current, incoming, false);
+    expect(merged.series[0].points).toEqual([
+      { ts: 1000, value: 3 },
+      { ts: 3000, value: 9 },
+      { ts: 4000, value: 4 },
+    ]);
+    expect(mergeMetricBatch(merged, incoming, false).series).toEqual(merged.series);
+    expect(current.series[0].points).toEqual([
+      { ts: 1000, value: 3 },
+      { ts: 2000, value: null },
+      { ts: 3000, value: 9 },
+    ]);
+  });
+
+  it("applies deletion-only updates without creating missing series or dropping other identities", () => {
+    const current = structuredClone(initial);
+    current.series.push({ ...initial.series[0], refId: "B" });
+    const incoming = parseMetricBatch({
+      ...initial,
+      series: [],
+      removed_points: [
+        { ...initial.series[0], timestamps: [1000] },
+        { ...initial.series[0], refId: "absent", timestamps: [2000] },
+      ],
+    });
+    expect(mergeMetricBatch(current, incoming, false).series).toEqual([
+      { ...initial.series[0], points: [{ ts: 2000, value: null }] },
+      current.series[1],
+    ]);
+  });
+
+  it("upserts after point deletion while preserving whole-series and reconnect replacement", () => {
+    const incoming = parseMetricBatch({
+      ...initial,
+      series: [{ ...initial.series[0], points: [{ ts: 1000, value: 7 }] }],
+      removed_points: [{ ...initial.series[0], timestamps: [1000] }],
+    });
+    expect(mergeMetricBatch(initial, incoming, false).series[0].points).toEqual([
+      { ts: 1000, value: 7 },
+      { ts: 2000, value: null },
+    ]);
+    expect(
+      mergeMetricBatch(initial, { ...incoming, removed_series: [initial.series[0]] }, false).series,
+    ).toEqual(incoming.series);
+    expect(mergeMetricBatch(initial, incoming, true).series).toEqual(incoming.series);
+  });
+
+  it.each([
+    null,
+    {},
+    [{ refId: 1, metric: "requests", labels: {}, timestamps: [1000] }],
+    [{ refId: "A", metric: "invented", labels: {}, timestamps: [1000] }],
+    [{ refId: "A", metric: "requests", labels: { node: 1 }, timestamps: [1000] }],
+  ])("rejects malformed point-deletion identities %j", (removed_points) => {
+    expect(() => parseMetricBatch({ ...initial, removed_points })).toThrow();
+  });
+
+  it.each([
+    undefined,
+    {},
+    [NaN],
+    [Infinity],
+    ["1000"],
+    [-1],
+    [1000.5],
+    [Number.MAX_SAFE_INTEGER + 1],
+    [999],
+    [4000],
+    [1000, 1000],
+    [2000, 1000],
+  ])("rejects invalid, out-of-window or unordered deletion timestamps %j", (timestamps) => {
+    expect(() =>
+      parseMetricBatch({
+        ...initial,
+        removed_points: [{ ...initial.series[0], timestamps }],
+      }),
+    ).toThrow("Invalid removed points");
+  });
+
+  it("bounds point-deletion identities and per-series and total timestamp counts", () => {
+    const removal = { ...initial.series[0], timestamps: [1000] };
+    expect(() =>
+      parseMetricBatch({ ...initial, removed_points: Array(2049).fill(removal) }),
+    ).toThrow("Invalid removed points");
+    const timestamps = Array.from({ length: 10000 }, (_, index) => index + 1000);
+    const batch = {
+      ...initial,
+      to: 20000,
+      removed_points: Array.from({ length: 5 }, (_, index) => ({
+        ...removal,
+        refId: String(index),
+        timestamps,
+      })),
+    };
+    expect(parseMetricBatch(batch).removed_points).toHaveLength(5);
+    expect(() =>
+      parseMetricBatch({ ...batch, removed_points: [...batch.removed_points, removal] }),
+    ).toThrow("Invalid removed points");
+    expect(() =>
+      parseMetricBatch({
+        ...batch,
+        removed_points: [{ ...removal, timestamps: [...timestamps, 11000] }],
+      }),
+    ).toThrow("Invalid removed points");
+  });
+
   it("drops a point at the exclusive end when the query window moves backwards", () => {
     const current = structuredClone(initial);
     current.series[0].points.push({ ts: 3000, value: 5 });

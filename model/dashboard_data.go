@@ -30,6 +30,7 @@ type DashboardQuery struct {
 	Queries             []DashboardTarget `json:"queries"`
 	CalendarDayTimezone string            `json:"calendar_day_timezone,omitempty"`
 	Rolling             *bool             `json:"rolling,omitempty"`
+	PointDeltas         bool              `json:"point_deltas,omitempty"`
 }
 
 type DashboardPoint struct {
