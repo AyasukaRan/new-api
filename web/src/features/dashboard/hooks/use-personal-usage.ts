@@ -104,19 +104,22 @@ export function summarizeUsageRows(
   for (const row of rows) {
     if (
       !Number.isFinite(row.created_at) ||
-      row.created_at < start ||
+      row.created_at + HOUR <= start ||
       row.created_at > end
     ) {
       continue
     }
+    // The server already clips amounts to the requested seconds; the row keeps
+    // its hour key even when that first hour begins before the visible range.
+    const timestamp = Math.max(start, row.created_at)
     let low = 0
     let high = buckets.length
     while (low < high) {
       const mid = Math.floor((low + high) / 2)
-      if (buckets[mid].end <= row.created_at) low = mid + 1
+      if (buckets[mid].end <= timestamp) low = mid + 1
       else high = mid
     }
-    if (!buckets[low] || row.created_at < buckets[low].start) continue
+    if (!buckets[low] || timestamp < buckets[low].start) continue
     const point = points[low]
     const requests = row.count ?? 0
     const tokens = row.token_used ?? 0

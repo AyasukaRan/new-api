@@ -245,6 +245,18 @@ func TestRecordedLogFinanceAllowance(t *testing.T) {
 }
 
 func testDashboardLedgerProjection(t *testing.T, db *gorm.DB) {
+	primary, kind := DB, common.MainDatabaseType()
+	DB = db
+	common.SetMainDatabaseType(common.LogDatabaseType())
+	initCol()
+	require.NoError(t, db.AutoMigrate(&User{}))
+	t.Cleanup(func() {
+		assert.NoError(t, db.Migrator().DropTable(&User{}))
+		DB = primary
+		common.SetMainDatabaseType(kind)
+		initCol()
+	})
+
 	const hour int64 = 30 * 86400
 	t.Setenv("DASHBOARD_BUSINESS_SOURCE", `{"id":"ledger-test","nodes":["home","us"],"log_local_node":"home"}`)
 	require.NoError(t, db.AutoMigrate(&SatelliteLogReceipt{}))
@@ -262,6 +274,7 @@ func testDashboardLedgerProjection(t *testing.T, db *gorm.DB) {
 	require.NoError(t, db.Create(&rows).Error)
 	require.NoError(t, db.Create(&SatelliteLogReceipt{SourceNode: "us", Kind: "log", SourceID: "200", TargetID: 10002, PayloadHash: "hash", CreatedAt: hour + 20}).Error)
 	query := DashboardQuery{From: hour * 1000, To: (hour + 3600) * 1000, IntervalMS: 5000}
+	t.Run("report-money-and-owner-contract", func(t *testing.T) { testDashboardLedgerReports(t, db) })
 	target := DashboardTarget{RefID: "A", Metric: "ledger_billed_cny", Instant: true}
 	query.Queries = []DashboardTarget{target}
 	get := func(filters DashboardFilters, from, to int64) ([]DashboardSeries, DashboardCoverage) {
@@ -470,4 +483,244 @@ func testDashboardLedgerProjection(t *testing.T, db *gorm.DB) {
 	require.NotNil(t, values[0].Points[0].Value)
 	assert.InDelta(t, 259*factor, *values[0].Points[0].Value, 1e-10)
 
+}
+
+func testDashboardLedgerReports(t *testing.T, db *gorm.DB) {
+	primary, kind := DB, common.MainDatabaseType()
+	DB = db
+	common.SetMainDatabaseType(common.LogDatabaseType())
+	initCol()
+	t.Cleanup(func() { DB = primary; common.SetMainDatabaseType(kind); initCol() })
+	require.NoError(t, db.AutoMigrate(&QuotaData{}))
+	t.Cleanup(func() { assert.NoError(t, db.Migrator().DropTable(&QuotaData{})) })
+	require.NoError(t, db.Create(&User{Id: 42, Username: "renamed", AffCode: "ledger-owner-42"}).Error)
+	require.NoError(t, db.Create(&User{Id: 43, Username: "old-name", AffCode: "ledger-owner-43"}).Error)
+	const hour int64 = 32 * 86400
+	logs := []Log{
+		{Id: 15000, CreatedAt: hour + 10, Type: LogTypeConsume, UserId: 42, Username: "old-name", ModelName: "ds", Group: "g", Quota: 100, Other: `{"client_tool":"curl","free_quota":20,"admin_info":{"cost":{"free_quota":20,"cost_ratio":1,"base_quota":100,"cost_quota":30,"revenue_quota":80,"profit_quota":50,"estimated":true}}}`},
+		{Id: 15001, CreatedAt: hour + 20, Type: LogTypeConsume, UserId: 42, Username: "renamed", ModelName: "ds", Group: "g", Quota: 200, Other: `{"client_tool":"curl"}`},
+		{Id: 15002, CreatedAt: hour + 21, Type: LogTypeConsume, UserId: 42, Username: "renamed", ModelName: "ds", Group: "g", Quota: 70, Other: `{}`},
+		{Id: 15003, CreatedAt: hour + 30, Type: LogTypeConsume, UserId: 43, Username: "old-name", ModelName: "ds", Group: "g", Quota: 900, Other: `{}`},
+	}
+	require.NoError(t, db.Create(&logs).Error)
+	// The statistics cache deliberately disagrees and has no row for the old name.
+	require.NoError(t, db.Create(&QuotaData{UserID: 42, Username: "renamed", ModelName: "ds", CreatedAt: hour, Count: 99, Quota: 99999, TokenUsed: 77}).Error)
+	_, err := GetQuotaDataByUserId(42, hour, hour+20)
+	require.ErrorIs(t, err, errDashboardConsumedPending)
+	require.NoError(t, refreshDashboardFinanceHour(t.Context(), hour))
+	rows, err := GetQuotaDataByUserId(42, hour, hour+20)
+	require.NoError(t, err)
+	var quota, count, tokens int
+	for _, row := range rows {
+		assert.Equal(t, 42, row.UserID)
+		quota += row.Quota
+		count += row.Count
+		tokens += row.TokenUsed
+	}
+	assert.Equal(t, 300, quota)
+	assert.Equal(t, 2, count)
+	assert.Equal(t, 77, tokens)
+	rows, err = GetQuotaDataByUsername("renamed", hour, hour+20)
+	require.NoError(t, err)
+	quota = 0
+	for _, row := range rows {
+		quota += row.Quota
+	}
+	assert.Equal(t, 300, quota, "current username selects the stable owner including former labels")
+	rows, err = GetQuotaDataByUsername("old-name", hour, hour+30)
+	require.NoError(t, err)
+	quota = 0
+	for _, row := range rows {
+		quota += row.Quota
+		assert.Equal(t, 43, row.UserID)
+	}
+	assert.Equal(t, 900, quota, "a reused username cannot expose the former account")
+	rows, err = GetQuotaDataByUserId(42, hour+20, hour+20)
+	require.NoError(t, err)
+	quota = 0
+	for _, row := range rows {
+		quota += row.Quota
+	}
+	assert.Equal(t, 200, quota, "legacy API integer end includes that exact second")
+	source, err := GetSourceQuotaData(hour, hour+20, "", 42, common.RoleCommonUser, false)
+	require.NoError(t, err)
+	require.Len(t, source, 1)
+	assert.Empty(t, source[0].ClientTool)
+	assert.EqualValues(t, 300, source[0].Quota)
+	flow, err := GetFlowQuotaData(hour, hour+20, "", 42, common.RoleCommonUser)
+	require.NoError(t, err)
+	require.Len(t, flow, 1)
+	assert.Equal(t, 300, flow[0].Quota)
+	assert.Zero(t, flow[0].UserID)
+	// Money and its denominator come from the same exact snapshot even when
+	// the old hourly counters have not been exported yet.
+	report, err := loadDashboardConsumedReport(t.Context(), hour, hour+20, "renamed", "model")
+	require.NoError(t, err)
+	require.True(t, report.LedgerReady)
+	require.True(t, report.FinanceReady)
+	value := report.Values[dashboardConsumedKey{hour, "ds"}]
+	assert.Equal(t, 300.0, value.Quota)
+	assert.Equal(t, 2.0, value.LedgerCount)
+	assert.Equal(t, 280.0, value.Revenue)
+	assert.Equal(t, 30.0, value.Cost)
+	assert.Equal(t, 80.0, value.Covered)
+	assert.Equal(t, 1.0, value.Unrecorded)
+	require.NotNil(t, value.value("consumed_mean_billed_cny", true))
+	assert.InDelta(t, 150/common.QuotaPerUnit*operation_setting.USDExchangeRate, *value.value("consumed_mean_billed_cny", true), 1e-10)
+	assert.Nil(t, value.value("consumed_upstream_cost_cny", false), "unknown costs stay unknown")
+	costs, err := getDashboardFinance(t.Context(), hour+20, hour+20, "renamed")
+	require.NoError(t, err)
+	for _, cost := range costs {
+		assert.Zero(t, cost.FreeQuota)
+		assert.Zero(t, cost.RecordedCount)
+	}
+
+	rows, err = GetQuotaDataByUsername("renamed", hour, hour+20)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.NoError(t, AttachQuotaFinance(t.Context(), rows, hour, hour+20, "renamed", false))
+	require.NotNil(t, rows[0].Finance)
+	assert.EqualValues(t, 20, rows[0].Finance.FreeQuota)
+	assert.Equal(t, 30.0, rows[0].Finance.CostQuota)
+	users, err := GetQuotaDataGroupByUser(hour, hour+30)
+	require.NoError(t, err)
+	require.Len(t, users, 2)
+	require.NoError(t, AttachQuotaFinance(t.Context(), users, hour, hour+30, "", true))
+	for _, user := range users {
+		if user.UserID == 42 {
+			assert.Equal(t, "renamed", user.Username)
+			assert.Equal(t, 370, user.Quota)
+			assert.EqualValues(t, 20, user.Finance.FreeQuota)
+		} else {
+			assert.Equal(t, 43, user.UserID)
+			assert.Equal(t, 900, user.Quota)
+			assert.Zero(t, user.Finance.FreeQuota)
+		}
+	}
+	q := DashboardQuery{From: (hour + 10) * 1000, To: (hour+20)*1000 + 1, IntervalMS: 5000}
+	for _, metric := range []string{"ledger_billed_cny", "quota"} {
+		target := DashboardTarget{RefID: "A", Metric: metric, Instant: true, Filters: DashboardFilters{Users: []string{"renamed"}}}
+		q.Queries = []DashboardTarget{target}
+		series, coverage := queryDashboardLedger(t.Context(), q, target)
+		require.Equal(t, "ok", coverage.Status)
+		require.NotNil(t, series[0].Points[0].Value)
+		assert.InDelta(t, 300/common.QuotaPerUnit*operation_setting.USDExchangeRate, *series[0].Points[0].Value, 1e-10)
+		target.Instant = false
+		target.GroupBy = "user"
+		target.TopN = 1
+		target.Filters = DashboardFilters{}
+		q.To = (hour + 31) * 1000
+		series, coverage = queryDashboardLedger(t.Context(), q, target)
+		require.Equal(t, "ok", coverage.Status)
+		require.Len(t, series, 2)
+		sum := 0.0
+		for _, item := range series {
+			for _, point := range item.Points {
+				require.NotNil(t, point.Value)
+				sum += *point.Value
+			}
+		}
+		assert.InDelta(t, 1270/common.QuotaPerUnit*operation_setting.USDExchangeRate, sum, 1e-10)
+		q.To = (hour+20)*1000 + 1
+	}
+	assert.False(t, IsDashboardBusinessMetric("quota"), "ledger totals must not trigger raw federated scans")
+	t.Run("clickhouse-legacy-only-capability", func(t *testing.T) {
+		prev := common.LogDatabaseType()
+		common.SetLogDatabaseType(common.DatabaseTypeClickHouse)
+		t.Cleanup(func() { common.SetLogDatabaseType(prev) })
+		rows, err := GetQuotaDataByUserId(42, hour, hour+20)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Equal(t, 99999, rows[0].Quota)
+		_, coverage := queryDashboardLedger(t.Context(), q, DashboardTarget{RefID: "A", Metric: "ledger_billed_cny", Instant: true})
+		assert.Equal(t, "ledger_scope_unavailable", coverage.Reason)
+	})
+
+	t.Run("future-window-uses-current-as-of", func(t *testing.T) {
+		live := time.Now().Unix() / 3600 * 3600
+		require.NoError(t, db.Create(&Log{CreatedAt: live, Type: LogTypeConsume, Quota: 9, Other: `{}`}).Error)
+		require.NoError(t, refreshDashboardFinanceHour(t.Context(), live))
+		q := DashboardQuery{From: live * 1000, To: (live + 3*3600) * 1000, IntervalMS: 3600000}
+		target := DashboardTarget{RefID: "F", Metric: "ledger_billed_cny"}
+		values, coverage := queryDashboardLedger(t.Context(), q, target)
+		require.Equal(t, "ok", coverage.Status)
+		require.Len(t, values, 1)
+		require.Len(t, values[0].Points, 1)
+		assert.LessOrEqual(t, coverage.SnapshotTo, (time.Now().Unix()+1)*1000)
+		assert.InDelta(t, 9/common.QuotaPerUnit*operation_setting.USDExchangeRate, *values[0].Points[0].Value, 1e-10)
+		q.From = (live + 2*3600) * 1000
+		values, coverage = queryDashboardLedger(t.Context(), q, target)
+		require.Equal(t, "ok", coverage.Status)
+		require.Len(t, values, 1)
+		assert.Empty(t, values[0].Points)
+	})
+
+	t.Run("quota-query-budget-is-shared-by-targets", func(t *testing.T) {
+		const bucket int64 = 34 * 86400
+		for _, name := range []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n"} {
+			require.NoError(t, db.Create(&Log{CreatedAt: bucket, Type: LogTypeConsume, Quota: 1, ModelName: name, Other: `{}`}).Error)
+		}
+		require.NoError(t, refreshDashboardFinanceHour(t.Context(), bucket))
+		q := DashboardQuery{From: bucket * 1000, To: (bucket + 3600) * 1000, IntervalMS: 1000, Queries: []DashboardTarget{{RefID: "A", Metric: "quota", GroupBy: "model"}, {RefID: "B", Metric: "quota", GroupBy: "model"}}}
+		_, err := QueryDashboardData(t.Context(), q)
+		require.ErrorIs(t, err, ErrDashboardQueryLimit)
+	})
+	t.Run("lower-id-commit-moves-seek-bound", func(t *testing.T) {
+		const bucket int64 = 35 * 86400
+		require.NoError(t, db.Create(&[]Log{{Id: 20000, CreatedAt: bucket + 1, Type: LogTypeConsume, Quota: 11, Other: `{}`}, {Id: 20002, CreatedAt: bucket + 2, Type: LogTypeConsume, Quota: 13, Other: `{}`}}).Error)
+		require.NoError(t, refreshDashboardFinanceHour(t.Context(), bucket))
+		require.NoError(t, db.Create(&Log{Id: 19999, CreatedAt: bucket + 3, Type: LogTypeConsume, Quota: 17, Other: `{}`}).Error)
+		for range 2 {
+			require.NoError(t, refreshDashboardFinanceHour(t.Context(), bucket))
+		}
+		q := DashboardQuery{From: bucket * 1000, To: (bucket + 3600) * 1000, IntervalMS: 1000}
+		values, coverage := queryDashboardLedger(t.Context(), q, DashboardTarget{RefID: "A", Metric: "ledger_billed_cny", Instant: true})
+		require.Equal(t, "ok", coverage.Status)
+		require.NotNil(t, values[0].Points[0].Value)
+		assert.InDelta(t, 41/common.QuotaPerUnit*operation_setting.USDExchangeRate, *values[0].Points[0].Value, 1e-10)
+	})
+
+	t.Run("legacy-zero-user-id-costs-stay-with-historical-name", func(t *testing.T) {
+		const bucket int64 = 36 * 86400
+		require.NoError(t, db.Create(&[]Log{
+			{CreatedAt: bucket, Type: LogTypeConsume, Username: "ghost-a", Quota: 100, Other: `{"free_quota":20,"admin_info":{"cost":{"free_quota":20,"cost_ratio":1,"base_quota":100,"cost_quota":30,"revenue_quota":80,"profit_quota":50,"estimated":true}}}`},
+			{CreatedAt: bucket, Type: LogTypeConsume, Username: "ghost-b", Quota: 50, Other: `{"free_quota":10,"admin_info":{"cost":{"free_quota":10,"cost_ratio":1,"base_quota":50,"cost_quota":15,"revenue_quota":40,"profit_quota":25,"estimated":true}}}`},
+		}).Error)
+		require.NoError(t, refreshDashboardFinanceHour(t.Context(), bucket))
+		users, err := GetQuotaDataGroupByUser(bucket, bucket)
+		require.NoError(t, err)
+		require.Len(t, users, 2)
+		require.NoError(t, AttachQuotaFinance(t.Context(), users, bucket, bucket, "", true))
+		for _, user := range users {
+			if user.Username == "ghost-a" {
+				assert.EqualValues(t, 20, user.Finance.FreeQuota)
+				assert.Equal(t, 30.0, user.Finance.CostQuota)
+			} else {
+				assert.Equal(t, "ghost-b", user.Username)
+				assert.EqualValues(t, 10, user.Finance.FreeQuota)
+				assert.Equal(t, 15.0, user.Finance.CostQuota)
+			}
+		}
+	})
+	var projected DashboardFinanceHour
+	require.NoError(t, db.First(&projected, "hour = ?", hour).Error)
+	saved, valid := decodeDashboardLedgerHour(projected)
+	require.True(t, valid)
+	saved.Version = 1
+	raw, err := common.Marshal(saved)
+	require.NoError(t, err)
+	require.NoError(t, db.Model(&DashboardFinanceHour{}).Where("hour = ?", hour).Update("ledger_payload", raw).Error)
+	_, err = GetQuotaDataByUserId(42, hour, hour+20)
+	require.ErrorIs(t, err, errDashboardConsumedPending)
+	require.NoError(t, refreshDashboardFinanceHour(t.Context(), hour))
+	var rebuilt DashboardFinanceHour
+	require.NoError(t, db.First(&rebuilt, "hour = ?", hour).Error)
+	assert.Equal(t, projected.Payload, rebuilt.Payload, "v2 upgrades preserve existing cost facts")
+	rows, err = GetQuotaDataByUserId(42, hour, hour+20)
+	require.NoError(t, err)
+	quota = 0
+	for _, row := range rows {
+		quota += row.Quota
+	}
+	assert.Equal(t, 300, quota)
 }

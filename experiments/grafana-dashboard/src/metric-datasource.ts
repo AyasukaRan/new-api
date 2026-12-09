@@ -394,14 +394,16 @@ export class NewApiDataSource extends RuntimeDataSource {
     const queries = request.targets
       .filter((target) => !target.hide)
       .map((target) => {
-        // A saved trend can be copied or switched to Stat before it is saved.
-        // Cumulative billing still uses the ledger in that editor preview.
-        if (
-          panel instanceof VizPanel &&
-          panel.state.pluginId === "stat" &&
-          target.metric === "monitor_billed_cny"
-        )
-          target = { ...target, metric: "ledger_billed_cny", instant: true };
+        // Imported and unsaved previews share the same cumulative billing source,
+        // regardless of visualization. Per-minute monitoring rates stay separate.
+        if (target.metric === "monitor_billed_cny" || target.metric === "ledger_billed_cny")
+          target = {
+            ...target,
+            metric: "ledger_billed_cny",
+            ...(panel instanceof VizPanel && panel.state.pluginId === "stat"
+              ? { instant: true }
+              : {}),
+          };
         const filters: MetricFilters = { ...target.filters };
         let disjoint = false;
         for (const dimension of dimensions) {
@@ -486,6 +488,13 @@ export class NewApiDataSource extends RuntimeDataSource {
                 (item) => item.refId === series.refId && item.channel_id === undefined,
               );
             const notices = [];
+            if (series.metric === "monitor_billing_cny_per_minute")
+              notices.push({
+                severity: "info" as const,
+                text: i18n.t(
+                  "Billing rates are estimated from monitoring samples; cumulative billing uses ledger records.",
+                ),
+              });
             if (coverage?.reason)
               notices.push({
                 severity: informationalCoverage.has(coverage.reason)

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -74,6 +75,24 @@ func setupDashboardTestDB(t *testing.T) {
 		model.DB, model.LOG_DB, common.RedisEnabled = oldDB, oldLogDB, oldRedis
 		common.SetDatabaseTypes(oldMainType, oldLogType)
 	})
+}
+
+// Reports consume facts published by the production worker; fixtures must not
+// depend on a dashboard read scanning or rewriting their consumption logs.
+func publishDashboardTestLedger(t *testing.T, from, until int64, quota int64) {
+	t.Helper()
+	require.NoError(t, model.DB.AutoMigrate(&model.User{}))
+	require.NoError(t, model.MigrateDashboardFinance())
+	ctx, cancel := context.WithCancel(t.Context())
+	var worker sync.WaitGroup
+	worker.Go(func() { model.WarmDashboardFinanceHours(ctx) })
+	defer func() { cancel(); worker.Wait() }()
+	query := model.DashboardQuery{From: from * 1000, To: until * 1000, IntervalMS: 3600000, Queries: []model.DashboardTarget{{RefID: "fixture", Metric: "ledger_billed_cny", Instant: true}}}
+	want := float64(quota) / common.QuotaPerUnit * operation_setting.USDExchangeRate
+	require.Eventually(t, func() bool {
+		result, err := model.QueryDashboardData(t.Context(), query)
+		return err == nil && len(result.Coverage) == 1 && result.Coverage[0].Status == "ok" && len(result.Series) == 1 && len(result.Series[0].Points) == 1 && result.Series[0].Points[0].Value != nil && math.Abs(*result.Series[0].Points[0].Value-want) < 1e-10
+	}, 45*time.Second, 50*time.Millisecond, "background projection must publish the exact fixture ledger")
 }
 
 func dashboardTestDocument(t *testing.T) *model.DashboardDocument {
@@ -649,7 +668,7 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 			common.QuotaPerUnit, operation_setting.USDExchangeRate = 500000, 7.3
 			require.NoError(t, db.AutoMigrate(&model.Log{}, &model.QuotaData{}, &model.PerfMetric{}, &model.DashboardObservation{}, &model.DashboardObservationCheckpoint{}))
 			t.Cleanup(func() {
-				assert.NoError(t, db.Migrator().DropTable(&model.Log{}, &model.QuotaData{}, &model.PerfMetric{}, &model.DashboardObservation{}, &model.DashboardObservationCheckpoint{}, &model.DashboardFinanceHour{}, &model.DashboardFinanceEntry{}, &model.Sub2APIBill{}, &model.Sub2APIKeyBinding{}, &model.Sub2APIAccount{}))
+				assert.NoError(t, db.Migrator().DropTable(&model.User{}, &model.Log{}, &model.QuotaData{}, &model.PerfMetric{}, &model.DashboardObservation{}, &model.DashboardObservationCheckpoint{}, &model.DashboardFinanceHour{}, &model.DashboardFinanceEntry{}, &model.Sub2APIBill{}, &model.Sub2APIKeyBinding{}, &model.Sub2APIAccount{}))
 				sqlDB, err := db.DB()
 				require.NoError(t, err)
 				assert.NoError(t, sqlDB.Close())
@@ -685,7 +704,7 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 				require.NoError(t, model.QueueSub2APIBill(t.Context(), &logs[6]))
 				require.NoError(t, db.Model(&model.Sub2APIBill{}).Where("log_id = ?", logs[6].Id).Update("cost_quota", 25).Error)
 				// Publish the existing projector, rather than letting a report rebuild it.
-				require.NoError(t, model.AttachQuotaFinance(t.Context(), nil, hour, hour+3600, "", false))
+				publishDashboardTestLedger(t, hour, hour+7200, 550)
 				t.Cleanup(func() {
 					assert.NoError(t, db.Where("created_at >= ? AND created_at < ?", hour, hour+86400).Delete(&model.Log{}).Error)
 					assert.NoError(t, db.Where("created_at >= ? AND created_at < ?", hour, hour+86400).Delete(&model.QuotaData{}).Error)
@@ -772,10 +791,11 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 				}
 				lateHour := hour + 14400
 				require.NoError(t, db.Create(&model.Log{Id: 5000001, CreatedAt: lateHour + 1, Type: model.LogTypeConsume, Username: "late-report", ModelName: "late-model", Quota: 100, Other: metadata(10, 100, 0, false)}).Error)
-				require.NoError(t, model.AttachQuotaFinance(t.Context(), nil, lateHour, lateHour, "", false))
+				publishDashboardTestLedger(t, lateHour, lateHour+3600, 100)
 				// The second transaction commits a lower ID after the stored prefix.
 				require.NoError(t, db.Create(&model.Log{Id: 5000000, CreatedAt: lateHour + 2, Type: model.LogTypeConsume, Username: "late-report", ModelName: "late-model", Quota: 100, Other: metadata(20, 100, 0, false)}).Error)
 				require.NoError(t, db.Create(&model.QuotaData{CreatedAt: lateHour, Username: "late-report", ModelName: "late-model", Count: 2, Quota: 200}).Error)
+				publishDashboardTestLedger(t, lateHour, lateHour+3600, 200)
 				query = model.DashboardQuery{From: lateHour * 1000, To: (lateHour + 3600) * 1000, IntervalMS: 1000, Queries: []model.DashboardTarget{{RefID: "cost", Metric: "consumed_upstream_cost_cny", Instant: true}}}
 				result, err = model.QueryDashboardConsumedReports(t.Context(), query)
 				require.NoError(t, err)
@@ -796,7 +816,7 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 				require.NotNil(t, result.Series[0].Points[0].Value)
 				assert.Equal(t, float64(257), *result.Series[0].Points[0].Value)
 				assert.Nil(t, result.Series[1].Points[0].Value)
-				assert.Equal(t, "consumed_report_finance_unavailable", result.Coverage[1].Reason)
+				assert.Equal(t, "consumed_report_pending", result.Coverage[1].Reason)
 				var published int64
 				require.NoError(t, db.Model(&model.DashboardFinanceHour{}).Where("hour = ?", pendingHour).Count(&published).Error)
 				assert.Zero(t, published)
@@ -833,6 +853,7 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 					require.NoError(t, db.Create(&model.QuotaData{CreatedAt: splitHour, Username: "split-report", ModelName: "split-model", Count: 1, Quota: 100}).Error)
 					require.NoError(t, db.Create(&model.Log{CreatedAt: splitHour + 1, Type: model.LogTypeConsume, Username: "split-report", ModelName: "split-model", Quota: 100, Other: metadata(99, 100, 0, false)}).Error)
 					require.NoError(t, logDB.Create(&model.Log{CreatedAt: splitHour + 1, Type: model.LogTypeConsume, Username: "split-report", ModelName: "split-model", Quota: 100, Other: metadata(10, 80, 20, false)}).Error)
+					publishDashboardTestLedger(t, splitHour, splitHour+3600, 100)
 					query := model.DashboardQuery{From: splitHour * 1000, To: (splitHour + 3600) * 1000, IntervalMS: 1000, Queries: []model.DashboardTarget{{RefID: "cost", Metric: "consumed_upstream_cost_cny", Instant: true}, {RefID: "revenue", Metric: "consumed_revenue_cny", Instant: true}}}
 					result, err := model.QueryDashboardConsumedReports(t.Context(), query)
 					require.NoError(t, err)
@@ -858,6 +879,15 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 				hour := time.Date(2026, 12, 2, 4, 0, 0, 0, time.UTC).Unix()
 				t.Run("joint Key flow preserves routes and unknown history", func(t *testing.T) {
 					require.NoError(t, db.AutoMigrate(&model.Token{}))
+					usersExisted := db.Migrator().HasTable(&model.User{})
+					require.NoError(t, db.AutoMigrate(&model.User{}))
+					require.NoError(t, db.Create(&[]model.User{{Id: 81, Username: "alice", AffCode: "flow-alice"}, {Id: 82, Username: "bob", AffCode: "flow-bob"}}).Error)
+					t.Cleanup(func() {
+						assert.NoError(t, db.Unscoped().Where("id IN ?", []int{81, 82, 83}).Delete(&model.User{}).Error)
+						if !usersExisted {
+							assert.NoError(t, db.Migrator().DropTable(&model.User{}))
+						}
+					})
 					first := model.Channel{Id: 7011, Name: "First flow channel", Type: constant.ChannelTypeDeepSeek, Key: "sk-flow-one\nsk-flow-two", ChannelInfo: model.ChannelInfo{IsMultiKey: true}}
 					second := model.Channel{Id: 7012, Name: "Second flow channel", Type: constant.ChannelTypeDeepSeek, Key: "sk-flow-one"}
 					pending := model.Channel{Id: 7013, Name: "Pending flow channel", Type: constant.ChannelTypeDeepSeek, Key: "sk-flow-pending"}
@@ -872,7 +902,7 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 					firstMeta := fmt.Sprintf(`{"root_info":{"node_name":"node-a"},"admin_info":{"official_usage_key_identity":%q}}`, one)
 					secondMeta := fmt.Sprintf(`{"root_info":{"node_name":"node-b"},"admin_info":{"key_routing":{"key_identity":%q}}}`, two)
 					fixtures := []model.Log{
-						{ChannelId: 7011, CreatedAt: hour + 10, Type: model.LogTypeConsume, UserId: 81, Username: "alice", TokenId: 8801, Group: "default", ModelName: "model-a", PromptTokens: 10, CompletionTokens: 1, Quota: 100, Other: firstMeta},
+						{ChannelId: 7011, CreatedAt: hour + 10, Type: model.LogTypeConsume, UserId: 81, Username: "ALICE", TokenId: 8801, Group: "default", ModelName: "model-a", PromptTokens: 10, CompletionTokens: 1, Quota: 100, Other: firstMeta},
 						{ChannelId: 7011, CreatedAt: hour + 20, Type: model.LogTypeConsume, UserId: 82, Username: "bob", TokenId: 8802, Group: "premium", ModelName: "model-b", PromptTokens: 20, CompletionTokens: 2, Quota: 200, Other: secondMeta},
 						{ChannelId: 7011, CreatedAt: hour + 30, Type: model.LogTypeConsume, UserId: 81, Username: "alice", TokenId: 8801, Group: "default", ModelName: "model-a", PromptTokens: 30, CompletionTokens: 3, Other: `{"root_info":{"node_name":"node-a"}}`},
 						{ChannelId: 7012, CreatedAt: hour + 10, Type: model.LogTypeConsume, UserId: 81, Username: "alice", TokenId: 8801, Group: "default", ModelName: "model-a", PromptTokens: 40, CompletionTokens: 4, Quota: 50, Other: fmt.Sprintf(`{"root_info":{"node_name":"node-a"},"admin_info":{"official_usage_key_identity":%q}}`, other)},
@@ -958,6 +988,49 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 						assert.Equal(t, 7011, row.ChannelID)
 					}
 					assert.Equal(t, "channel_key_usage_unknown", unknown.Coverage[1].Reason)
+					// Current identity owns its entire history even after a rename;
+					// a different account reusing the previous name owns only its IDs.
+					require.NoError(t, db.Model(&model.User{}).Where("id = ?", 81).Update("username", "alice-renamed").Error)
+					require.NoError(t, db.Create(&model.User{Id: 83, Username: "alice", AffCode: "flow-reused"}).Error)
+					require.NoError(t, db.Create(&model.Log{ChannelId: 7011, CreatedAt: hour + 40, Type: model.LogTypeConsume, UserId: 83, Username: "alice", Group: "default", ModelName: "model-a", Quota: 400, Other: firstMeta}).Error)
+					done, err = service.RefreshChannelKeyDashboardHour(t.Context(), 7011, hour, true)
+					require.NoError(t, err)
+					require.True(t, done)
+					aliasID, aliasQuota := 81, 100
+					if dialect == "mysql" {
+						aliasID, aliasQuota = 83, 400 // The fixture's utf8mb4 default is case-insensitive.
+					}
+					for _, test := range []struct {
+						name  string
+						users []string
+						ids   []int
+						quota int
+					}{
+						{"renamed owner", []string{"alice-renamed"}, []int{81}, 100},
+						{"reused old name", []string{"alice"}, []int{83}, 400},
+						{"both owners", []string{"alice-renamed", "alice"}, []int{81, 83}, 500},
+						{"database collation determines current owner", []string{"ALICE"}, []int{aliasID}, aliasQuota},
+					} {
+						t.Run(test.name, func(t *testing.T) {
+							query.Queries[0].Filters = model.DashboardFilters{Channels: []int{7011}, Users: test.users}
+							result, err := service.QueryChannelKeyFlow(t.Context(), query, common.RoleRootUser)
+							require.NoError(t, err)
+							require.NotEmpty(t, result.Data)
+							quota := 0
+							for _, row := range result.Data {
+								assert.Contains(t, test.ids, row.UserID)
+								quota += row.Quota
+							}
+							assert.Equal(t, test.quota, quota)
+						})
+					}
+					require.NoError(t, db.Delete(&model.User{}, 82).Error)
+					query.Queries[0].Filters = model.DashboardFilters{Channels: []int{7011}, Users: []string{"bob"}}
+					historical, err := service.QueryChannelKeyFlow(t.Context(), query, common.RoleRootUser)
+					require.NoError(t, err)
+					require.Len(t, historical.Data, 1)
+					assert.Equal(t, 82, historical.Data[0].UserID)
+					assert.Equal(t, 200, historical.Data[0].Quota)
 				})
 				metadata := fmt.Sprintf(`{"cache_tokens":20,"input_tokens_total":100,"request_path":"/v1/chat/completions","admin_info":{"official_usage_key_identity":%q,"usage_billing_path":"upstream","upstream_usage_verified":true}}`, views[0].KeyIdentity)
 				logs := []model.Log{
@@ -1447,12 +1520,13 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 			require.NoError(t, db.Create(&logs).Error)
 			require.NoError(t, db.Create(&model.QuotaData{CreatedAt: start, Username: "alice", ModelName: "m1", UseGroup: "g1", ChannelID: 1, NodeName: "us2", Count: 1, TokenUsed: 120, Quota: 500000, CacheReadTokens: 64, CacheCreationTokens: 8}).Error)
 			require.NoError(t, db.Create(&model.PerfMetric{BucketTs: start, ModelName: "m1", Group: "g1", RequestCount: 1, TtftSumMs: 100, TtftCount: 1, OutputTokens: 20, GenerationMs: 1000}).Error)
+			publishDashboardTestLedger(t, start, start+7200, 750000)
 			alice := model.DashboardFilters{Users: []string{"alice"}, Groups: []string{"g1"}, Channels: []int{1}}
 			query := model.DashboardQuery{From: start * 1000, To: (start + 7200) * 1000, IntervalMS: 60000, Queries: []model.DashboardTarget{
 				{RefID: "requests", Metric: "requests", Filters: alice, GroupBy: "model"},
 				{RefID: "errors", Metric: "errors", Filters: alice},
 				{RefID: "p95", Metric: "p95_latency_ms", Filters: alice},
-				{RefID: "quota", Metric: "quota", Filters: alice},
+				{RefID: "quota", Metric: "quota", Instant: true, Filters: alice},
 				{RefID: "qps", Metric: "qps", Filters: alice},
 				{RefID: "rpm", Metric: "rpm", Filters: alice},
 				{RefID: "tpm", Metric: "tpm", Filters: alice},
@@ -1492,7 +1566,7 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 			assert.NotContains(t, string(encoded), "SECRET_REQUEST_BODY")
 			businessQuery := model.DashboardQuery{From: start * 1000, To: (start + 7200) * 1000, IntervalMS: 60000}
 			for _, metric := range []string{"requests", "errors", "tokens", "input_tokens", "output_tokens", "quota", "qps", "rpm", "tpm", "success_rate", "cache_read_tokens", "cache_creation_tokens", "avg_latency_ms", "p95_latency_ms"} {
-				businessQuery.Queries = append(businessQuery.Queries, model.DashboardTarget{RefID: metric, Metric: metric, Filters: alice})
+				businessQuery.Queries = append(businessQuery.Queries, model.DashboardTarget{RefID: metric, Metric: metric, Instant: metric == "quota", Filters: alice})
 			}
 			businessSource := model.DashboardBusinessSource{ID: "shared-store", Nodes: []string{"main", "us2"}}
 			businessBatch, err := model.QueryDashboardBusiness(context.Background(), businessQuery, businessSource)
@@ -1511,7 +1585,7 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 				ordered := businessQuery
 				ordered.Queries = []model.DashboardTarget{
 					{RefID: "requests", Metric: "requests", Filters: alice},
-					{RefID: "quota", Metric: "quota", Filters: alice},
+					{RefID: "quota", Metric: "quota", Instant: true, Filters: alice},
 					{RefID: "p95", Metric: "p95_latency_ms", Filters: alice},
 				}
 				if latencyFirst {
@@ -1837,7 +1911,7 @@ func TestDashboardQueryDatabaseMatrix(t *testing.T) {
 						require.Len(t, batch.Parts, 1)
 						assert.Equal(t, "business_nodes_unavailable", batch.Parts[0].Unavailable)
 						err = conn.Raw("SELECT current_setting('jit')").Scan(&after).Error
-						if errors.Is(err, sqldriver.ErrBadConn) {
+						if errors.Is(err, sqldriver.ErrBadConn) || errors.Is(err, sql.ErrConnDone) {
 							discarded = true
 							return nil // pgx may discard the canceled connection instead of reusing it.
 						}
@@ -2674,22 +2748,29 @@ func TestDashboardObservationIndependentNodes(t *testing.T) {
 	t.Setenv("DASHBOARD_METRIC_NODES", string(peerConfig))
 	businessQuery := model.DashboardQuery{From: stamp * 1000, To: (stamp + 3600) * 1000, IntervalMS: 60000}
 	for _, metric := range []string{"requests", "errors", "tokens", "input_tokens", "output_tokens", "quota", "qps", "rpm", "tpm", "success_rate", "cache_read_tokens", "cache_creation_tokens"} {
-		businessQuery.Queries = append(businessQuery.Queries, model.DashboardTarget{RefID: metric, Metric: metric, Filters: model.DashboardFilters{Users: []string{"alice"}, Models: []string{"m1"}, Groups: []string{"g1"}, Channels: []int{1}}})
+		businessQuery.Queries = append(businessQuery.Queries, model.DashboardTarget{RefID: metric, Metric: metric, Instant: metric == "quota", Filters: model.DashboardFilters{Users: []string{"alice"}, Models: []string{"m1"}, Groups: []string{"g1"}, Channels: []int{1}}})
 	}
+	publishDashboardTestLedger(t, stamp, stamp+3600, 500000)
 	business, err := perfmetrics.QueryDashboardFederatedData(context.Background(), businessQuery)
 	require.NoError(t, err)
 	for _, series := range business.Series {
 		require.Len(t, series.Points, 1, series.Metric)
 		require.NotNil(t, series.Points[0].Value, series.Metric)
-		assert.InDelta(t, map[string]float64{"requests": 4, "errors": 1, "tokens": 690, "input_tokens": 600, "output_tokens": 90, "quota": 29.2, "qps": 4.0 / 60, "rpm": 4, "tpm": 690, "success_rate": 75, "cache_read_tokens": 448, "cache_creation_tokens": 24}[series.Metric], *series.Points[0].Value, 0.000001, series.Metric)
+		assert.InDelta(t, map[string]float64{"requests": 4, "errors": 1, "tokens": 690, "input_tokens": 600, "output_tokens": 90, "quota": 7.3, "qps": 4.0 / 60, "rpm": 4, "tpm": 690, "success_rate": 75, "cache_read_tokens": 448, "cache_creation_tokens": 24}[series.Metric], *series.Points[0].Value, 0.000001, series.Metric)
 	}
 	for _, coverage := range business.Coverage {
-		if strings.HasPrefix(coverage.Metric, "cache_") {
+		if coverage.Metric == "quota" {
+			assert.Equal(t, "ledger_snapshot", coverage.Reason)
+			assert.Equal(t, "logs", coverage.Source)
+		} else if strings.HasPrefix(coverage.Metric, "cache_") {
 			assert.Equal(t, int64(3600000), coverage.EffectiveIntervalMS)
 		} else {
 			assert.Equal(t, int64(60000), coverage.EffectiveIntervalMS)
 		}
 	}
+	// Money comes only from committed local logs; other metrics still federate.
+	businessQuery.Queries = slices.DeleteFunc(businessQuery.Queries, func(target model.DashboardTarget) bool { return target.Metric == "quota" })
+	business.Series = slices.DeleteFunc(business.Series, func(series model.DashboardSeries) bool { return series.Metric == "quota" })
 	// Home contains a partial mirror, while US remains authoritative. Late
 	// deliveries, duplicate target receipts and unrelated kinds cannot inflate it.
 	require.NoError(t, model.LOG_DB.AutoMigrate(&satelliteLogReceipt{}))
@@ -2703,7 +2784,7 @@ func TestDashboardObservationIndependentNodes(t *testing.T) {
 	mirrorQuery.Queries = []model.DashboardTarget{
 		{RefID: "requests", Metric: "requests", Filters: model.DashboardFilters{Users: []string{"mirror-user"}}},
 		{RefID: "tokens", Metric: "tokens", Filters: model.DashboardFilters{Users: []string{"mirror-user"}}},
-		{RefID: "quota", Metric: "quota", Filters: model.DashboardFilters{Users: []string{"mirror-user"}}},
+		{RefID: "quota", Metric: "quota", Instant: true, Filters: model.DashboardFilters{Users: []string{"mirror-user"}}},
 		{RefID: "latency", Metric: "avg_latency_ms", Filters: model.DashboardFilters{Users: []string{"mirror-user"}}},
 		{RefID: "p95", Metric: "p95_latency_ms", Filters: model.DashboardFilters{Users: []string{"mirror-user"}}},
 	}
@@ -2722,12 +2803,13 @@ func TestDashboardObservationIndependentNodes(t *testing.T) {
 			}
 		}
 		if mirroredCount == 0 || mirroredCount == 3 || mirroredCount == 5 {
+			publishDashboardTestLedger(t, stamp+30, stamp+60, 500000+int64(mirroredCount)*50000)
 			mirrored, err := perfmetrics.QueryDashboardFederatedData(context.Background(), mirrorQuery)
 			require.NoError(t, err)
 			for _, series := range mirrored.Series {
 				require.Len(t, series.Points, 1)
 				require.NotNil(t, series.Points[0].Value)
-				assert.InDelta(t, map[string]float64{"requests": 6, "tokens": 180, "quota": 10.95, "avg_latency_ms": 25000.0 / 6, "p95_latency_ms": 10000}[series.Metric], *series.Points[0].Value, 0.000001)
+				assert.InDelta(t, map[string]float64{"requests": 6, "tokens": 180, "quota": 7.3 + float64(mirroredCount)*0.73, "avg_latency_ms": 25000.0 / 6, "p95_latency_ms": 10000}[series.Metric], *series.Points[0].Value, 0.000001)
 			}
 			for _, coverage := range mirrored.Coverage {
 				if coverage.Metric == "avg_latency_ms" || coverage.Metric == "p95_latency_ms" {
@@ -2807,6 +2889,12 @@ func TestDashboardObservationIndependentNodes(t *testing.T) {
 	mirrorOffline, err := perfmetrics.QueryDashboardFederatedData(context.Background(), mirrorQuery)
 	require.NoError(t, err)
 	for i, series := range mirrorOffline.Series {
+		if series.Metric == "quota" {
+			require.NotNil(t, series.Points[0].Value)
+			assert.InDelta(t, 10.95, *series.Points[0].Value, 1e-10, "committed ledger remains available with the peer offline")
+			assert.Equal(t, "ledger_snapshot", mirrorOffline.Coverage[i].Reason)
+			continue
+		}
 		assert.Nil(t, series.Points[0].Value)
 		assert.Equal(t, "business_nodes_unavailable", mirrorOffline.Coverage[i].Reason)
 	}
@@ -3194,7 +3282,8 @@ func TestDashboardReleasedUpgrade(t *testing.T) {
 			var audit model.AuditLog
 			require.NoError(t, model.LOG_DB.Where("event_id = ?", "released-fixture-audit").Take(&audit).Error)
 			assert.Equal(t, "preserved audit", audit.Content)
-			result, err := model.QueryDashboardData(context.Background(), model.DashboardQuery{From: 1760000400000, To: 1760004000000, IntervalMS: 3600000, Queries: []model.DashboardTarget{{RefID: "quota", Metric: "quota", Filters: model.DashboardFilters{Users: []string{user.Username}}}, {RefID: "cache", Metric: "cache_read_tokens"}, {RefID: "ttft", Metric: "avg_ttft_ms"}}})
+			publishDashboardTestLedger(t, 1760000400, 1760004000, 500000)
+			result, err := model.QueryDashboardData(context.Background(), model.DashboardQuery{From: 1760000400000, To: 1760004000000, IntervalMS: 3600000, Queries: []model.DashboardTarget{{RefID: "quota", Metric: "quota", Instant: true, Filters: model.DashboardFilters{Users: []string{user.Username}}}, {RefID: "cache", Metric: "cache_read_tokens"}, {RefID: "ttft", Metric: "avg_ttft_ms"}}})
 			require.NoError(t, err)
 			for _, series := range result.Series {
 				require.Len(t, series.Points, 1)

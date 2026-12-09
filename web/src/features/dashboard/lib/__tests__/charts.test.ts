@@ -84,13 +84,14 @@ it('uses the selected hourly window for sparse model and source series with diff
   }
 })
 
-it('starts an hourly trend at the first stored UTC hour within the filter, without a fabricated leading zero', () => {
+it('keeps the first overlapping hour when the ledger clips its values to the selected seconds', () => {
   const hour = Date.UTC(2026, 10, 20, 0) / 1000
   const domain = buildChartTimeDomain(
     { start_timestamp: hour + 2700, end_timestamp: hour + 8000 },
     'hour'
   )
   expect(domain?.buckets.map((bucket) => bucket.start)).toEqual([
+    hour,
     hour + 3600,
     hour + 7200,
   ])
@@ -98,8 +99,37 @@ it('starts an hourly trend at the first stored UTC hour within the filter, witho
     buildChartTimeDomain(
       { start_timestamp: hour + 1200, end_timestamp: hour + 1800 },
       'hour'
-    )?.buckets
-  ).toEqual([])
+    )?.buckets.map((bucket) => bucket.start)
+  ).toEqual([hour])
+})
+
+it('includes clipped first-hour amounts in both the model trend and total without scaling them again', () => {
+  const hour = Date.UTC(2026, 10, 20, 0) / 1000
+  const domain = buildChartTimeDomain(
+    { start_timestamp: hour + 1200, end_timestamp: hour + 4500 },
+    'hour'
+  )
+  const chart = processChartData(
+    [
+      { model_name: 'ds', created_at: hour - 3600, quota: 999 },
+      { model_name: 'ds', created_at: hour, quota: 5 },
+      { model_name: 'ds', created_at: hour + 3600, quota: 7 },
+      { model_name: 'ds', created_at: hour + 7200, quota: 999 },
+    ],
+    'hour',
+    undefined,
+    undefined,
+    domain,
+    'quota'
+  )
+  const points = chart.spec_model_line.data[0].values as TrendPoint[]
+  expect(points.map((point) => point.Count)).toEqual([5, 7])
+  expect(
+    (chart.spec_line.data[0].values as UsagePoint[]).reduce(
+      (sum, point) => sum + point.rawQuota,
+      0
+    )
+  ).toBe(12)
 })
 
 it('aggregates hourly requests into shared daily and weekly buckets without losing totals', () => {

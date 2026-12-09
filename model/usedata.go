@@ -3,6 +3,8 @@ package model
 import (
 	"context"
 	"fmt"
+	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -172,7 +174,10 @@ func GetQuotaDataByUsername(username string, startTime int64, endTime int64) (qu
 		Where("username = ? and created_at >= ? and created_at <= ?", username, startTime, endTime).
 		Group("user_id, username, model_name, created_at").
 		Find(&quotaDatas).Error
-	return quotaDatas, err
+	if err != nil {
+		return nil, err
+	}
+	return attachLedgerQuotaRows(quotaDatas, startTime, endTime, username, nil, "user_model")
 }
 
 func GetQuotaDataByUserId(userId int, startTime int64, endTime int64) (quotaData []*QuotaData, err error) {
@@ -183,17 +188,23 @@ func GetQuotaDataByUserId(userId int, startTime int64, endTime int64) (quotaData
 		Where("user_id = ? and created_at >= ? and created_at <= ?", userId, startTime, endTime).
 		Group("user_id, username, model_name, created_at").
 		Find(&quotaDatas).Error
-	return quotaDatas, err
+	if err != nil {
+		return nil, err
+	}
+	return attachLedgerQuotaRows(quotaDatas, startTime, endTime, "", &userId, "user_model")
 }
 
 func GetQuotaDataGroupByUser(startTime int64, endTime int64) (quotaData []*QuotaData, err error) {
 	var quotaDatas []*QuotaData
 	err = DB.Table("quota_data").
-		Select("username, created_at, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used, sum(cache_read_tokens) as cache_read_tokens, sum(cache_creation_tokens) as cache_creation_tokens").
+		Select("user_id, username, created_at, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used, sum(cache_read_tokens) as cache_read_tokens, sum(cache_creation_tokens) as cache_creation_tokens").
 		Where("created_at >= ? and created_at <= ?", startTime, endTime).
-		Group("username, created_at").
+		Group("user_id, username, created_at").
 		Find(&quotaDatas).Error
-	return quotaDatas, err
+	if err != nil {
+		return nil, err
+	}
+	return attachLedgerQuotaRows(quotaDatas, startTime, endTime, "", nil, "user")
 }
 
 func GetAllQuotaDates(startTime int64, endTime int64, username string) (quotaData []*QuotaData, err error) {
@@ -205,7 +216,10 @@ func GetAllQuotaDates(startTime int64, endTime int64, username string) (quotaDat
 	// only select model_name, sum(count) as count, sum(quota) as quota, model_name, created_at from quota_data group by model_name, created_at;
 	//err = DB.Table("quota_data").Where("created_at >= ? and created_at <= ?", startTime, endTime).Find(&quotaDatas).Error
 	err = DB.Table("quota_data").Select("model_name, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used, sum(cache_read_tokens) as cache_read_tokens, sum(cache_creation_tokens) as cache_creation_tokens, created_at").Where("created_at >= ? and created_at <= ?", startTime, endTime).Group("model_name, created_at").Find(&quotaDatas).Error
-	return quotaDatas, err
+	if err != nil {
+		return nil, err
+	}
+	return attachLedgerQuotaRows(quotaDatas, startTime, endTime, "", nil, "model")
 }
 
 // SourceQuotaData uses the same consumed-request totals as the model dashboard.
@@ -238,5 +252,134 @@ func GetSourceQuotaData(startTime int64, endTime int64, username string, userID 
 		}
 	}
 	err := query.Select(selectColumns).Find(&rows).Error
-	return rows, err
+	if err != nil {
+		return nil, err
+	}
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		return rows, nil
+	}
+	if endTime == math.MaxInt64 {
+		return nil, ErrDashboardInvalid
+	}
+	var owner *int
+	if role < common.RoleAdminUser {
+		owner = &userID
+		username = ""
+	}
+	facts, err := loadDashboardLedgerUsage(context.Background(), startTime, endTime+1, username, owner)
+	if err != nil {
+		return nil, err
+	}
+	indexed := map[dashboardFinanceKey]int{}
+	for i := range rows {
+		rows[i].Quota = 0
+		rows[i].Count = 0
+		indexed[dashboardFinanceKey{CreatedAt: rows[i].CreatedAt, ClientTool: rows[i].ClientTool}] = i
+	}
+	for key, usage := range facts {
+		group := dashboardFinanceKey{}
+		if timeSeries {
+			group.CreatedAt = key.Minute
+		}
+		if role >= common.RoleAdminUser {
+			group.ClientTool = key.ClientTool
+		}
+		i, ok := indexed[group]
+		if !ok {
+			i = len(rows)
+			indexed[group] = i
+			rows = append(rows, SourceQuotaData{CreatedAt: group.CreatedAt, ClientTool: group.ClientTool})
+		}
+		if usage.Quota > int64(common.MaxWalletQuota)-rows[i].Quota {
+			return nil, errDashboardLedgerLimit
+		}
+		rows[i].Quota += usage.Quota
+		rows[i].Count += usage.Count
+	}
+	return rows, nil
+}
+
+// Keep non-financial counters in the existing cache while authoritative fees
+// and their request denominator come from published consumption-log facts.
+func attachLedgerQuotaRows(rows []*QuotaData, start, end int64, username string, userID *int, mode string) ([]*QuotaData, error) {
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		return rows, nil
+	}
+	if end == math.MaxInt64 {
+		return nil, ErrDashboardInvalid
+	}
+	facts, err := loadDashboardLedgerUsage(context.Background(), start, end+1, username, userID)
+	if err != nil {
+		return nil, err
+	}
+	var names map[int]string
+	if mode == "user" || mode == "user_model" {
+		names, err = dashboardLedgerUserLabels(context.Background(), facts)
+		if err != nil {
+			return nil, err
+		}
+	}
+	grouped := map[dashboardFinanceKey]*QuotaData{}
+	for _, row := range rows {
+		row.Quota, row.Count = 0, 0
+		key := dashboardFinanceKey{CreatedAt: row.CreatedAt}
+		if mode == "user" {
+			key.UserID = row.UserID
+			key.Username = dashboardLedgerUserLabel(names, row.UserID, row.Username)
+		} else {
+			key.ModelName = row.ModelName
+		}
+		if mode == "user_model" {
+			key.UserID = row.UserID
+			key.Username = dashboardLedgerUserLabel(names, row.UserID, row.Username)
+		}
+		if mode == "user" || mode == "user_model" {
+			row.Username = key.Username
+		}
+		if previous := grouped[key]; previous != nil {
+			previous.TokenUsed += row.TokenUsed
+			previous.CacheReadTokens += row.CacheReadTokens
+			previous.CacheCreationTokens += row.CacheCreationTokens
+		} else {
+			grouped[key] = row
+		}
+	}
+	for key, usage := range facts {
+		group := dashboardFinanceKey{CreatedAt: key.Minute}
+		if mode == "user" {
+			group.UserID = key.UserID
+			group.Username = dashboardLedgerUserLabel(names, key.UserID, key.User)
+		} else {
+			group.ModelName = key.Model
+		}
+		if mode == "user_model" {
+			group.UserID = key.UserID
+			group.Username = dashboardLedgerUserLabel(names, key.UserID, key.User)
+		}
+		row := grouped[group]
+		if row == nil {
+			row = &QuotaData{CreatedAt: group.CreatedAt, UserID: group.UserID, Username: group.Username, ModelName: group.ModelName}
+			grouped[group] = row
+			rows = append(rows, row)
+		}
+		if usage.Quota > int64(common.MaxWalletQuota)-int64(row.Quota) {
+			return nil, errDashboardLedgerLimit
+		}
+		row.Quota += int(usage.Quota)
+		row.Count += int(usage.Count)
+	}
+	rows = rows[:0]
+	for _, row := range grouped {
+		rows = append(rows, row)
+	}
+	slices.SortStableFunc(rows, func(a, b *QuotaData) int {
+		if a.CreatedAt < b.CreatedAt {
+			return -1
+		}
+		if a.CreatedAt > b.CreatedAt {
+			return 1
+		}
+		return 0
+	})
+	return rows, nil
 }

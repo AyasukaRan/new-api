@@ -122,7 +122,7 @@ func (source *DashboardBusinessSource) Validate() error {
 }
 
 func IsDashboardBusinessMetric(metric string) bool {
-	return slices.Contains([]string{"requests", "errors", "tokens", "input_tokens", "output_tokens", "quota", "qps", "rpm", "tpm", "success_rate", "cache_read_tokens", "cache_creation_tokens", "avg_latency_ms", "p95_latency_ms"}, metric)
+	return slices.Contains([]string{"requests", "errors", "tokens", "input_tokens", "output_tokens", "qps", "rpm", "tpm", "success_rate", "cache_read_tokens", "cache_creation_tokens", "avg_latency_ms", "p95_latency_ms"}, metric)
 }
 
 // The wire format contains numeric buckets and the requested dimension only.
