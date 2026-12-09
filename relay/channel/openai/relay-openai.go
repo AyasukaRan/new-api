@@ -121,6 +121,7 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	var toolCount int
 	var usage = &dto.Usage{}
 	var lastStreamData string
+	var lastStreamDataSent bool
 	var secondLastStreamData string // 保留倒数第二个stream data；部分兼容网关把完整usage放在倒数第二个事件
 	seenStreamToolCalls := make(map[string]struct{})
 	var streamFunctionCallNames []string
@@ -128,7 +129,7 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	var vendorUsage *dto.Usage
 
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
-		if lastStreamData != "" {
+		if lastStreamData != "" && !lastStreamDataSent {
 			err := HandleStreamFormat(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent)
 			canceledWrite := errors.Is(err, context.Canceled) && c.Request.Context().Err() == context.Canceled
 			if err != nil && !canceledWrite {
@@ -142,6 +143,7 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 			}
 
 			lastStreamData = data
+			lastStreamDataSent = false
 			info.ApplyVendorToolUsage(common.StringToByteSlice(data))
 			if info.VendorToolUsage != nil {
 				if measured := vendorBilledChatUsage(info, common.StringToByteSlice(data)); measured != nil {
@@ -166,6 +168,17 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 			if err := processTokenData(info, data, &responseTextBuilder, &toolCount); err != nil {
 				logger.LogError(c, common.LogText("error processing stream token data: %s", err.Error()))
 				sr.Error(err)
+			}
+			// Direct chat deltas need no lookahead. Keep usage frames pending for
+			// include_usage filtering; converted protocols retain their finalizer.
+			if info.RelayFormat == types.RelayFormatOpenAI && ojson.Valid(data) && !ojson.Get(data, "usage").IsObject() {
+				err := HandleStreamFormat(c, info, data, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent)
+				lastStreamDataSent = true
+				canceledWrite := errors.Is(err, context.Canceled) && c.Request.Context().Err() == context.Canceled
+				if err != nil && !canceledWrite {
+					common.SysLog(common.LogText("error handling stream format: %s", err.Error()))
+					sr.Error(err)
+				}
 			}
 		}
 	})
@@ -212,7 +225,7 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	}
 
 	if info.RelayFormat == types.RelayFormatOpenAI {
-		if shouldSendLastResp {
+		if shouldSendLastResp && !lastStreamDataSent {
 			_ = sendStreamData(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent)
 		}
 	}

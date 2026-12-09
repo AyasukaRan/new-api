@@ -50,15 +50,22 @@ func EstimateRequestToken(c *gin.Context, meta *types.TokenCountMeta, info *rela
 	if !constant.CountToken {
 		return 0, nil
 	}
-	return CountRequestToken(c, meta, info)
+	return countRequestToken(c, meta, info, true)
 }
 
 // CountRequestToken counts request tokens regardless of the billing estimation
 // switch. Utility endpoints such as Claude's messages/count_tokens must remain
 // available even when operators disable request-token estimation for relays.
 func CountRequestToken(c *gin.Context, meta *types.TokenCountMeta, info *relaycommon.RelayInfo) (int, error) {
+	return countRequestToken(c, meta, info, false)
+}
+
+func countRequestToken(c *gin.Context, meta *types.TokenCountMeta, info *relaycommon.RelayInfo, allowMediaFallback bool) (int, error) {
 	if meta == nil {
 		return 0, errors.New("token count meta is nil")
+	}
+	if c != nil && c.Request != nil && c.Request.Context().Err() != nil {
+		return 0, c.Request.Context().Err()
 	}
 
 	if info.RelayFormat == types.RelayFormatOpenAIRealtime {
@@ -126,45 +133,52 @@ func CountRequestToken(c *gin.Context, meta *types.TokenCountMeta, info *relayco
 		shouldFetchFiles = false
 	}
 
-	// 使用统一的文件服务获取文件类型
-	for _, file := range meta.Files {
-		if file.Source == nil {
-			continue
-		}
-
-		// 如果文件类型未知且需要获取，通过 MIME 类型检测
-		if file.FileType == "" || (file.Source.IsURL() && shouldFetchFiles) {
-			// 注意：这里我们直接调用 LoadFileSource 而不是 GetMimeType
-			// 因为 GetMimeType 内部可能会调用 GetFileTypeFromUrl (HEAD 请求)
-			// 而我们这里既然要计算 token，通常需要完整数据
+	for i, file := range meta.Files {
+		fileType := file.FileType
+		fileTokens := 4096
+		var mediaErr error
+		// Relay estimates must not wait for a remote media host; upstream usage
+		// remains authoritative, and strict count endpoints can still fetch.
+		remoteEstimate := allowMediaFallback && file.Source != nil && file.Source.IsURL() && !file.Source.HasCache()
+		// Known media types need no probe; getImageToken only loads images
+		// whose estimate actually depends on dimensions.
+		if fileType == "" && file.Source != nil && !remoteEstimate && shouldFetchFiles {
 			cachedData, err := LoadFileSource(c, file.Source, "token_counter")
 			if err != nil {
-				if shouldFetchFiles {
-					return 0, fmt.Errorf("error getting file type: %v", err)
-				}
-				continue
+				mediaErr = fmt.Errorf("error getting file type: %w", err)
+			} else {
+				fileType = DetectFileType(cachedData.MimeType)
 			}
-			file.FileType = DetectFileType(cachedData.MimeType)
 		}
-	}
 
-	for i, file := range meta.Files {
-		switch file.FileType {
+		switch fileType {
 		case types.FileTypeImage:
-			token, err := getImageToken(c, file, model, info.IsStream)
-			if err != nil {
-				return 0, fmt.Errorf("error counting image token, media index[%d], identifier[%s], err: %v", i, file.GetIdentifier(), err)
+			if remoteEstimate {
+				fileTokens = tokenkit.ImageTokens(model, tokenkit.Image{Detail: file.Detail})
+			} else {
+				fileTokens, mediaErr = getImageToken(c, file, model, info.IsStream)
 			}
-			tkm += token
+			if mediaErr != nil {
+				if !allowMediaFallback || file.Source == nil {
+					return 0, fmt.Errorf("error counting image token, media index[%d]: %w", i, mediaErr)
+				}
+				fileTokens = tokenkit.ImageTokens(model, tokenkit.Image{Detail: file.Detail})
+			}
 		case types.FileTypeAudio:
-			tkm += 256
+			fileTokens = 256
 		case types.FileTypeVideo:
-			tkm += 4096 * 2
-		case types.FileTypeFile:
-			tkm += 4096
-		default:
-			tkm += 4096 // Default case for unknown file types
+			fileTokens = 4096 * 2
 		}
+		if c != nil && c.Request != nil && c.Request.Context().Err() != nil {
+			return 0, c.Request.Context().Err()
+		}
+		if mediaErr != nil {
+			if !allowMediaFallback && shouldFetchFiles {
+				return 0, mediaErr
+			}
+			logger.LogWarn(c, common.LogText("Local token estimation could not read media index %d; using an estimate of %d tokens", i, fileTokens))
+		}
+		tkm += fileTokens
 	}
 
 	common.SetContextKey(c, constant.ContextKeyPromptTokens, tkm)

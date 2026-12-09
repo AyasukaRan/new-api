@@ -63,9 +63,11 @@ type channelBucketKey struct {
 
 var channelBuckets sync.Map
 
-// Serializes the persistence handoff with reads so a drained bucket is never
-// omitted or counted twice while an API response combines SQL and memory.
+// Recording only waits for in-memory changes, including paired task samples.
 var channelMetricsMu sync.RWMutex
+
+// SQL queries and flushes are serialized separately from request recording.
+var channelMetricsFlushMu sync.RWMutex
 
 func RecordChannelSample(sample Sample, source string) {
 	recordChannelSample(sample, source, time.Now().Unix(), "")
@@ -110,11 +112,17 @@ func recordChannelSample(sample Sample, source string, timestamp int64, taskAcce
 		channelMetricsMu.RLock()
 		defer channelMetricsMu.RUnlock()
 	}
-	actual, _ := channelBuckets.LoadOrStore(key, &atomicBucket{})
+	actual, found := channelBuckets.Load(key)
+	if !found {
+		actual, _ = channelBuckets.LoadOrStore(key, &atomicBucket{})
+	}
 	actual.(*atomicBucket).add(sample)
 	if taskAcceptance != "" {
 		key.source = taskAcceptance
-		acceptance, _ := channelBuckets.LoadOrStore(key, &atomicBucket{})
+		acceptance, found := channelBuckets.Load(key)
+		if !found {
+			acceptance, _ = channelBuckets.LoadOrStore(key, &atomicBucket{})
+		}
 		acceptance.(*atomicBucket).add(sample)
 	}
 }
@@ -122,16 +130,21 @@ func recordChannelSample(sample Sample, source string, timestamp int64, taskAcce
 // FlushChannelMetrics also flushes current buckets. A completed health-check
 // round is made durable immediately rather than waiting until the next hour.
 func FlushChannelMetrics() error {
+	channelMetricsFlushMu.Lock()
+	defer channelMetricsFlushMu.Unlock()
+	pending := make(map[channelBucketKey]counters)
 	channelMetricsMu.Lock()
-	defer channelMetricsMu.Unlock()
-	var firstErr error
 	channelBuckets.Range(func(rawKey, rawBucket any) bool {
-		key := rawKey.(channelBucketKey)
-		bucket := rawBucket.(*atomicBucket)
-		value := bucket.drain()
+		pending[rawKey.(channelBucketKey)] = rawBucket.(*atomicBucket).snapshot()
+		return true
+	})
+	channelBuckets.Clear()
+	channelMetricsMu.Unlock()
+
+	var firstErr error
+	for key, value := range pending {
 		if value.requestCount == 0 {
-			channelBuckets.Delete(rawKey)
-			return true
+			continue
 		}
 		err := model.UpsertChannelPerfMetric(&model.ChannelPerfMetric{
 			ModelName: key.model, Group: key.group, ChannelID: key.channelID, Source: key.source, BucketTs: key.bucketTs,
@@ -140,15 +153,15 @@ func FlushChannelMetrics() error {
 			OutputTokens: value.outputTokens, GenerationMs: value.generationMs, UsedQuota: value.usedQuota,
 		})
 		if err != nil {
-			bucket.addCounters(value)
+			channelMetricsMu.Lock()
+			bucket, _ := channelBuckets.LoadOrStore(key, &atomicBucket{})
+			bucket.(*atomicBucket).addCounters(value)
+			channelMetricsMu.Unlock()
 			if firstErr == nil {
 				firstErr = err
 			}
-			return true
 		}
-		channelBuckets.Delete(rawKey)
-		return true
-	})
+	}
 	return firstErr
 }
 
@@ -164,8 +177,8 @@ func queryChannelBucketsForRoutes(modelName string, channelIDs []int, groups []s
 	startTs, endTs := queryWindow(time.Now(), hours)
 	allowed := allowedGroupSet(groups)
 	allowedSources := allowedGroupSet(sources)
-	channelMetricsMu.RLock()
-	defer channelMetricsMu.RUnlock()
+	channelMetricsFlushMu.RLock()
+	defer channelMetricsFlushMu.RUnlock()
 	rows, err := model.GetChannelPerfMetricsForChannels(modelName, channelIDs, groups, startTs, endTs, sources...)
 	if err != nil {
 		return nil, err
@@ -175,6 +188,8 @@ func queryChannelBucketsForRoutes(modelName string, channelIDs []int, groups []s
 		key := channelBucketKey{bucketKey: bucketKey{model: row.ModelName, group: row.Group, bucketTs: row.BucketTs}, channelID: row.ChannelID, source: row.Source}
 		merged[key] = counters{requestCount: row.RequestCount, successCount: row.SuccessCount, totalLatencyMs: row.TotalLatencyMs, ttftSumMs: row.TtftSumMs, ttftCount: row.TtftCount, inputTokens: row.InputTokens, outputTokens: row.OutputTokens, generationMs: row.GenerationMs, usedQuota: row.UsedQuota}
 	}
+	channelMetricsMu.RLock()
+	defer channelMetricsMu.RUnlock()
 	channelBuckets.Range(func(rawKey, rawBucket any) bool {
 		key := rawKey.(channelBucketKey)
 		if len(allowedSources) > 0 {
