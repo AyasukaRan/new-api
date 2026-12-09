@@ -2,6 +2,9 @@ package controller
 
 import (
 	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -9,11 +12,15 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -188,6 +195,84 @@ func TestDashboardStreamGzipNegotiation(t *testing.T) {
 				header.Add("Accept-Encoding", value)
 			}
 			assert.Equal(t, test.allowed, acceptsDashboardGzip(header))
+		})
+	}
+}
+
+func TestDashboardStreamCredentialExpiry(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for i, test := range []struct {
+		name       string
+		expiresIn  time.Duration
+		cancel     bool
+		wantStatus int
+	}{
+		{"expired within authentication clock skew", -time.Second, false, http.StatusUnauthorized},
+		{"expires while waiting for initial query", 2 * time.Second, false, http.StatusUnauthorized},
+		{"request cancellation with a valid credential", time.Minute, true, http.StatusServiceUnavailable},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			identity := service.AuthIdentity{UserID: 1, SessionID: "dashboard-expiry-fixture", UserAuthVersion: 1, SessionVersion: 1}
+			raw, _, err := service.IssueAccessToken(identity)
+			require.NoError(t, err)
+			claims := jwt.MapClaims{}
+			_, _, err = jwt.NewParser().ParseUnverified(raw, claims)
+			require.NoError(t, err)
+			expires := time.Now().Add(test.expiresIn).Unix()
+			claims["exp"] = expires
+			mac := hmac.New(sha256.New, []byte(common.SessionSecret))
+			_, err = mac.Write([]byte("new-api/auth/access/v1"))
+			require.NoError(t, err)
+			raw, err = jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(mac.Sum(nil))
+			require.NoError(t, err)
+			parsed, err := service.ParseAccessToken(raw)
+			require.NoError(t, err, "the authentication clock-skew allowance accepts this credential")
+			require.Equal(t, identity, parsed)
+			rolling := false
+			query := model.DashboardQuery{From: 1000000, To: 1060000, IntervalMS: 1000, Rolling: &rolling, Queries: []model.DashboardTarget{{RefID: fmt.Sprintf("expiry%d", i), Metric: "requests"}}}
+			require.NoError(t, model.ValidateDashboardQuery(&query))
+			body, err := common.Marshal(query)
+			require.NoError(t, err)
+			// Hold an already-running shared query until the request's own deadline or cancellation.
+			key := sha256.Sum256(append([]byte(fmt.Sprintf("%p/%p/%s/%s/", model.DB, model.LOG_DB, os.Getenv("DASHBOARD_BUSINESS_SOURCE"), os.Getenv("DASHBOARD_METRIC_NODES"))), body...))
+			release, started := make(chan struct{}), make(chan struct{})
+			flight := dashboardQueries.flights.DoChan(fmt.Sprintf("%x", key), func() (any, error) {
+				close(started)
+				<-release
+				return &model.DashboardQueryResult{From: query.From, To: query.To}, nil
+			})
+			<-started
+			defer func() { close(release); <-flight }()
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Set("id", identity.UserID)
+			c.Set("role", common.RoleRootUser)
+			c.Set("session_id", identity.SessionID)
+			c.Set("auth_version", identity.UserAuthVersion)
+			c.Set("session_version", identity.SessionVersion)
+			requestContext, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if test.cancel {
+				cancel()
+			}
+			c.Request = httptest.NewRequestWithContext(requestContext, http.MethodPost, "/api/dashboard/stream", bytes.NewReader(body))
+			c.Request.Header.Set("Content-Type", "application/json")
+			c.Request.Header.Set("Authorization", "Bearer "+raw)
+			require.Equal(t, expires, middleware.DashboardAccessTokenExpiry(c))
+			StreamDashboard(c)
+			require.Equal(t, test.wantStatus, recorder.Code, recorder.Body.String())
+			assert.NotContains(t, recorder.Header().Get("Content-Type"), "text/event-stream")
+			var response struct {
+				Success bool   `json:"success"`
+				Code    string `json:"code"`
+			}
+			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+			assert.False(t, response.Success)
+			if test.wantStatus == http.StatusUnauthorized {
+				assert.Equal(t, "AUTH_TOKEN_EXPIRED", response.Code)
+			} else {
+				assert.Empty(t, response.Code)
+			}
 		})
 	}
 }

@@ -227,7 +227,7 @@ func InitDB() (err error) {
 			// A warming bridge can serve the native dashboard before the new master
 			// starts. Prepare only its independent tables; business/log migrations
 			// remain owned by the master to avoid touching live request data.
-			if err := DB.AutoMigrate(&Dashboard{}, &DashboardObservation{}, &DashboardObservationCheckpoint{}); err != nil {
+			if err := DB.AutoMigrate(&Dashboard{}, &DashboardObservation{}, &DashboardObservationCheckpoint{}, &QuotaBatch{}); err != nil {
 				return err
 			}
 			if err := MigrateKeyUsageArchive(DB); err != nil {
@@ -368,6 +368,7 @@ func migrateDB() error {
 		&SatelliteReplicaState{},
 		&SatelliteSyncNonce{},
 		&SatelliteLogReceipt{},
+		&QuotaBatch{},
 		&Channel{},
 		&Token{},
 		&User{},
