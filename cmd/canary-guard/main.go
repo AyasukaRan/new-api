@@ -42,7 +42,7 @@ type configuration struct {
 	edges               map[netip.Addr]bool
 	models              map[string]bool
 	readyFile           string
-	homeTLS             *tls.Config
+	homeTLS, localTLS   *tls.Config
 	directOffload       bool
 	samplePercent       int
 	healthListen        string
@@ -53,13 +53,17 @@ type configuration struct {
 // Literal addresses prevent DNS rebinding; HTTP is intended for a private
 // network or a loopback TLS adapter. Cross-host production traffic uses mTLS.
 func privateOrigin(raw string) (*url.URL, error) {
+	return literalOrigin(raw, false)
+}
+
+func literalOrigin(raw string, allowPublic bool) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Opaque != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
 		return nil, errors.New("invalid private origin")
 	}
 	ip, err := netip.ParseAddr(u.Hostname())
-	if err != nil || ip.Zone() != "" || (!ip.IsPrivate() && !ip.IsLoopback()) {
-		return nil, errors.New("private literal origin required")
+	if err != nil || ip.Zone() != "" || (!ip.IsPrivate() && !ip.IsLoopback() && (!allowPublic || !ip.IsGlobalUnicast())) {
+		return nil, errors.New("allowed literal origin required")
 	}
 	if port := u.Port(); port != "" {
 		n, err := strconv.Atoi(port)
@@ -121,7 +125,7 @@ func readConfiguration() (configuration, error) {
 	if err != nil {
 		return c, err
 	}
-	c.local, err = privateOrigin(os.Getenv("CANARY_LOCAL_URL"))
+	c.local, err = literalOrigin(os.Getenv("CANARY_LOCAL_URL"), c.directOffload)
 	if err != nil {
 		return c, err
 	}
@@ -147,30 +151,46 @@ func readConfiguration() (configuration, error) {
 	c.health = &health
 	if raw := os.Getenv("CANARY_LOCAL_HEALTH_URL"); raw != "" {
 		c.health, err = url.Parse(raw)
-		if err != nil || c.health.Scheme != c.local.Scheme || c.health.Host != c.local.Host || c.health.User != nil || !strings.HasPrefix(c.health.Path, "/") || c.health.RawQuery != "" || c.health.Fragment != "" {
+		if err != nil || c.health.Scheme != c.local.Scheme || c.health.Host != c.local.Host || c.health.User != nil || !strings.HasPrefix(c.health.Path, "/") || c.health.RawQuery != "" || c.health.ForceQuery || c.health.Opaque != "" || c.health.Fragment != "" {
 			return c, errors.New("health must use the local origin")
 		}
 	}
-	ca, cert, key := os.Getenv("CANARY_HOME_CA_FILE"), os.Getenv("CANARY_HOME_CERT_FILE"), os.Getenv("CANARY_HOME_KEY_FILE")
-	if c.home.Scheme == "https" || ca != "" || cert != "" || key != "" {
-		if c.home.Scheme != "https" || ca == "" || cert == "" || key == "" {
-			return c, errors.New("home TLS requires CA and client key pair")
-		}
-		pem, err := os.ReadFile(ca)
-		if err != nil {
-			return c, errors.New("home CA unavailable")
-		}
-		roots := x509.NewCertPool()
-		if !roots.AppendCertsFromPEM(pem) {
-			return c, errors.New("home CA invalid")
-		}
-		pair, err := tls.LoadX509KeyPair(cert, key)
-		if err != nil {
-			return c, errors.New("home client certificate unavailable")
-		}
-		c.homeTLS = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, Certificates: []tls.Certificate{pair}}
+	c.homeTLS, err = mutualTLS(c.home, "CANARY_HOME", c.home.Scheme == "https")
+	if err != nil {
+		return c, err
+	}
+	localIP := netip.MustParseAddr(c.local.Hostname())
+	publicLocal := !localIP.IsPrivate() && !localIP.IsLoopback()
+	c.localTLS, err = mutualTLS(c.local, "CANARY_LOCAL", publicLocal)
+	if err != nil {
+		return c, err
 	}
 	return c, nil
+}
+
+// Public offload requires a private CA and a client key pair. Go verifies the
+// server certificate against the literal destination IP; no DNS or TLS bypass.
+func mutualTLS(origin *url.URL, prefix string, required bool) (*tls.Config, error) {
+	ca, cert, key := os.Getenv(prefix+"_CA_FILE"), os.Getenv(prefix+"_CERT_FILE"), os.Getenv(prefix+"_KEY_FILE")
+	if !required && ca == "" && cert == "" && key == "" {
+		return nil, nil
+	}
+	if origin.Scheme != "https" || ca == "" || cert == "" || key == "" {
+		return nil, errors.New(prefix + " TLS requires HTTPS, CA and client key pair")
+	}
+	pem, err := os.ReadFile(ca)
+	if err != nil {
+		return nil, errors.New(prefix + " CA unavailable")
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(pem) {
+		return nil, errors.New(prefix + " CA invalid")
+	}
+	pair, err := tls.LoadX509KeyPair(cert, key)
+	if err != nil {
+		return nil, errors.New(prefix + " client certificate unavailable")
+	}
+	return &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, Certificates: []tls.Certificate{pair}}, nil
 }
 
 // The same bytes reach the chosen gateway. This parser only decides eligibility;
@@ -420,7 +440,7 @@ func newGuard(config configuration) *guard {
 		name string
 		url  *url.URL
 		tls  *tls.Config
-	}{{"home", config.home, config.homeTLS}, {"local", config.local, nil}} {
+	}{{"home", config.home, config.homeTLS}, {"local", config.local, config.localTLS}} {
 		upstreamTransport := transport(destination.tls)
 		if config.directOffload {
 			// Match the existing Caddy edge limit. Transport allocates only for
@@ -510,7 +530,7 @@ func (g *guard) probeLocal(ctx context.Context, client *http.Client) bool {
 }
 
 func (g *guard) healthLoop(ctx context.Context) {
-	client := &http.Client{Transport: transport(nil), Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Transport: transport(g.config.localTLS), Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	defer client.CloseIdleConnections()
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()

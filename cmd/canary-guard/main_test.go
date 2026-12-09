@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -484,11 +485,8 @@ func TestGuardHealthIsPrivateExpiresAndDoesNotFollowRedirect(t *testing.T) {
 	assert.Contains(t, w.Body.String(), `"local_ready":false`)
 }
 
-func TestGuardConfigurationAndMutualTLS(t *testing.T) {
-	for _, raw := range []string{"http://example.com", "http://198.51.100.1", "http://169.254.169.254", "http://127.0.0.1@198.51.100.1", "http://127.0.0.1/private", "http://127.0.0.1?target=x", "http://0.0.0.0", "http://[::]", "http://127.0.0.1:0"} {
-		_, err := privateOrigin(raw)
-		assert.Error(t, err, raw)
-	}
+func guardTLSFixture(t *testing.T) (string, string, tls.Certificate, *x509.CertPool) {
+	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
 	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "isolated fixture"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}}
@@ -500,16 +498,25 @@ func TestGuardConfigurationAndMutualTLS(t *testing.T) {
 	require.NoError(t, err)
 	roots := x509.NewCertPool()
 	require.True(t, roots.AppendCertsFromPEM(certPEM))
+	directory := t.TempDir()
+	certPath, keyPath := filepath.Join(directory, "cert.pem"), filepath.Join(directory, "key.pem")
+	require.NoError(t, os.WriteFile(certPath, certPEM, 0600))
+	require.NoError(t, os.WriteFile(keyPath, keyPEM, 0600))
+	return certPath, keyPath, pair, roots
+}
+
+func TestGuardConfigurationAndMutualTLS(t *testing.T) {
+	for _, raw := range []string{"http://example.com", "http://198.51.100.1", "http://169.254.169.254", "http://127.0.0.1@198.51.100.1", "http://127.0.0.1/private", "http://127.0.0.1?target=x", "http://0.0.0.0", "http://[::]", "http://127.0.0.1:0"} {
+		_, err := privateOrigin(raw)
+		assert.Error(t, err, raw)
+	}
+	certPath, keyPath, pair, roots := guardTLSFixture(t)
 	var calls atomic.Int64
 	home := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1); w.WriteHeader(204) }))
 	home.TLS = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots}
 	home.StartTLS()
 	defer home.Close()
-	directory := t.TempDir()
-	certPath, keyPath := filepath.Join(directory, "cert.pem"), filepath.Join(directory, "key.pem")
-	require.NoError(t, os.WriteFile(certPath, certPEM, 0600))
-	require.NoError(t, os.WriteFile(keyPath, keyPEM, 0600))
-	for key, value := range map[string]string{"CANARY_LISTEN": "127.0.0.1:18080", "CANARY_HOME_URL": home.URL, "CANARY_LOCAL_URL": "http://127.0.0.1:3000", "CANARY_TRUSTED_EDGE_IPS": "127.0.0.1", "CANARY_MODELS": "deepseek-chat", "CANARY_HOME_CA_FILE": certPath, "CANARY_HOME_CERT_FILE": certPath, "CANARY_HOME_KEY_FILE": keyPath, "CANARY_LOCAL_HEALTH_URL": "", "CANARY_READY_FILE": ""} {
+	for key, value := range map[string]string{"CANARY_LISTEN": "127.0.0.1:18080", "CANARY_HOME_URL": home.URL, "CANARY_LOCAL_URL": "http://127.0.0.1:3000", "CANARY_TRUSTED_EDGE_IPS": "127.0.0.1", "CANARY_MODELS": "deepseek-chat", "CANARY_HOME_CA_FILE": certPath, "CANARY_HOME_CERT_FILE": certPath, "CANARY_HOME_KEY_FILE": keyPath, "CANARY_LOCAL_HEALTH_URL": "", "CANARY_READY_FILE": "", "CANARY_LOCAL_CA_FILE": "", "CANARY_LOCAL_CERT_FILE": "", "CANARY_LOCAL_KEY_FILE": ""} {
 		t.Setenv(key, value)
 	}
 	config, err := readConfiguration()
@@ -539,7 +546,7 @@ func TestDirectOffloadConfigurationIsExplicitAndPrivate(t *testing.T) {
 	for key, value := range map[string]string{
 		"CANARY_LISTEN": "127.0.0.1:3000", "CANARY_HOME_URL": "http://127.0.0.1:3001", "CANARY_LOCAL_URL": "http://127.0.0.1:28086",
 		"CANARY_TRUSTED_EDGE_IPS": "127.0.0.1", "CANARY_MODELS": "deepseek-flash", "CANARY_DIRECT_OFFLOAD": "", "CANARY_SAMPLE_PERCENT": "", "CANARY_HEALTH_LISTEN": "",
-		"CANARY_HOME_CA_FILE": "", "CANARY_HOME_CERT_FILE": "", "CANARY_HOME_KEY_FILE": "", "CANARY_LOCAL_HEALTH_URL": "", "CANARY_READY_FILE": "",
+		"CANARY_HOME_CA_FILE": "", "CANARY_HOME_CERT_FILE": "", "CANARY_HOME_KEY_FILE": "", "CANARY_LOCAL_HEALTH_URL": "", "CANARY_READY_FILE": "", "CANARY_LOCAL_CA_FILE": "", "CANARY_LOCAL_CERT_FILE": "", "CANARY_LOCAL_KEY_FILE": "",
 		"CANARY_CPU_AUTO_OFFLOAD": "", "CANARY_REMOTE_VERSION": "",
 	} {
 		t.Setenv(key, value)
@@ -795,5 +802,169 @@ func TestAutomaticOffloadRequiresExactRemoteHealthVersion(t *testing.T) {
 	} {
 		body.Store(tc.body)
 		assert.Equal(t, tc.want, g.probeLocal(context.Background(), client))
+	}
+}
+
+func TestDirectOffloadPublicOriginRequiresMutualTLS(t *testing.T) {
+	cert, key, _, _ := guardTLSFixture(t)
+	for name, value := range map[string]string{
+		"CANARY_LISTEN": "127.0.0.1:3000", "CANARY_HOME_URL": "http://127.0.0.1:3001", "CANARY_LOCAL_URL": "https://198.34.96.84:28443",
+		"CANARY_TRUSTED_EDGE_IPS": "127.0.0.1", "CANARY_MODELS": "deepseek-chat", "CANARY_DIRECT_OFFLOAD": "true", "CANARY_SAMPLE_PERCENT": "100", "CANARY_HEALTH_LISTEN": "127.0.0.1:28087",
+		"CANARY_HOME_CA_FILE": "", "CANARY_HOME_CERT_FILE": "", "CANARY_HOME_KEY_FILE": "", "CANARY_LOCAL_HEALTH_URL": "", "CANARY_READY_FILE": "",
+		"CANARY_CPU_AUTO_OFFLOAD": "true", "CANARY_REMOTE_VERSION": "fixture-version",
+		"CANARY_LOCAL_CA_FILE": cert, "CANARY_LOCAL_CERT_FILE": cert, "CANARY_LOCAL_KEY_FILE": key,
+	} {
+		t.Setenv(name, value)
+	}
+	config, err := readConfiguration()
+	require.NoError(t, err)
+	require.NotNil(t, config.localTLS)
+	assert.False(t, config.localTLS.InsecureSkipVerify)
+	assert.Empty(t, config.localTLS.ServerName, "the destination IP must be verified without an identity override")
+	for _, tc := range []struct{ name, key, value string }{
+		{"public home remains forbidden", "CANARY_HOME_URL", "https://198.34.96.84:28443"},
+		{"plaintext public", "CANARY_LOCAL_URL", "http://198.34.96.84:28443"},
+		{"DNS", "CANARY_LOCAL_URL", "https://remote.example:28443"},
+		{"credentials", "CANARY_LOCAL_URL", "https://user@198.34.96.84:28443"},
+		{"query", "CANARY_LOCAL_URL", "https://198.34.96.84:28443?"},
+		{"path", "CANARY_LOCAL_URL", "https://198.34.96.84:28443/private"},
+		{"multicast", "CANARY_LOCAL_URL", "https://224.0.0.1:28443"},
+		{"link-local", "CANARY_LOCAL_URL", "https://169.254.169.254:28443"},
+		{"unspecified", "CANARY_LOCAL_URL", "https://0.0.0.0:28443"},
+		{"invalid port", "CANARY_LOCAL_URL", "https://198.34.96.84:65536"},
+		{"missing CA", "CANARY_LOCAL_CA_FILE", ""},
+		{"missing cert", "CANARY_LOCAL_CERT_FILE", ""},
+		{"missing key", "CANARY_LOCAL_KEY_FILE", ""},
+		{"invalid CA", "CANARY_LOCAL_CA_FILE", key},
+		{"invalid key", "CANARY_LOCAL_KEY_FILE", cert},
+		{"health foreign origin", "CANARY_LOCAL_HEALTH_URL", "https://127.0.0.1:28443/api/status"},
+		{"health query", "CANARY_LOCAL_HEALTH_URL", "https://198.34.96.84:28443/api/status?"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(tc.key, tc.value)
+			_, err := readConfiguration()
+			require.Error(t, err)
+		})
+	}
+	t.Run("public destination unavailable to canary mode", func(t *testing.T) {
+		t.Setenv("CANARY_DIRECT_OFFLOAD", "false")
+		t.Setenv("CANARY_CPU_AUTO_OFFLOAD", "false")
+		t.Setenv("CANARY_HEALTH_LISTEN", "")
+		_, err := readConfiguration()
+		require.Error(t, err)
+	})
+}
+
+func TestDirectOffloadMutualTLSHealthAndStream(t *testing.T) {
+	cert, key, pair, roots := guardTLSFixture(t)
+	var calls, homeCalls atomic.Int64
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	defer func() { releaseOnce.Do(func() { close(release) }) }()
+	var healthBody atomic.Value
+	healthBody.Store(`{"success":true,"data":{"version":"fixture-version"}}`)
+	remote := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !assert.NotNil(t, r.TLS) || !assert.NotEmpty(t, r.TLS.VerifiedChains) {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.URL.Path == "/api/status" {
+			_, _ = io.WriteString(w, healthBody.Load().(string))
+			return
+		}
+		calls.Add(1)
+		body, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		assert.Equal(t, plainChat, string(body))
+		assert.Equal(t, "Bearer synthetic-only", r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: started\n\n")
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+			_, _ = io.WriteString(w, "data: completed\n\n")
+		case <-r.Context().Done():
+		}
+	}))
+	remote.TLS = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots}
+	remote.StartTLS()
+	defer remote.Close()
+	t.Setenv("CANARY_LOCAL_CA_FILE", cert)
+	t.Setenv("CANARY_LOCAL_CERT_FILE", cert)
+	t.Setenv("CANARY_LOCAL_KEY_FILE", key)
+	local, err := privateOrigin(remote.URL)
+	require.NoError(t, err)
+	localTLS, err := mutualTLS(local, "CANARY_LOCAL", true)
+	require.NoError(t, err)
+	home := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { homeCalls.Add(1); _, _ = io.WriteString(w, "home") })
+	g, server := testGuard(t, home, home, func(c *configuration) {
+		c.directOffload, c.cpuAutoOffload, c.samplePercent = true, true, 100
+		c.remoteVersion, c.local, c.localTLS = "fixture-version", local, localTLS
+		health := *local
+		health.Path = "/api/status"
+		c.health = &health
+	})
+	// Exercise the production health-loop transport, not an independently built client.
+	g.readyUntil.Store(0)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); g.healthLoop(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	require.Eventually(t, g.localReady, 2*time.Second, 10*time.Millisecond)
+	cancel()
+	<-done
+	g.readyUntil.Store(time.Now().Add(time.Hour).UnixNano())
+	g.cpu.Store(&hostCPUSample{at: time.Now(), valid: true, offload: true, percent: 80})
+	response, err := server.Client().Do(chatRequest(t, server.URL, strings.NewReader(plainChat)))
+	require.NoError(t, err)
+	defer response.Body.Close()
+	first := make([]byte, len("data: started\n\n"))
+	_, err = io.ReadFull(response.Body, first)
+	require.NoError(t, err)
+	g.readyUntil.Store(0)
+	next, err := server.Client().Do(chatRequest(t, server.URL, strings.NewReader(plainChat)))
+	require.NoError(t, err)
+	body, err := io.ReadAll(next.Body)
+	next.Body.Close()
+	require.NoError(t, err)
+	assert.Equal(t, "home", string(body))
+	releaseOnce.Do(func() { close(release) })
+	body, err = io.ReadAll(response.Body)
+	require.NoError(t, err)
+	assert.Equal(t, "data: completed\n\n", string(body))
+	assert.EqualValues(t, 1, calls.Load())
+	assert.EqualValues(t, 1, homeCalls.Load())
+	for _, mode := range []string{"no client certificate", "untrusted CA", "IP SAN mismatch", "wrong version"} {
+		t.Run(mode, func(t *testing.T) {
+			config := g.config
+			config.localTLS = localTLS.Clone()
+			switch mode {
+			case "no client certificate":
+				config.localTLS.Certificates = nil
+			case "untrusted CA":
+				config.localTLS.RootCAs = x509.NewCertPool()
+			case "IP SAN mismatch":
+				config.localTLS.ServerName = "198.34.96.84"
+			case "wrong version":
+				healthBody.Store(`{"success":true,"data":{"version":"other"}}`)
+			}
+			guard := newGuard(config)
+			client := &http.Client{Transport: transport(config.localTLS), Timeout: time.Second}
+			defer client.CloseIdleConnections()
+			assert.False(t, guard.probeLocal(t.Context(), client))
+			if mode == "wrong version" {
+				return
+			}
+			guard.cpu.Store(&hostCPUSample{at: time.Now(), valid: true, offload: true, percent: 80})
+			guard.readyUntil.Store(time.Now().Add(time.Hour).UnixNano())
+			r := chatRequest(t, "http://guard", strings.NewReader(plainChat))
+			r.RemoteAddr = "127.0.0.1:1"
+			w := httptest.NewRecorder()
+			guard.ServeHTTP(w, r)
+			assert.Equal(t, http.StatusBadGateway, w.Code)
+			assert.False(t, guard.localReady())
+			assert.EqualValues(t, 1, calls.Load(), "failed TLS must not reach the model")
+			assert.EqualValues(t, 1, homeCalls.Load(), "an attempted POST must never replay at home")
+		})
 	}
 }
