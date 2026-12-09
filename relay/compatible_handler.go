@@ -163,6 +163,7 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 			}
 		}
 		if info.ChannelType == constant.ChannelTypeDeepSeek && info.RelayMode == relayconstant.RelayModeChatCompletions {
+			jsonData = deepseek.RectifyRequest(c, info, jsonData, types.RelayFormatOpenAI)
 			jsonData = deepseek.CompleteJSONModePrompt(jsonData)
 		}
 		if bufferDeepSeekChat {
