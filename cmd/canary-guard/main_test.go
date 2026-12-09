@@ -30,7 +30,7 @@ import (
 
 const plainChat = `{"model":"deepseek-chat","messages":[{"role":"user","content":"hi"}],"stream":true}`
 
-func testGuard(t *testing.T, home, local http.Handler) (*guard, *httptest.Server) {
+func testGuard(t *testing.T, home, local http.Handler, configure ...func(*configuration)) (*guard, *httptest.Server) {
 	t.Helper()
 	homeServer, localServer := httptest.NewServer(home), httptest.NewServer(local)
 	t.Cleanup(homeServer.Close)
@@ -41,8 +41,12 @@ func testGuard(t *testing.T, home, local http.Handler) (*guard, *httptest.Server
 	require.NoError(t, err)
 	health := *localURL
 	health.Path = "/internal/health"
-	g := newGuard(configuration{home: homeURL, local: localURL, health: &health,
-		edges: map[netip.Addr]bool{netip.MustParseAddr("127.0.0.1"): true}, models: map[string]bool{"deepseek-chat": true}})
+	config := configuration{home: homeURL, local: localURL, health: &health,
+		edges: map[netip.Addr]bool{netip.MustParseAddr("127.0.0.1"): true}, models: map[string]bool{"deepseek-chat": true}}
+	for _, apply := range configure {
+		apply(&config)
+	}
+	g := newGuard(config)
 	g.readyUntil.Store(time.Now().Add(time.Hour).UnixNano())
 	server := httptest.NewServer(g)
 	t.Cleanup(server.Close)
@@ -146,6 +150,142 @@ func TestGuardRoutesOriginalBytesAndMetadataExactlyOnce(t *testing.T) {
 	}
 	assert.EqualValues(t, 3, g.sentLocal.Load())
 	assert.EqualValues(t, 6, g.sentHome.Load())
+}
+
+func TestDirectOffloadBypassStreamsOriginalBodyWithoutInspection(t *testing.T) {
+	for _, tc := range []struct {
+		name                                         string
+		percent                                      int
+		unknownLength, hop, metadataChain, otherPath bool
+	}{
+		{"sampled out", 0, false, false, false, false},
+		{"unknown length", 100, true, false, false, false},
+		{"already crossed nodes", 100, false, true, false, false},
+		{"unusable candidate metadata stays home", 100, false, false, true, false},
+		{"noncandidate endpoint", 100, false, false, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			firstByte := make(chan struct{})
+			type observation struct {
+				body, uri, host string
+				headers         http.Header
+			}
+			observed := make(chan observation, 1)
+			var remoteCalls atomic.Int64
+			home := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				prefix := make([]byte, 1)
+				if _, err := io.ReadFull(r.Body, prefix); err != nil {
+					return
+				}
+				close(firstByte)
+				rest, err := io.ReadAll(r.Body)
+				if err != nil {
+					return
+				}
+				observed <- observation{string(prefix) + string(rest), r.RequestURI, r.Host, r.Header.Clone()}
+				w.WriteHeader(http.StatusCreated)
+			})
+			local := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { remoteCalls.Add(1); w.WriteHeader(500) })
+			g, _ := testGuard(t, home, local, func(c *configuration) { c.directOffload = true; c.samplePercent = tc.percent })
+			reader, writer := io.Pipe()
+			defer reader.Close()
+			defer writer.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			r := chatRequest(t, "http://guard", reader).WithContext(ctx)
+			r.RemoteAddr = "127.0.0.1:1234"
+			r.ContentLength = int64(len(plainChat))
+			if tc.unknownLength {
+				r.ContentLength = -1
+			}
+			if tc.hop {
+				r.Header.Set(hopHeader, "home")
+			}
+			if tc.otherPath {
+				r.URL.Path = "/v1/responses"
+			}
+			r.URL.RawQuery = "a=%ZZ&b=x;y&keep=1&keep=2"
+			r.Header.Set("X-Real-IP", "203.0.113.17")
+			r.Header.Set("X-Forwarded-Host", "forwarded.fixture.invalid")
+			r.Header.Set("Forwarded", "for=203.0.113.9;proto=https")
+			if tc.metadataChain {
+				r.Header.Add("X-Forwarded-For", "198.51.100.4")
+				r.Header.Add("X-Forwarded-Proto", "http")
+			}
+			w := httptest.NewRecorder()
+			done := make(chan struct{})
+			go func() { defer close(done); g.ServeHTTP(w, r) }()
+			_, err := writer.Write([]byte(plainChat[:1]))
+			require.NoError(t, err)
+			select {
+			case <-firstByte:
+			case <-ctx.Done():
+				t.Fatal("bypass waited for the complete request body before forwarding")
+			}
+			_, err = writer.Write([]byte(plainChat[1:]))
+			require.NoError(t, err)
+			require.NoError(t, writer.Close())
+			select {
+			case <-done:
+			case <-ctx.Done():
+				t.Fatal("bypass did not complete")
+			}
+			require.Equal(t, http.StatusCreated, w.Code)
+			got := <-observed
+			assert.Equal(t, plainChat, got.body)
+			assert.Equal(t, r.URL.RequestURI(), got.uri)
+			assert.Equal(t, r.Host, got.host)
+			for _, key := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host", "X-Real-IP", "Authorization", hopHeader} {
+				assert.Equal(t, r.Header.Values(key), got.headers.Values(key), key)
+			}
+			assert.Zero(t, remoteCalls.Load())
+		})
+	}
+}
+
+func TestDirectOffloadSamplesEligibleRequestsAndSeparatesHealth(t *testing.T) {
+	var remoteCalls atomic.Int64
+	largeHeader := strings.Repeat("x", (1<<20)+8192)
+	home := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Codex-Turn-State", largeHeader)
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte("gateway-response"))
+	})
+	remote := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		remoteCalls.Add(1)
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.WriteHeader(http.StatusCreated)
+	})
+	g, server := testGuard(t, home, remote, func(c *configuration) { c.directOffload = true; c.samplePercent = 100 })
+	res, err := server.Client().Do(chatRequest(t, server.URL, strings.NewReader(plainChat)))
+	require.NoError(t, err)
+	res.Body.Close()
+	assert.Equal(t, http.StatusCreated, res.StatusCode)
+	assert.EqualValues(t, 1, remoteCalls.Load())
+	for _, path := range []string{"/internal/health", "/v1/responses?long=" + strings.Repeat("q", 12<<10)} {
+		r, err := http.NewRequest(http.MethodGet, server.URL+path, nil)
+		require.NoError(t, err)
+		r.Header.Set("X-Fixture-Large", strings.Repeat("h", 12<<10))
+		res, err := server.Client().Do(r)
+		require.NoError(t, err)
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusAccepted, res.StatusCode)
+		assert.Equal(t, largeHeader, res.Header.Get("X-Codex-Turn-State"))
+		assert.Equal(t, "gateway-response", string(body))
+	}
+	request := httptest.NewRequest(http.MethodGet, "/internal/health", nil)
+	request.RemoteAddr = "127.0.0.1:1234"
+	w := httptest.NewRecorder()
+	g.serveHealth(w, request)
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), `"local_ready":true`)
+	assert.NotContains(t, w.Body.String(), "gateway-response")
+	request.RemoteAddr = "198.51.100.1:1234"
+	w = httptest.NewRecorder()
+	g.serveHealth(w, request)
+	assert.Equal(t, http.StatusForbidden, w.Code)
 }
 
 func TestGuardTrustBoundaryAndLoop(t *testing.T) {
@@ -379,4 +519,50 @@ func TestGuardConfigurationAndMutualTLS(t *testing.T) {
 	t.Setenv("CANARY_TRUSTED_EDGE_IPS", "127.0.0.0/8")
 	_, err = readConfiguration()
 	assert.Error(t, err)
+}
+
+func TestDirectOffloadConfigurationIsExplicitAndPrivate(t *testing.T) {
+	for key, value := range map[string]string{
+		"CANARY_LISTEN": "127.0.0.1:3000", "CANARY_HOME_URL": "http://127.0.0.1:3001", "CANARY_LOCAL_URL": "http://127.0.0.1:28086",
+		"CANARY_TRUSTED_EDGE_IPS": "127.0.0.1", "CANARY_MODELS": "deepseek-flash", "CANARY_DIRECT_OFFLOAD": "", "CANARY_SAMPLE_PERCENT": "", "CANARY_HEALTH_LISTEN": "",
+		"CANARY_HOME_CA_FILE": "", "CANARY_HOME_CERT_FILE": "", "CANARY_HOME_KEY_FILE": "", "CANARY_LOCAL_HEALTH_URL": "", "CANARY_READY_FILE": "",
+	} {
+		t.Setenv(key, value)
+	}
+	config, err := readConfiguration()
+	require.NoError(t, err)
+	assert.False(t, config.directOffload)
+	assert.Equal(t, 100, config.samplePercent)
+	t.Setenv("CANARY_DIRECT_OFFLOAD", "true")
+	t.Setenv("CANARY_HEALTH_LISTEN", "127.0.0.1:28087")
+	t.Setenv("CANARY_SAMPLE_PERCENT", "5")
+	config, err = readConfiguration()
+	require.NoError(t, err)
+	assert.True(t, config.directOffload)
+	assert.Equal(t, 5, config.samplePercent)
+	for _, tc := range []struct {
+		name, key, value string
+		valid            bool
+	}{
+		{"zero local only", "CANARY_SAMPLE_PERCENT", "0", true},
+		{"five percent", "CANARY_SAMPLE_PERCENT", "5", true},
+		{"above maximum", "CANARY_SAMPLE_PERCENT", "101", false},
+		{"negative", "CANARY_SAMPLE_PERCENT", "-1", false},
+		{"missing percentage", "CANARY_SAMPLE_PERCENT", "", false},
+		{"same port", "CANARY_HEALTH_LISTEN", "127.0.0.1:3000", false},
+		{"public health", "CANARY_HEALTH_LISTEN", "198.51.100.1:28087", false},
+		{"all interfaces health", "CANARY_HEALTH_LISTEN", "0.0.0.0:28087", false},
+		{"missing health", "CANARY_HEALTH_LISTEN", "", false},
+		{"invalid mode", "CANARY_DIRECT_OFFLOAD", "not-a-bool", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(tc.key, tc.value)
+			_, err := readConfiguration()
+			if tc.valid {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+		})
+	}
 }
