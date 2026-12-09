@@ -23,7 +23,6 @@ import { useTranslation } from 'react-i18next'
 import { SectionPageLayout } from '@/components/layout'
 import type { NavGroup } from '@/components/layout/types'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Toggle } from '@/components/ui/toggle'
 import { CacheStatsDialog } from '@/features/system-settings/general/channel-affinity/cache-stats-dialog'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { useSidebarConfig } from '@/hooks/use-sidebar-config'
@@ -137,16 +136,6 @@ function UsageLogsContent() {
     <>
       {!isTask && (
         <LogMetricLegend isAdmin={isAdminView} compact={compactModelLog} />
-      )}
-      {canManageScope && isModelLog && (
-        <Toggle
-          size='sm'
-          pressed={viewScope === 'self'}
-          onPressedChange={(pressed) => setViewScope(pressed ? 'self' : 'all')}
-          aria-label={t('Only Mine')}
-        >
-          {t('Only Mine')}
-        </Toggle>
       )}
       {canManageScope && !isModelLog && (
         <Tabs value={viewScope} onValueChange={handleViewScopeChange}>
@@ -271,7 +260,7 @@ export function UsageLogs() {
   const user = useAuthStore((state) => state.auth.user)
   return (
     <UsageLogsProvider
-      key={`${source}:${user?.id}:${user?.role}`}
+      key={`${section}:${user?.id}:${user?.role}`}
       source={source}
     >
       <UsageLogsContent />

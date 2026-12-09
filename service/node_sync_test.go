@@ -981,10 +981,11 @@ func TestSatelliteTraceDeliveryAdvancesLargeNormalEvents(t *testing.T) {
 	t.Setenv("SATELLITE_TRACE_SYNC_URL", "")
 	// This already-classified event is larger than a whole normal batch, so
 	// sharing a byte reservation with priority traffic cannot deliver it.
-	normal := model.SatelliteLogOutbox{Kind: "trace", SourceID: "1", CreatedAt: common.GetTimestamp(), Priority: -1, Payload: `{"body":"` + strings.Repeat("x", (4<<20)+1) + `"}`}
+	normal := model.SatelliteLogOutbox{Kind: "trace", SourceID: "1", CreatedAt: common.GetTimestamp(), Priority: -1, Payload: `{"body":"` + strings.Repeat("x", (2<<20)+1) + `"}`}
 	require.NoError(t, database.Create(&normal).Error)
 	captured := make(chan []int64, 1)
 	var normalAttempts atomic.Int32
+	var failPriority atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		wire, err := io.ReadAll(r.Body)
 		if !assert.NoError(t, err) {
@@ -1008,6 +1009,10 @@ func TestSatelliteTraceDeliveryAdvancesLargeNormalEvents(t *testing.T) {
 		}
 		captured <- ids
 		if len(ids) == 1 && ids[0] == normal.ID && normalAttempts.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if failPriority.Load() {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
@@ -1042,7 +1047,24 @@ func TestSatelliteTraceDeliveryAdvancesLargeNormalEvents(t *testing.T) {
 	count, err := syncSatelliteMode(t.Context(), SatelliteSyncModeTraces, true, &traceBatches)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
-	assert.Equal(t, []int64{normal.ID}, <-captured, "a failed FIFO turn is retried before returning to priority delivery")
+	assert.Equal(t, []int64{priority.ID}, <-captured, "a failed normal batch yields to the waiting error trace")
+	priority = model.SatelliteLogOutbox{Kind: "trace", SourceID: "10", CreatedAt: common.GetTimestamp(), Priority: 1, Payload: `{"status":500}`}
+	require.NoError(t, database.Create(&priority).Error)
+	failPriority.Store(true)
+	for range 6 {
+		count, err = syncSatelliteMode(t.Context(), SatelliteSyncModeTraces, true, &traceBatches)
+		require.EqualError(t, err, "satellite primary returned HTTP 503")
+		assert.Zero(t, count)
+		assert.Equal(t, []int64{priority.ID}, <-captured)
+	}
+	assert.EqualValues(t, 8, satelliteProgress.Traces.AcknowledgedCount, "failed attempts only rotate scheduling, never acknowledge events")
+	require.NoError(t, database.Model(&model.SatelliteLogOutbox{}).Where("id IN ?", []int64{normal.ID, priority.ID}).Count(&remaining).Error)
+	assert.EqualValues(t, 2, remaining, "both unacknowledged traces survive repeated failures")
+	failPriority.Store(false)
+	count, err = syncSatelliteMode(t.Context(), SatelliteSyncModeTraces, true, &traceBatches)
+	require.NoError(t, err)
+	assert.Equal(t, 1, count)
+	assert.Equal(t, []int64{normal.ID}, <-captured, "older normal traces retain a periodic FIFO retry even when error batches fail")
 	count, err = syncSatelliteMode(t.Context(), SatelliteSyncModeTraces, true, &traceBatches)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)

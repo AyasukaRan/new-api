@@ -139,11 +139,11 @@ func syncSatelliteMode(ctx context.Context, mode string, reload bool, traceBatch
 		})
 		return count, err
 	}
-	// Keep every eighth successful trace batch FIFO. Failed FIFO deliveries
-	// retain their turn, so large normal events cannot be starved by failures.
+	// Give every eighth trace attempt a FIFO turn. Failed attempts also yield
+	// their turn, so neither stalled normal traces nor errors block the other.
 	traceFIFO := mode == SatelliteSyncModeTraces && traceBatches != nil && *traceBatches == 7
 	count, err = syncSatelliteExchange(ctx, mode, reload, traceFIFO)
-	if mode == SatelliteSyncModeTraces && traceBatches != nil && err == nil && count > 0 {
+	if mode == SatelliteSyncModeTraces && traceBatches != nil && (err != nil || count > 0) {
 		*traceBatches = (*traceBatches + 1) % 8
 	}
 	return count, err
