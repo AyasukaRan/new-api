@@ -32,6 +32,8 @@ import { metricCoverageLabels, type MetricCoverage, type MetricSeries } from "./
 
 const dimensions: Dimension[] = ["users", "models", "groups", "channels", "nodes"];
 const informationalCoverage = new Set([
+  "ledger_snapshot",
+  "ledger_snapshot_pending",
   "completed_log_records_include_retry_attempts",
   "logged_duration_rounded_to_seconds",
   "observed_since_collection_started",
@@ -392,6 +394,14 @@ export class NewApiDataSource extends RuntimeDataSource {
     const queries = request.targets
       .filter((target) => !target.hide)
       .map((target) => {
+        // A saved trend can be copied or switched to Stat before it is saved.
+        // Cumulative billing still uses the ledger in that editor preview.
+        if (
+          panel instanceof VizPanel &&
+          panel.state.pluginId === "stat" &&
+          target.metric === "monitor_billed_cny"
+        )
+          target = { ...target, metric: "ledger_billed_cny", instant: true };
         const filters: MetricFilters = { ...target.filters };
         let disjoint = false;
         for (const dimension of dimensions) {

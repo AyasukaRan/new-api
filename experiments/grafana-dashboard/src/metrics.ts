@@ -37,6 +37,14 @@ export interface MetricCoverage {
 }
 
 export const metricCoverageLabels: Record<string, string> = {
+  ledger_snapshot:
+    "Billing totals use synchronized ledger records; recent unsynced requests are not included.",
+  ledger_scope_unavailable:
+    "Billing ledger totals do not support the selected query mode or grouping.",
+  ledger_snapshot_unavailable: "Billing ledger totals are temporarily unavailable.",
+  ledger_snapshot_pending: "Billing ledger totals are being prepared.",
+  ledger_snapshot_stale:
+    "Billing ledger totals are delayed; the latest available snapshot is shown.",
   consumed_report_hourly: "Billing reports use hourly aggregates.",
   consumed_report_scope_unavailable:
     "These reports support all users or one user. Clear the other dashboard filters to view them.",
