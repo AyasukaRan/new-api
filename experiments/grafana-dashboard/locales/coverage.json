@@ -309,6 +309,7 @@
     "host/src/dashboard-config.ts",
     "host/src/entry.ts",
     "host/src/host-dashboard.tsx",
+    "host/src/ledger-billing-migration.ts",
     "host/src/main.tsx",
     "host/src/metric-datasource.ts",
     "host/src/metrics.ts",

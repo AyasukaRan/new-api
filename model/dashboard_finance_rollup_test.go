@@ -1,15 +1,18 @@
 package model
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -78,6 +81,29 @@ func TestDashboardFinanceRollup(t *testing.T) {
 				assert.Equal(t, float64(n)*100-cost, recorded.ProfitQuota)
 			}
 			check("alice", first, 1, 25)
+			// Reconstruct the released hour schema, retaining real facts,
+			// watermark, PK and installed invalidation triggers before upgrade.
+			var beforeUpgrade DashboardFinanceHour
+			require.NoError(t, db.First(&beforeUpgrade, "hour = ?", first).Error)
+			if kind == common.DatabaseTypeSQLite {
+				require.NoError(t, db.Exec("ALTER TABLE dashboard_finance_hours DROP COLUMN ledger_payload").Error)
+				require.NoError(t, db.Exec("ALTER TABLE dashboard_finance_hours DROP COLUMN ledger_revision").Error)
+			} else {
+				require.NoError(t, db.Migrator().DropColumn(&DashboardFinanceHour{}, "LedgerPayload"))
+				require.NoError(t, db.Migrator().DropColumn(&DashboardFinanceHour{}, "LedgerRevision"))
+			}
+			require.NoError(t, MigrateDashboardFinance())
+			require.NoError(t, MigrateDashboardFinance())
+			var afterUpgrade DashboardFinanceHour
+			require.NoError(t, db.First(&afterUpgrade, "hour = ?", first).Error)
+			assert.Equal(t, beforeUpgrade.Payload, afterUpgrade.Payload)
+			assert.Equal(t, beforeUpgrade.Revision, afterUpgrade.Revision)
+			assert.Equal(t, beforeUpgrade.LastID, afterUpgrade.LastID)
+			assert.Empty(t, afterUpgrade.LedgerPayload)
+			assert.False(t, dashboardLedgerHourReady(afterUpgrade))
+			names, err := dashboardFinanceTriggers()
+			require.NoError(t, err)
+			require.Len(t, names, 2)
 			// Upgrade the released projection table, retaining its existing
 			// facts and treating absent allowance deductions as zero.
 			type legacyFinanceEntry struct {
@@ -182,6 +208,8 @@ func TestDashboardFinanceRollup(t *testing.T) {
 			assert.EqualValues(t, 2, total.RecordedCount)
 			assert.Equal(t, 30.0, total.CostQuota)
 
+			t.Run("ledger", func(t *testing.T) { testDashboardLedgerProjection(t, db) })
+
 		})
 	}
 }
@@ -214,4 +242,232 @@ func TestRecordedLogFinanceAllowance(t *testing.T) {
 			assert.Equal(t, tc.known, entry.CostQuota != nil)
 		})
 	}
+}
+
+func testDashboardLedgerProjection(t *testing.T, db *gorm.DB) {
+	const hour int64 = 30 * 86400
+	t.Setenv("DASHBOARD_BUSINESS_SOURCE", `{"id":"ledger-test","nodes":["home","us"],"log_local_node":"home"}`)
+	require.NoError(t, db.AutoMigrate(&SatelliteLogReceipt{}))
+	require.NoError(t, PrepareDashboardBusinessIndex(t.Context()))
+	t.Cleanup(func() { assert.NoError(t, db.Migrator().DropTable(&SatelliteLogReceipt{})) })
+	rows := []Log{
+		{Id: 10000, CreatedAt: hour + 10, Type: LogTypeConsume, Quota: 100, Username: "alice", ModelName: "ds", Group: "g", ChannelId: 2, Other: `{}`},
+		{Id: 10002, CreatedAt: hour + 20, Type: LogTypeConsume, Quota: 200, Username: "alice", ModelName: "ds", Group: "g", ChannelId: 2, Other: `{"free_quota":200}`},
+		{Id: 10003, CreatedAt: hour + 70, Type: LogTypeConsume, Quota: 300, Username: "bob", ModelName: "other", Group: "h", ChannelId: 3, Other: `{"stream_status":{"response_status":"cancelled"}}`},
+		{Id: 10004, CreatedAt: hour + 80, Type: LogTypeConsume, Quota: 900, TokenName: "模型测试", Content: "模型测试", Other: `{}`},
+		{Id: 10005, CreatedAt: hour + 90, Type: LogTypeTestConsume, Quota: 800, Other: `{}`},
+		{Id: 10006, CreatedAt: hour + 95, Type: LogTypeError, Quota: 700, Other: `{}`},
+		{Id: 10007, CreatedAt: hour + 96, Type: LogTypeRefund, Quota: 600, Other: `{}`},
+	}
+	require.NoError(t, db.Create(&rows).Error)
+	require.NoError(t, db.Create(&SatelliteLogReceipt{SourceNode: "us", Kind: "log", SourceID: "200", TargetID: 10002, PayloadHash: "hash", CreatedAt: hour + 20}).Error)
+	query := DashboardQuery{From: hour * 1000, To: (hour + 3600) * 1000, IntervalMS: 5000}
+	target := DashboardTarget{RefID: "A", Metric: "ledger_billed_cny", Instant: true}
+	query.Queries = []DashboardTarget{target}
+	get := func(filters DashboardFilters, from, to int64) ([]DashboardSeries, DashboardCoverage) {
+		t.Helper()
+		q := query
+		q.From, q.To = from, to
+		item := target
+		item.Filters = filters
+		return queryDashboardLedger(t.Context(), q, item)
+	}
+	series, coverage := get(DashboardFilters{}, query.From, query.To)
+	assert.Equal(t, "ledger_snapshot_pending", coverage.Reason)
+	require.Len(t, series, 1)
+	assert.Nil(t, series[0].Points[0].Value, "missing projection is not zero")
+	require.NoError(t, refreshDashboardFinanceHour(t.Context(), hour))
+	expected, err := SumUsedQuota(t.Context(), LogFilter{Source: LogSourceUsage, StartTimestamp: hour, EndTimestamp: hour + 3599}, nil, false)
+	require.NoError(t, err)
+	assert.Equal(t, 600, expected.Quota)
+	factor := operation_setting.USDExchangeRate / common.QuotaPerUnit
+	for _, tc := range []struct {
+		name     string
+		filters  DashboardFilters
+		from, to int64
+		quota    float64
+	}{
+		{"all", DashboardFilters{}, query.From, query.To, 600},
+		{"unknown-cost-and-free", DashboardFilters{Users: []string{"alice"}}, query.From, query.To, 300},
+		{"cancelled-still-charged", DashboardFilters{Users: []string{"bob"}}, query.From, query.To, 300},
+		{"remote", DashboardFilters{Nodes: []string{"us"}}, query.From, query.To, 200},
+		{"local", DashboardFilters{Nodes: []string{"home"}}, query.From, query.To, 400},
+		{"group-model-channel", DashboardFilters{Groups: []string{"g"}, Models: []string{"ds"}, Channels: []int{2}}, query.From, query.To, 300},
+		{"exact-left-edge", DashboardFilters{}, (hour+10)*1000 + 1, (hour + 70) * 1000, 200},
+		{"inclusive-second-via-exclusive-end", DashboardFilters{}, (hour + 10) * 1000, (hour+20)*1000 + 1, 300},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			values, cov := get(tc.filters, tc.from, tc.to)
+			assert.Equal(t, "ok", cov.Status)
+			require.Len(t, values, 1)
+			require.NotNil(t, values[0].Points[0].Value)
+			assert.InDelta(t, tc.quota*factor, *values[0].Points[0].Value, 1e-10)
+		})
+	}
+	// Warm reads must not scan raw logs, including exact partial-minute edges.
+	hook := "test:ledger_no_raw_read"
+	require.NoError(t, db.Callback().Query().Before("gorm:query").Register(hook, func(tx *gorm.DB) {
+		if tx.Statement.Table == "logs" {
+			tx.AddError(fmt.Errorf("unexpected raw log read"))
+		}
+	}))
+	_, coverage = get(DashboardFilters{}, (hour+10)*1000, (hour+21)*1000)
+	assert.Equal(t, "ok", coverage.Status)
+	require.NoError(t, db.Callback().Query().Remove(hook))
+	// Reconciled closed hours do not become stale just because their immutable
+	// facts were computed before the current display interval.
+	var oldHour DashboardFinanceHour
+	require.NoError(t, db.First(&oldHour, "hour = ?", hour).Error)
+	historical, valid := decodeDashboardLedgerHour(oldHour)
+	require.True(t, valid)
+	historical.ComputedAt = time.Now().Add(-24 * time.Hour).UnixMilli()
+	oldRaw, err := common.Marshal(historical)
+	require.NoError(t, err)
+	require.NoError(t, db.Model(&DashboardFinanceHour{}).Where("hour = ?", hour).Update("ledger_payload", oldRaw).Error)
+	_, coverage = get(DashboardFilters{}, query.From, query.To)
+	assert.Equal(t, "ok", coverage.Status)
+
+	// A committed lower ID arrives after the higher watermark. Count mismatch
+	// rebuilds the hour and repeated reconciliation cannot double it.
+	late := Log{Id: 10001, CreatedAt: hour + 15, Type: LogTypeConsume, Quota: 50, Username: "alice", ModelName: "ds", Group: "g", ChannelId: 2, Other: `{}`}
+	require.NoError(t, db.Session(&gorm.Session{NewDB: true}).Create(&late).Error)
+	changed, _, err := dashboardLedgerChangedHours(t.Context(), 10007, true)
+	require.NoError(t, err)
+	assert.Contains(t, changed, hour, "a different writer handle never calls the local hint")
+	for range 2 {
+		require.NoError(t, refreshDashboardFinanceHour(t.Context(), hour))
+	}
+	series, coverage = get(DashboardFilters{}, query.From, query.To)
+	require.Equal(t, "ok", coverage.Status)
+	require.NotNil(t, series[0].Points[0].Value)
+	assert.InDelta(t, 650*factor, *series[0].Points[0].Value, 1e-10)
+	// An old writer advances only the original revision: mixed versions must
+	// invalidate the ledger instead of serving a partial or zero amount.
+	require.NoError(t, db.Model(&DashboardFinanceHour{}).Where("hour = ?", hour).Update("revision", gorm.Expr("revision + 1")).Error)
+	series, coverage = get(DashboardFilters{}, query.From, query.To)
+	assert.Equal(t, "ledger_snapshot_pending", coverage.Reason)
+	assert.Nil(t, series[0].Points[0].Value)
+	require.NoError(t, refreshDashboardFinanceHour(t.Context(), hour))
+	require.NoError(t, db.Model(&Log{}).Where("id = ?", 10000).Update("quota", 125).Error)
+	series, coverage = get(DashboardFilters{}, query.From, query.To)
+	assert.Equal(t, "ledger_snapshot_pending", coverage.Reason)
+	assert.Nil(t, series[0].Points[0].Value)
+	require.NoError(t, refreshDashboardFinanceHour(t.Context(), hour))
+	series, coverage = get(DashboardFilters{}, query.From, query.To)
+	require.Equal(t, "ok", coverage.Status)
+	require.NotNil(t, series[0].Points[0].Value)
+	assert.InDelta(t, 675*factor, *series[0].Points[0].Value, 1e-10)
+	// Empty hours are zero only after an explicit background scan. An append
+	// later fills that previously empty hour without relying on max IDs alone.
+	emptyHour := hour + 3600
+	series, coverage = get(DashboardFilters{}, emptyHour*1000, (emptyHour+3600)*1000)
+	assert.Equal(t, "ledger_snapshot_pending", coverage.Reason)
+	assert.Nil(t, series[0].Points[0].Value)
+	require.NoError(t, refreshDashboardFinanceHour(t.Context(), emptyHour))
+	series, coverage = get(DashboardFilters{}, emptyHour*1000, (emptyHour+3600)*1000)
+	require.Equal(t, "ok", coverage.Status)
+	require.NotNil(t, series[0].Points[0].Value)
+	assert.Zero(t, *series[0].Points[0].Value)
+	require.NoError(t, db.Create(&Log{CreatedAt: emptyHour + 1, Type: LogTypeConsume, Quota: 5, Other: `{}`}).Error)
+	require.NoError(t, refreshDashboardFinanceHour(t.Context(), emptyHour))
+	series, coverage = get(DashboardFilters{}, emptyHour*1000, (emptyHour+3600)*1000)
+	require.Equal(t, "ok", coverage.Status)
+	require.NotNil(t, series[0].Points[0].Value)
+	assert.InDelta(t, 5*factor, *series[0].Points[0].Value, 1e-10)
+	require.NoError(t, db.Model(&Log{}).Where("id = ?", 10000).Update("created_at", emptyHour+2).Error)
+	require.NoError(t, refreshDashboardFinanceHour(t.Context(), hour))
+	require.NoError(t, refreshDashboardFinanceHour(t.Context(), emptyHour))
+	series, coverage = get(DashboardFilters{}, query.From, (emptyHour+3600)*1000)
+	require.Equal(t, "ok", coverage.Status)
+	require.NotNil(t, series[0].Points[0].Value)
+	assert.InDelta(t, 680*factor, *series[0].Points[0].Value, 1e-10)
+	// A source read observed an empty hour, then an edit moved a bill into it
+	// before publication. Even a fresh revision must not publish a zero.
+	contested := hour + 3*3600
+	require.NoError(t, refreshDashboardFinanceHour(t.Context(), contested))
+	require.NoError(t, db.Model(&Log{}).Where("id = ?", 10000).Update("created_at", contested+10).Error)
+	require.ErrorIs(t, publishEmptyDashboardLedgerHour(t.Context(), contested), errFinanceHourChanged)
+	values, cov := get(DashboardFilters{}, contested*1000, (contested+3600)*1000)
+	assert.Equal(t, "ledger_snapshot_pending", cov.Reason)
+	assert.Nil(t, values[0].Points[0].Value)
+
+	t.Run("single-source-without-local-override", func(t *testing.T) {
+		t.Setenv("DASHBOARD_BUSINESS_SOURCE", `{"id":"one","nodes":["home"]}`)
+		standalone := hour + 5*3600
+		require.NoError(t, db.Create(&Log{CreatedAt: standalone + 1, Type: LogTypeConsume, Quota: 7, Other: `{}`}).Error)
+		require.NoError(t, refreshDashboardFinanceHour(t.Context(), standalone))
+		values, cov := get(DashboardFilters{Nodes: []string{"home"}}, standalone*1000, (standalone+3600)*1000)
+		require.Equal(t, "ok", cov.Status)
+		require.NotNil(t, values[0].Points[0].Value)
+		assert.InDelta(t, 7*factor, *values[0].Points[0].Value, 1e-10)
+	})
+
+	t.Run("undeclared-receipt-node-remains-in-ledger", func(t *testing.T) {
+		retainedHour := hour + 6*3600
+		retained := Log{CreatedAt: retainedHour + 1, Type: LogTypeConsume, Quota: 12, Other: `{}`}
+		require.NoError(t, db.Create(&retained).Error)
+		require.NoError(t, db.Create(&SatelliteLogReceipt{SourceNode: "retired", Kind: "log", SourceID: "retained", TargetID: retained.Id, PayloadHash: "hash", CreatedAt: retainedHour + 1}).Error)
+		require.NoError(t, refreshDashboardFinanceHour(t.Context(), retainedHour))
+		values, cov := get(DashboardFilters{}, retainedHour*1000, (retainedHour+3600)*1000)
+		require.Equal(t, "ok", cov.Status)
+		require.NotNil(t, values[0].Points[0].Value)
+		assert.InDelta(t, 12*factor, *values[0].Points[0].Value, 1e-10)
+		logs, err := SumUsedQuota(t.Context(), LogFilter{Source: LogSourceUsage, StartTimestamp: retainedHour, EndTimestamp: retainedHour + 3599}, nil, false)
+		require.NoError(t, err)
+		assert.Equal(t, 12, logs.Quota)
+		q, grouped := query, target
+		q.From, q.To, grouped.GroupBy = retainedHour*1000, (retainedHour+3600)*1000, "node"
+		values, cov = queryDashboardLedger(t.Context(), q, grouped)
+		require.Equal(t, "ok", cov.Status)
+		require.Len(t, values, 1)
+		assert.Equal(t, "retired", values[0].Labels["node"])
+		require.NotNil(t, values[0].Points[0].Value)
+		assert.InDelta(t, 12*factor, *values[0].Points[0].Value, 1e-10)
+		values, cov = get(DashboardFilters{Nodes: []string{"home"}}, q.From, q.To)
+		require.Equal(t, "ok", cov.Status)
+		require.NotNil(t, values[0].Points[0].Value)
+		assert.Zero(t, *values[0].Points[0].Value)
+		values, cov = get(DashboardFilters{Nodes: []string{"retired"}}, q.From, q.To)
+		assert.Equal(t, "ledger_scope_unavailable", cov.Reason)
+		assert.Nil(t, values[0].Points[0].Value)
+	})
+
+	// An upgrade resumes its own 256-row cursor without rewriting completed
+	// cost facts. A new append between batches must not skip its old prefix.
+	upgradeHour := hour + 4*3600
+	upgradeRows := make([]Log, 257)
+	for i := range upgradeRows {
+		upgradeRows[i] = Log{Id: 13000 + i, CreatedAt: upgradeHour + 10, Type: LogTypeConsume, Quota: 1, Other: `{}`}
+	}
+	require.NoError(t, db.CreateInBatches(&upgradeRows, 100).Error)
+	require.NoError(t, refreshDashboardFinanceHour(t.Context(), upgradeHour))
+	var costBefore DashboardFinanceHour
+	require.NoError(t, db.First(&costBefore, "hour = ?", upgradeHour).Error)
+	require.NoError(t, db.Model(&DashboardFinanceHour{}).Where("hour = ?", upgradeHour).Update("ledger_payload", nil).Error)
+	partial, stop := context.WithCancel(t.Context())
+	callback := "test:ledger_upgrade_pause"
+	require.NoError(t, db.Callback().Update().After("gorm:update").Register(callback, func(tx *gorm.DB) {
+		if tx.Statement.Table == "dashboard_finance_hours" {
+			stop()
+		}
+	}))
+	err = refreshDashboardFinanceHour(partial, upgradeHour)
+	require.ErrorIs(t, err, context.Canceled)
+	require.NoError(t, db.Callback().Update().Remove(callback))
+	var paused DashboardFinanceHour
+	require.NoError(t, db.First(&paused, "hour = ?", upgradeHour).Error)
+	assert.Equal(t, costBefore.Payload, paused.Payload)
+	assert.Equal(t, costBefore.LogCount, paused.LogCount)
+	assert.Equal(t, costBefore.LastID, paused.LastID)
+	saved, valid := decodeDashboardLedgerHour(paused)
+	require.True(t, valid)
+	assert.False(t, saved.Complete)
+	assert.EqualValues(t, 256, saved.LogCount)
+	require.NoError(t, db.Create(&Log{Id: 13257, CreatedAt: upgradeHour + 11, Type: LogTypeConsume, Quota: 2, Other: `{}`}).Error)
+	require.NoError(t, refreshDashboardFinanceHour(t.Context(), upgradeHour))
+	values, cov = get(DashboardFilters{}, upgradeHour*1000, (upgradeHour+3600)*1000)
+	require.Equal(t, "ok", cov.Status)
+	require.NotNil(t, values[0].Points[0].Value)
+	assert.InDelta(t, 259*factor, *values[0].Points[0].Value, 1e-10)
+
 }

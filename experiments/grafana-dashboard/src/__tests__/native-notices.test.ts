@@ -78,6 +78,12 @@ vi.mock("../../vendor/grafana/packages/grafana-ui/src/components/Toggletip/Toggl
 });
 
 it.each([
+  ["ledger_snapshot_pending", "Billing ledger totals are being prepared."],
+  ["ledger_snapshot_unavailable", "Billing ledger totals are temporarily unavailable."],
+  [
+    "ledger_scope_unavailable",
+    "Billing ledger totals do not support the selected query mode or grouping.",
+  ],
   ["monitoring_source_unavailable", "Monitoring data is temporarily unavailable."],
   ["monitoring_history_preparing", "Historical monitoring is being prepared."],
   ["dashboard_source_unavailable", "Monitoring data is temporarily unavailable."],

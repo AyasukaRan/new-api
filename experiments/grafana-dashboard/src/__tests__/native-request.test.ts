@@ -998,6 +998,11 @@ describe("retained Grafana runRequest", () => {
   });
 
   it.each([
+    ["ledger_snapshot", "info"],
+    ["ledger_snapshot_pending", "info"],
+    ["ledger_snapshot_stale", "warning"],
+    ["ledger_scope_unavailable", "warning"],
+    ["ledger_snapshot_unavailable", "warning"],
     ["prometheus_sampled", "info"],
     ["monitoring_peak_envelope", "info"],
     ["monitoring_history_preparing", "info"],
@@ -1043,6 +1048,101 @@ describe("retained Grafana runRequest", () => {
         expect(result.data).toHaveLength(1);
         expect(result.data[0].fields).toEqual([]);
         expect(result.data[0].meta?.notices?.[0].severity).toBe(severity);
+      } finally {
+        transport.mockRestore();
+      }
+    },
+  );
+
+  it("queries the ledger when a copied sampled billing panel is switched to Stat before saving", async () => {
+    const transport = vi
+      .spyOn(SharedMetrics.prototype, "observe")
+      .mockReturnValue(of({ streaming: false }));
+    try {
+      await firstValueFrom(
+        new NewApiDataSource().query(keyPanelRequest("monitor_billed_cny", "stat", false)),
+      );
+      expect(transport.mock.calls[0][0].queries).toEqual([
+        { refId: "A", metric: "ledger_billed_cny", instant: true, filters: {}, hide: false },
+      ]);
+    } finally {
+      transport.mockRestore();
+    }
+  });
+
+  it.each([
+    ["ledger_snapshot_pending", "unavailable", null],
+    ["ledger_snapshot_stale", "partial", 12.34],
+    ["ledger_snapshot", "ok", 0],
+  ] as const)(
+    "renders %s honestly without replacing missing billing with zero",
+    async (reason, status, value) => {
+      const transport = vi.spyOn(SharedMetrics.prototype, "observe").mockReturnValue(
+        of({
+          streaming: true,
+          batch: {
+            from: 1_000,
+            to: 60_000,
+            coverage: [
+              {
+                refId: "A",
+                metric: "ledger_billed_cny",
+                source: "logs",
+                status,
+                reason,
+                unit: "currency:financial:¥",
+                effective_interval_ms: 0,
+                ...(value !== null
+                  ? { snapshot_from: 1_000, snapshot_to: 50_000, snapshot_computed_at: 55_000 }
+                  : {}),
+              },
+            ],
+            series: [
+              {
+                refId: "A",
+                metric: "ledger_billed_cny",
+                labels: {},
+                points: [{ ts: 50_000, value }],
+              },
+            ],
+          },
+        }),
+      );
+      try {
+        const result = await firstValueFrom(
+          new NewApiDataSource().query({
+            ...request(),
+            targets: [{ refId: "A", metric: "ledger_billed_cny", instant: true }],
+          }),
+        );
+        const frame = result.data[0];
+        expect(frame.meta?.notices?.[0].severity).toBe(status === "partial" ? "warning" : "info");
+        expect(frame.meta?.custom?.coverage?.reason).toBe(reason);
+        if (value === null) {
+          expect(frame.fields).toEqual([]);
+          const displayed = getFieldDisplayValues({
+            fieldConfig: { defaults: { noValue: "—" }, overrides: [] },
+            reduceOptions: { calcs: ["last"], values: false },
+            replaceVariables: (text) => text,
+            theme: createTheme(),
+            data: [frame],
+          });
+          expect(displayed[0].display.text).toBe("—");
+        } else {
+          expect(frame.fields.find((field: Field) => field.type === "number")?.values).toEqual([
+            value,
+          ]);
+          expect(frame.fields.find((field: Field) => field.type === "number")?.config.unit).toBe(
+            "currency:financial:¥",
+          );
+          expect(frame.meta?.notices?.[1].text).toBe(
+            i18n.t("Snapshot: {{from}} – {{to}}; computed at {{computed}}.", {
+              from: formatTimestamp(1),
+              to: formatTimestamp(50),
+              computed: formatTimestamp(55),
+            }),
+          );
+        }
       } finally {
         transport.mockRestore();
       }
