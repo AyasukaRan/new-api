@@ -1585,6 +1585,122 @@ class SatelliteReleaseTests(unittest.TestCase):
 
 
 class HomeFrontendOperationsTests(unittest.TestCase):
+    def test_ready_preserves_exact_existing_mount_and_rejects_drift(self):
+        mount = {'Type': 'bind', 'Source': str(frontend.SOCKET_DIR),
+                 'Destination': frontend.CONTAINER_SOCKET_DIR, 'Mode': 'ro',
+                 'RW': False, 'Propagation': 'rprivate'}
+        for existed in (False, True):
+            for name in (release.APP, release.BRIDGE):
+                for drift in ('none', 'duplicate', 'writable'):
+                    with self.subTest(existed=existed, name=name, drift=drift), tempfile.TemporaryDirectory() as directory:
+                        root = Path(directory)
+                        dist = root / 'candidate/web/dist'
+                        dist.mkdir(parents=True)
+                        index = b'<html>same frontend</html>'
+                        (dist / 'index.html').write_bytes(index)
+                        old = app('old', 'old-id')
+                        old['Config']['Env'] = ['NODE_NAME=fixture']
+                        if existed:
+                            old['Config']['Env'] += [key + '=' + value for key, value in frontend.ENVIRONMENT.items()]
+                            old['HostConfig']['Binds'].append(frontend.BIND)
+                            old['Mounts'].append(copy.deepcopy(mount))
+                        current = copy.deepcopy(old)
+                        current.update(Image='new', Id='new-id')
+                        values = release.environment(current['Config']['Env'])
+                        values.update(frontend.ENVIRONMENT, AUTH_CACHE_LEGACY_FENCE_KEYS='true')
+                        if not existed:
+                            current['HostConfig']['Binds'].append(frontend.BIND)
+                            current['Mounts'].append(copy.deepcopy(mount))
+                        if name == release.BRIDGE:
+                            values.update(NODE_TYPE='slave', NODE_NAME='fixture-bridge',
+                                          DASHBOARD_CONFIG_READ_ONLY='true', DASHBOARD_OBSERVATIONS_ENABLED='false')
+                            current['HostConfig']['PortBindings'] = {}
+                        current['Config']['Env'] = values
+                        current['State']['Health'] = {'Status': 'healthy'}
+                        current['NetworkSettings']['Networks'][release.NETWORK]['IPAddress'] = '127.0.0.1'
+                        if drift == 'duplicate':
+                            current['Mounts'].append(copy.deepcopy(mount))
+                        if drift == 'writable':
+                            current['Mounts'][-1]['RW'] = True
+                        flow = release.Rollout.__new__(release.Rollout)
+                        flow.old = old
+                        flow.args = argparse.Namespace(release=root / 'release/release.json')
+                        flow.state = {'old_version': 'old'}
+                        flow.release = {'image_id': 'new', 'version': 'new', 'entry_assets': {},
+                                        'index_sha256': hashlib.sha256(index).hexdigest(),
+                                        'frontend_operations': {'verified': True}}
+                        response = unittest.mock.MagicMock()
+                        response.__enter__.return_value = response
+                        response.status = 200
+                        response.headers = {'X-Accel-Redirect': '/__component_web/usage-logs'}
+                        response.read.return_value = b''
+                        opener = unittest.mock.Mock()
+                        opener.open.return_value = response
+                        with patch.object(frontend, 'validate', return_value=mount), \
+                             patch.object(release, 'inspect', return_value=current), \
+                             patch.object(release, 'fetch', side_effect=lambda _item, path:
+                                          b'{"success":true,"data":{"version":"new"}}' if path == '/api/status' else index), \
+                             patch.object(release.urllib.request, 'build_opener', return_value=opener):
+                            if drift == 'none':
+                                flow.ready(name)
+                            else:
+                                with self.assertRaisesRegex(RuntimeError, 'application_configuration_changed'):
+                                    flow.ready(name)
+
+    def test_prepare_preserves_or_rejects_existing_attachment(self):
+        cases = ('absent', 'exact', 'wrong_socket', 'wrong_accel', 'missing_env',
+                 'missing_mount', 'writable_mount', 'duplicate_mount', 'foreign_mount')
+        for case in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                values = {'NODE_NAME': 'fixture'}
+                mounts = ['/data/fixture:/data']
+                if case != 'absent':
+                    values.update(frontend.ENVIRONMENT)
+                    mounts.append(frontend.BIND)
+                if case == 'wrong_socket':
+                    values['OPERATIONS_SOCKET'] = '/run/other/socket'
+                if case == 'wrong_accel':
+                    values['WEB_ACCEL_REDIRECT'] = 'false'
+                if case == 'missing_env':
+                    del values['OPERATIONS_SOCKET']
+                if case == 'missing_mount':
+                    mounts.remove(frontend.BIND)
+                if case == 'writable_mount':
+                    mounts[-1] = frontend.BIND.removesuffix(':ro') + ':rw'
+                if case == 'duplicate_mount':
+                    mounts.append(frontend.BIND)
+                if case == 'foreign_mount':
+                    mounts[-1] = '/another:' + frontend.CONTAINER_SOCKET_DIR + ':ro'
+                original = {'services': {'new-api': {'image': 'old', 'environment': values,
+                                                    'volumes': mounts}}}
+                old = {'Config': {'Env': [key + '=' + value for key, value in values.items()]}}
+                receipt = {'image': 'new', 'frontend_operations': {'verified': True}}
+                compose, env, template = (root / name for name in ('compose', 'env', 'template'))
+                compose.write_bytes(release.json_bytes(original))
+                env.write_bytes(b'UNCHANGED=fixture\n')
+                template.write_bytes(b'unchanged edge')
+                args = argparse.Namespace(state=root / 'state.json', release=root / 'release.json',
+                                          backup=root / 'backup.json', trusted_https_proxy=None,
+                                          allow_http_sub2api_management=False)
+                with patch.object(release, 'preflight', return_value=(receipt, compose.read_bytes(), old, {})), \
+                     patch.object(release, 'COMPOSE', compose), patch.object(release, 'ENV', env), \
+                     patch.object(release, 'EDGE_TEMPLATE', template), patch.object(release, 'command', return_value=''):
+                    if case not in ('absent', 'exact'):
+                        with self.assertRaisesRegex(RuntimeError, 'frontend_operations_existing_configuration_mismatch'):
+                            release.initialize(args)
+                        self.assertFalse(args.state.exists())
+                    else:
+                        release.initialize(args)
+                        for filename, service in (('compose.final', 'new-api'), ('compose.bridge', 'new-api-bridge')):
+                            saved = release.read_json(args.state.with_suffix('.private') / filename)['services'][service]
+                            self.assertEqual(saved['volumes'], ['/data/fixture:/data', frontend.BIND])
+                            for key, value in frontend.ENVIRONMENT.items():
+                                self.assertEqual(saved['environment'][key], value)
+                self.assertEqual(release.read_json(compose), original)
+                self.assertEqual(env.read_bytes(), b'UNCHANGED=fixture\n')
+                self.assertEqual(template.read_bytes(), b'unchanged edge')
+
     def test_frontend_handoff_preserves_canary_and_stages_rebound_receipt(self):
         import canary_switch
         base = b'http { upstream gateway { server new-api-ran-app:3000 resolve; }\nserver { listen 8079; location / { proxy_pass http://gateway; } }\nserver { listen 18079 ssl; location / { proxy_pass http://gateway; } }\n# newapi-canary bypass begin\nserver { location / { return 404; } }\n# newapi-canary bypass end\n}\n'
