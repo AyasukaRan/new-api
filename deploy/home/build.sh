@@ -26,10 +26,10 @@ if [[ ! -f "$release/$receipt" ]]; then
   runtime_id=$(docker inspect --format '{{.Image}}' new-api-ran-app)
   [[ "$runtime_base" != "$image" && -z "$(docker image ls -q "$image")" ]]
   manifest=$(python3 deploy/home/build_receipt.py prepare "$work" "$commit")
-  web_tree=$(git rev-parse 'HEAD:web')
+  frontend_tree=$(python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); print(m.get("frontend_tree", m["web_tree"]))' "$work/source-manifest.json")
   args=(--platform linux/amd64 --resource cpu-quota=1600000 --resource memory=16g
         --build-arg http_proxy --build-arg https_proxy --build-arg no_proxy
-        --build-arg "WEB_BUILD_VERSION=ran-web-${web_tree:0:9}" --build-arg "BUILD_VERSION=$version")
+        --build-arg "WEB_BUILD_VERSION=ran-web-${frontend_tree:0:9}" --build-arg "BUILD_VERSION=$version")
   docker buildx build "${args[@]}" --load -t "$temporary_image" \
     --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
     --label "org.opencontainers.image.revision=$commit" --label "org.opencontainers.image.version=$version" \

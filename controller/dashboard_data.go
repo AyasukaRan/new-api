@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -371,6 +372,12 @@ type dashboardSeriesIdentity struct {
 type dashboardDataUpdate struct {
 	*model.DashboardQueryResult
 	RemovedSeries []dashboardSeriesIdentity `json:"removed_series"`
+	RemovedPoints []dashboardPointRemoval   `json:"removed_points,omitempty"`
+}
+
+type dashboardPointRemoval struct {
+	dashboardSeriesIdentity
+	Timestamps []int64 `json:"timestamps"`
 }
 
 func dashboardSeriesKey(series model.DashboardSeries) string {
@@ -378,9 +385,9 @@ func dashboardSeriesKey(series model.DashboardSeries) string {
 	return series.RefID + "|" + series.Metric + "|" + string(labels)
 }
 
-// Each update contains only point upserts and deleted series. Window trimming
-// uses from/to; reconnecting begins with a replacement snapshot.
-func dashboardDataDelta(previous, next *model.DashboardQueryResult) dashboardDataUpdate {
+// Point deletions require explicit client support; older clients replace the series.
+// Window trimming uses from/to; reconnecting begins with a replacement snapshot.
+func dashboardDataDelta(previous, next *model.DashboardQueryResult, pointDeltas bool) dashboardDataUpdate {
 	update := dashboardDataUpdate{DashboardQueryResult: &model.DashboardQueryResult{From: next.From, To: next.To, Series: []model.DashboardSeries{}, Coverage: next.Coverage}, RemovedSeries: []dashboardSeriesIdentity{}}
 	oldSeries := map[string]model.DashboardSeries{}
 	for _, series := range previous.Series {
@@ -411,19 +418,24 @@ func dashboardDataDelta(previous, next *model.DashboardQueryResult) dashboardDat
 				changed.Points = append(changed.Points, point)
 			}
 		}
-		// A point may disappear while its series survives (retention, corrected
-		// source coverage). Replace that series so clients cannot retain stale data.
-		reset := false
+		var removed []int64
 		for timestamp := range points {
 			if timestamp >= next.From && timestamp < next.To {
-				reset = true
-				break
+				removed = append(removed, timestamp)
+				if !pointDeltas {
+					break
+				}
 			}
 		}
-		if reset {
-			update.RemovedSeries = append(update.RemovedSeries, dashboardSeriesIdentity{RefID: series.RefID, Metric: series.Metric, Labels: series.Labels})
-			update.Series = append(update.Series, series)
-			continue
+		if len(removed) > 0 {
+			identity := dashboardSeriesIdentity{RefID: series.RefID, Metric: series.Metric, Labels: series.Labels}
+			if !pointDeltas {
+				update.RemovedSeries = append(update.RemovedSeries, identity)
+				update.Series = append(update.Series, series)
+				continue
+			}
+			slices.Sort(removed)
+			update.RemovedPoints = append(update.RemovedPoints, dashboardPointRemoval{dashboardSeriesIdentity: identity, Timestamps: removed})
 		}
 		if len(changed.Points) > 0 {
 			update.Series = append(update.Series, changed)
@@ -435,11 +447,60 @@ func dashboardDataDelta(previous, next *model.DashboardQueryResult) dashboardDat
 	return update
 }
 
+func acceptsDashboardGzip(header http.Header) bool {
+	explicit, wildcard := false, false
+	gzipAllowed, wildcardAllowed := true, true
+	for _, value := range header.Values("Accept-Encoding") {
+		for item := range strings.SplitSeq(value, ",") {
+			coding, parameters, weighted := strings.Cut(strings.TrimSpace(item), ";")
+			coding = strings.TrimSpace(coding)
+			if !strings.EqualFold(coding, "gzip") && coding != "*" {
+				continue
+			}
+			allowed := true
+			if weighted {
+				name, quality, found := strings.Cut(parameters, "=")
+				quality = strings.TrimSpace(quality)
+				allowed = found && strings.EqualFold(strings.TrimSpace(name), "q")
+				if allowed {
+					switch {
+					case quality == "0":
+						allowed = false
+					case quality == "1":
+					case len(quality) >= 2 && len(quality) <= 5 && quality[1] == '.' && (quality[0] == '0' || quality[0] == '1'):
+						allowed = quality[0] == '1'
+						for _, digit := range quality[2:] {
+							if digit < '0' || digit > '9' || (quality[0] == '1' && digit != '0') {
+								allowed = false
+								break
+							}
+							allowed = allowed || digit != '0'
+						}
+					default:
+						allowed = false
+					}
+				}
+			}
+			if strings.EqualFold(coding, "gzip") {
+				explicit, gzipAllowed = true, gzipAllowed && allowed
+			} else {
+				wildcard, wildcardAllowed = true, wildcardAllowed && allowed
+			}
+		}
+	}
+	if explicit {
+		return gzipAllowed
+	}
+	return wildcard && wildcardAllowed
+}
+
 func StreamDashboard(c *gin.Context) {
 	query, ok := readDashboardQuery(c)
 	if !ok {
 		return
 	}
+	pointDeltas := query.PointDeltas
+	query.PointDeltas = false // Transport capability must not split the shared query cache.
 	if query.Rolling == nil {
 		live := query.To >= time.Now().Add(-time.Minute).UnixMilli()
 		query.Rolling = &live
@@ -468,6 +529,35 @@ func StreamDashboard(c *gin.Context) {
 	c.Header("Cache-Control", "no-store, no-transform")
 	c.Header("X-Accel-Buffering", "no")
 	writer := http.NewResponseController(c.Writer)
+	var output io.Writer = c.Writer
+	var compressed *gzip.Writer
+	writeFailed := false
+	varyEncoding := false
+	for _, value := range c.Writer.Header().Values("Vary") {
+		for field := range strings.SplitSeq(value, ",") {
+			varyEncoding = varyEncoding || strings.EqualFold(strings.TrimSpace(field), "Accept-Encoding") || strings.TrimSpace(field) == "*"
+		}
+	}
+	if !varyEncoding {
+		c.Writer.Header().Add("Vary", "Accept-Encoding")
+	}
+	if c.Writer.Header().Get("Content-Encoding") == "" && acceptsDashboardGzip(c.Request.Header) {
+		compressed, _ = gzip.NewWriterLevel(c.Writer, gzip.BestSpeed)
+		output = compressed
+		c.Header("Content-Encoding", "gzip")
+		c.Writer.Header().Del("Content-Length")
+		defer func() {
+			if c.Request.Context().Err() != nil || writeFailed {
+				return
+			}
+			// Graceful drain/revocation finishes only the gzip footer within the write budget.
+			_ = writer.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			if compressed.Close() == nil {
+				_ = writer.Flush()
+			}
+			_ = writer.SetWriteDeadline(time.Time{})
+		}()
+	}
 	var cursor uint64
 	write := func(event string, data any) bool {
 		if ctx.Err() != nil || !middleware.RevalidateDashboardStream(c) {
@@ -479,11 +569,15 @@ func StreamDashboard(c *gin.Context) {
 		}
 		cursor++
 		_ = writer.SetWriteDeadline(time.Now().Add(5 * time.Second))
-		if _, err = fmt.Fprintf(c.Writer, "id: %d\nevent: %s\ndata: %s\n\n", cursor, event, encoded); err != nil {
-			return false
+		_, err = fmt.Fprintf(output, "id: %d\nevent: %s\ndata: %s\n\n", cursor, event, encoded)
+		if err == nil && compressed != nil {
+			err = compressed.Flush()
 		}
-		err = writer.Flush()
+		if err == nil {
+			err = writer.Flush()
+		}
 		_ = writer.SetWriteDeadline(time.Time{})
+		writeFailed = err != nil
 		return err == nil
 	}
 	if !write("snapshot", initial) {
@@ -522,7 +616,7 @@ func StreamDashboard(c *gin.Context) {
 				write("error", gin.H{"code": "dashboard_query_unavailable"})
 				return
 			}
-			delta := dashboardDataDelta(previous, next)
+			delta := dashboardDataDelta(previous, next, pointDeltas)
 			if !write("update", delta) {
 				return
 			}
